@@ -41,8 +41,8 @@ export function newlyEarned(activity: StudyActivity, earned: readonly Achievemen
   const reached = {
     firstReview: hasReviews,
     clearQueue: activity.today > 0 && activity.dueReviews === 0,
-    weekStreak: longest >= 7,
-    monthStreak: longest >= 30,
+    weekStreak: !activity.streakPending && longest >= 7,
+    monthStreak: !activity.streakPending && longest >= 30,
   } satisfies Record<Achievement, boolean>;
   return achievements.flatMap(({ id }) => reached[id] && !earned.includes(id) ? [id] : []);
 }

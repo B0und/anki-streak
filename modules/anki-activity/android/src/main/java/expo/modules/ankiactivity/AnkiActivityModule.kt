@@ -25,6 +25,7 @@ private const val DUE_REVIEWS = "is:due -is:suspended -is:buried"
 private const val DUE_REVIEW_EXCLUDED_DECKS = "dueReviewExcludedDecks"
 private const val AVERAGE_DAYS = 30
 private const val DEFAULT_DAY_ROLLOVER_HOUR = 4
+private const val HOUR_MS = 3_600_000L
 private val themeLock = Any()
 
 class AnkiActivityModule : Module() {
@@ -123,6 +124,12 @@ class AnkiActivityModule : Module() {
 
     return try {
       val studyDate = Calendar.getInstance()
+      val observedAt = studyDate.timeInMillis
+      val zone = studyDate.timeZone
+      val offset = zone.getOffset(observedAt)
+      val zonePrefs = studyZonePreferences(context)
+      val changes = zonePrefs.getLong("changes", 0)
+      val changedAt = zonePrefs.getLong("changedAt", 0)
       if (studyDate.get(Calendar.HOUR_OF_DAY) < DEFAULT_DAY_ROLLOVER_HOUR) {
         studyDate.add(Calendar.DAY_OF_MONTH, -1)
       }
@@ -139,13 +146,27 @@ class AnkiActivityModule : Module() {
       val dailyReviewed = recent.drop(1).take(AVERAGE_DAYS).average().roundToInt()
       val introduced = countCards(context, "introduced:${AVERAGE_DAYS + 1} -introduced:1")
       val dailyLearned = (introduced.toDouble() / AVERAGE_DAYS).roundToInt()
+      val newToday = countCards(context, "introduced:1")
+      val dueReviews = countDueReviews(context, excludedDeckIds())
+      val finished = Calendar.getInstance()
+      val finishedOffset = finished.timeZone.getOffset(finished.timeInMillis)
+      check(finished.timeZone.id == zone.id && finishedOffset == offset &&
+        finished.timeInMillis >= observedAt &&
+        (finished.timeInMillis + offset) / HOUR_MS == (observedAt + offset) / HOUR_MS &&
+        zonePrefs.getLong("changes", 0) == changes) {
+        "Study-day timing changed during the AnkiDroid read"
+      }
 
       mapOf(
         "kind" to "ready",
         "today" to recent.first(),
-        "newToday" to countCards(context, "introduced:1"),
-        "dueReviews" to countDueReviews(context, excludedDeckIds()),
+        "newToday" to newToday,
+        "dueReviews" to dueReviews,
         "streak" to day - start,
+        "clock" to mapOf(
+          "at" to observedAt, "zone" to zone.id, "offset" to offset,
+          "changes" to changes, "changedAt" to changedAt
+        ),
         "history" to mapOf("counts" to recent.reversed(), "todayRow" to todayRow),
         "dailyReviewed" to dailyReviewed,
         "dailyLearned" to dailyLearned

@@ -2,6 +2,7 @@ import { Effect, Option, Schema } from 'effect';
 import { requireNativeModule } from 'expo';
 
 import { settings } from './preferences';
+import { studyClock, travelCutover, updateStudyStreak } from './studyStreak';
 import { themeOrder, type WidgetTheme } from './themes';
 
 export type ReviewMood = 'waiting' | 'happy';
@@ -53,7 +54,7 @@ const reviewHistory = Schema.Struct({
 });
 export type ReviewHistory = typeof reviewHistory.Type;
 
-const readyActivity = Schema.Struct({
+const activityFields = {
   kind: Schema.Literal('ready'),
   today: count,
   newToday: count,
@@ -62,13 +63,19 @@ const readyActivity = Schema.Struct({
   history: reviewHistory,
   dailyReviewed: count,
   dailyLearned: count,
+};
+const readyActivity = Schema.Struct({
+  ...activityFields,
+  clock: Schema.optional(studyClock),
+  streakPending: Schema.optional(Schema.Boolean),
+  travel: Schema.optional(travelCutover),
 });
 const providerActivity = Schema.Union([
-  readyActivity,
+  Schema.Struct({ ...activityFields, clock: studyClock }),
   Schema.Struct({ kind: Schema.Literals(['permission', 'missing', 'unsupported']) }),
 ]);
 type ProviderActivity = typeof providerActivity.Type;
-export type AnkiActivity = (Extract<ProviderActivity, { kind: 'ready' }> & { mood: ReviewMood })
+export type AnkiActivity = (typeof readyActivity.Type & { mood: ReviewMood })
   | Exclude<ProviderActivity, { kind: 'ready' }>
   | { kind: 'unavailable' };
 
@@ -80,20 +87,27 @@ function withMood(data: typeof readyActivity.Type): Extract<AnkiActivity, { kind
 }
 
 export function readCachedActivity() {
-  const snapshot = decodeSnapshot(settings.getPreference(activityPreference));
+  const snapshot = readSavedActivity();
   return Option.isSome(snapshot) ? withMood(snapshot.value) : null;
 }
 
-function cacheActivity(data: ProviderActivity) {
-  settings.setPreference(activityPreference, data.kind === 'ready' ? JSON.stringify(data) : '');
+function readSavedActivity() {
+  return decodeSnapshot(settings.getPreference(activityPreference));
 }
 
 export const readActivityEffect = Effect.tryPromise(() => anki.readActivity()).pipe(
   Effect.flatMap(Schema.decodeUnknownEffect(providerActivity)),
-  Effect.tap((data) => Effect.try(() => cacheActivity(data)).pipe(
-    Effect.catch((error) => Effect.logWarning('Could not save review activity', error)),
-  )),
-  Effect.map((data): AnkiActivity => data.kind === 'ready' ? withMood(data) : data),
+  Effect.flatMap((data): Effect.Effect<AnkiActivity> => {
+    if (data.kind !== 'ready') return Effect.succeed(data);
+    return Effect.try(() => {
+      const previous = Option.getOrUndefined(readSavedActivity());
+      const activity = { ...data, ...updateStudyStreak(previous, data) };
+      settings.setPreference(activityPreference, JSON.stringify(activity));
+      return withMood(activity);
+    }).pipe(Effect.catch((error) => Effect.logWarning('Could not save review activity', error).pipe(
+      Effect.as<AnkiActivity>({ kind: 'unavailable' }),
+    )));
+  }),
   Effect.catch((error) => Effect.logWarning('AnkiDroid activity unavailable', error).pipe(
     Effect.as<AnkiActivity>({ kind: 'unavailable' }),
   )),

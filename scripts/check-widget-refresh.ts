@@ -62,7 +62,10 @@ function makeHost() {
     return { start: start.promise, finish: finish.resolve };
   };
   const first = holdNext();
-  const state = { reviews: 2, theme: 'miku', language: 'en', transparency: 0, layout: 'first' };
+  const state = {
+    reviews: 2, streak: 20, theme: 'miku', language: 'en', transparency: 0, layout: 'first',
+    clock: { at: 1_795_788_900_000, zone: 'Europe/Moscow', offset: 10_800_000, changes: 0, changedAt: 0 },
+  };
   const publications: WidgetProps[] = [];
   const preferences = new Map<string, string>();
   return {
@@ -75,8 +78,9 @@ function makeHost() {
       setWidgetBackgroundTransparency(value: number) { state.transparency = value; },
       async readActivity() {
         return {
-          kind: 'ready', today: state.reviews, newToday: 1, dueReviews: 0, streak: 20,
+          kind: 'ready', today: state.reviews, newToday: 1, dueReviews: 0, streak: state.streak,
           history: { counts: [0, 1, 0, 1, 2, 0, state.reviews], todayRow: 2 }, dailyReviewed: state.reviews, dailyLearned: 1,
+          clock: { ...state.clock },
         };
       },
     },
@@ -241,7 +245,69 @@ try {
   } finally {
     quests.widgetRefreshActor.stop();
   }
-  console.log('Widget refresh passed layout, portrait, language, opacity, queued publication, cold-start activity, and daily quest checks.');
+  const travelling = makeHost();
+  travelling.first.finish();
+  travelling.state.streak = 26;
+  Reflect.set(globalThis, hostKey, travelling);
+  const travel = await loadWidgetModule('?travel');
+  try {
+    await travel.refreshWidget();
+    const change = travelling.state.clock.at + 60_000;
+    Object.assign(travelling.state.clock, {
+      at: change + 60_000, zone: 'Asia/Manila', offset: 28_800_000, changes: 1, changedAt: change,
+    });
+    travelling.state.streak = 8;
+    travelling.state.reviews = 0;
+    await travel.refreshWidget();
+    assert.equal(latestPublication(travelling).cards?.compact?.value, '26', 'Travelling must preserve the credited streak.');
+    travelling.state.clock.at += 86_400_000;
+    travelling.state.streak = 1;
+    travelling.state.reviews = 2;
+    const activity = await travel.refreshWidget();
+    assert.equal(activity.kind === 'ready' && activity.streak, 27, 'A verified destination day adds one to the streak.');
+    assert.equal(latestPublication(travelling).cards?.compact?.value, '27');
+    travelling.state.clock.at += 3 * 86_400_000;
+    await travel.refreshWidget();
+    assert.equal(latestPublication(travelling).cards?.compact?.value, '1', 'A confirmed miss after travel breaks the streak.');
+  } finally {
+    travel.widgetRefreshActor.stop();
+  }
+  const beforeTrip = makeHost();
+  beforeTrip.first.finish();
+  beforeTrip.state.streak = 26;
+  beforeTrip.state.reviews = 0;
+  Reflect.set(globalThis, hostKey, beforeTrip);
+  const departing = await loadWidgetModule('?before-trip');
+  try {
+    await departing.refreshWidget();
+  } finally {
+    departing.widgetRefreshActor.stop();
+  }
+  const afterTrip = makeHost();
+  afterTrip.first.finish();
+  const saved = beforeTrip.preferences.get('last-review-activity');
+  assert.ok(saved);
+  afterTrip.preferences.set('last-review-activity', saved);
+  Object.assign(afterTrip.state.clock, {
+    at: beforeTrip.state.clock.at + 12 * 3_600_000, zone: 'Asia/Manila', offset: 28_800_000,
+  });
+  afterTrip.state.streak = 8;
+  Reflect.set(globalThis, hostKey, afterTrip);
+  const arrived = await loadWidgetModule('?after-trip');
+  try {
+    const activity = await arrived.refreshWidget();
+    assert.ok(activity.kind === 'ready' && activity.streakPending && activity.streak === 26);
+    assert.equal(latestPublication(afterTrip).cards?.compact?.label, 'Streak pending');
+    assert.equal(latestPublication(afterTrip).cards?.compact?.value, '26', 'An overlapping bucket cannot award or break the streak.');
+    afterTrip.state.clock.at += 3 * 86_400_000;
+    afterTrip.state.streak = 1;
+    const resumed = await arrived.refreshWidget();
+    assert.ok(resumed.kind === 'ready' && !resumed.streakPending && resumed.streak === 1);
+    assert.equal(latestPublication(afterTrip).cards?.compact?.value, '1');
+  } finally {
+    arrived.widgetRefreshActor.stop();
+  }
+  console.log('Widget refresh passed layout, portrait, language, opacity, queued publication, cold-start activity, quests, and travel checks.');
 } finally {
   Reflect.deleteProperty(globalThis, hostKey);
   if (await Bun.file(bundle).exists()) unlinkSync(bundle);

@@ -21,7 +21,7 @@ export function recordReviewMilestone(activity: AnkiActivity) {
     finishDue: activity.dueReviews === 0,
     reviewTarget: activity.today >= getTarget('reviewTarget'),
     newTarget: activity.newToday >= getTarget('newTarget'),
-    streakTarget: activity.streak > 0 && activity.streak % getTarget('streakTarget') === 0,
+    streakTarget: !activity.streakPending && activity.streak > 0 && activity.streak % getTarget('streakTarget') === 0,
   };
   if (!reached[milestone]) return;
   const i18n = getI18n(getLanguage());

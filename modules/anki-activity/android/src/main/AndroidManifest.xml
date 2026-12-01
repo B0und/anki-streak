@@ -7,6 +7,11 @@
     <provider android:authorities="com.ichi2.anki.flashcards" />
   </queries>
   <application>
+    <receiver android:name="expo.modules.ankiactivity.StudyZoneReceiver" android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+      </intent-filter>
+    </receiver>
     <provider
       android:name="expo.modules.ankiactivity.ApkUpdateProvider"
       android:authorities="${applicationId}.apk-update"

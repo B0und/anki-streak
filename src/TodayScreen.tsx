@@ -39,7 +39,9 @@ export function TodayScreen({ dashboard, palette, celebration, stampInk }: {
             adjustsFontSizeToFit numberOfLines={1}>
             <CountUp value={ready?.streak} delay={0} celebration={celebration} />
           </Text>
-          <Text color="accent" fontWeight="700" fontSize={14} text="center" style={{ marginTop: -4 }}>{_(messages.streak)}</Text>
+          <Text color="accent" fontWeight="700" fontSize={14} text="center" style={{ marginTop: -4 }}>
+            {_(messages[ready?.streakPending ? 'streakPending' : 'streak'])}
+          </Text>
         </YStack>
       </YStack>
     </YStack>

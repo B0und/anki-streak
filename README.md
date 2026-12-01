@@ -10,6 +10,8 @@ An Android home-screen widget and React Native companion app. Your chosen charac
 
 Answering the same card multiple times counts as one card for that study day. The heatmap uses Monday–Sunday rows and highlights the current study day. It uses AnkiDroid’s default 4 a.m. rollover for weekday labels. Brighter cells mark busier days. Both averages cover the last 30 completed Anki study days, including days with zero. A new card counts on the day you first answer it. The streak includes yesterday if your current Anki study day is still open and you haven't answered a card. The app refreshes the widget when you open it. Android schedules background refreshes with a 15-minute minimum interval. Opening **Anki Streak** refreshes your totals and the widget.
 
+When your phone changes time zones, Anki Streak keeps the streak it observed before the change. It uses the destination’s study days for new activity. If AnkiDroid’s daily counts overlap the change and leave a day uncertain, the app and widget show the last confirmed count as pending. A confirmed missed study day still breaks the streak.
+
 Tap the widget to open Anki Streak. In **Widget → Character**, choose Miku, 2B, Emilia, Astolfo from Fate/Apocrypha, or one of five Mushoku Tensei characters (Rudeus, Roxy, Sylphiette, Eris, and Ruijerd). Your choice changes the artwork, palette, and launcher icon. Use **Background transparency** to fade the black panel behind the artwork and stats. Long-press the widget and drag the horizontal or vertical handles to resize it. The theme and background setting apply to every Anki Streak widget on your phone.
 
 ## Today, themes, and widget layouts

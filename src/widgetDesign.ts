@@ -31,7 +31,11 @@ function widgetCard(
         muted: pulse.label,
         detail: pulse.value,
         metrics: [
-          { label: i18n.t(messages.pulseStreak), value: String(stats.streak), icon: 'widget_pulse_streak' },
+          {
+            label: i18n.t(messages[stats.streakPending ? 'streakPendingShort' : 'pulseStreak']),
+            value: String(stats.streak),
+            icon: 'widget_pulse_streak',
+          },
           { label: i18n.t(messages.pulseReviews), value: String(stats.dailyReviewed), icon: 'widget_pulse_reviews' },
           { label: i18n.t(messages.pulseNew), value: String(stats.dailyLearned), icon: 'widget_pulse_new' },
         ],
@@ -59,13 +63,17 @@ function widgetCard(
   }
   const focus = layout !== 'first';
   const secondary = focus ? stats.streak : stats.today;
+  const pending = focus && stats.streakPending
+    ? i18n.t(messages.widgetStreakPending.id, { count: stats.streak })
+    : undefined;
+  const streakLabel = stats.streakPending ? messages.streakPending : messages.streak;
   return {
     value: String(focus ? stats.today : stats.streak),
-    label: i18n.t(messages[focus ? 'reviewed' : 'streak']),
-    secondary: i18n.t(messages[focus ? 'widgetStreak' : 'widgetReviewCount'].id, { count: secondary }),
-    shortLabel: i18n.t(messages[focus ? 'shortReviews' : 'shortStreak']),
+    label: i18n.t(focus ? messages.reviewed : streakLabel),
+    secondary: pending ?? i18n.t(messages[focus ? 'widgetStreak' : 'widgetReviewCount'].id, { count: secondary }),
+    shortLabel: i18n.t(focus ? messages.shortReviews : stats.streakPending ? streakLabel : messages.shortStreak),
     averages: layout === 'current' ? i18n.t(messages.widgetAverages.id, { reviews: stats.dailyReviewed, learned: stats.dailyLearned }) : undefined,
-    shortSecondary: i18n.t(messages[focus ? 'widgetStreakCount' : 'widgetReviewCount'].id, { count: secondary }),
+    shortSecondary: pending ?? i18n.t(messages[focus ? 'widgetStreakCount' : 'widgetReviewCount'].id, { count: secondary }),
     accent,
   };
 }
@@ -86,7 +94,7 @@ function widgetWeek(language: Language, stats: { today: number; history: ReviewH
   });
 }
 
-type WidgetStats = Pick<StudyActivity, 'today' | 'newToday' | 'dueReviews' | 'streak' | 'history' | 'dailyReviewed' | 'dailyLearned'>;
+type WidgetStats = Pick<StudyActivity, 'today' | 'newToday' | 'dueReviews' | 'streak' | 'streakPending' | 'history' | 'dailyReviewed' | 'dailyLearned'>;
 
 export function widgetProps({ stats, language, themeId, layouts, transparency, targets }: {
   stats: WidgetStats | null;
@@ -104,7 +112,9 @@ export function widgetProps({ stats, language, themeId, layouts, transparency, t
     happy: !!stats && stats.today > 0,
     portraitAspect: theme.portraitAspect,
     description: stats ? i18n.t(messages.activityDescription.id, {
-      name: theme.name, streak: stats.streak, today: stats.today,
+      name: theme.name,
+      streak: stats.streakPending ? i18n.t(messages.widgetStreakPending.id, { count: stats.streak }) : stats.streak,
+      today: stats.today,
       reviews: stats.dailyReviewed, learned: stats.dailyLearned,
     }) : '',
     waitingDrawable: theme.waiting,

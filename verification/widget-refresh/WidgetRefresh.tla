@@ -3,10 +3,10 @@ CONSTANT SkipFreshnessCheck
 
 VARIABLES current, queued, submitted, expectedAtHandoff
 
-NoSnapshot == [reviews |-> "none", theme |-> "none", language |-> "none", questTarget |-> "none"]
+NoSnapshot == [reviews |-> "none", streak |-> "none", theme |-> "none", language |-> "none", questTarget |-> "none"]
 
 Init ==
-    /\ current \in [reviews: {"none", "earlier"}, theme: {"miku"}, language: {"en"}, questTarget: {"initial"}]
+    /\ current \in [reviews: {"none", "earlier"}, streak: {"confirmed"}, theme: {"miku"}, language: {"en"}, questTarget: {"initial"}]
     /\ queued = NoSnapshot
     /\ submitted = NoSnapshot
     /\ expectedAtHandoff = NoSnapshot
@@ -19,6 +19,11 @@ ChangeReviews ==
 ChangeTheme ==
     /\ current.theme = "miku"
     /\ current' = [current EXCEPT !.theme = "emilia"]
+    /\ UNCHANGED <<queued, submitted, expectedAtHandoff>>
+
+ChangeStreak ==
+    /\ current.streak # "updated"
+    /\ current' = [current EXCEPT !.streak = IF current.streak = "confirmed" THEN "pending" ELSE "updated"]
     /\ UNCHANGED <<queued, submitted, expectedAtHandoff>>
 
 ChangeLanguage ==
@@ -44,7 +49,7 @@ SubmitSnapshot ==
     /\ queued' = NoSnapshot
     /\ UNCHANGED current
 
-Next == ChangeReviews \/ ChangeTheme \/ ChangeLanguage \/ ChangeQuestTarget \/ QueuePublication \/ SubmitSnapshot
+Next == ChangeReviews \/ ChangeStreak \/ ChangeTheme \/ ChangeLanguage \/ ChangeQuestTarget \/ QueuePublication \/ SubmitSnapshot
 
 NoStalePublication == submitted = expectedAtHandoff
 

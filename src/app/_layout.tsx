@@ -11,6 +11,7 @@ import { Onboarding, useOnboarding } from '../Onboarding';
 import { ProgressProvider } from '../progressContext';
 import { config } from '../../tamagui.config';
 import { DashboardActorContext, useDashboard } from '../dashboardMachine';
+import { FriendsActor } from '../friendsMachine';
 import { getI18n } from '../i18n';
 import { useAppAppearance } from '../useAppAppearance';
 import { messages } from '../messages';
@@ -50,7 +51,7 @@ function Navigation() {
 function LocalizedApp() {
   const language = DashboardActorContext.useSelector(({ context }) => context.language);
   return <I18nProvider i18n={getI18n(language)}>
-    <ProgressProvider><Navigation /></ProgressProvider>
+    <ProgressProvider><FriendsActor.Provider><Navigation /></FriendsActor.Provider></ProgressProvider>
   </I18nProvider>;
 }
 

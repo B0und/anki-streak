@@ -10,6 +10,7 @@ const checks: Check[] = [
   ['Character palettes', ['bun', 'scripts/generate-character-palettes.ts', '--check']],
   ['Translations', ['bun', 'scripts/check-locales.ts']],
   ['Widget model', ['bun', 'scripts/check-widget-model.ts']],
+  ['Friends leaderboard', ['bun', 'scripts/check-friends.ts']],
   ['Widget refresh', ['bun', 'scripts/check-widget-refresh.ts']],
 ];
 

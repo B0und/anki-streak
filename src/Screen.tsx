@@ -1,14 +1,14 @@
 import { useLingui } from '@lingui/react';
 import { ArrowLeft } from 'lucide-react-native';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { ScrollView, Text, View, XStack } from 'tamagui';
 
 import { useAppAppearance } from './useAppAppearance';
 import { messages } from './messages';
 import { screenInset, screenMaxWidth } from './screenLayout';
 
-export function Screen({ title, children, onBack, toolbar, scrollKey }: {
-  title: string; children: ReactNode; onBack?: () => void; toolbar?: ReactNode; scrollKey?: string;
+export function Screen({ title, children, onBack, toolbar, scrollKey, refreshControl }: {
+  title: string; children: ReactNode; onBack?: () => void; toolbar?: ReactNode; scrollKey?: string; refreshControl?: ComponentProps<typeof ScrollView>['refreshControl'];
 }) {
   const { _ } = useLingui();
   const { palette } = useAppAppearance();
@@ -21,7 +21,7 @@ export function Screen({ title, children, onBack, toolbar, scrollKey }: {
       <Text accessibilityRole="header" flex={1} color="color" fontFamily="display" fontWeight="700" fontSize={28}>{title}</Text>
     </XStack>
     {toolbar && <View w="100%" maxW={screenMaxWidth} self="center" px={screenInset} pb={12}>{toolbar}</View>}
-    <ScrollView key={scrollKey} flex={1} w="100%" maxW={screenMaxWidth} self="center"
+    <ScrollView key={scrollKey} refreshControl={refreshControl} flex={1} w="100%" maxW={screenMaxWidth} self="center"
       contentContainerStyle={{ paddingHorizontal: screenInset, paddingBottom: 22, gap: 14 }} keyboardShouldPersistTaps="handled">
       {children}
     </ScrollView>

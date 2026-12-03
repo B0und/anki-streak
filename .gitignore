@@ -8,3 +8,7 @@ dist/
 
 .tamagui/
 .agent_sources/
+
+.env
+.env.*
+/ankistreak.db*

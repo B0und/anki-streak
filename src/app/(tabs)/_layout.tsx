@@ -1,11 +1,12 @@
 import { useLingui } from '@lingui/react';
 import { Tabs } from 'expo-router/js-tabs';
-import { House, PanelsTopLeft, Settings, Trophy } from 'lucide-react-native';
+import { ChartNoAxesColumnIncreasing, House, PanelsTopLeft, Settings, Trophy } from 'lucide-react-native';
 import { useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAppAppearance } from '../../useAppAppearance';
 import { UpdatesActorContext } from '../../updateMachine';
+import { social } from '../../friendsMessages';
 import { messages } from '../../messages';
 import { screenMaxWidth } from '../../screenLayout';
 
@@ -24,11 +25,14 @@ export default function TabLayout() {
       borderTopColor: palette.line,
       paddingHorizontal: Math.max(left, right, (width - screenMaxWidth) / 2),
     },
-    tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
+    tabBarLabelStyle: { fontSize: width < 360 ? 10 : 12, fontWeight: '600' },
   }}>
     <Tabs.Screen name="index" options={{ title: _(messages.today), tabBarIcon: ({ color, size }) => <House color={color} size={size} /> }} />
     <Tabs.Screen name="widget" options={{ title: _(messages.widget), tabBarIcon: ({ color, size }) => <PanelsTopLeft color={color} size={size} /> }} />
     <Tabs.Screen name="progress" options={{ title: _(messages.progress), tabBarIcon: ({ color, size }) => <Trophy color={color} size={size} /> }} />
+    <Tabs.Screen name="leaderboards" options={{ title: _(social.leaderboards),
+      tabBarLabelStyle: { fontSize: width < 360 ? 9 : 10, fontWeight: '600' },
+      tabBarIcon: ({ color, size }) => <ChartNoAxesColumnIncreasing color={color} size={size} /> }} />
     <Tabs.Screen name="settings" options={{
       title: _(messages.settings),
       tabBarIcon: ({ color, size }) => <Settings color={color} size={size} />,

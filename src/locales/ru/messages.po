@@ -3,6 +3,12 @@ msgstr ""
 "Language: ru\n"
 "Content-Type: text/plain; charset=utf-8\n"
 
+#. Length of an Anki study streak in days.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialStreakDays"
+msgstr "{count, plural, one {# день} few {# дня} many {# дней} other {# дня}}"
+
 #. Number of weeks visible in the review history.
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -66,6 +72,12 @@ msgstr "{speed} КБ/с"
 msgid "downloadSpeedMb"
 msgstr "{speed} МБ/с"
 
+#. Heading for sign-out and account deletion.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialAccount"
+msgstr "Аккаунт"
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "achievement"
@@ -86,15 +98,38 @@ msgstr "Достижения"
 msgid "addWidgetShort"
 msgstr "Добавить"
 
+#. Confirmation where {name} is the inviter's display name.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialConfirmFriend"
+msgstr "Добавить в друзья? {name}"
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "onboardingWidget"
 msgstr "Добавь персонажа на главный экран во вкладке «Виджет»."
 
 #. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialAcceptInvite"
+msgstr "Добавить друга"
+
+#. Opens friend management from the Leaderboards tab.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialAddFriends"
+msgstr "Добавить друзей"
+
+#. js-lingui-explicit-id
 #: src/messages.ts
 msgid "addWidget"
 msgstr "Добавить виджет на главный экран"
+
+#. Message sent through Android sharing. {code} is a case-sensitive invite code.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialInviteMessage"
+msgstr "Добавь меня в Anki Streak. Открой «Настройки → Друзья» и введи код приглашения: {code}"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -189,6 +224,12 @@ msgstr "Назад"
 msgid "transparency"
 msgstr "Прозрачность фона"
 
+#. Dismiss a friend or account confirmation.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialCancel"
+msgstr "Отмена"
+
 #. Captions the large count of cards reviewed today in Study Pulse. Use lowercase.
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -199,6 +240,12 @@ msgstr "карточек сегодня"
 #: src/messages.ts
 msgid "character"
 msgstr "Персонаж"
+
+#. Looks up the friend who sent an invite, before confirming it.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialCheckCode"
+msgstr "Проверить код"
 
 #. Button to check for an app update.
 #. js-lingui-explicit-id
@@ -263,6 +310,11 @@ msgid "onboardingContinue"
 msgstr "Продолжить"
 
 #. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialCopyCode"
+msgstr "Копировать код"
+
+#. js-lingui-explicit-id
 #: src/messages.ts
 msgid "themeError"
 msgstr "Не удалось применить тему. Попробуй обновить."
@@ -303,6 +355,11 @@ msgid "updateFailed"
 msgstr "Не удалось подготовить обновление. Попробуй ещё раз."
 
 #. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialUnavailable"
+msgstr "Не удалось загрузить рейтинг. Попробуйте ещё раз."
+
+#. js-lingui-explicit-id
 #: src/messages.ts
 msgid "refreshError"
 msgstr "Не удалось обновить виджет. Попробуй ещё раз."
@@ -311,6 +368,16 @@ msgstr "Не удалось обновить виджет. Попробуй ещ
 #: src/messages.ts
 msgid "transparencyError"
 msgstr "Не удалось изменить фон. Попробуй ещё раз."
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialCreateInvite"
+msgstr "Создать приглашение"
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialCreateProfile"
+msgstr "Создать профиль"
 
 #. Name of a widget layout.
 #. js-lingui-explicit-id
@@ -361,6 +428,17 @@ msgid "streak"
 msgstr "Дней подряд"
 
 #. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialDeleteAccount"
+msgstr "Удалить аккаунт"
+
+#. Name displayed to friends. It can differ from the user's Google name.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialDisplayName"
+msgstr "Имя в рейтинге"
+
+#. js-lingui-explicit-id
 #: src/messages.ts
 msgid "questDone"
 msgstr "Готово"
@@ -380,6 +458,11 @@ msgstr "Размер загрузки: {size} МБ"
 #: src/messages.ts
 msgid "downloading"
 msgstr "Скачиваем обновление…"
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialInviteDetail"
+msgstr "Код можно использовать один раз в течение 24 часов."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -424,6 +507,12 @@ msgstr "пт"
 msgid "friday"
 msgstr "Пт"
 
+#. Settings section for friend invitations and streak sharing.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "friends"
+msgstr "Друзья"
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "onboardingRoutine"
@@ -433,6 +522,11 @@ msgstr "Поставь цель на сегодня"
 #: src/messages.ts
 msgid "onboardingFinish"
 msgstr "Открыть «Сегодня»"
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialSignInFailed"
+msgstr "Не удалось войти через Google. Попробуйте ещё раз."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -453,6 +547,27 @@ msgstr "Установи AnkiDroid, чтобы увидеть статистик
 #: src/messages.ts
 msgid "installUpdate"
 msgstr "Установить обновление"
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialEmptyBoard"
+msgstr "Пригласите друга, чтобы сравнить серии в Anki."
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialCode"
+msgstr "Код приглашения"
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialCopied"
+msgstr "Код приглашения скопирован"
+
+#. Heading for making or redeeming a friend invite.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialInvites"
+msgstr "Приглашения"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -481,6 +596,17 @@ msgstr "Позже"
 msgid "layout"
 msgstr "Макет"
 
+#. Bottom tab for comparing Anki streaks with friends.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "leaderboards"
+msgstr "Рейтинг"
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialNotConfigured"
+msgstr "Рейтинг недоступен в этой сборке."
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "questNew"
@@ -501,6 +627,11 @@ msgstr "Светлое"
 #: src/messages.ts
 msgid "loadingDueDecks"
 msgstr "Загружаем колоды AnkiDroid…"
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialLoading"
+msgstr "Загружаем друзей…"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -568,9 +699,26 @@ msgid "emptyDueDecks"
 msgstr "В AnkiDroid не найдено ни одной колоды."
 
 #. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialNoFriends"
+msgstr "Друзей пока нет."
+
+#. js-lingui-explicit-id
 #: src/messages.ts
 msgid "noReviewsDue"
 msgstr "На сегодня повторов нет"
+
+#. Section for friends who have yet to publish a streak or paused sharing.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialMissingScores"
+msgstr "Серия недоступна"
+
+#. Section for reports too old to rank.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialStaleScores"
+msgstr "Устаревшие серии"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -581,6 +729,11 @@ msgstr "Одна награда в день. Уведомление придёт
 #: src/messages.ts
 msgid "weekStreakAward"
 msgstr "Целая неделя"
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialSharingDetail"
+msgstr "Вашу серию видят только друзья. История повторений хранится на телефоне."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -613,10 +766,22 @@ msgstr "уточняется"
 msgid "previewUnavailable"
 msgstr "Предпросмотр недоступен"
 
+#. Settings heading for the user's display name and streak privacy.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialProfile"
+msgstr "Профиль"
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "progress"
 msgstr "Прогресс"
+
+#. Accessibility label for a numerical rank in a leaderboard.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialRank"
+msgstr "Место {rank}"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -637,6 +802,18 @@ msgstr "Обновляем…"
 #: src/messages.ts
 msgid "reloadDueDecks"
 msgstr "Обновить список колод"
+
+#. Button that removes an existing friend.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialRemoveFriend"
+msgstr "Удалить"
+
+#. Confirmation where {name} is the friend's display name.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialConfirmRemove"
+msgstr "Удалить из друзей? {name}"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -730,6 +907,11 @@ msgid "saturday"
 msgstr "Сб"
 
 #. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialSaveName"
+msgstr "Сохранить имя"
+
+#. js-lingui-explicit-id
 #: src/messages.ts
 msgid "onboardingWelcomeDetail"
 msgstr "Следи за занятиями, продолжай серию и радуй любимого персонажа своими успехами."
@@ -749,6 +931,34 @@ msgstr "Присылать уведомление"
 #: src/messages.ts
 msgid "settings"
 msgstr "Настройки"
+
+#. Opens Android’s share menu with the friend invite code.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialShareInvite"
+msgstr "Поделиться приглашением"
+
+#. Toggle for sharing the user's Anki streak with accepted friends.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialShareStreak"
+msgstr "Делиться серией"
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialSignInDetail"
+msgstr "Войдите, чтобы сравнить серии с друзьями."
+
+#. Accessibility label for Google's native sign-in button.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialGoogle"
+msgstr "Войти через Google"
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialSignOut"
+msgstr "Выйти"
 
 #. Skip onboarding and open the app.
 #. js-lingui-explicit-id
@@ -848,6 +1058,16 @@ msgstr "Темы"
 msgid "monthStreakAward"
 msgstr "Тридцать дней"
 
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialInvalidCode"
+msgstr "Это приглашение недействительно. Попросите друга прислать новый код."
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialDeleteDetail"
+msgstr "Ваш профиль, список друзей и общая серия будут удалены. Данные AnkiDroid останутся на телефоне."
+
 #. Short lowercase form of thursday under the widget week bar.
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -859,6 +1079,11 @@ msgstr "чт"
 #: src/messages.ts
 msgid "thursday"
 msgstr "Чт"
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialDeleteFailed"
+msgstr "Чтобы удалить аккаунт, выйдите и войдите снова."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -881,6 +1106,11 @@ msgid "currentTallDetail"
 msgstr "Повторы за сегодня, серия и активность за неделю"
 
 #. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialRateLimited"
+msgstr "Слишком много попыток. Попробуйте через минуту."
+
+#. js-lingui-explicit-id
 #: src/messages.ts
 msgid "pinFallback"
 msgstr "Нажми и удерживай главный экран, затем выбери «Виджеты → Anki Streak»."
@@ -901,6 +1131,12 @@ msgstr "Вт"
 #: src/messages.ts
 msgid "unsupported"
 msgstr "Обнови AnkiDroid до версии с поддержкой поиска карточек."
+
+#. Timestamp for the last Anki streak observation, formatted in the viewer’s locale.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialUpdated"
+msgstr "Обновлено {time}"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -944,12 +1180,33 @@ msgstr "Виджет"
 msgid "widgetLayouts"
 msgstr "Макеты виджета"
 
+#. Identifies the signed-in user in a leaderboard row.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialYou"
+msgstr "Вы"
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "additionalAwards"
 msgstr "Ещё открыто — {count}"
 
 #. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialRemoveDetail"
+msgstr "Вы больше не будете видеть серии друг друга."
+
+#. js-lingui-explicit-id
 #: src/messages.ts
 msgid "firstDetail"
 msgstr "Сколько дней подряд ты занимаешься"
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialExpired"
+msgstr "Срок сеанса истёк. Войдите снова."
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialYourStreak"
+msgstr "Ваша серия"

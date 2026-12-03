@@ -1,9 +1,11 @@
 import { useLingui } from '@lingui/react';
-import { Bell, CheckCircle2, Circle, Globe2, Medal, Palette as PaletteIcon, RefreshCcw, Sparkles } from 'lucide-react-native';
+import { useRouter } from 'expo-router';
+import { Bell, CheckCircle2, ChevronRight, Circle, Globe2, Medal, Palette as PaletteIcon, RefreshCcw, Sparkles, Users } from 'lucide-react-native';
 import { Input, Switch, Text, XStack, YStack } from 'tamagui';
 
 import { useDashboard } from './dashboardMachine';
 import { DueReviewDecks } from './DueReviewDecks';
+import { social } from './friendsMessages';
 import { messages } from './messages';
 import {
   appearanceOptions, hasTarget, languageOptions, milestones,
@@ -17,6 +19,7 @@ import { useAppAppearance } from './useAppAppearance';
 export function SettingsScreen() {
   const { _, i18n } = useLingui();
   const dashboard = useDashboard();
+  const router = useRouter();
   const { appearance, setAppearance, languagePreference, setLanguage } = dashboard;
   const { palette } = useAppAppearance();
   const { milestone, draft, notifications, animate, blocked, send } = useRewardSettings();
@@ -30,6 +33,12 @@ export function SettingsScreen() {
       <Choices<LanguagePreference> choices={languageOptions} value={languagePreference} onChange={setLanguage}
         label={(key) => key === 'system' ? _(messages[key]) : key === 'en' ? 'English' : 'Русский'} />
     </SettingsGroup>
+    <XStack accessibilityRole="button" onPress={() => router.push('/friends')}
+      gap={settingsIconGap} minH={48} items="center" borderTopWidth={1} borderTopColor="border-color" opacity="press:0.75">
+      <SettingsIconSlot><Users size={20} color={palette.accent} /></SettingsIconSlot>
+      <Text color="color" fontSize={17} fontWeight="700" flex={1}>{_(social.friends)}</Text>
+      <ChevronRight size={18} color={palette.muted} />
+    </XStack>
     <SettingsGroup title={_(messages.rewards)} icon={Medal} color={palette.accent}>
       <Text color="muted" fontWeight="600">{_(messages.milestone)}</Text>
       {milestones.map((key) => (

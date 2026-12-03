@@ -20,6 +20,12 @@ Tap the widget to open Anki Streak. In **Widget → Character**, choose Miku, 2B
 
 In **Settings**, see how AnkiDroid sync works and check when Anki Streak last read your data. Follow Android's appearance and language or choose a light or dark appearance and English or Russian. You can also choose a celebration for the first review, clearing due reviews, a daily review target, a daily new-card target, or every set number of streak days. Set the target and turn notifications and the count-up animation on or off independently. The app celebrates once per day, using a 4 a.m. local reset for the reward. Android schedules background checks, so notifications can arrive after you finish studying.
 
+## Leaderboards and friends
+
+Sign in with Google from **Leaderboards** to compare Anki streaks. In **Settings → Friends**, choose your display name, manage streak sharing, and create or redeem one-time invite codes. Each friend can turn off sharing at any time.
+
+See [Google sign-in with Turso](docs/turso-oauth.md#run-the-leaderboard-server) to configure the API and Android build.
+
 ## Update the app
 
 Install an updater-enabled APK once to enable update checks. Anki Streak checks GitHub Releases when you open the app and every five minutes while it is active. The Settings tab shows a badge when an update is available. **Check for updates** in Settings runs a check immediately.

@@ -3,6 +3,7 @@ import { Effect } from 'effect';
 import { AppState } from 'react-native';
 import { createCallbackLogic, setup, types } from 'xstate';
 
+import { reportEffectFailure, runAppEffect } from './effectReporting';
 import { republishWidgetAppearance } from './widgetRefresh';
 import { getTarget, hasTarget, milestones, preference, settings, type Milestone } from './preferences';
 
@@ -84,9 +85,10 @@ const rewards = rewardSetup.createMachine({
     },
     asking: {
       invoke: rewardSetup.createInvoke({
-        src: ({ signal }): Promise<boolean> => Effect.runPromise(
+        src: ({ signal }): Promise<boolean> => runAppEffect('rewards.notification-access',
           Effect.tryPromise(() => settings.requestNotificationAccess()).pipe(
-            Effect.ignore, Effect.map(() => settings.getNotificationAccess()),
+            reportEffectFailure('android.request-notification-access'), Effect.ignore,
+            Effect.map(() => settings.getNotificationAccess()),
           ), { signal },
         ),
         onDone: ({ context, event }) => ({ target: 'editing', context: { ...context, hasAccess: event.output } }),

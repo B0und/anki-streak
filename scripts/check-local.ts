@@ -11,6 +11,7 @@ const checks: Check[] = [
   ['Translations', ['bun', 'scripts/check-locales.ts']],
   ['Widget model', ['bun', 'scripts/check-widget-model.ts']],
   ['Friends leaderboard', ['bun', 'scripts/check-friends.ts']],
+  ['Effect error reporting', ['bun', 'scripts/check-effect-reporting.ts']],
   ['Widget refresh', ['bun', 'scripts/check-widget-refresh.ts']],
 ];
 

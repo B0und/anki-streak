@@ -2,9 +2,10 @@ import { createActorContext } from '@xstate/react';
 import { DateTime, Effect, Option, Predicate, Schema } from 'effect';
 import { deleteItemAsync, getItemAsync, setItemAsync } from 'expo-secure-store';
 import { AppState } from 'react-native';
-import { GoogleOneTapSignIn, isCancelledResponse, isSuccessResponse } from 'react-native-nitro-google-signin';
+import { GoogleOneTapSignIn, GoogleSignInError, isCancelledResponse, isSuccessResponse } from 'react-native-nitro-google-signin';
 import { createCallbackLogic, setup, types } from 'xstate';
 
+import { reportEffectFailure, runAppEffect } from './effectReporting';
 import {
   appSession, createdInvite, displayName, friendCode, friendsBoard, friendsRoutes, googleChallenge, invitePreview, type streakReport,
 } from './friendsProtocol';
@@ -53,6 +54,13 @@ const initialState: State = {
 
 class FriendsHttpError extends Schema.TaggedError<FriendsHttpError>()('FriendsHttpError', { status: Schema.Int }) {}
 
+function signInErrorCode(error: unknown) {
+  if (error instanceof GoogleSignInError) return error.code;
+  if (error instanceof FriendsHttpError) return `http-${error.status}`;
+  if (error === 'no-id-token' || error === 'network') return error;
+  return undefined;
+}
+
 type Fields = Readonly<Record<string, string | number | boolean>>;
 
 function client(token: string | null) {
@@ -69,10 +77,13 @@ function client(token: string | null) {
       headers.set('content-type', 'application/json');
       init.body = JSON.stringify(payload);
     }
-    const response = yield* Effect.tryPromise((signal) => fetch(`${endpoint.replace(/\/$/u, '')}${path}`, { ...init, signal }));
+    const response = yield* Effect.tryPromise({
+      try: (signal) => fetch(`${endpoint.replace(/\/$/u, '')}${path}`, { ...init, signal }),
+      catch: () => 'network' as const,
+    });
     if (!response.ok) return yield* new FriendsHttpError({ status: response.status });
     if (response.status === 204) return yield* Schema.decodeUnknownEffect(schema)(undefined);
-    const text = yield* Effect.tryPromise(() => response.text());
+    const text = yield* Effect.tryPromise({ try: () => response.text(), catch: () => 'network' as const });
     return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(text);
   });
 }
@@ -88,10 +99,13 @@ const restore = Effect.fnUntraced(function*(): Effect.fn.Return<Result, Failure>
   const token = yield* Effect.tryPromise(() => getItemAsync(sessionKey)).pipe(Effect.mapError(() => 'friendsUnavailable' as const));
   if (!token) return { kind: 'signedOut' };
   const api = client(token);
-  const result = yield* Effect.result(api('GET', friendsRoutes.board, friendsBoard).pipe(Effect.timeout('10 seconds')));
+  const result = yield* Effect.result(api('GET', friendsRoutes.board, friendsBoard).pipe(
+    Effect.timeout('10 seconds'),
+    reportEffectFailure('friends.restore-leaderboard', signInErrorCode),
+  ));
   if (result._tag === 'Success') return { kind: 'signedIn', token, board: result.success };
   if (hasStatus(result.failure, 401)) {
-    yield* clearSession.pipe(Effect.ignore);
+    yield* clearSession.pipe(reportEffectFailure('friends.clear-session'), Effect.ignore);
     return { kind: 'signedOut' };
   }
   return { kind: 'signedIn', token, board: null };
@@ -108,21 +122,37 @@ const perform = Effect.fnUntraced(function*(
       yield* Effect.tryPromise(refreshWidget).pipe(Effect.ignore);
       return { kind: 'board', board: yield* api('GET', friendsRoutes.board, friendsBoard) };
     case 'signIn': {
-      const { nonce, webClientId } = yield* api('POST', friendsRoutes.challenge, googleChallenge).pipe(Effect.timeout('10 seconds'));
+      const { nonce, webClientId } = yield* api('POST', friendsRoutes.challenge, googleChallenge).pipe(
+        Effect.timeout('10 seconds'),
+        reportEffectFailure('google-sign-in.challenge', signInErrorCode),
+      );
       const response = yield* Effect.tryPromise(() => {
         GoogleOneTapSignIn.configure({ webClientId, nonce });
         return GoogleOneTapSignIn.presentExplicitSignIn();
-      });
+      }).pipe(reportEffectFailure('google-sign-in.credential', signInErrorCode));
       if (isCancelledResponse(response)) return { kind: 'cancelled' };
-      if (!isSuccessResponse(response) || !response.data.idToken) return yield* Effect.fail('signInFailed');
-      const session = yield* api('POST', friendsRoutes.signIn, appSession, { nonce, token: response.data.idToken }).pipe(Effect.timeout('10 seconds'));
-      yield* Effect.tryPromise(() => setItemAsync(sessionKey, session.token));
+      if (!isSuccessResponse(response) || !response.data.idToken) {
+        return yield* Effect.fail('no-id-token').pipe(reportEffectFailure('google-sign-in.credential', signInErrorCode));
+      }
+      const session = yield* api('POST', friendsRoutes.signIn, appSession, { nonce, token: response.data.idToken }).pipe(
+        Effect.timeout('10 seconds'),
+        reportEffectFailure('google-sign-in.exchange', signInErrorCode),
+      );
+      yield* Effect.tryPromise(() => setItemAsync(sessionKey, session.token)).pipe(
+        reportEffectFailure('google-sign-in.storage'),
+      );
       const authenticated = client(session.token);
-      const board = yield* authenticated('GET', friendsRoutes.board, friendsBoard).pipe(Effect.timeout('10 seconds'), Effect.orElseSucceed(() => null));
+      const board = yield* authenticated('GET', friendsRoutes.board, friendsBoard).pipe(
+        Effect.timeout('10 seconds'),
+        reportEffectFailure('google-sign-in.leaderboard', signInErrorCode),
+        Effect.orElseSucceed(() => null),
+      );
       return { kind: 'signedIn', token: session.token, board };
     }
     case 'signOut':
-      yield* api('POST', friendsRoutes.signOut, Schema.Undefined).pipe(Effect.timeout('5 seconds'), Effect.ignore);
+      yield* api('POST', friendsRoutes.signOut, Schema.Undefined).pipe(
+        Effect.timeout('5 seconds'), reportEffectFailure('friends.revoke-session', signInErrorCode), Effect.ignore,
+      );
       yield* clearSession;
       return { kind: 'signedOut' };
     case 'deleteAccount':
@@ -158,9 +188,12 @@ function failureFor(command: Command, error: unknown): Failure {
 
 const execute = Effect.fnUntraced(function*(input: Pick<State, 'command' | 'token'>) {
   const task = perform(input);
-  return yield* (input.command.kind === 'signIn' ? task : task.pipe(Effect.timeout('12 seconds'))).pipe(
+  return yield* (input.command.kind === 'signIn' ? task : task.pipe(
+    Effect.timeout('12 seconds'), reportEffectFailure(`friends.${input.command.kind}`, signInErrorCode),
+  )).pipe(
     Effect.mapError((error) => failureFor(input.command, error)),
-    Effect.tapError((failure) => failure === 'unauthorized' ? clearSession.pipe(Effect.ignore) : Effect.void),
+    Effect.tapError((failure) => failure === 'unauthorized'
+      ? clearSession.pipe(reportEffectFailure('friends.clear-session'), Effect.ignore) : Effect.void),
   );
 });
 
@@ -229,7 +262,7 @@ export const FriendsActor = createActorContext(machineSetup.createMachine({
   states: {
     restoring: {
       invoke: machineSetup.createInvoke({
-        src: ({ signal }) => Effect.runPromise(restore(), { signal }),
+        src: ({ signal }) => runAppEffect('friends.restore-session', restore(), { signal }),
         onDone: ({ context, event }) => ({ target: 'idle', context: update(context, event.output) }),
         onError: ({ context }) => ({ target: 'idle', context: { ...context, failure: 'friendsUnavailable' } }),
       }),

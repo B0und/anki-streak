@@ -1,12 +1,12 @@
 import { useLingui } from '@lingui/react';
 import { useActor } from '@xstate/react';
-import { Effect } from 'effect';
 import { CheckSquare, Square } from 'lucide-react-native';
 import { ScrollView, Text, XStack, YStack } from 'tamagui';
 import { setup, types } from 'xstate';
 
 import { getDueReviewExcludedDecks, readDecks, setDueReviewExcludedDecks, type AnkiDeck } from './activity';
 import type { Palette } from './appearance';
+import { runAppEffect } from './effectReporting';
 import { messages } from './messages';
 import { settingsIconGap, settingsRowPadding } from './screenLayout';
 import { Action, SettingsIconSlot } from './studyComponents';
@@ -25,7 +25,7 @@ const dueReviewDecks = deckSetup.createMachine({
   states: {
     loading: {
       invoke: deckSetup.createInvoke({
-        src: ({ signal }) => Effect.runPromise(readDecks, { signal }),
+        src: ({ signal }) => runAppEffect('ankidroid.read-decks', readDecks, { signal }),
         onDone: ({ context, event }) => ({ target: 'ready', context: { ...context, decks: event.output } }),
         onError: { target: 'unavailable' },
       }),

@@ -4,6 +4,7 @@ import { AppState } from 'react-native';
 import { createCallbackLogic, setup, types } from 'xstate';
 
 import { appUpdater, checkForAppUpdate, decodeDownloadProgress, type AppUpdate, type DownloadProgress } from './appUpdateRelease';
+import { runAppEffect } from './effectReporting';
 
 const automaticCheckIntervalMs = 5 * 60 * 1000;
 type CheckPhase = 'idle' | 'current' | 'check-failed' | 'available' | 'download-failed' | 'permission' | 'ready';
@@ -91,7 +92,7 @@ const updatesMachine = updatesSetup.createMachine({
       },
       invoke: updatesSetup.createInvoke({
         schemas: { input: types<string>() },
-        src: ({ input, signal }): Promise<AppUpdate | null> => Effect.runPromise(checkForAppUpdate(input), { signal }),
+        src: ({ input, signal }): Promise<AppUpdate | null> => runAppEffect('updates.check', checkForAppUpdate(input), { signal }),
         input: ({ context }) => context.version,
         onDone: ({ context, event }) => {
           const update = event.output;
@@ -119,7 +120,7 @@ const updatesMachine = updatesSetup.createMachine({
       },
       invoke: [{ src: observeProgress }, updatesSetup.createInvoke({
         schemas: { input: types<AppUpdate | null>() },
-        src: ({ input, signal }) => Effect.runPromise(
+        src: ({ input, signal }) => runAppEffect('updates.download',
           Effect.tryPromise(() => {
             if (!input) throw new Error('Missing release');
             return appUpdater.downloadUpdate(input.tag, input.digest, input.size);
@@ -132,7 +133,7 @@ const updatesMachine = updatesSetup.createMachine({
     },
     'opening-installer': {
       invoke: updatesSetup.createInvoke({
-        src: ({ signal }): Promise<'ready' | 'permission'> => Effect.runPromise(Effect.gen(function*() {
+        src: ({ signal }): Promise<'ready' | 'permission'> => runAppEffect('updates.open-installer', Effect.gen(function*() {
           if (!appUpdater.canInstallUpdates()) {
             yield* Effect.tryPromise(() => appUpdater.openInstallSettings());
             return 'permission';

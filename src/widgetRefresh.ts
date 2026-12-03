@@ -9,6 +9,7 @@ import {
   getWidgetTheme, getWidgetBackgroundTransparency, readActivityEffect, readCachedActivity,
   setWidgetBackgroundTransparency, type AnkiActivity,
 } from './activity';
+import { reportEffectFailure, runAppEffect } from './effectReporting';
 import { getLanguage, getQuestTargets, getWidgetLayouts } from './preferences';
 import { recordReviewMilestone } from './celebration';
 import { widgetProps } from './widgetDesign';
@@ -62,6 +63,7 @@ const checkActivity = Effect.gen(function*() {
 const publishRefresh = Effect.fnUntraced(function*(activity: AnkiActivity | undefined) {
   if (!activity || activity.kind === 'unavailable') return;
   yield* Effect.try(() => recordReviewMilestone(activity)).pipe(
+    reportEffectFailure('widget.record-milestone'),
     Effect.catch((error) => Effect.logWarning('Could not record milestone', error)),
   );
   yield* publishLatest;
@@ -108,7 +110,7 @@ const refreshMachine = refreshSetup.createMachine({
         reading: {
           entry: ({ context }) => ({ context: { ...context, error: null } }),
           invoke: refreshSetup.createInvoke({
-            src: ({ signal }): Promise<ActivityCheck> => Effect.runPromise(checkActivity, { signal }),
+            src: ({ signal }): Promise<ActivityCheck> => runAppEffect('widget.check-activity', checkActivity, { signal }),
             onDone: ({ context, event }, enq) => {
               const check = event.output;
               if (check.activity.kind === 'ready') enq.raise({ type: 'registerBackground' });
@@ -125,7 +127,7 @@ const refreshMachine = refreshSetup.createMachine({
         publishing: {
           invoke: refreshSetup.createInvoke({
             schemas: { input: types<AnkiActivity | undefined>() },
-            src: ({ input, signal }): Promise<void> => Effect.runPromise(publishRefresh(input), { signal }),
+            src: ({ input, signal }): Promise<void> => runAppEffect('widget.publish-refresh', publishRefresh(input), { signal }),
             input: ({ context }) => context.check?.activity,
             onDone: { target: 'idle' },
             onError: ({ context, event }) => ({ target: 'failed', context: { ...context, error: event.error } }),
@@ -160,7 +162,7 @@ const refreshMachine = refreshSetup.createMachine({
         publishing: {
           entry: ({ context }) => ({ context: { ...context, appearancePending: false } }),
           invoke: refreshSetup.createInvoke({
-            src: ({ signal }): Promise<boolean> => Effect.runPromise(publishLatest, { signal }),
+            src: ({ signal }): Promise<boolean> => runAppEffect('widget.publish-appearance', publishLatest, { signal }),
             onDone: ({ context, event }) => ({
               target: context.appearancePending ? 'debouncing' : 'quiet',
               context: { ...context, appearanceError: !event.output && context.appearanceError },
@@ -183,7 +185,7 @@ const refreshMachine = refreshSetup.createMachine({
         idle: { on: { registerBackground: { target: 'registering' } } },
         registering: {
           invoke: refreshSetup.createInvoke({
-            src: createAsyncLogic({ run: ({ signal }) => Effect.runPromise(register, { signal }) }),
+            src: createAsyncLogic({ run: ({ signal }) => runAppEffect('widget.register-background-refresh', register, { signal }) }),
             onDone: ({ context }) => ({ target: 'registered', context: { ...context, backgroundError: false } }),
             onError: ({ context }) => ({ target: 'idle', context: { ...context, backgroundError: true } }),
           }),

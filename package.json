@@ -32,6 +32,7 @@
     "@formatjs/intl-pluralrules": "7.1.0",
     "@lingui/core": "^6.12.0",
     "@lingui/react": "6.12.0",
+    "@sentry/core": "10.75.2",
     "@shopify/react-native-skia": "2.14.0",
     "@tamagui/config": "3.3.3",
     "@tursodatabase/database": "0.8.4",

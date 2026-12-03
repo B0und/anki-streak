@@ -1,6 +1,7 @@
 import { Effect, Option, Schema } from 'effect';
 import { requireNativeModule } from 'expo';
 
+import { reportEffectFailure } from './effectReporting';
 import { settings } from './preferences';
 import { studyClock, travelCutover, updateStudyStreak } from './studyStreak';
 import { themeOrder, type WidgetTheme } from './themes';
@@ -104,10 +105,11 @@ export const readActivityEffect = Effect.tryPromise(() => anki.readActivity()).p
       const activity = { ...data, ...updateStudyStreak(previous, data) };
       settings.setPreference(activityPreference, JSON.stringify(activity));
       return withMood(activity);
-    }).pipe(Effect.catch((error) => Effect.logWarning('Could not save review activity', error).pipe(
+    }).pipe(reportEffectFailure('ankidroid.save-activity'), Effect.catch((error) => Effect.logWarning('Could not save review activity', error).pipe(
       Effect.as<AnkiActivity>({ kind: 'unavailable' }),
     )));
   }),
+  reportEffectFailure('ankidroid.read-activity'),
   Effect.catch((error) => Effect.logWarning('AnkiDroid activity unavailable', error).pipe(
     Effect.as<AnkiActivity>({ kind: 'unavailable' }),
   )),

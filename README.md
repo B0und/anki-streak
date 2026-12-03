@@ -49,6 +49,10 @@ The APK is at `android/app/build/outputs/apk/release/app-release.apk` relative t
 
 For a GitHub release, set `expo.version` in `app.json` to the release version and increase `expo.android.versionCode`. Sign the APK with the existing release key. Publish a stable release tagged `vMAJOR.MINOR.PATCH` and upload the APK as `Anki-Streak.apk`. Place it at `dist/<tag>/Anki-Streak.apk` and run `scripts/publish-release.sh <tag> <release-notes.md>` from the project root. This pushes the signed APK to a staging branch and GitHub Actions publishes the release using its repository token. After you verify the public release, delete the staging branch with `git push origin --delete release-assets/<tag>`. The updater reads the version from the tag and the SHA-256 digest from GitHub's asset metadata.
 
+### Error monitoring
+
+Release builds report to the [Anki Streak Android project in Sentry](https://unbound-ys.sentry.io/projects/anki-streak-android/). Set `EXPO_PUBLIC_SENTRY_DSN` to a different public DSN when testing against a separate project. The app reports Effect failures with an operation, an error code, the app version, and Android device information. Sentry groups sign-in reports by the failed step, such as getting a challenge, obtaining a Google credential, or exchanging the token. Reports omit account details, tokens, request contents, and raw error messages.
+
 ### APK size and character art
 
 The release script checks the signed APK before staging it, and the publisher repeats the same check against the tagged source. The APK has a 28 MB budget for everything outside the character portraits. Each waiting and happy portrait has its own 800 kB budget, so a new character has room for up to 1.6 MB of art. Check a built APK locally with `bun scripts/check-apk-size.ts path/to/Anki-Streak.apk`.

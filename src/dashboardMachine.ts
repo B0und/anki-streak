@@ -6,6 +6,7 @@ import { createAsyncLogic, createCallbackLogic, setup, types } from 'xstate';
 import {
   getWidgetBackgroundTransparency, getWidgetTheme, openAnki, pinWidget, requestAnkiPermission, setWidgetTheme,
 } from './activity';
+import { reportEffectFailure, runAppEffect } from './effectReporting';
 import { getI18n } from './i18n';
 import { messages, type Message } from './messages';
 import { appearanceOptions, getLanguage, getWidgetLayouts, languageOptions, preference, settings, widgetLayouts, type Appearance,
@@ -19,31 +20,33 @@ type AndroidRequest = 'permission' | 'settings' | 'notifications' | 'pin' | 'ope
 const androidRequest = Effect.fnUntraced(function*(request: AndroidRequest): Effect.fn.Return<Message | null> {
   switch (request) {
     case 'permission': {
-      const response = yield* requestAnkiPermission.pipe(Effect.orElseSucceed(() => null));
+      const response = yield* requestAnkiPermission.pipe(reportEffectFailure('android.permission'), Effect.orElseSucceed(() => null));
       if (!response) return 'permissionError';
       if (!response.granted) {
         if (response.canAskAgain) return 'permission';
         return yield* Effect.tryPromise(() => Linking.openSettings()).pipe(
-          Effect.as(null), Effect.orElseSucceed(() => 'settingsError' as const),
+          reportEffectFailure('android.settings'), Effect.as(null), Effect.orElseSucceed(() => 'settingsError' as const),
         );
       }
       yield* Effect.tryPromise(() => refreshAfterPermissionRequest()).pipe(Effect.ignore);
       return null;
     }
     case 'settings':
-      return yield* Effect.tryPromise(() => Linking.openSettings()).pipe(Effect.as(null), Effect.orElseSucceed(() => 'settingsError' as const));
+      return yield* Effect.tryPromise(() => Linking.openSettings()).pipe(
+        reportEffectFailure('android.settings'), Effect.as(null), Effect.orElseSucceed(() => 'settingsError' as const),
+      );
     case 'notifications':
       return yield* Effect.tryPromise(() => settings.openNotificationSettings()).pipe(
-        Effect.as(null), Effect.orElseSucceed(() => 'settingsError' as const),
+        reportEffectFailure('android.notifications'), Effect.as(null), Effect.orElseSucceed(() => 'settingsError' as const),
       );
     case 'pin':
       return yield* Effect.tryPromise(() => pinWidget()).pipe(
-        Effect.map((result) => result === 'use-picker' ? 'pinFallback' as const : null),
+        reportEffectFailure('android.pin-widget'), Effect.map((result) => result === 'use-picker' ? 'pinFallback' as const : null),
         Effect.orElseSucceed(() => 'pinFallback' as const),
       );
     case 'open':
       return yield* Effect.tryPromise(() => openAnki()).pipe(
-        Effect.map((result) => result === 'missing' ? 'missing' as const : null),
+        reportEffectFailure('android.open-anki'), Effect.map((result) => result === 'missing' ? 'missing' as const : null),
         Effect.orElseSucceed(() => 'openError' as const),
       );
   }
@@ -87,7 +90,7 @@ function requestRefresh() {
 }
 
 function manualRefresh() {
-  void Effect.runPromise(
+  void runAppEffect('ankidroid.refresh-notice',
     Effect.tryPromise(refreshWidget).pipe(
       Effect.map((activity): Message => activity.kind === 'ready' ? 'refreshSuccess' : activity.kind),
       Effect.orElseSucceed(() => 'refreshError' as const),
@@ -181,7 +184,7 @@ const dashboardMachine = dashboardSetup.createMachine({
     requesting: {
       invoke: dashboardSetup.createInvoke({
         src: createAsyncLogic({ run: ({ input, signal }: { input: AndroidRequest; signal: AbortSignal }) =>
-          Effect.runPromise(androidRequest(input), { signal }) }),
+          runAppEffect('android.request', androidRequest(input), { signal }) }),
         input: ({ context }) => context.request,
         onDone: ({ context, event }) => ({ target: 'idle', context: { ...context, notice: event.output } }),
         onError: { target: 'idle' },

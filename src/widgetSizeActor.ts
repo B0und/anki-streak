@@ -3,6 +3,7 @@ import { requireNativeModule } from 'expo';
 import { AppState } from 'react-native';
 import { createCallbackLogic, setup, types } from 'xstate';
 
+import { reportEffectFailure } from './effectReporting';
 import { widgetSizes, type WidgetSize } from './preferences';
 
 const dimension = Schema.Finite.check(Schema.isGreaterThan(0));
@@ -25,6 +26,7 @@ const { getWidgetPreviewSizes } = requireNativeModule<{
 }>('ExpoWidgets');
 
 const readSizes = Effect.try(() => Schema.decodeUnknownSync(pinnedSizes)(getWidgetPreviewSizes('AnkiStreak'))).pipe(
+  reportEffectFailure('widget.read-preview-sizes'),
   Effect.orElseSucceed((): readonly WidgetPreviewSize[] => []),
 );
 

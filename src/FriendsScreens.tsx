@@ -1,12 +1,13 @@
 import { useLingui } from '@lingui/react';
 import { setStringAsync } from 'expo-clipboard';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback } from 'react';
 import { Alert, RefreshControl, Share, ToastAndroid } from 'react-native';
 import { GoogleSignInButton } from 'react-native-nitro-google-signin';
-import { Input, Switch, Text, XStack, YStack } from 'tamagui';
+import { Input, Text, XStack, YStack } from 'tamagui';
+import { waitFor } from 'xstate';
 
-import type { friendsBoard, streakReport } from './friendsProtocol';
+import { friendInviteLink, type friendsBoard, type streakReport } from './friendsProtocol';
 import { FriendsActor, friendsAvailable, validDisplayName, validFriendCode } from './friendsMachine';
 import { social } from './friendsMessages';
 import { Screen } from './Screen';
@@ -20,13 +21,13 @@ type Board = typeof friendsBoard.Type;
 type Row = { id: string; name: string; report: Report | null; me?: boolean };
 const staleMs = 48 * 60 * 60_000;
 
-function useFriends() {
+function useFriends(loadOnFocus = true) {
   const snapshot = FriendsActor.useSelector((state) => state);
   const actor = FriendsActor.useActorRef();
   const token = snapshot.context.token;
   useFocusEffect(useCallback(() => {
-    if (token) actor.send({ type: 'run', command: { kind: 'load' } });
-  }, [actor, token]));
+    if (loadOnFocus && token) actor.send({ type: 'run', command: { kind: 'load' } });
+  }, [actor, loadOnFocus, token]));
   return { ...snapshot.context, actor, busy: !snapshot.matches('idle'), refreshing: snapshot.matches('working')
     && snapshot.context.command.kind === 'refresh' };
 }
@@ -119,14 +120,93 @@ export function LeaderboardsScreen() {
   </Screen>;
 }
 
-export function FriendsScreen() {
+function ProfileEditor({ state }: { state: ReturnType<typeof useFriends> }) {
   const { _ } = useLingui();
-  const router = useRouter();
-  const state = useFriends();
   const { actor, board, busy } = state;
   const me = board?.me;
   const name = validDisplayName(state.name);
+  return <Section title={_(social.profile)}>
+    <Text color="muted">{_(social.displayName)}</Text>
+    <Input minH={48} bg="background" color="color" borderColor="border-color focus:accent" rounded={10}
+      accessibilityLabel={_(social.displayName)} readOnly={busy} maxLength={40} value={state.name}
+      onChangeText={(value) => actor.send({ type: 'name', value })} />
+    <Text color="muted">{_(social.sharingDetail)}</Text>
+    {(!me || state.name !== me.name) && <Action primary disabled={busy || !name || name === me?.name}
+      onPress={() => name && actor.send({ type: 'run', command: { kind: 'profile', name } })}>
+      {_(me ? social.saveName : social.createProfile)}
+    </Action>}
+  </Section>;
+}
+
+export function FriendInviteScreen() {
+  const { _ } = useLingui();
+  const { code: param } = useLocalSearchParams<{ code?: string }>();
+  const router = useRouter();
+  const state = useFriends(false);
+  const { actor, acceptedInvite, board, busy, failure, token } = state;
+  const code = typeof param === 'string' ? validFriendCode(param) : null;
+  const preview = state.preview?.code === code ? state.preview : null;
+  const accepted = code !== null && acceptedInvite === code;
+  useFocusEffect(useCallback(() => {
+    if (!code) return;
+    actor.send({ type: 'invite.open', code });
+    return () => actor.send({ type: 'invite.close', code });
+  }, [actor, code]));
+  function close() {
+    if (router.canGoBack()) router.back();
+    else router.replace('/leaderboards');
+  }
+  return <Screen title={_(social.friendInvite)} onBack={close}>
+    {accepted ? <>
+      <Text color="color" accessibilityLiveRegion="polite">{_(social.friendAdded)}</Text>
+      <Action primary onPress={close}>{_(social.done)}</Action>
+    </> : !code || failure === 'invalidCode' ? <>
+      <Notice failure="invalidCode" />
+      <Action onPress={close}>{_(social.done)}</Action>
+    </> : <>
+      <Notice failure={failure} />
+      {!token ? <SignedOut busy={busy} onSignIn={() => actor.send({ type: 'run', command: { kind: 'signIn' } })} />
+        : preview ? <>
+          <Text color="color" fontSize={20} fontWeight="700">{_(social.confirmFriend.id, { name: preview.name })}</Text>
+          {board?.me ? <>
+            <Text color="muted">{_(social.inviteAcceptanceDetail)}</Text>
+            <Action primary disabled={busy}
+              onPress={() => actor.send({ type: 'run', command: { kind: 'accept', code } })}>{_(social.acceptInvite)}</Action>
+          </> : board ? <ProfileEditor state={state} />
+            : <Action disabled={busy}
+              onPress={() => actor.send({ type: 'run', command: { kind: 'load' } })}>{_(messages.refresh)}</Action>}
+        </> : failure && !busy ? <Action onPress={() => actor.send({ type: 'run', command: { kind: 'preview', code } })}>
+          {_(messages.refresh)}
+        </Action> : <Text color="muted" accessibilityLiveRegion="polite">{_(social.loadingInvite)}</Text>}
+      <Action disabled={busy} onPress={close}>{_(social.cancel)}</Action>
+    </>}
+  </Screen>;
+}
+
+export function FriendsScreen() {
+  const { _ } = useLingui();
+  const router = useRouter();
+  const navigation = useNavigation();
+  const state = useFriends();
+  const { actor, board, busy } = state;
+  const me = board?.me;
   const code = validFriendCode(state.code);
+  const preview = state.preview?.code === code ? state.preview : null;
+  async function shareInvite() {
+    const before = actor.getSnapshot();
+    if (!before.matches('idle')) return;
+    const previous = before.context.invite;
+    actor.send({ type: 'run', command: { kind: 'invite' } });
+    try {
+      const { context: { invite } } = await waitFor(actor, (snapshot) => snapshot.context.invite !== previous
+        || (snapshot.matches('idle') && snapshot.context.failure !== null), { timeout: 15_000 });
+      if (invite && invite !== previous && navigation.isFocused()) {
+        await Share.share({ message: _(social.inviteMessage.id, { link: friendInviteLink(invite) }) });
+      }
+    } catch {
+      ToastAndroid.show(_(social.inviteShareFailed), ToastAndroid.SHORT);
+    }
+  }
   function confirm(title: string, detail: string, action: string, confirmAction: () => void) {
     Alert.alert(title, detail, [
       { text: _(social.cancel), style: 'cancel' },
@@ -134,10 +214,7 @@ export function FriendsScreen() {
     ]);
   }
   async function copyInvite(invite: string) {
-    if (await setStringAsync(invite)) ToastAndroid.show(_(social.copied), ToastAndroid.SHORT);
-  }
-  function shareInvite(invite: string) {
-    return Share.share({ message: _(social.inviteMessage.id, { code: invite }) });
+    if (await setStringAsync(friendInviteLink(invite))) ToastAndroid.show(_(social.copied), ToastAndroid.SHORT);
   }
   return <Screen title={_(social.friends)} onBack={() => router.canGoBack() ? router.back() : router.replace('/settings')}>
     <Notice failure={state.failure} />
@@ -146,44 +223,21 @@ export function FriendsScreen() {
       {_(busy ? social.loading : messages.refresh)}
     </Action>}
     {state.token && board && <>
-      <Section title={_(social.profile)}>
-        <Text color="muted">{_(social.displayName)}</Text>
-        <Input minH={48} bg="background" color="color" borderColor="border-color focus:accent" rounded={10}
-          accessibilityLabel={_(social.displayName)} readOnly={busy} maxLength={40} value={state.name}
-          onChangeText={(value) => actor.send({ type: 'name', value })} />
-        {(!me || state.name !== me.name) && <Action primary disabled={busy || !name || name === me?.name}
-          onPress={() => name && actor.send({ type: 'run', command: { kind: 'profile', name, sharing: me?.sharing ?? false } })}>
-          {_(me ? social.saveName : social.createProfile)}
-        </Action>}
-        {me && <>
-          <XStack minH={48} gap={12} items="center">
-            <Text flex={1} color="color" fontWeight="600">{_(social.shareStreak)}</Text>
-            <Switch accessibilityLabel={_(social.shareStreak)} checked={me.sharing} disabled={busy}
-              onCheckedChange={(sharing) => actor.send({ type: 'run', command: { kind: 'profile', name: me.name, sharing } })}
-              bg={me.sharing ? 'accent' : 'border-color'} borderColor="transparent">
-              <Switch.Thumb bg={me.sharing ? 'on-accent' : 'surface'} />
-            </Switch>
-          </XStack>
-          <Text color="muted">{_(social.sharingDetail)}</Text>
-        </>}
-      </Section>
+      <ProfileEditor state={state} />
       {me && <>
         <Section title={_(social.invites)}>
           <Text color="muted">{_(social.inviteDetail)}</Text>
-          <Action disabled={busy} onPress={() => actor.send({ type: 'run', command: { kind: 'invite' } })}>{_(social.createInvite)}</Action>
-          {state.invite && <>
-            <Text color="color" text="center" fontVariant={['tabular-nums']}>{state.invite}</Text>
-            <Action primary onPress={() => { if (state.invite) void shareInvite(state.invite); }}>{_(social.shareInvite)}</Action>
-            <Action onPress={() => { if (state.invite) void copyInvite(state.invite); }}>{_(social.copyCode)}</Action>
-          </>}
+          <Action primary disabled={busy} onPress={() => { void shareInvite(); }}>{_(social.shareInvite)}</Action>
+          {state.invite && <Action onPress={() => { if (state.invite) void copyInvite(state.invite); }}>{_(social.copyLink)}</Action>}
           <Text color="muted">{_(social.code)}</Text>
           <Input minH={48} bg="background" color="color" borderColor="border-color focus:accent" rounded={10}
             accessibilityLabel={_(social.code)} readOnly={busy} autoCapitalize="none" autoCorrect={false} value={state.code}
             onChangeText={(value) => actor.send({ type: 'code', value })} />
-          {state.preview ? <>
-            <Text color="color" accessibilityLiveRegion="polite">{_(social.confirmFriend.id, { name: state.preview.name })}</Text>
-            <Action primary disabled={busy} onPress={() => state.preview
-              && actor.send({ type: 'run', command: { kind: 'accept', code: state.preview.code } })}>{_(social.acceptInvite)}</Action>
+          {preview ? <>
+            <Text color="color" accessibilityLiveRegion="polite">{_(social.confirmFriend.id, { name: preview.name })}</Text>
+            <Text color="muted">{_(social.inviteAcceptanceDetail)}</Text>
+            <Action primary disabled={busy}
+              onPress={() => actor.send({ type: 'run', command: { kind: 'accept', code: preview.code } })}>{_(social.acceptInvite)}</Action>
             <Action disabled={busy} onPress={() => actor.send({ type: 'cancel' })}>{_(social.cancel)}</Action>
           </> : <Action disabled={busy || !code} onPress={() => code
             && actor.send({ type: 'run', command: { kind: 'preview', code } })}>{_(social.checkCode)}</Action>}

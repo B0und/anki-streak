@@ -22,7 +22,7 @@ In **Settings**, see how AnkiDroid sync works and check when Anki Streak last re
 
 ## Leaderboards and friends
 
-Sign in with Google from **Leaderboards** to compare Anki streaks. In **Settings → Friends**, choose your display name, manage streak sharing, and create or redeem one-time invite codes. Each friend can turn off sharing at any time.
+Sign in with Google from **Leaderboards** to compare Anki streaks. In **Settings → Friends**, choose your display name and tap **Share invite link**. The recipient opens the link in Anki Streak and confirms the invitation. Once you’re friends, you can see each other’s streaks. Each link works once and expires after 24 hours.
 
 See [Google sign-in with Turso](docs/turso-oauth.md#run-the-leaderboard-server) to configure the API and Android build.
 

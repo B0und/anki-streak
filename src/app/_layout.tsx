@@ -36,7 +36,9 @@ function Navigation() {
       } }}>
         <View style={{ flex: 1, display: onboarding.done ? 'flex' : 'none' }}
           importantForAccessibility={onboarding.done ? 'auto' : 'no-hide-descendants'}>
-          <Stack screenOptions={{ headerShown: false }} />
+          <Stack screenOptions={{ headerShown: false }}>
+            <Stack.Screen name="anki-streak/invite/[code]" options={{ presentation: 'modal', contentStyle: { backgroundColor: palette.background } }} />
+          </Stack>
         </View>
       </ThemeProvider>
       {!onboarding.done ? <Onboarding flow={onboarding} /> : showUpdatePrompt ? <UpdatePrompt /> : <AchievementCelebration />}

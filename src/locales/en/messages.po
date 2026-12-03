@@ -125,11 +125,11 @@ msgstr "Add friends"
 msgid "addWidget"
 msgstr "Add home-screen widget"
 
-#. Message sent through Android sharing. {code} is a case-sensitive invite code.
+#. Text sent through Android sharing. {link} is the full HTTPS invite link.
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
 msgid "socialInviteMessage"
-msgstr "Add me in Anki Streak. Open Settings → Friends and enter this invite code: {code}"
+msgstr "Add me as a friend in Anki Streak: {link}"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -264,6 +264,11 @@ msgid "checking"
 msgstr "Checking for updates…"
 
 #. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialLoadingInvite"
+msgstr "Checking invite…"
+
+#. js-lingui-explicit-id
 #: src/messages.ts
 msgid "questDue"
 msgstr "Clear due reviews"
@@ -311,8 +316,8 @@ msgstr "Continue"
 
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
-msgid "socialCopyCode"
-msgstr "Copy code"
+msgid "socialCopyInviteLink"
+msgstr "Copy invite link"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -345,6 +350,11 @@ msgid "openError"
 msgstr "Couldn’t open AnkiDroid."
 
 #. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialInviteShareFailed"
+msgstr "Couldn’t open sharing. Copy the invite link instead."
+
+#. js-lingui-explicit-id
 #: src/messages.ts
 msgid "permissionError"
 msgstr "Couldn’t open the permission prompt. Check Android permissions."
@@ -368,11 +378,6 @@ msgstr "Couldn’t refresh the widget. Try again."
 #: src/messages.ts
 msgid "transparencyError"
 msgstr "Couldn’t update the background. Try again."
-
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialCreateInvite"
-msgstr "Create invite"
 
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
@@ -438,6 +443,12 @@ msgstr "Delete account"
 msgid "socialDisplayName"
 msgstr "Display name"
 
+#. Closes the friend invite screen.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialInviteDone"
+msgstr "Done"
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "questDone"
@@ -462,7 +473,7 @@ msgstr "Downloading update…"
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
 msgid "socialInviteDetail"
-msgstr "Each code works once and expires in 24 hours."
+msgstr "Each invite link works once and expires in 24 hours."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -506,6 +517,17 @@ msgstr "fri"
 #: src/messages.ts
 msgid "friday"
 msgstr "Fri"
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialFriendAdded"
+msgstr "Friend added."
+
+#. Title of the screen opened by a friend invite link.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialFriendInvite"
+msgstr "Friend invite"
 
 #. Settings section for friend invitations and streak sharing.
 #. js-lingui-explicit-id
@@ -561,7 +583,7 @@ msgstr "Invite code"
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
 msgid "socialCopied"
-msgstr "Invite code copied"
+msgstr "Invite link copied"
 
 #. Heading for making or redeeming a friend invite.
 #. js-lingui-explicit-id
@@ -708,12 +730,6 @@ msgstr "No friends yet."
 msgid "noReviewsDue"
 msgstr "No reviews due today"
 
-#. Section for friends who have yet to publish a streak or paused sharing.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialMissingScores"
-msgstr "No shared streak"
-
 #. Section for reports too old to rank.
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
@@ -729,11 +745,6 @@ msgstr "One celebration per day. Background notifications arrive when Android ch
 #: src/messages.ts
 msgid "weekStreakAward"
 msgstr "One Full Week"
-
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialSharingDetail"
-msgstr "Only friends can see your shared streak. Your review history stays on your phone."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -932,17 +943,11 @@ msgstr "Send a notification"
 msgid "settings"
 msgstr "Settings"
 
-#. Opens Android’s share menu with the friend invite code.
+#. Opens Android’s share menu with a new friend invite link.
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
 msgid "socialShareInvite"
-msgstr "Share invite"
-
-#. Toggle for sharing the user's Anki streak with accepted friends.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialShareStreak"
-msgstr "Share my streak"
+msgstr "Share invite link"
 
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
@@ -1061,7 +1066,7 @@ msgstr "Thirty Strong"
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
 msgid "socialInvalidCode"
-msgstr "This invite can’t be used. Ask your friend for a new code."
+msgstr "This invite can’t be used. Ask your friend for a new link."
 
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
@@ -1158,6 +1163,12 @@ msgstr "Version {version} is up to date."
 msgid "waitingMood"
 msgstr "Waiting"
 
+#. Section for friends whose app has not reported an Anki streak yet.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialMissingScores"
+msgstr "Waiting for streaks"
+
 #. Short lowercase form of wednesday under the widget week bar.
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -1193,6 +1204,11 @@ msgstr "You unlocked {count} more"
 
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
+msgid "socialInviteAcceptanceDetail"
+msgstr "You’ll be able to see each other’s Anki streaks."
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
 msgid "socialRemoveDetail"
 msgstr "You’ll stop seeing each other’s streaks."
 
@@ -1200,6 +1216,11 @@ msgstr "You’ll stop seeing each other’s streaks."
 #: src/messages.ts
 msgid "firstDetail"
 msgstr "Your day streak at a glance"
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialSharingDetail"
+msgstr "Your friends can see your Anki streak. Your review history stays on your phone."
 
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts

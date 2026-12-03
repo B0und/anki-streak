@@ -1,0 +1,39 @@
+# Import this snippet inside the public invite host, before its catch-all handle.
+(anki_streak_invite_links) {
+    handle /.well-known/assetlinks.json {
+        header Content-Type application/json
+        respond <<JSON
+        [{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"com.ankistreak.anime","sha256_cert_fingerprints":["15:CC:FD:B1:AB:16:49:94:B9:25:CB:E9:66:72:18:BE:70:73:81:5C:F7:89:2A:F5:C4:33:00:FE:D0:6E:9A:13"]}}]
+        JSON
+    }
+
+    @anki_invite path_regexp anki_invite ^/anki-streak/invite/([A-Za-z0-9_-]{22})$
+    handle @anki_invite {
+        header Content-Type "text/html; charset=utf-8"
+        header Cache-Control no-store
+        respond <<HTML
+        <!doctype html>
+        <html lang="en">
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="referrer" content="no-referrer">
+        <meta name="robots" content="noindex">
+        <title>Friend invite · Anki Streak</title>
+        <style>
+          :root { color-scheme: light dark; font: 1rem system-ui; }
+          main { max-width: 32rem; margin: 12vh auto 0; padding: 1.25rem; line-height: 1.5; }
+          h1 { line-height: 1.15; }
+          a { display: inline-block; padding-block: .6rem; }
+          code { overflow-wrap: anywhere; }
+        </style>
+        <main>
+          <h1>Anki Streak friend invite</h1>
+          <a href="ankistreak:///anki-streak/invite/{re.anki_invite.1}">Open Anki Streak</a>
+          <p>Install or update the Android app, then open this invite again.</p>
+          <a href="https://github.com/B0und/anki-streak/releases/latest">Get Anki Streak for Android</a>
+          <p>You can also enter <code>{re.anki_invite.1}</code> in Settings → Friends.</p>
+        </main>
+        </html>
+        HTML
+    }
+}

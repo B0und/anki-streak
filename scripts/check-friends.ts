@@ -1,13 +1,15 @@
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
+import { mock } from 'bun:test';
 
 import { Effect, Layer, Schema } from 'effect';
 import { FetchHttpClient, HttpRouter, HttpServer } from 'effect/http';
 import { HttpApiClient } from 'effect/http-api';
+import { createActor, waitFor } from 'xstate';
 
 import { FriendsApi } from '../server/friendsApi';
 import { makeFriendsServer } from '../server/friendsServer';
-import { appSession, createdInvite, friendsBoard, googleChallenge, invitePreview } from '../src/friendsProtocol';
+import { appSession, createdInvite, friendInviteLink, friendsBoard, googleChallenge, invitePreview } from '../src/friendsProtocol';
 
 const plainFetch = globalThis.fetch;
 const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -73,6 +75,56 @@ async function readBoard(token: string) {
   return Schema.decodeUnknownSync(friendsBoard)(await response.json());
 }
 
+async function checkInviteLink(inviter: string, recipient: string) {
+  const response = await request('/v1/friends/invite', 'POST', 200, inviter);
+  const { code } = Schema.decodeUnknownSync(createdInvite)(await response.json());
+  const link = new URL(friendInviteLink(code));
+  equal(link.pathname, `/anki-streak/invite/${code}`);
+
+  process.env.EXPO_PUBLIC_LEADERBOARD_URL = listener.url.origin;
+  Object.defineProperty(globalThis, '__DEV__', { value: true });
+  let nonce = '';
+  await mock.module('expo-secure-store', () => ({
+    getItemAsync: () => Promise.resolve(null),
+    setItemAsync: () => Promise.resolve(),
+    deleteItemAsync: () => Promise.resolve(),
+  }));
+  await mock.module('react-native', () => ({ AppState: { currentState: 'active' } }));
+  await mock.module('react-native-nitro-google-signin', () => ({
+    GoogleOneTapSignIn: {
+      configure(input: { nonce: string }) { nonce = input.nonce; },
+      presentExplicitSignIn: () => Promise.resolve({ type: 'success', data: { idToken: googleToken('carol', nonce) } }),
+    },
+    GoogleSignInError: Error,
+    isCancelledResponse: () => false,
+    isSuccessResponse: () => true,
+  }));
+  await mock.module('../src/widgetRefresh', () => ({
+    refreshWidget: () => Promise.resolve(null),
+    widgetRefreshActor: {
+      subscribe: () => ({ unsubscribe() {} }),
+      getSnapshot: () => ({ context: { check: null } }),
+    },
+  }));
+  const { friendsMachine } = await import('../src/friendsMachine');
+  const actor = createActor(friendsMachine).start();
+  try {
+    actor.send({ type: 'invite.open', code });
+    await waitFor(actor, (state) => state.matches('idle'), { timeout: 3000 });
+    actor.send({ type: 'run', command: { kind: 'signIn' } });
+    await waitFor(actor, (state) => state.context.preview?.code === code, { timeout: 3000 });
+    equal(actor.getSnapshot().context.preview?.name, 'Alice');
+    equal((await readBoard(recipient)).me?.sharing, true);
+    deepEqual((await readBoard(recipient)).friends, []);
+    actor.send({ type: 'run', command: { kind: 'accept', code } });
+    await waitFor(actor, (state) => state.context.acceptedInvite === code, { timeout: 3000 });
+    equal((await readBoard(recipient)).friends[0]?.name, 'Alice');
+    equal((await readBoard(inviter)).friends[0]?.name, 'Carol');
+  } finally {
+    actor.stop();
+  }
+}
+
 try {
   await request('/v1/leaderboard', 'GET', 401);
   const noSession = await Effect.runPromise(Effect.gen(function*() {
@@ -130,9 +182,10 @@ try {
   await request('/v1/account', 'DELETE', 204, bob);
   await request('/v1/leaderboard', 'GET', 401, bob);
   deepEqual((await readBoard(alice)).friends, []);
+  await checkInviteLink(alice, carol);
   await request('/v1/auth/sign-out', 'POST', 204, alice);
   await request('/v1/leaderboard', 'GET', 401, alice);
-  console.log('Google test-token sign-in, private rankings, invite retries, streak ordering, pause, removal, and deletion passed');
+  console.log('Google test-token sign-in, invite links and confirmation, sharing on upgrade, private rankings, invite retries, removal, and deletion passed');
 } finally {
   globalThis.fetch = plainFetch;
   await listener.stop(true);

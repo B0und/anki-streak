@@ -2,6 +2,7 @@ import { Schema } from 'effect';
 
 export const displayName= Schema.Trimmed.check(Schema.isNonEmpty(), Schema.isMaxLength(40));
 export const friendCode = Schema.String.check(Schema.isPattern(/^[\w-]{22}$/u));
+export const friendInviteLink = (code: string) => `https://calendar.unbound-dev.com/anki-streak/invite/${encodeURIComponent(code)}`;
 export const nonce = Schema.String.check(Schema.isPattern(/^[\w-]{43}$/u));
 export const userId = Schema.NonEmptyString.check(Schema.isMaxLength(100));
 const epochMillis = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));

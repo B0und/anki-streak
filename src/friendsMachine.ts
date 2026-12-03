@@ -21,7 +21,7 @@ type Report = typeof streakReport.Type;
 
 type Command =
   | { kind: 'load' | 'refresh' | 'signIn' | 'signOut' | 'deleteAccount' | 'invite' }
-  | { kind: 'profile'; name: string; sharing: boolean }
+  | { kind: 'profile'; name: string }
   | { kind: 'preview' | 'accept'; code: string }
   | { kind: 'remove'; id: string }
   | { kind: 'report'; report: Report };
@@ -41,6 +41,9 @@ type State = {
   report: Report | null;
   attemptedAt: number | null;
   invite: string | null;
+  openedInvite: string | null;
+  checkedInvite: string | null;
+  acceptedInvite: string | null;
   preview: { name: string; code: string } | null;
   name: string;
   code: string;
@@ -49,7 +52,7 @@ type State = {
 
 const initialState: State = {
   token: null, board: null, command: { kind: 'load' }, report: null, attemptedAt: null, invite: null,
-  preview: null, name: '', code: '', failure: null,
+  openedInvite: null, checkedInvite: null, acceptedInvite: null, preview: null, name: '', code: '', failure: null,
 };
 
 class FriendsHttpError extends Schema.TaggedError<FriendsHttpError>()('FriendsHttpError', { status: Schema.Int }) {}
@@ -94,12 +97,18 @@ function hasStatus(error: unknown, status: number) {
 
 const clearSession = Effect.tryPromise(() => deleteItemAsync(sessionKey));
 
+const loadBoard = Effect.fnUntraced(function*(api: ReturnType<typeof client>) {
+  const board = yield* api('GET', friendsRoutes.board, friendsBoard);
+  if (!board.me || board.me.sharing) return board;
+  return yield* api('PUT', friendsRoutes.profile, friendsBoard, { name: board.me.name, sharing: true });
+});
+
 const restore = Effect.fnUntraced(function*(): Effect.fn.Return<Result, Failure> {
   if (!friendsAvailable) return { kind: 'signedOut' };
   const token = yield* Effect.tryPromise(() => getItemAsync(sessionKey)).pipe(Effect.mapError(() => 'friendsUnavailable' as const));
   if (!token) return { kind: 'signedOut' };
   const api = client(token);
-  const result = yield* Effect.result(api('GET', friendsRoutes.board, friendsBoard).pipe(
+  const result = yield* Effect.result(loadBoard(api).pipe(
     Effect.timeout('10 seconds'),
     reportEffectFailure('friends.restore-leaderboard', signInErrorCode),
   ));
@@ -117,10 +126,10 @@ const perform = Effect.fnUntraced(function*(
   const api = client(token);
   switch (command.kind) {
     case 'load':
-      return { kind: 'board', board: yield* api('GET', friendsRoutes.board, friendsBoard) };
+      return { kind: 'board', board: yield* loadBoard(api) };
     case 'refresh':
       yield* Effect.tryPromise(refreshWidget).pipe(Effect.ignore);
-      return { kind: 'board', board: yield* api('GET', friendsRoutes.board, friendsBoard) };
+      return { kind: 'board', board: yield* loadBoard(api) };
     case 'signIn': {
       const { nonce, webClientId } = yield* api('POST', friendsRoutes.challenge, googleChallenge).pipe(
         Effect.timeout('10 seconds'),
@@ -142,7 +151,7 @@ const perform = Effect.fnUntraced(function*(
         reportEffectFailure('google-sign-in.storage'),
       );
       const authenticated = client(session.token);
-      const board = yield* authenticated('GET', friendsRoutes.board, friendsBoard).pipe(
+      const board = yield* loadBoard(authenticated).pipe(
         Effect.timeout('10 seconds'),
         reportEffectFailure('google-sign-in.leaderboard', signInErrorCode),
         Effect.orElseSucceed(() => null),
@@ -160,7 +169,7 @@ const perform = Effect.fnUntraced(function*(
       yield* clearSession;
       return { kind: 'signedOut' };
     case 'profile':
-      return { kind: 'board', board: yield* api('PUT', friendsRoutes.profile, friendsBoard, { name: command.name, sharing: command.sharing }) };
+      return { kind: 'board', board: yield* api('PUT', friendsRoutes.profile, friendsBoard, { name: command.name, sharing: true }) };
     case 'invite':
       return { kind: 'invite', code: (yield* api('POST', friendsRoutes.invite, createdInvite)).code };
     case 'preview': {
@@ -218,7 +227,7 @@ const watchReports = createCallbackLogic({
 function update(context: State, result: Result): State {
   switch (result.kind) {
     case 'signedOut':
-      return { ...initialState, report: context.report };
+      return { ...initialState, report: context.report, openedInvite: context.openedInvite };
     case 'signedIn':
       return { ...context, token: result.token, board: result.board, name: result.board?.me?.name ?? '',
         failure: result.board ? null : 'friendsUnavailable' };
@@ -227,6 +236,7 @@ function update(context: State, result: Result): State {
         name: !context.board || (context.command.kind === 'profile' && context.name.trim() === context.command.name)
           ? result.board.me?.name ?? '' : context.name,
         attemptedAt: context.command.kind === 'profile' ? null : context.attemptedAt,
+        acceptedInvite: context.command.kind === 'accept' ? context.command.code : context.acceptedInvite,
         preview: context.command.kind === 'accept' ? null : context.preview,
         code: context.command.kind === 'accept' ? '' : context.code };
     case 'invite':
@@ -245,19 +255,28 @@ const machineSetup = setup({
       run: types<{ command: Exclude<Command, { kind: 'report' }> }>(),
       name: types<{ value: string }>(),
       code: types<{ value: string }>(),
+      'invite.open': types<{ code: string }>(),
+      'invite.close': types<{ code: string }>(),
       cancel: types<void>(),
       observation: types<{ report: Report | null }>(),
     },
   },
 });
 
-export const FriendsActor = createActorContext(machineSetup.createMachine({
+export const friendsMachine = machineSetup.createMachine({
   id: 'friends',
   context: initialState,
   initial: 'restoring',
   invoke: { src: watchReports },
   on: {
     observation: ({ context, event }) => ({ context: { ...context, report: event.report } }),
+    'invite.open': ({ context, event }) => ({
+      context: { ...context, openedInvite: event.code, checkedInvite: null, failure: null },
+    }),
+    'invite.close': ({ context, event }) => {
+      if (context.openedInvite !== event.code) return;
+      return { context: { ...context, openedInvite: null } };
+    },
   },
   states: {
     restoring: {
@@ -270,6 +289,10 @@ export const FriendsActor = createActorContext(machineSetup.createMachine({
     idle: {
       always: ({ context }) => {
         const { report } = context;
+        const code = context.openedInvite;
+        if (context.token && code && code !== context.checkedInvite && code !== context.acceptedInvite) {
+          return { target: 'working', context: { ...context, checkedInvite: code, command: { kind: 'preview', code }, failure: null } };
+        }
         if (!context.token || !context.board?.me?.sharing || !report || report.observedAt === context.attemptedAt) return;
         const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
         if (now - report.observedAt > 10 * 60_000 || report.observedAt <= (context.board.me.report?.observedAt ?? 0)) return;
@@ -295,13 +318,15 @@ export const FriendsActor = createActorContext(machineSetup.createMachine({
         onError: ({ context, event }) => ({
           target: 'idle',
           context: event.error === 'unauthorized'
-            ? { ...initialState, report: context.report, failure: 'unauthorized' }
+            ? { ...initialState, report: context.report, openedInvite: context.openedInvite, failure: 'unauthorized' }
             : { ...context, failure: event.error, preview: event.error === 'invalidCode' ? null : context.preview },
         }),
       }),
     },
   },
-}));
+});
+
+export const FriendsActor = createActorContext(friendsMachine);
 
 export function validDisplayName(value: string) {
   return Option.getOrNull(Schema.decodeUnknownOption(displayName)(value.trim()));

@@ -125,11 +125,11 @@ msgstr "Добавить друзей"
 msgid "addWidget"
 msgstr "Добавить виджет на главный экран"
 
-#. Message sent through Android sharing. {code} is a case-sensitive invite code.
+#. Text sent through Android sharing. {link} is the full HTTPS invite link.
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
 msgid "socialInviteMessage"
-msgstr "Добавь меня в Anki Streak. Открой «Настройки → Друзья» и введи код приглашения: {code}"
+msgstr "Добавь меня в друзья в Anki Streak: {link}"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -264,6 +264,11 @@ msgid "checking"
 msgstr "Проверяем обновления…"
 
 #. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialLoadingInvite"
+msgstr "Проверяем приглашение…"
+
+#. js-lingui-explicit-id
 #: src/messages.ts
 msgid "questDue"
 msgstr "Заверши повторы на сегодня"
@@ -311,8 +316,8 @@ msgstr "Продолжить"
 
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
-msgid "socialCopyCode"
-msgstr "Копировать код"
+msgid "socialCopyInviteLink"
+msgstr "Скопировать ссылку"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -345,6 +350,11 @@ msgid "openError"
 msgstr "Не удалось открыть AnkiDroid."
 
 #. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialInviteShareFailed"
+msgstr "Не удалось открыть меню «Поделиться». Скопируйте ссылку на приглашение."
+
+#. js-lingui-explicit-id
 #: src/messages.ts
 msgid "permissionError"
 msgstr "Не удалось запросить доступ. Проверь разрешения Android."
@@ -368,11 +378,6 @@ msgstr "Не удалось обновить виджет. Попробуй ещ
 #: src/messages.ts
 msgid "transparencyError"
 msgstr "Не удалось изменить фон. Попробуй ещё раз."
-
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialCreateInvite"
-msgstr "Создать приглашение"
 
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
@@ -438,6 +443,12 @@ msgstr "Удалить аккаунт"
 msgid "socialDisplayName"
 msgstr "Имя в рейтинге"
 
+#. Closes the friend invite screen.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialInviteDone"
+msgstr "Готово"
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "questDone"
@@ -462,7 +473,7 @@ msgstr "Скачиваем обновление…"
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
 msgid "socialInviteDetail"
-msgstr "Код можно использовать один раз в течение 24 часов."
+msgstr "Ссылку можно использовать один раз в течение 24 часов."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -506,6 +517,17 @@ msgstr "пт"
 #: src/messages.ts
 msgid "friday"
 msgstr "Пт"
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialFriendAdded"
+msgstr "Друг добавлен."
+
+#. Title of the screen opened by a friend invite link.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialFriendInvite"
+msgstr "Приглашение в друзья"
 
 #. Settings section for friend invitations and streak sharing.
 #. js-lingui-explicit-id
@@ -561,7 +583,7 @@ msgstr "Код приглашения"
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
 msgid "socialCopied"
-msgstr "Код приглашения скопирован"
+msgstr "Ссылка на приглашение скопирована"
 
 #. Heading for making or redeeming a friend invite.
 #. js-lingui-explicit-id
@@ -708,12 +730,6 @@ msgstr "Друзей пока нет."
 msgid "noReviewsDue"
 msgstr "На сегодня повторов нет"
 
-#. Section for friends who have yet to publish a streak or paused sharing.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialMissingScores"
-msgstr "Серия недоступна"
-
 #. Section for reports too old to rank.
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
@@ -729,11 +745,6 @@ msgstr "Одна награда в день. Уведомление придёт
 #: src/messages.ts
 msgid "weekStreakAward"
 msgstr "Целая неделя"
-
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialSharingDetail"
-msgstr "Вашу серию видят только друзья. История повторений хранится на телефоне."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -932,17 +943,11 @@ msgstr "Присылать уведомление"
 msgid "settings"
 msgstr "Настройки"
 
-#. Opens Android’s share menu with the friend invite code.
+#. Opens Android’s share menu with a new friend invite link.
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
 msgid "socialShareInvite"
-msgstr "Поделиться приглашением"
-
-#. Toggle for sharing the user's Anki streak with accepted friends.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialShareStreak"
-msgstr "Делиться серией"
+msgstr "Поделиться ссылкой"
 
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
@@ -1061,7 +1066,7 @@ msgstr "Тридцать дней"
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
 msgid "socialInvalidCode"
-msgstr "Это приглашение недействительно. Попросите друга прислать новый код."
+msgstr "Это приглашение недействительно. Попросите друга прислать новую ссылку."
 
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
@@ -1158,6 +1163,12 @@ msgstr "Установлена актуальная версия {version}."
 msgid "waitingMood"
 msgstr "Ждёт"
 
+#. Section for friends whose app has not reported an Anki streak yet.
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialMissingScores"
+msgstr "Ожидаем данные о сериях"
+
 #. Short lowercase form of wednesday under the widget week bar.
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -1193,6 +1204,11 @@ msgstr "Ещё открыто — {count}"
 
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
+msgid "socialInviteAcceptanceDetail"
+msgstr "Вы сможете видеть серии занятий друг друга."
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
 msgid "socialRemoveDetail"
 msgstr "Вы больше не будете видеть серии друг друга."
 
@@ -1200,6 +1216,11 @@ msgstr "Вы больше не будете видеть серии друг д�
 #: src/messages.ts
 msgid "firstDetail"
 msgstr "Сколько дней подряд ты занимаешься"
+
+#. js-lingui-explicit-id
+#: src/friendsMessages.ts
+msgid "socialSharingDetail"
+msgstr "Друзья могут видеть вашу серию занятий в Anki. История повторений хранится на вашем телефоне."
 
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts

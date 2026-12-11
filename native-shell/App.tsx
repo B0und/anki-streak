@@ -164,9 +164,10 @@ function Transparency(props: { row: () => Extract<Row, { kind: 'slider' }>; colo
   return <View style={{ gap: 4 }}>
     <Text style={{ color: colors().text, fontSize: 14, fontWeight: '600' }}>{row().label} · {value()}%</Text>
     <Slider accessibilityLabel={row().label} min={0} max={100} step={1} value={value()}
-      style={{ height: 48 }} trackStyle={{ height: 5, borderRadius: 3, backgroundColor: colors().line }}
-      indicatorStyle={{ backgroundColor: colors().accent }} thumbStyle={{ width: 22, height: 22, borderRadius: 11,
-        backgroundColor: colors().accent }}
+      trackStyle={{ height: 48, justifyContent: 'center', marginHorizontal: 11 }}
+      indicatorStyle={{ height: 5, borderRadius: 3, backgroundColor: colors().line }}
+      rangeStyle={{ height: 5, borderRadius: 3, backgroundColor: colors().accent }}
+      thumbStyle={{ width: 22, height: 22, borderRadius: 11, backgroundColor: colors().accent }}
       onChange={({ value }) => { if (typeof value === 'number') dragged.set(value); }}
       onChangeEnd={({ value }) => { if (typeof value === 'number') action(row().id, value); dragged.set(null); }} />
   </View>;

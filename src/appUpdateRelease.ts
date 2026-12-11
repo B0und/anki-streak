@@ -78,9 +78,10 @@ export const checkForAppUpdate = Effect.fnUntraced(function*(installed: string) 
   if (tag === 'v0') return null;
   const version = tag.slice(1);
   const candidate = tag.startsWith('v') && parseVersion(version);
-  const current = parseVersion(installed);
+  const stableVersion = installed.replace(/-beta\.[1-9]\d*$/, '');
+  const current = parseVersion(stableVersion);
   if (!candidate || !current) return yield* new ReleaseCheckError({ reason: 'Invalid app version' });
-  if (!isNewer(candidate, current)) return null;
+  if (!isNewer(candidate, current) && !(version === stableVersion && installed !== stableVersion)) return null;
 
   const apk = yield* Schema.decodeUnknownEffect(apkMetadata)(release.assets.find((asset) => asset.name === apkName));
   if (apk.browser_download_url !== `https://github.com/${repository}/releases/download/${tag}/${apkName}`) {

@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-android-stable
+  group: publish-android
   cancel-in-progress: false
 
 jobs:
@@ -29,7 +29,16 @@ jobs:
           set -eEuo pipefail
           trap 'echo "::error::Release command failed at line $LINENO: $BASH_COMMAND"' ERR
           tag=${RELEASE_BRANCH#release-assets/}
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]]; then
+            size_flags=(--nsh-beta)
+            release_flags=(--prerelease)
+            latest=false
+          else
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            size_flags=()
+            release_flags=()
+            latest=true
+          fi
           mkdir release
           cd release
           gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.ref' | grep -Fx "refs/tags/$tag"
@@ -56,7 +65,7 @@ jobs:
           mkdir source
           gh api "repos/$GH_REPO/tarball/$tag" |
             tar -xz -C source --strip-components=1 --wildcards '*/scripts/check-apk-size.ts' '*/modules/anki-activity/android/src/main/res/drawable-nodpi'
-          bun source/scripts/check-apk-size.ts Anki-Streak.apk
+          bun source/scripts/check-apk-size.ts "${size_flags[@]}" Anki-Streak.apk
 
           apk_version_code() {
             local metadata
@@ -79,8 +88,8 @@ jobs:
               exit 1
             fi
             if ! gh release view "$tag" >/dev/null 2>&1; then
-              gh release create "$tag" --verify-tag --draft --title "Anki Streak $tag" --notes-file release-notes.md
+              gh release create "$tag" --verify-tag --draft "${release_flags[@]}" --title "Anki Streak $tag" --notes-file release-notes.md
             fi
             gh release upload "$tag" Anki-Streak.apk SHA256SUMS.txt --clobber
-            gh release edit "$tag" --draft=false --latest
+            gh release edit "$tag" --draft=false --latest="$latest"
           fi

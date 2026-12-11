@@ -1,0 +1,5 @@
+{
+  "name": "Anki Streak",
+  "id": "com.ankistreak.anime",
+  "capabilities": { "host": ["connect", "action"] }
+}

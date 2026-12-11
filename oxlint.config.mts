@@ -74,8 +74,9 @@ export default defineConfig({
       },
     },
     {
-      files: ['src/AppUpdates.tsx'],
-      rules: { 'unicorn/consistent-function-scoping': 'off' }, // Keep update view builders next to their call sites.
+      files: ['native-shell/**/*.tsx'],
+      // NSH's compiler supplies If and Each to TSX without imports.
+      rules: { 'react/jsx-no-undef': 'off' },
     },
     {
       files: ['src/widgetRefresh.ts'],
@@ -84,10 +85,6 @@ export default defineConfig({
     {
       files: ['src/rewardSettingsMachine.ts'],
       rules: { 'unicorn/prefer-string-replace-all': 'off' }, // The existing global regex already replaces every match.
-    },
-    {
-      files: ['tamagui.config.ts'],
-      rules: { 'typescript/no-empty-object-type': 'off' }, // Tamagui expands its configuration via interface augmentation.
     },
   ],
   ignorePatterns: [
@@ -100,6 +97,8 @@ export default defineConfig({
     'scripts/.widget-check-*/**',
     'src/locales/*/messages.ts',
     'android/**',
+    'native-shell/.nsh/**',
+    '.nsh-build/**',
     'ios/**',
   ],
   jsPlugins: [

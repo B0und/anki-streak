@@ -1,6 +1,6 @@
 # Anki Streak
 
-An Android home-screen widget and React Native companion app. Your chosen character looks sad until you answer a card in AnkiDroid, then smiles. Choose a widget layout to highlight your reviews, streak, or review history.
+An Android home-screen widget and companion app. The beta companion UI uses Native Shell (NSH). Your chosen character looks sad until you answer a card in AnkiDroid, then smiles. Choose a widget layout to highlight your reviews, streak, or review history.
 
 ## Add the widget
 
@@ -33,6 +33,16 @@ Install an updater-enabled APK once to enable update checks. Anki Streak checks 
 When an update appears, tap **Download and install**. If Android opens its install permission settings, allow installs from Anki Streak, return to the app, and tap **Install update**. Confirm the update in the Android installer. In-place updates keep app settings and pinned widgets.
 
 The in-app updater is available on Android 8.0 or later with the project's release-signed APK. Development builds use a separate signing key and are updated with a matching development APK.
+
+## Build the Native Shell beta
+
+The beta requires Android 8 or later. NSH renders the companion screens. The Android host still runs the existing XState actors, AnkiDroid integration, and Glance widget renderer. The launcher provider, application ID, and signing key are shared with the stable app, so the signed beta installs as an update and keeps app data and widget IDs.
+
+On Linux x86_64, run `bun install --frozen-lockfile` and `bun scripts/build-nsh.ts --check` before the Android build below. The script downloads the pinned NSH v0.9.0 artifacts, verifies their SHA-256 checksums, type-checks and exercises the shell, and builds its embedded bytecode. Set `EXPO_PUBLIC_LEADERBOARD_URL` to the production API origin for a release with Leaderboards.
+
+Use a release tag of the form `vMAJOR.MINOR.PATCH-beta.N`. Match `expo.version` to the tag without the `v` and use a new Android version code. Stage the signed APK and notes with the release script below. For beta tags it pushes to `beta/nsh` and publishes a GitHub prerelease. The stable updater offers the next compatible stable release. Its Android version code must exceed the beta's.
+
+For the beta, `bun scripts/check-apk-size.ts --nsh-beta path/to/Anki-Streak.apk` applies the normal app and portrait budgets and a separate 24 MB compressed budget for the single-ABI NSH runtime.
 
 ## Build an APK
 
@@ -71,4 +81,4 @@ The dashboard and its screens observe XState 6 actors. Effect 4 handles provider
 | Widget updates | [Refresh actor](src/widgetRefresh.ts). Concurrent reads join one refresh, appearance changes are debounced, and the latest completed publication survives a thrown refresh failure. |
 | Updates | [Update actor](src/updateMachine.ts). Checks, downloads, and hands the APK off to the Android installer. Android verifies the APK signature and owns installation. |
 | Rewards | [Settings actor](src/rewardSettingsMachine.ts) tracks permission and target edits. [Celebration](src/celebrationMachine.ts) and [count-up](src/countUpMachine.ts) actors own display timing. |
-| Widget preview | [Widget preview](src/WidgetPreview.tsx) and the launcher share the Expo Widgets layout. The [patch](patches/expo-widgets@58.0.29.patch) hosts native previews and supplies launcher dimensions. |
+| Widget preview | The [NSH Android host](modules/anki-activity/android/src/main/java/expo/modules/ankiactivity/StreakShellModule.kt) embeds the same Glance layout used on the launcher. The [Expo Widgets patch](patches/expo-widgets@58.0.29.patch) renders the preview and supplies launcher dimensions. |

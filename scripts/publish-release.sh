@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-tag=${1:?Usage: scripts/publish-release.sh vMAJOR.MINOR.PATCH path/to/release-notes.md}
+tag=${1:?Usage: scripts/publish-release.sh TAG path/to/release-notes.md}
 notes=${2:?Provide a release notes file}
-[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]]; then
+  release_branch=beta/nsh
+  size_flags=(--nsh-beta)
+else
+  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+  release_branch=main
+  size_flags=()
+fi
 apk="dist/$tag/Anki-Streak.apk"
 [[ -s "$apk" && -s "$notes" ]]
-bun scripts/check-apk-size.ts "$apk"
+bun scripts/check-apk-size.ts "${size_flags[@]}" "$apk"
 
 tag_commit=$(git rev-parse "refs/tags/$tag^{commit}")
 git merge-base --is-ancestor "$tag_commit" HEAD
 git show HEAD:.github/workflows/publish-release.yml >/dev/null
-git push --atomic origin HEAD:refs/heads/main "refs/tags/$tag"
+git push --atomic origin "HEAD:refs/heads/$release_branch" "refs/tags/$tag"
 
 staging_dir=$(mktemp -d)
 staging_index="$staging_dir/index"

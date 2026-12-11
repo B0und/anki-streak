@@ -10,7 +10,25 @@ expoModule {
   canBePublished false
 }
 
+def nshRoot = rootProject.file('../.nsh-build')
+
+rootProject.allprojects {
+  repositories {
+    maven {
+      url new File(nshRoot, '0.9.0/maven')
+      content { includeModule('com.longbridge', 'nsh') }
+    }
+  }
+}
+
+dependencies {
+  implementation 'com.longbridge:nsh:0.9.0'
+  implementation project(':expo-widgets')
+}
+
 android {
+  sourceSets.main.assets.srcDir(new File(nshRoot, 'assets'))
+
   namespace 'expo.modules.ankiactivity'
 
   lint {

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Anki Streak",
     "slug": "anki-streak",
-    "version": "1.4.0",
+    "version": "1.5.0-beta.1",
     "platforms": [
       "android"
     ],
@@ -12,7 +12,7 @@
     "icon": "./assets/app-icon.png",
     "android": {
       "package": "com.ankistreak.anime",
-      "versionCode": 39,
+      "versionCode": 40,
       "intentFilters": [
         {
           "action": "VIEW",
@@ -53,7 +53,6 @@
       ],
       "./plugins/withLauncherThemes.ts",
       "./plugins/withApkCompression.ts",
-      "expo-router",
       "expo-status-bar",
       "expo-secure-store"
     ]

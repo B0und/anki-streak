@@ -28,6 +28,9 @@ async function run([name, command]: Check) {
   return status;
 }
 
+const shellStatus = await run(['NSH bundle', ['bun', 'scripts/build-nsh.ts', '--check']]);
+if (shellStatus) process.exit(shellStatus);
+
 let nativeStatus = 0;
 let androidReady = false;
 try {

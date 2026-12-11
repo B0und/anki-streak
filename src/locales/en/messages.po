@@ -967,7 +967,7 @@ msgstr "Sign out"
 
 #. Skip onboarding and open the app.
 #. js-lingui-explicit-id
-#: src/Onboarding.tsx
+#: src/messages.ts
 msgid "onboardingSkip"
 msgstr "Skip"
 

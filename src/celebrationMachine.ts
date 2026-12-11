@@ -1,4 +1,4 @@
-import { createCallbackLogic, createMachine, types } from 'xstate';
+import { createMachine, types } from 'xstate';
 
 import { celebrationDay } from './celebration';
 import { settings } from './preferences';
@@ -17,9 +17,4 @@ export const celebrationMachine = createMachine({
     },
     celebrating: { after: { 3200: { target: 'waiting' } } },
   },
-});
-
-export const celebrationVisit = createCallbackLogic({
-  schemas: { input: types<() => void>() },
-  run: ({ input }) => { input(); },
 });

@@ -6,7 +6,8 @@
     "modules": [
       "expo.modules.ankiactivity.AnkiActivityModule",
       "expo.modules.ankiactivity.AppUpdateModule",
-      "expo.modules.ankiactivity.StudyPreferencesModule"
+      "expo.modules.ankiactivity.StudyPreferencesModule",
+      "expo.modules.ankiactivity.StreakShellModule"
     ]
   }
 }

@@ -32,6 +32,7 @@ export const messages = {
   onboardingContinue: msg({ id: "onboardingContinue", message: "Continue" }),
   onboardingLater: msg({ id: "onboardingLater", message: "Connect later" }),
   onboardingFinish: msg({ id: "onboardingFinish", message: "Go to Today" }),
+  onboardingSkip: msg({ id: "onboardingSkip", message: "Skip", comment: "Skip onboarding and open the app." }),
   onboardingWelcome: msg({ id: "onboardingWelcome", message: "Make it a streak" }),
   onboardingWelcomeDetail: msg({ id: "onboardingWelcomeDetail", message: "See what you’ve studied, keep your streak going, and give your favorite character a reason to smile." }),
   onboardingConnect: msg({ id: "onboardingConnect", message: "Connect your reviews" }),

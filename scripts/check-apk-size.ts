@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const appBudget = 28_000_000;
+const nshRuntimeBudget = 24_000_000;
 const portraitBudget = 800_000;
 const portraitDirectory = fileURLToPath(new URL('../modules/anki-activity/android/src/main/res/drawable-nodpi/', import.meta.url));
 const bytes = new Intl.NumberFormat('en-US');
@@ -58,7 +59,7 @@ function apkEntries(path: string) {
   return entries;
 }
 
-function checkApk(path: string, portraits: ReturnType<typeof checkPortraits>) {
+function checkApk(path: string, portraits: ReturnType<typeof checkPortraits>, beta: boolean) {
   const entries = apkEntries(path);
   const libraries = entries.filter(({ name }) => name.startsWith('lib/') && name.endsWith('.so'));
   if (!libraries.length || libraries.some(({ method }) => !deflated(method))) {
@@ -83,21 +84,35 @@ function checkApk(path: string, portraits: ReturnType<typeof checkPortraits>) {
   }
 
   const size = statSync(path).size;
-  const base = size - portraitBytes;
+  let runtimeBytes = 0;
+  if (beta) {
+    const [runtime, extra] = libraries.filter(({ name }) => name.endsWith('/libnsh.so'));
+    if (extra || !runtime || !entries.some(({ name }) => name === 'assets/nsh/bundle.nshc')) {
+      throw new Error('The NSH beta must include one Android NSH runtime and its bytecode bundle.');
+    }
+    runtimeBytes = runtime.compressedSize;
+    if (runtimeBytes > nshRuntimeBudget) {
+      throw new Error(`The NSH runtime is ${bytes.format(runtimeBytes)} bytes. Its beta budget is ${bytes.format(nshRuntimeBudget)} bytes.`);
+    }
+    process.stdout.write(`NSH runtime ${bytes.format(runtimeBytes)} of ${bytes.format(nshRuntimeBudget)} bytes.\n`);
+  }
+  const base = size - portraitBytes - runtimeBytes;
   if (base > appBudget) {
-    throw new Error(`The APK without portraits is ${bytes.format(base)} bytes. The app budget is ${bytes.format(appBudget)} bytes.`);
+    throw new Error(`The app payload is ${bytes.format(base)} bytes. The app budget is ${bytes.format(appBudget)} bytes.`);
   }
   process.stdout.write(`APK ${bytes.format(size)} bytes. App ${bytes.format(base)} of ${bytes.format(appBudget)} bytes. Portraits ${bytes.format(portraitBytes)} bytes.\n`);
 }
 
 try {
-  const [, , apk, extra] = process.argv;
-  const usage = 'Usage: bun scripts/check-apk-size.ts [apk]';
-  if (extra) throw new Error(usage);
+  const [, , first, ...rest] = process.argv;
+  const beta = first === '--nsh-beta';
+  const [apk, extra] = beta ? rest : [first, ...rest];
+  const usage = 'Usage: bun scripts/check-apk-size.ts [--nsh-beta] [apk]';
+  if (extra || (beta && !apk)) throw new Error(usage);
   if (apk === '--help' || apk === '-h') process.stdout.write(`${usage}\n`);
   else {
     const portraits = checkPortraits();
-    if (apk) checkApk(resolve(apk), portraits);
+    if (apk) checkApk(resolve(apk), portraits, beta);
   }
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);

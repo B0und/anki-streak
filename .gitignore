@@ -12,3 +12,6 @@ dist/
 .env
 .env.*
 /ankistreak.db*
+
+/.nsh-build/
+/native-shell/.nsh/

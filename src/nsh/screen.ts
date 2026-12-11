@@ -20,7 +20,7 @@ export function screenActions() {
 
 export type Actions = ReturnType<typeof screenActions>;
 export function buttonRow(button: Button): Row { return { id: button.id, kind: 'button', button }; }
-export function text(id: string, value: string, tone: 'muted' | 'accent' = 'muted'): Row {
+export function text(id: string, value: string, tone: 'muted' | 'accent' = 'muted'): Extract<Row, { kind: 'text' }> {
   return { id, kind: 'text', text: value, tone };
 }
 export function section(id: string, rows: Row[], title?: string, detail?: string): Section {

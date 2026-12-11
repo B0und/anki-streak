@@ -22,11 +22,15 @@ function scores(board: Board, _: Translate, locale: string): Section[] {
   const stale = rows.filter((row) => row.report && board.asOf - row.report.observedAt >= staleMs);
   const waiting = rows.filter((row) => !row.report);
   function score(row: (typeof rows)[number], rank?: number): Row {
-    const label = rank === undefined ? row.name : `${rank}. ${row.name}`;
-    if (!row.report) return { id: row.id, kind: 'progress', label, detail: '—' };
-    const time = new Date(row.report.observedAt).toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    return { id: row.id, kind: 'progress', label: `${label} · ${_(social.streakDays.id, { count: row.report.streak })}`,
-      detail: _(social.updated.id, { time }) };
+    const updated = row.report ? new Date(row.report.observedAt).toLocaleString(locale, {
+      month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    }) : undefined;
+    return {
+      id: row.id, kind: 'score', name: row.name, mine: row.id === 'you', rank,
+      rankLabel: rank === undefined ? undefined : _(social.rank.id, { rank }),
+      updated: updated ? _(social.updated.id, { time: updated }) : undefined,
+      streak: row.report ? _(social.streakDays.id, { count: row.report.streak }) : undefined,
+    };
   }
   let rank = 0;
   let previous: number | undefined;
@@ -42,7 +46,7 @@ function scores(board: Board, _: Translate, locale: string): Section[] {
   ];
 }
 
-export function useSocialPage(actions: Actions, _: Translate, locale: string, route: SocialPage | null, streak: number | undefined,
+export function useSocialPage(actions: Actions, _: Translate, locale: string, route: SocialPage | null, streak: number | undefined, mode: 'light' | 'dark',
   openFriends: () => void, dismiss: () => void, isFriendsOpen: () => boolean) {
   const actor = FriendsActor.useActorRef();
   const snapshot = FriendsActor.useSelector((state) => state);
@@ -65,12 +69,12 @@ export function useSocialPage(actions: Actions, _: Translate, locale: string, ro
   const view = { page, tokenAvailable: !!token, visitSocial };
   if (failure) page.sections.push(section('error', [text('notice', _(social[failure]))]));
   if (!token) {
-    const rows = [text('sign-in-detail', _(friendsAvailable ? social.signInDetail : social.notConfigured))];
+    const rows: Row[] = [text('sign-in-detail', _(friendsAvailable ? social.signInDetail : social.notConfigured))];
     if (friendsAvailable) {
       rows.push(buttonRow(actions.button('google.sign-in', _(social.google),
-      () => actor.send({ type: 'run', command: { kind: 'signIn' } }), { primary: true, disabled: busy })));
+      () => actor.send({ type: 'run', command: { kind: 'signIn' } }), { appearance: 'google', disabled: busy, mode })));
     }
-    page.sections.push(section('sign-in', rows));
+    page.sections.push({ ...section('sign-in', rows), style: 'sign-in' });
     return view;
   }
   const readyPreview = preview && preview.code === code ? preview : null;
@@ -115,7 +119,10 @@ export function useSocialPage(actions: Actions, _: Translate, locale: string, ro
     return view;
   }
   if (selected === 'leaderboards') {
-    const rows = [reload(true)];
+    page.refresh = actions.button('friends.pull-to-refresh', _(messages.refresh),
+      () => actor.send({ type: 'run', command: { kind: 'refresh' } }),
+      { disabled: snapshot.matches('working') && snapshot.context.command.kind === 'refresh' });
+    const rows = board ? [] : [reload(true)];
     if (board) {
       if (streak !== undefined && !board.me?.report) {
         rows.unshift({
@@ -175,10 +182,13 @@ export function useSocialPage(actions: Actions, _: Translate, locale: string, ro
       () => { if (code) actor.send({ type: 'run', command: { kind: 'preview', code } }); }, { disabled: busy || !code })));
     }
     page.sections.push(section('invites', rows, _(social.invites)), section('friends',
-      board.friends.length ? board.friends.map((friend) => buttonRow(actions.button(`friends.remove.${friend.id}`, friend.name,
-        () => confirm(_(social.confirmRemove.id, { name: friend.name }), _(social.removeDetail), _(social.removeFriend),
-          () => actor.send({ type: 'run', command: { kind: 'remove', id: friend.id } })),
-        { disabled: busy, detail: _(social.removeFriend) }))) : [text('no-friends', _(social.noFriends))], _(social.friends)));
+      board.friends.length ? board.friends.map((friend) => ({
+        id: friend.id, kind: 'labeledAction', label: friend.name,
+        control: actions.button(`friends.remove.${friend.id}`, _(social.removeFriend),
+          () => confirm(_(social.confirmRemove.id, { name: friend.name }), _(social.removeDetail), _(social.removeFriend),
+            () => actor.send({ type: 'run', command: { kind: 'remove', id: friend.id } })),
+          { disabled: busy }),
+      })) : [text('no-friends', _(social.noFriends))], _(social.friends)));
   }
   page.sections.push(section('account', [
     buttonRow(actions.button('friends.sign-out', _(social.signOut), () => actor.send({ type: 'run', command: { kind: 'signOut' } }), { disabled: busy })),

@@ -3,8 +3,15 @@ package expo.modules.ankiactivity
 import android.annotation.SuppressLint
 import android.content.Context
 import android.util.Log
+import android.graphics.Typeface
+import android.util.TypedValue
+import android.view.Gravity
+import android.widget.Button
 import android.widget.ImageView
+import androidx.core.content.res.ResourcesCompat
+import com.google.android.gms.base.R as GoogleResources
 import com.longbridge.nsh.NshComponent
+import com.longbridge.nsh.NshComponentContext
 import com.longbridge.nsh.NshView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.modules.Module
@@ -56,6 +63,7 @@ class StreakShellView(context: Context, appContext: AppContext) : ExpoView(conte
       }
     }
     view.registerComponent("streak.portrait") { Portrait(it.context) }
+    view.registerComponent("streak.googleSignIn") { GoogleSignIn(it) }
     view.registerComponent("streak.widget") { Widget(it.context, appContext) }
     addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     view.loadAssetBundle("nsh")
@@ -98,5 +106,37 @@ private class Widget(context: Context, appContext: AppContext) : NshComponent {
     preview.heightDp = (props["height"] as? Number)?.toFloat() ?: return
     preview.previewMood = props["mood"] as? String ?: return
     preview.render()
+  }
+}
+
+private class GoogleSignIn(component: NshComponentContext) : NshComponent {
+  private val button = Button(component.context, null, android.R.attr.buttonStyle).apply {
+    isAllCaps = false
+    transformationMethod = null
+    typeface = Typeface.DEFAULT_BOLD
+    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+    stateListAnimator = null
+    elevation = 0f
+    gravity = Gravity.CENTER
+    text = resources.getString(GoogleResources.string.common_signin_button_text)
+    setOnClickListener { component.emit("tap", null) }
+  }
+
+  override fun view() = button
+
+  override fun setProp(name: String, value: Any?) {
+    when (name) {
+      "label" -> button.contentDescription = value as? String
+      "disabled" -> button.isEnabled = value != true
+      "dark" -> {
+        val dark = value == true
+        val background = if (dark) GoogleResources.drawable.common_google_signin_btn_text_dark
+          else GoogleResources.drawable.common_google_signin_btn_text_light
+        val text = if (dark) GoogleResources.color.common_google_signin_btn_text_dark
+          else GoogleResources.color.common_google_signin_btn_text_light
+        button.setBackgroundResource(background)
+        ResourcesCompat.getColorStateList(button.resources, text, button.context.theme)?.let(button::setTextColor)
+      }
+    }
   }
 }

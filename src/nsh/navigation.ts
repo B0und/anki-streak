@@ -4,7 +4,7 @@ import { validFriendCode } from '../friendsMachine';
 
 export const tabs = ['today', 'widget', 'progress', 'leaderboards', 'settings'] as const;
 export type Tab = (typeof tabs)[number];
-export type Subpage = 'layouts' | 'themes' | 'friends' | 'decks';
+export type Subpage = 'layouts' | 'themes' | 'friends';
 type Navigation = { tab: Tab; subpage: Subpage | null; invite: string | null };
 
 const home: Navigation = { tab: 'today', subpage: null, invite: null };

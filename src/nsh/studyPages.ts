@@ -23,7 +23,7 @@ type Updates = ReturnType<typeof useAppUpdates>;
 export type Translate = ReturnType<typeof useLingui>['_'];
 
 export function todayPage(actions: Actions, _: Translate, dashboard: Dashboard, palette: Palette, counts: {
-  streak: string; today: string; newToday: string;
+  stampInk: string; streak: string; today: string; newToday: string;
 }): Page {
   const { activity, themeId, mood, requesting } = dashboard;
   const ready = activity?.kind === 'ready' ? activity : null;
@@ -38,10 +38,12 @@ export function todayPage(actions: Actions, _: Translate, dashboard: Dashboard, 
   const thresholds = [0.45, 0.72, 0.9].map((rank) => active[Math.floor((active.length - 1) * rank)] ?? 0);
   return { id: 'today', title: 'Anki Streak', sections: [
     section('study', [
-      { id: 'streak', kind: 'hero', portrait: themes[themeId][mood], value: counts.streak,
+      { id: 'streak', kind: 'hero', portrait: themes[themeId][mood], aspect: themes[themeId].portraitAspect[mood], value: counts.streak,
         label: _(messages[ready?.streakPending ? 'streakPending' : 'streak']) },
       buttonRow(actions.button('study.start', _(messages[reviewLabel]), () => dashboard.runAndroidRequest(connect ? 'permission' : 'open'),
-        { primary: canStart || connect, disabled: requesting || (!canStart && !connect) })),
+        { appearance: 'review', primary: canStart || connect, disabled: requesting || (!canStart && !connect),
+          icon: canStart || connect ? 'arrow-up-right' : undefined,
+          stampInk: reviewLabel === 'reviewsComplete' ? counts.stampInk : undefined })),
       { id: 'counts', kind: 'metrics', stats: [
         { label: _(messages.reviewed), value: counts.today, detail: `${ready?.dailyReviewed ?? '—'} · ${_(messages.avgReviews)}` },
         { label: _(messages.learned), value: counts.newToday, detail: `${ready?.dailyLearned ?? '—'} · ${_(messages.avgNew)}` },
@@ -49,6 +51,7 @@ export function todayPage(actions: Actions, _: Translate, dashboard: Dashboard, 
     ]),
     section('activity', [
       { id: 'history', kind: 'heatmap', weeks: _(messages.historyWeeks.id, { count: historyColumns }),
+        legend: { less: _(messages.less), more: _(messages.more), colors: palette.heat },
         rows: weekdays.map((weekday, row) => ({
           label: _(weekday),
           cells: Array.from({ length: historyColumns }, (_, column) => {
@@ -60,10 +63,8 @@ export function todayPage(actions: Actions, _: Translate, dashboard: Dashboard, 
           }),
         })) },
     ], _(messages.activity)),
-    section('sync', [
-      ...(activity?.kind !== 'ready' && dashboard.initialCheckComplete ? [text('status', _(messages[activity?.kind ?? 'unavailable']))] : []),
-      buttonRow(actions.button('study.refresh', _(messages.refresh), dashboard.refresh, { disabled: dashboard.refreshing })),
-    ]),
+    ...(activity?.kind !== 'ready' && dashboard.initialCheckComplete
+      ? [section('sync', [text('status', _(messages[activity?.kind ?? 'unavailable']))])] : []),
   ] };
 }
 
@@ -71,17 +72,20 @@ export function progressPage(actions: Actions, _: Translate, dashboard: Dashboar
   const activity = dashboard.activity?.kind === 'ready' ? dashboard.activity : null;
   const quests = dailyQuests(activity, getQuestTargets());
   const completed = quests.filter((quest) => quest.value >= quest.target).length;
+  const questIcons = { firstReview: 'book-open', reviewTarget: 'list-checks', newTarget: 'layers', finishDue: 'check' } as const;
+  const awardIcons = { firstReview: 'sparkles', clearQueue: 'check', weekStreak: 'flame', monthStreak: 'trophy' } as const;
   return { id: 'progress', title: _(messages.progress), sections: [
-    section('quests', quests.map(({ id, title, value, target }) => ({
-      id, kind: 'progress', label: _(messages[title]),
+    { ...section('quests', quests.map(({ id, title, value, target }) => ({
+      id, kind: 'progress', label: _(messages[title]), icon: questIcons[id], done: value >= target,
       detail: !activity ? '—' : value >= target ? _(messages.questDone) : `${value} / ${target}`,
       fraction: target > 1 ? Math.min(value, target) / target : undefined,
-    })), _(messages.dailyQuests), _(messages.questsComplete.id, { count: completed, total: quests.length })),
-    section('awards', achievements.map(({ id, title, detail }) => {
+    })), _(messages.dailyQuests), activity ? _(messages.questsComplete.id, { count: completed, total: quests.length }) : '—'), style: 'quests' },
+    { ...section('awards', achievements.map(({ id, title, detail }) => {
       const earned = progress.earned.includes(id);
       return buttonRow(actions.button(`award.${id}`, _(messages[title]), () => progress.replay(id),
-        { disabled: !earned, detail: `${_(messages[detail])} · ${_(messages[earned ? 'replayAward' : 'awardLocked'])}` }));
-    }), _(messages.achievements), _(messages.achievementsEarned.id, { count: progress.earned.length, total: achievements.length })),
+        { appearance: 'award', disabled: !earned, icon: awardIcons[id], detail: _(messages[detail]),
+          accessibilityHint: _(messages[earned ? 'replayAward' : 'awardLocked']) }));
+    }), _(messages.achievements), _(messages.achievementsEarned.id, { count: progress.earned.length, total: achievements.length })), style: 'awards' },
     ...(!activity && dashboard.initialCheckComplete ? [section('status', [text('unavailable', _(messages.questsUnavailable))])] : []),
   ] };
 }
@@ -93,25 +97,25 @@ export function onboardingPage(actions: Actions, _: Translate, dashboard: Dashbo
   const permission = connect && dashboard.activity?.kind === 'permission';
   return {
     id: `onboarding.${flow.step}`, title: 'Anki Streak',
-    back: welcome ? undefined : actions.button('onboarding.back', _(messages.back), flow.back),
+    onboarding: { step: welcome ? 1 : connect ? 2 : 3, label: _(messages.onboardingStep.id, { step: welcome ? 1 : connect ? 2 : 3 }), skip: actions.button('onboarding.skip', _(messages.onboardingSkip), flow.skip, { appearance: 'quiet' }) },
     sections: [
-      section('intro', [
-        { id: 'portrait', kind: 'hero', portrait: themes[dashboard.themeId].happy },
-        text('description', _(messages[welcome ? 'onboardingWelcomeDetail' : connect ? 'onboardingConnectDetail' : 'onboardingRoutineDetail'])),
-        ...(!welcome && !connect ? [text('widget', _(messages.onboardingWidget))] : []),
+      { ...section('intro', [
+        { id: 'portrait', kind: 'hero', portrait: themes[dashboard.themeId].happy, icon: welcome ? undefined : connect ? 'book-open' : 'trophy' },
+        { ...text('description', _(messages[welcome ? 'onboardingWelcomeDetail' : connect ? 'onboardingConnectDetail' : 'onboardingRoutineDetail'])), emphasis: 'intro' },
+        ...(!welcome && !connect ? [{ ...text('widget', _(messages.onboardingWidget)), icon: 'layout-panel-top' as const }] : []),
         ...(connect && ready ? [text('connected', _(messages.onboardingConnected), 'accent')] : []),
         ...(connect && dashboard.activity && dashboard.activity.kind !== 'ready' && !permission ? [text('status', _(messages[dashboard.activity.kind]))] : []),
         ...(permission ? [buttonRow(actions.button('onboarding.permission', _(messages.connect),
           () => dashboard.runAndroidRequest('permission'), { primary: true, disabled: dashboard.requesting }))] : []),
         buttonRow(actions.button('onboarding.next', _(messages[permission ? 'onboardingLater'
           : welcome || connect ? 'onboardingContinue' : 'onboardingFinish']), flow.next, { primary: !permission })),
-        buttonRow(actions.button('onboarding.skip', _(messages.onboardingSkip), flow.skip)),
-      ], _(messages[welcome ? 'onboardingWelcome' : connect ? 'onboardingConnect' : 'onboardingRoutine'])),
+        ...(!welcome ? [buttonRow(actions.button('onboarding.back', _(messages.back), flow.back, { appearance: 'quiet' }))] : []),
+      ], _(messages[welcome ? 'onboardingWelcome' : connect ? 'onboardingConnect' : 'onboardingRoutine'])), style: 'onboarding' },
     ],
   };
 }
 
-export function useSettingsPage(actions: Actions, _: Translate, locale: string, dashboard: Dashboard, openFriends: () => void, openDecks: () => void, updates: Updates): Page {
+export function useSettingsPage(actions: Actions, _: Translate, locale: string, dashboard: Dashboard, openFriends: () => void, decks: Extract<Row, { kind: 'decks' }>, updates: Updates): Page {
   const { milestone, draft, notifications, animate, blocked, send } = useRewardSettings();
   const choice = <T extends string>(id: string, values: readonly T[], selected: T, label: (value: T) => string, change: (value: T) => void): Row => ({
     id, kind: 'choices', options: values.map((value) => actions.button(`${id}.${value}`, label(value), () => change(value), { selected: value === selected })),
@@ -119,9 +123,9 @@ export function useSettingsPage(actions: Actions, _: Translate, locale: string, 
   const rewards = [
     text('reward-label', _(messages.milestone)),
     ...milestones.map((key) => buttonRow(actions.button(`milestone.${key}`, _(messages[key]),
-      () => send({ type: 'milestone', value: key }), { selected: milestone === key }))),
+      () => send({ type: 'milestone', value: key }), { selected: milestone === key, appearance: 'option' }))),
   ];
-  if (milestone === 'finishDue') rewards.push(buttonRow(actions.button('decks.open', _(messages.excludedDueDecks), openDecks)));
+  if (milestone === 'finishDue') rewards.push(decks);
   if (hasTarget(milestone)) {
     const blur = actions.button('target.finish', '', () => send({ type: 'finishEditing' })).id;
     rewards.push({ kind: 'input', id: actions.field('target.draft', stringValue, (value) => send({ type: 'draft', value })),
@@ -129,16 +133,16 @@ export function useSettingsPage(actions: Actions, _: Translate, locale: string, 
   }
   rewards.push(
     { kind: 'switch', id: actions.field('reward.notifications', booleanValue, (enabled) => send({ type: 'notifications', enabled })),
-      label: _(messages.notifications), checked: notifications },
+      label: _(messages.notifications), checked: notifications, icon: 'bell' },
     { kind: 'switch', id: actions.field('reward.animate', booleanValue, (enabled) => send({ type: 'animate', enabled })),
-      label: _(messages.animate), checked: animate },
+      label: _(messages.animate), checked: animate, icon: 'sparkles' },
     text('reward-timing', _(messages.rewardTiming)),
   );
   if (blocked) {
     rewards.push(buttonRow(actions.button('notifications.settings', _(messages.notificationsBlocked),
       () => dashboard.runAndroidRequest('notifications'), { disabled: dashboard.requesting })));
   }
-  const syncRows = [
+  const syncRows: Row[] = [
     text('sync-how', _(messages.syncDetail)),
     text('sync-last-check', _(messages.lastCheck.id, {
       time: dashboard.lastCheckedAt === undefined ? '—'
@@ -152,13 +156,13 @@ export function useSettingsPage(actions: Actions, _: Translate, locale: string, 
   syncRows.push(buttonRow(actions.button('sync.permissions', _(messages.permissions),
     () => dashboard.runAndroidRequest('settings'), { disabled: dashboard.requesting })));
   return { id: 'settings', title: _(messages.settings), sections: [
-    ...(updates.canUpdate ? [section('updates', updateRows(actions, _, updates), _(messages.updates))] : []),
-    section('appearance', [choice('appearance', appearanceOptions, dashboard.appearance, (value) => _(messages[value]), dashboard.setAppearance)], _(messages.appearance)),
-    section('language', [choice('language', languageOptions, dashboard.languagePreference,
-      (value) => value === 'system' ? _(messages.system) : value === 'en' ? 'English' : 'Русский', dashboard.setLanguage)], _(messages.language)),
-    section('friends', [buttonRow(actions.button('friends.open', _(social.friends), openFriends))]),
-    section('rewards', rewards, _(messages.rewards)),
-    section('sync', syncRows, _(messages.sync)),
+    ...(updates.canUpdate ? [{ ...section('updates', updateRows(actions, _, updates), _(messages.updates)), style: 'settings' as const, icon: 'download' as const }] : []),
+    { ...section('appearance', [choice('appearance', appearanceOptions, dashboard.appearance, (value) => _(messages[value]), dashboard.setAppearance)], _(messages.appearance)), style: 'settings', icon: 'palette' },
+    { ...section('language', [choice('language', languageOptions, dashboard.languagePreference,
+      (value) => value === 'system' ? _(messages.system) : value === 'en' ? 'English' : 'Русский', dashboard.setLanguage)], _(messages.language)), style: 'settings', icon: 'globe-2' },
+    section('friends', [buttonRow(actions.button('friends.open', _(social.friends), openFriends, { appearance: 'link', icon: 'users' }))]),
+    { ...section('rewards', rewards, _(messages.rewards)), style: 'settings', icon: 'medal' },
+    { ...section('sync', syncRows, _(messages.sync)), style: 'settings', icon: 'refresh-ccw' },
   ] };
 }
 
@@ -167,16 +171,15 @@ export function useDecksSection(actions: Actions, _: Translate) {
   const { decks, excluded } = snapshot.context;
   const loading = snapshot.matches('loading');
   const unavailable = snapshot.matches('unavailable');
-  const rows = decks.map(({ id, name }) => buttonRow(actions.button(`deck.${id}`, name,
-    () => send({ type: 'toggle', id }), { selected: excluded.includes(id), disabled: loading || unavailable })));
-  if (decks.length === 0 || unavailable) {
-    rows.push(text('status', _(messages[unavailable ? 'unavailableDueDecks' : loading ? 'loadingDueDecks' : 'emptyDueDecks'])));
-  }
-  rows.push(buttonRow(actions.button('decks.reload', _(messages.reloadDueDecks), () => send({ type: 'reload' }), { disabled: loading })));
-  return {
-    section: section('decks', rows, undefined, _(messages.excludedDueDecksDetail)),
-    load() { send({ type: 'reload' }); },
+  const row: Extract<Row, { kind: 'decks' }> = {
+    id: 'decks', kind: 'decks', title: _(messages.excludedDueDecks), detail: _(messages.excludedDueDecksDetail),
+    options: decks.map(({ id, name }) => actions.button(`deck.${id}`, name,
+      () => send({ type: 'toggle', id }), { selected: excluded.includes(id), disabled: loading || unavailable })),
+    status: !decks.length || unavailable
+      ? _(messages[unavailable ? 'unavailableDueDecks' : loading ? 'loadingDueDecks' : 'emptyDueDecks']) : undefined,
+    reload: actions.button('decks.reload', _(messages.reloadDueDecks), () => send({ type: 'reload' }), { disabled: loading }),
   };
+  return { row, load() { send({ type: 'reload' }); } };
 }
 
 export function updateRows(actions: Actions, _: Translate, { kind, update, version, check, install, progress }: Updates): Row[] {
@@ -190,7 +193,7 @@ export function updateRows(actions: Actions, _: Translate, { kind, update, versi
     return [{ id: 'downloading', kind: 'progress', label: _(messages[fraction === 1 ? 'verifyingUpdate' : 'downloading']),
       detail: `${Math.floor(fraction * 100)}%`, fraction }];
   }
-  return [text('update-status', status), buttonRow(actions.button('update.action',
+  return [{ id: 'update-status', kind: 'update', status, control: actions.button('update.action',
     _(messages[update ? kind === 'ready' || kind === 'permission' ? 'installUpdate' : 'downloadInstall' : 'check']),
-    update ? install : check, { disabled: busy, primary: !!update }))];
+    update ? install : check, { disabled: busy, primary: !!update }) }];
 }

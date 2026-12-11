@@ -54,3 +54,4 @@ if (process.argv.includes('--check')) {
 const bundle = join(root, '.nsh-build', 'assets', 'nsh');
 run([cli, 'build', 'native-shell', '--release', '--out', bundle]);
 copyFileSync(join(root, 'native-shell', 'LICENSE-APACHE'), join(bundle, 'LICENSE-APACHE'));
+copyFileSync(join(root, 'native-shell', 'LICENSE-LUCIDE'), join(bundle, 'LICENSE-LUCIDE'));

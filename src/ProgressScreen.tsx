@@ -5,7 +5,7 @@ import { Text, View, XStack, YStack } from 'tamagui';
 import { useDashboard } from './dashboardMachine';
 import { useAppAppearance } from './useAppAppearance';
 import { messages } from './messages';
-import { getQuestTargets } from './preferences';
+import { useGoals } from './studySettings';
 import { useProgress } from './progressContext';
 import { Screen } from './Screen';
 import { achievements, dailyQuests } from './studyProgress';
@@ -21,7 +21,7 @@ export function ProgressScreen() {
   const { palette } = useAppAppearance();
   const { earned, replay } = useProgress();
   const activity = dashboard.activity?.kind === 'ready' ? dashboard.activity : null;
-  const quests = dailyQuests(activity, getQuestTargets());
+  const quests = dailyQuests(activity, useGoals());
   const completed = quests.filter((quest) => quest.value >= quest.target).length;
 
   return <Screen title={_(messages.progress)}>

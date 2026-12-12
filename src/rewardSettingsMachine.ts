@@ -1,25 +1,20 @@
-import { useActor } from '@xstate/react';
+import { createActorContext } from '@xstate/react';
 import { Effect } from 'effect';
 import { AppState } from 'react-native';
 import { createCallbackLogic, setup, types } from 'xstate';
 
 import { reportEffectFailure, runAppEffect } from './effectReporting';
-import { republishWidgetAppearance } from './widgetRefresh';
-import { getTarget, hasTarget, milestones, preference, settings, type Milestone } from './preferences';
+import { getTarget, milestones, preference, settings, type Milestone } from './preferences';
 
 function initialPreferences() {
   const milestone = preference('milestone', milestones, 'firstReview');
   return {
     milestone,
-    draft: targetText(milestone),
+    draft: String(getTarget('streakTarget')),
     notifications: settings.getPreference('notifications') === 'on',
     animate: settings.getPreference('animate') !== 'off',
     hasAccess: settings.getNotificationAccess(),
   };
-}
-
-function targetText(milestone: Milestone) {
-  return hasTarget(milestone) ? String(getTarget(milestone)) : '';
 }
 
 const observePermissions = createCallbackLogic({
@@ -53,18 +48,17 @@ const rewards = rewardSetup.createMachine({
   on: {
     milestone: ({ context, event }, enq) => {
       enq(settings.setPreference, 'milestone', event.value);
-      return { context: { ...context, milestone: event.value, draft: targetText(event.value) } };
+      return { context: { ...context, milestone: event.value } };
     },
     draft: ({ context, event }, enq) => {
-      if (!hasTarget(context.milestone)) return;
+      if (context.milestone !== 'streakTarget') return;
       const draft = event.value.replace(/[^0-9]/g, '').slice(0, 4);
       if (Number(draft) > 0) {
         enq(settings.setPreference, context.milestone, draft);
-        if (context.milestone !== 'streakTarget') enq(republishWidgetAppearance);
       }
       return { context: { ...context, draft } };
     },
-    finishEditing: ({ context }) => ({ context: { ...context, draft: targetText(context.milestone) } }),
+    finishEditing: ({ context }) => ({ context: { ...context, draft: String(getTarget('streakTarget')) } }),
     animate: ({ context, event }, enq) => {
       enq(settings.setPreference, 'animate', event.enabled ? 'on' : 'off');
       return { context: { ...context, animate: event.enabled } };
@@ -105,7 +99,10 @@ const rewards = rewardSetup.createMachine({
   },
 });
 
+export const Rewards = createActorContext(rewards);
+
 export function useRewardSettings() {
-  const [snapshot, send] = useActor(rewards);
+  const snapshot = Rewards.useSelector((state) => state);
+  const { send } = Rewards.useActorRef();
   return { ...snapshot.context, blocked: snapshot.context.notifications && !snapshot.context.hasAccess && !snapshot.matches('asking'), send };
 }

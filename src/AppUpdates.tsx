@@ -1,27 +1,21 @@
 import { useLingui } from '@lingui/react';
-import { Download } from 'lucide-react-native';
-import { Modal, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
+import { Modal, ScrollView, StyleSheet } from 'react-native';
 import { Text, View, XStack, YStack } from 'tamagui';
 
 import { releaseChannel, releaseChannels, type AppUpdate, type DownloadProgress } from './appUpdateRelease';
 import { messages } from './messages';
-import { SettingsGroup } from './SettingsScreen';
 import { Action, Choices } from './studyComponents';
 import { useAppUpdates } from './updateMachine';
-import { useAppAppearance } from './useAppAppearance';
 
 export function AppUpdates() {
   const { _ } = useLingui();
-  const { fontScale } = useWindowDimensions();
-  const { palette: { accent } } = useAppAppearance();
   const { kind, update, version, canUpdate, check, install, progress, channel, chooseChannel } = useAppUpdates();
-  if (!canUpdate) return null;
+  if (!canUpdate) return <Text color="muted">{_(messages.version.id, { version })}</Text>;
 
-  const rowHeight = Math.max(58, 52 * fontScale);
   if (kind === 'downloading' && update) {
-    return <SettingsGroup title={_(messages.updates)} icon={Download} color={accent}>
-      <YStack minH={rowHeight}><UpdateDownloadProgress update={update} progress={progress} /></YStack>
-    </SettingsGroup>;
+    return <YStack gap={12} bg="surface" rounded={18} p={16}>
+      <UpdateDownloadProgress update={update} progress={progress} />
+    </YStack>;
   }
 
   const busy = kind === 'checking' || kind === 'downloading' || kind === 'opening-installer';
@@ -34,24 +28,22 @@ export function AppUpdates() {
     : kind === 'check-failed' ? _(messages.checkFailed)
     : update ? _(messages.updateAvailable.id, { version: update.version })
     : kind === 'current' && channel !== releaseChannel(version) ? _(messages.channelUnavailable)
-    : _(messages[kind === 'current' ? 'upToDate' : 'version'].id, { version });
+    : kind === 'current' ? _(messages.upToDate.id, { version }) : null;
 
-  return <SettingsGroup title={_(messages.updates)} icon={Download} color={accent}>
-    <Text color="muted" fontSize={13}>{_(messages.releaseChannel)}</Text>
+  return <>
+    <YStack bg="surface" rounded={18} p={16} gap={10}>
+      <Text color="color" fontWeight="600">{_(messages.version.id, { version })}</Text>
+      {status && <Text accessibilityLiveRegion="polite" color="muted">{status}</Text>}
+    </YStack>
+    <Action primary disabled={busy} onPress={update ? install : check}>
+      {_(messages[update ? installReady ? 'installUpdate' : 'downloadInstall' : 'check'])}
+    </Action>
+    <Text color="muted" fontWeight="600">{_(messages.releaseChannel)}</Text>
     <Choices choices={releaseChannels} value={channel} onChange={chooseChannel}
       label={(value) => _(messages[value])} disabled={kind === 'opening-installer'}
       accessibilityLabel={_(messages.releaseChannel)} />
-    <XStack items="center" gap={12} h={rowHeight}>
-      <Text accessibilityLiveRegion="polite" color="muted" fontSize={13} flex={1} numberOfLines={2}>{status}</Text>
-      <View accessibilityRole="button" accessibilityState={{ disabled: busy }}
-        onPress={busy ? undefined : update ? install : check}
-        w="43%" justify="center" h="100%" opacity={busy ? 0.55 : 'press:0.75'}>
-        <Text color="accent" fontSize={13} fontWeight="700" numberOfLines={2} text="right">
-          {_(messages[update ? installReady ? 'installUpdate' : 'downloadInstall' : 'check'])}
-        </Text>
-      </View>
-    </XStack>
-  </SettingsGroup>;
+    <Text color="muted" lineHeight="20px">{_(messages.channelDetail)}</Text>
+  </>;
 }
 
 export function UpdatePrompt() {

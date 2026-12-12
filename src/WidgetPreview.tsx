@@ -4,7 +4,8 @@ import { YStack } from 'tamagui';
 
 import { historyDays, type ReviewMood } from './activity';
 import { useDashboard } from './dashboardMachine';
-import { getQuestTargets, type WidgetLayout } from './preferences';
+import { useGoals } from './studySettings';
+import type { WidgetLayout } from './preferences';
 import { screenInset, screenMaxWidth } from './screenLayout';
 import { widgetProps } from './widgetDesign';
 import type { WidgetPreviewSize } from './widgetSizeActor';
@@ -36,7 +37,7 @@ export function WidgetPreview({ bounds, layout, horizontalInset, maxHeight, mood
     language,
     layouts: layout ? { ...layouts, [bounds.size]: layout } : layouts,
     transparency: dashboard.transparency,
-    targets: getQuestTargets(),
+    targets: useGoals(),
   });
   const displayWidth = Math.min(Math.min(width, screenMaxWidth) - (screenInset + horizontalInset) * 2,
     bounds.width, maxHeight * bounds.width / bounds.height);

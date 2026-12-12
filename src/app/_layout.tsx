@@ -9,6 +9,8 @@ import { AchievementCelebration } from '../AchievementCelebration';
 import { UpdatePrompt } from '../AppUpdates';
 import { Onboarding, useOnboarding } from '../Onboarding';
 import { ProgressProvider } from '../progressContext';
+import { StudySettings } from '../studySettings';
+import { Rewards } from '../rewardSettingsMachine';
 import { config } from '../../tamagui.config';
 import { DashboardActorContext, useDashboard } from '../dashboardMachine';
 import { FriendsActor } from '../friendsMachine';
@@ -53,7 +55,9 @@ function Navigation() {
 function LocalizedApp() {
   const language = DashboardActorContext.useSelector(({ context }) => context.language);
   return <I18nProvider i18n={getI18n(language)}>
-    <ProgressProvider><FriendsActor.Provider><Navigation /></FriendsActor.Provider></ProgressProvider>
+    <StudySettings.Provider><Rewards.Provider>
+      <ProgressProvider><FriendsActor.Provider><Navigation /></FriendsActor.Provider></ProgressProvider>
+    </Rewards.Provider></StudySettings.Provider>
   </I18nProvider>;
 }
 

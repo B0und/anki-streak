@@ -1,27 +1,29 @@
 import { useLingui } from '@lingui/react';
 import { useActor } from '@xstate/react';
 import { CheckSquare, Square } from 'lucide-react-native';
-import { ScrollView, Text, XStack, YStack } from 'tamagui';
+import { FlatList } from 'react-native';
+import { Input, Text, View, XStack, YStack } from 'tamagui';
 import { setup, types } from 'xstate';
 
-import { getDueReviewExcludedDecks, readDecks, setDueReviewExcludedDecks, type AnkiDeck } from './activity';
+import { readDecks, type AnkiDeck } from './activity';
 import type { Palette } from './appearance';
 import { runAppEffect } from './effectReporting';
 import { messages } from './messages';
-import { settingsIconGap, settingsRowPadding } from './screenLayout';
-import { Action, SettingsIconSlot } from './studyComponents';
+import { StudySettings } from './studySettings';
+import { Action } from './studyComponents';
 
 const deckSetup = setup({
   schemas: {
-    context: types<{ decks: readonly AnkiDeck[]; excluded: readonly string[] }>(),
-    events: { reload: types<void>(), toggle: types<{ id: string }>() },
+    context: types<{ decks: readonly AnkiDeck[]; query: string }>(),
+    events: { reload: types<void>(), search: types<{ value: string }>() },
   },
 });
 
 const dueReviewDecks = deckSetup.createMachine({
   id: 'dueReviewDecks',
-  context: () => ({ decks: [], excluded: getDueReviewExcludedDecks() }),
+  context: () => ({ decks: [], query: '' }),
   initial: 'loading',
+  on: { search: ({ context, event }) => ({ context: { ...context, query: event.value } }) },
   states: {
     loading: {
       invoke: deckSetup.createInvoke({
@@ -30,18 +32,7 @@ const dueReviewDecks = deckSetup.createMachine({
         onError: { target: 'unavailable' },
       }),
     },
-    ready: {
-      on: {
-        reload: { target: 'loading' },
-        toggle: ({ context, event }, enq) => {
-          const excluded = context.excluded.includes(event.id)
-            ? context.excluded.filter((id) => id !== event.id)
-            : [...context.excluded, event.id];
-          enq(setDueReviewExcludedDecks, excluded);
-          return { context: { ...context, excluded } };
-        },
-      },
-    },
+    ready: { on: { reload: { target: 'loading' } } },
     unavailable: { on: { reload: { target: 'loading' } } },
   },
 });
@@ -49,30 +40,38 @@ const dueReviewDecks = deckSetup.createMachine({
 export function DueReviewDecks({ palette }: { palette: Palette }) {
   const { _ } = useLingui();
   const [snapshot, send] = useActor(dueReviewDecks);
-  const { decks, excluded } = snapshot.context;
+  const { decks, query } = snapshot.context;
+  const excluded = StudySettings.useSelector(({ context }) => context.excluded);
+  const study = StudySettings.useActorRef();
   const loading = snapshot.matches('loading');
-  const unavailable = snapshot.matches('unavailable');
-
-  return <YStack gap={6} pt={12} borderTopWidth={1} borderTopColor="border-color">
-    <Text accessibilityRole="header" color="color" fontWeight="700">{_(messages.excludedDueDecks)}</Text>
-    <Text color="muted" fontSize={13}>{_(messages.excludedDueDecksDetail)}</Text>
-    <ScrollView h={136} mx={-settingsRowPadding} nestedScrollEnabled>
-      {decks.map(({ id, name }) => {
+  const term = query.trim().toLowerCase();
+  const visible = decks.filter(({ name }) => name.toLowerCase().includes(term));
+  const empty = loading ? 'loadingDueDecks' : snapshot.matches('unavailable') ? 'unavailableDueDecks'
+    : decks.length ? 'noMatches' : 'emptyDueDecks';
+  return <YStack flex={1} gap={10} pb={12}>
+    <Text color="muted" lineHeight="20px">{_(messages.excludedDueDecksDetail)}</Text>
+    <Input accessibilityLabel={_(messages.findDeck)} placeholder={_(messages.findDeck)} minH={48}
+      value={query} onChangeText={(value) => send({ type: 'search', value })} bg="surface" color="color" rounded={14} />
+    <XStack items="center" justify="space-between">
+      <Text color="color" fontWeight="600">{_(messages.exclusionCount.id, { count: excluded.length })}</Text>
+      <View accessibilityRole="button" minH={48} justify="center" px={8} accessibilityState={{ disabled: !excluded.length }}
+        onPress={excluded.length ? () => study.send({ type: 'exclude', ids: [] }) : undefined}>
+        <Text color={excluded.length ? 'accent' : 'muted'}>{_(messages.clearAll)}</Text>
+      </View>
+    </XStack>
+    <FlatList style={{ flex: 1 }} keyboardShouldPersistTaps="handled" data={snapshot.matches('ready') ? visible : []}
+      keyExtractor={({ id }) => id} extraData={excluded}
+      ListEmptyComponent={<Text color="muted" accessibilityLiveRegion="polite">{_(messages[empty])}</Text>}
+      renderItem={({ item: { id, name } }) => {
         const checked = excluded.includes(id);
-        return <XStack key={id} accessibilityRole="checkbox" accessibilityState={{ checked }}
-          onPress={loading || unavailable ? undefined : () => send({ type: 'toggle', id })} minH={48}
-          px={settingsRowPadding} py={8} gap={settingsIconGap} items="center"
-          rounded={9} bg={checked ? 'subtle' : 'surface'} opacity="press:0.75">
-          <SettingsIconSlot>
-            {checked ? <CheckSquare size={18} color={palette.accent} /> : <Square size={18} color={palette.muted} />}
-          </SettingsIconSlot>
-          <Text color="color" flex={1}>{name}</Text>
+        return <XStack accessibilityRole="checkbox" accessibilityState={{ checked }}
+          onPress={() => study.send({ type: 'exclude', ids: checked ? excluded.filter((other) => other !== id) : [...excluded, id] })}
+          minH={54} px={14} py={10} gap={12} items="center" borderBottomWidth={1} borderBottomColor="border-color"
+          bg={checked ? 'subtle' : 'surface'} opacity="press:0.75">
+          <Text color={checked ? 'accent' : 'color'} flex={1}>{name}</Text>
+          {checked ? <CheckSquare size={20} color={palette.accent} /> : <Square size={20} color={palette.muted} />}
         </XStack>;
-      })}
-      {(decks.length === 0 || unavailable) && <Text color="muted" mx={settingsRowPadding} accessibilityLiveRegion="polite">
-        {_(messages[unavailable ? 'unavailableDueDecks' : loading ? 'loadingDueDecks' : 'emptyDueDecks'])}
-      </Text>}
-    </ScrollView>
+      }} />
     <Action disabled={loading} onPress={() => send({ type: 'reload' })}>{_(messages.reloadDueDecks)}</Action>
   </YStack>;
 }

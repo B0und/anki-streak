@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Button, Image, Text, View, XStack, YStack } from 'tamagui';
 
 import { countUpMachine } from './countUpMachine';
-import { cardContentInset, settingsIconWidth } from './screenLayout';
+import { cardContentInset } from './screenLayout';
 
 export function Action({ children, onPress, primary, disabled }: {
   children: ReactNode; onPress(): void; primary?: boolean; disabled?: boolean;
@@ -42,10 +42,6 @@ export function Section({ title, children }: { title: string; children: ReactNod
       {children}
     </YStack>
   );
-}
-
-export function SettingsIconSlot({ children }: { children: ReactNode }) {
-  return <View w={settingsIconWidth} shrink={0} items="center">{children}</View>;
 }
 
 function AnimatedCount({ value, delay }: { value: number; delay: number }) {

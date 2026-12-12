@@ -2,21 +2,20 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { waitFor } from 'xstate';
+import { createActor, SimulatedClock, waitFor } from 'xstate';
 import type { WidgetProps } from '../src/AnkiWidget';
 import { characterPalettes } from '../src/character-palettes';
 // oxlint-disable-next-line import/no-namespace -- The fixture builds and imports the complete production module.
-import type * as WidgetRefreshModule from '../src/widgetRefresh';
+import type * as WidgetRefreshModule from './widget-settings-entry';
 
-const source = fileURLToPath(new URL('../src/widgetRefresh.ts', import.meta.url));
 const mutate = process.argv.includes('--mutate-freshness');
 const hostKey = '__ankiWidgetVerificationHost';
 
 async function bundleWidget() {
   const result = await Bun.build({
-    entrypoints: [source],
+    entrypoints: [fileURLToPath(new URL('./widget-settings-entry.ts', import.meta.url))],
     target: 'bun',
-    external: ['effect', 'xstate'],
+    external: ['effect', 'xstate', '@xstate/react'],
     plugins: [{
       name: 'widget-verification-host',
       setup(build) {
@@ -63,7 +62,7 @@ function makeHost() {
   };
   const first = holdNext();
   const state = {
-    reviews: 2, streak: 20, theme: 'miku', language: 'en', transparency: 0, layout: 'first',
+    excluded: new Set<string>(), reads: 0, reviews: 2, streak: 20, theme: 'miku', language: 'en', transparency: 0, layout: 'first',
     clock: { at: 1_795_788_900_000, zone: 'Europe/Moscow', offset: 10_800_000, changes: 0, changedAt: 0 },
   };
   const publications: WidgetProps[] = [];
@@ -76,9 +75,12 @@ function makeHost() {
       getWidgetTheme: () => state.theme,
       getWidgetBackgroundTransparency: () => state.transparency,
       setWidgetBackgroundTransparency(value: number) { state.transparency = value; },
+      getDueReviewExcludedDecks: () => [...state.excluded],
+      setDueReviewExcludedDecks(ids: readonly string[]) { state.excluded = new Set(ids); },
       async readActivity() {
+        state.reads++;
         return {
-          kind: 'ready', today: state.reviews, newToday: 1, dueReviews: 0, streak: state.streak,
+          kind: 'ready', today: state.reviews, newToday: 1, dueReviews: state.excluded.size, streak: state.streak,
           history: { counts: [0, 1, 0, 1, 2, 0, state.reviews], todayRow: 2 }, dailyReviewed: state.reviews, dailyLearned: 1,
           clock: { ...state.clock },
         };
@@ -223,6 +225,9 @@ try {
   questsHost.first.finish();
   Reflect.set(globalThis, hostKey, questsHost);
   const quests = await loadWidgetModule('?quests');
+  const clock = new SimulatedClock();
+  const study = createActor(quests.studySettings, { clock }).start();
+  const editor = createActor(quests.goalEditor, { input: study.getSnapshot().context.goals }).start();
   try {
     await quests.refreshWidget();
     const initial = latestPublication(questsHost).cards;
@@ -233,16 +238,41 @@ try {
     const blocked = questsHost.holdNext();
     quests.republishWidgetAppearance();
     await blocked.start;
-    questsHost.preferences.set('reviewTarget', '2');
-    questsHost.preferences.set('newTarget', '1');
-    quests.republishWidgetAppearance();
+    questsHost.preferences.set('milestone', 'finishDue');
+    editor.send({ type: 'edit', key: 'reviews', value: '2a' });
+    editor.send({ type: 'edit', key: 'newCards', value: '1' });
+    assert.equal(questsHost.preferences.has('reviewTarget'), false);
+    study.send({ type: 'save', goals: { reviews: 0, newCards: 1 } });
+    assert.equal(study.getSnapshot().context.previous, null);
+    const draft = editor.getSnapshot().context;
+    study.send({ type: 'save', goals: { reviews: Number(draft.reviews), newCards: Number(draft.newCards) } });
+    assert.equal(questsHost.preferences.get('milestone'), 'finishDue');
     blocked.finish();
     await waitFor(quests.widgetRefreshActor, (snapshot) => snapshot.matches({ appearance: 'quiet' }), waitOptions);
     const updated = latestPublication(questsHost).cards;
     assert.ok(updated?.tall?.quests);
     assert.equal(updated.tall.value, '4/4');
     assert.deepEqual(updated.tall.quests.goals.map((goal) => goal.fraction), [1, 1]);
+    study.send({ type: 'undo' });
+    await waitFor(quests.widgetRefreshActor, (snapshot) => snapshot.matches({ appearance: 'quiet' }), waitOptions);
+    assert.deepEqual(latestPublication(questsHost).cards?.tall?.quests?.goals.map((goal) => goal.value), ['2/20', '1/5']);
+    study.send({ type: 'save', goals: { reviews: 30, newCards: 10 } });
+    clock.increment(6000);
+    study.send({ type: 'undo' });
+    assert.equal(questsHost.preferences.get('reviewTarget'), '30');
+    const before = questsHost.state.reads;
+    study.send({ type: 'exclude', ids: ['1'] });
+    clock.increment(300);
+    study.send({ type: 'exclude', ids: ['1', '2'] });
+    clock.increment(300);
+    assert.equal(questsHost.state.reads, before);
+    clock.increment(100);
+    await waitFor(quests.widgetRefreshActor, ({ context }) =>
+      context.activity?.kind === 'ready' && context.activity.dueReviews === 2, waitOptions);
+    assert.equal(questsHost.state.reads, before + 1);
   } finally {
+    editor.stop();
+    study.stop();
     quests.widgetRefreshActor.stop();
   }
   const travelling = makeHost();

@@ -9,6 +9,16 @@ msgstr ""
 msgid "socialStreakDays"
 msgstr "{count, plural, one {# day} other {# days}}"
 
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "newSummary"
+msgstr "{count, plural, one {# new card} other {# new cards}}"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "reviewSummary"
+msgstr "{count, plural, one {# review} other {# reviews}}"
+
 #. Number of weeks visible in the review history.
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -26,6 +36,11 @@ msgstr "{count, plural, one {Every day} other {Every # days}}"
 #: src/messages.ts
 msgid "widgetStreakPending"
 msgstr "{count} · pending"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "exclusionCount"
+msgstr "{count} excluded"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -178,8 +193,18 @@ msgstr "AnkiDroid connected"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "connected"
+msgstr "AnkiDroid connected"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "sync"
 msgstr "AnkiDroid sync"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "app"
+msgstr "App"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -236,11 +261,21 @@ msgstr "Beta"
 msgid "socialCancel"
 msgstr "Cancel"
 
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "goalReviews"
+msgstr "Cards reviewed"
+
 #. Captions the large count of cards reviewed today in Study Pulse. Use lowercase.
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "pulseToday"
 msgstr "cards today"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "celebrations"
+msgstr "Celebrations"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -261,11 +296,6 @@ msgstr "Check for updates"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
-msgid "excludedDueDecksDetail"
-msgstr "Checked decks don’t count toward this milestone. Select subdecks individually."
-
-#. js-lingui-explicit-id
-#: src/messages.ts
 msgid "checking"
 msgstr "Checking for updates…"
 
@@ -273,6 +303,16 @@ msgstr "Checking for updates…"
 #: src/friendsMessages.ts
 msgid "socialLoadingInvite"
 msgstr "Checking invite…"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "chooseMilestone"
+msgstr "Choose one milestone per study day."
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "clearAll"
+msgstr "Clear all"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -309,6 +349,11 @@ msgstr "Connect later"
 #: src/messages.ts
 msgid "onboardingConnect"
 msgstr "Connect your reviews"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "connectedAt"
+msgstr "Connected · Checked at {time}"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -398,6 +443,16 @@ msgstr "Daily Focus"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "goals"
+msgstr "Daily goals"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "goalsSaved"
+msgstr "Daily goals saved"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "newTarget"
 msgstr "Daily new-card target"
 
@@ -439,9 +494,29 @@ msgid "streak"
 msgstr "Day streak"
 
 #. js-lingui-explicit-id
+#: src/messages.ts
+msgid "decreaseGoal"
+msgstr "Decrease {label}"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "defaults"
+msgstr "Defaults"
+
+#. js-lingui-explicit-id
 #: src/friendsMessages.ts
 msgid "socialDeleteAccount"
 msgstr "Delete account"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "discard"
+msgstr "Discard"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "discardTitle"
+msgstr "Discard changes to daily goals?"
 
 #. Name displayed to friends. It can differ from the user's Google name.
 #. js-lingui-explicit-id
@@ -483,8 +558,18 @@ msgstr "Each invite link works once and expires in 24 hours."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "goalInvalid"
+msgstr "Enter a number from 1 to 9,999."
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "excludedDueDecks"
 msgstr "Excluded decks"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "findDeck"
+msgstr "Find a deck"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -495,6 +580,11 @@ msgstr "Finish a day’s due reviews."
 #: src/messages.ts
 msgid "finishDue"
 msgstr "Finish due reviews"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "firstShort"
+msgstr "First review"
 
 #. Celebrate the first Anki card reviewed that day.
 #. js-lingui-explicit-id
@@ -568,6 +658,11 @@ msgstr "Home widget preview"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "increaseGoal"
+msgstr "Increase {label}"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "missing"
 msgstr "Install AnkiDroid to see your review activity."
 
@@ -596,6 +691,11 @@ msgstr "Invite link copied"
 #: src/friendsMessages.ts
 msgid "socialInvites"
 msgstr "Invites"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "keepEditing"
+msgstr "Keep editing"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -686,11 +786,6 @@ msgstr "Milestone"
 msgid "rewardToast"
 msgstr "Milestone reached!"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "targetInput"
-msgstr "Milestone target"
-
 #. Short lowercase form of monday under the widget week bar.
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -715,6 +810,11 @@ msgstr "More"
 msgid "newCards"
 msgstr "New"
 
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "goalNew"
+msgstr "New cards"
+
 #. Number of cards answered for the first time today.
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -738,8 +838,18 @@ msgstr "No friends yet."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "noMatches"
+msgstr "No matching decks."
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "noReviewsDue"
 msgstr "No reviews due today"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "off"
+msgstr "Off"
 
 #. Section for reports too old to rank.
 #. js-lingui-explicit-id
@@ -785,6 +895,11 @@ msgstr "pending"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "personal"
+msgstr "Personal"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "previewUnavailable"
 msgstr "Preview unavailable"
 
@@ -793,6 +908,11 @@ msgstr "Preview unavailable"
 #: src/friendsMessages.ts
 msgid "socialProfile"
 msgstr "Profile"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "profileInvites"
+msgstr "Profile and invites"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -935,6 +1055,11 @@ msgid "saturday"
 msgstr "Sat"
 
 #. js-lingui-explicit-id
+#: src/messages.ts
+msgid "saveGoals"
+msgstr "Save goals"
+
+#. js-lingui-explicit-id
 #: src/friendsMessages.ts
 msgid "socialSaveName"
 msgstr "Save name"
@@ -949,6 +1074,11 @@ msgstr "See what you’ve studied, keep your streak going, and give your favorit
 #: src/messages.ts
 msgid "choose"
 msgstr "Selected"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "excludedDueDecksDetail"
+msgstr "Selected decks are left out of the due count in Anki Streak. Choose subdecks separately."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -996,6 +1126,11 @@ msgstr "Stable"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "channelDetail"
+msgstr "Stable gets regular updates. Beta checks for a preview paired with your installed version."
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "startReviews"
 msgstr "Start today’s reviews"
 
@@ -1024,6 +1159,11 @@ msgstr "Streak First"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "targetInput"
+msgstr "Streak interval in days"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "streakTarget"
 msgstr "Streak milestones"
 
@@ -1043,6 +1183,11 @@ msgstr "Streak, review history, and daily averages"
 #: src/messages.ts
 msgid "widgetStreakCount"
 msgstr "Streak: {count}"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "study"
+msgstr "Study"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -1083,6 +1228,11 @@ msgstr "Themes"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "goalDetail"
+msgstr "These targets apply to daily quests, widgets and any matching celebration."
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "monthStreakAward"
 msgstr "Thirty Strong"
 
@@ -1120,6 +1270,11 @@ msgstr "Today"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "goalPreview"
+msgstr "Today with these goals"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "focusDetail"
 msgstr "Today’s reviews at a glance"
 
@@ -1154,6 +1309,11 @@ msgstr "tue"
 #: src/messages.ts
 msgid "tuesday"
 msgstr "Tue"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "undo"
+msgstr "Undo"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -1203,6 +1363,11 @@ msgstr "wed"
 #: src/messages.ts
 msgid "wednesday"
 msgstr "Wed"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "whenReached"
+msgstr "When you reach it"
 
 #. js-lingui-explicit-id
 #: src/messages.ts

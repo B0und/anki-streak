@@ -12,7 +12,7 @@ import { messages, type Message } from './messages';
 import { appearanceOptions, getLanguage, getWidgetLayouts, languageOptions, preference, settings, widgetLayouts, type Appearance,
   type LanguagePreference, type WidgetLayout, type WidgetSize } from './preferences';
 import type { WidgetTheme } from './themes';
-import { changeWidgetBackgroundTransparency, refreshAfterPermissionRequest, refreshWidget,
+import { changeWidgetBackgroundTransparency, refreshAfterCurrentRead, refreshWidget,
   republishWidgetAppearance, widgetRefreshActor } from './widgetRefresh';
 
 type AndroidRequest = 'permission' | 'settings' | 'notifications' | 'pin' | 'open';
@@ -28,7 +28,7 @@ const androidRequest = Effect.fnUntraced(function*(request: AndroidRequest): Eff
           reportEffectFailure('android.settings'), Effect.as(null), Effect.orElseSucceed(() => 'settingsError' as const),
         );
       }
-      yield* Effect.tryPromise(() => refreshAfterPermissionRequest()).pipe(Effect.ignore);
+      yield* Effect.tryPromise(() => refreshAfterCurrentRead()).pipe(Effect.ignore);
       return null;
     }
     case 'settings':
@@ -206,6 +206,7 @@ export function useDashboard() {
     ...context,
     activity,
     initialCheckComplete: check !== null || widget.matches({ data: 'failed' }),
+    syncStatus: check?.activity.kind ?? (widget.matches({ data: 'failed' }) ? 'unavailable' as const : undefined),
     lastCheckedAt: check?.checkedAt,
     mood: activity?.kind === 'ready' ? activity.mood : 'waiting' as const,
     notice: context.notice ?? (appearanceError ? 'widgetAppearanceFailed' as const

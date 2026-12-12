@@ -47,10 +47,6 @@ export function getWidgetLayouts(): Record<WidgetSize, WidgetLayout> {
   return { compact: getWidgetLayout('compact'), tall: getWidgetLayout('tall') };
 }
 
-export function hasTarget(milestone: Milestone): milestone is keyof typeof defaultTargets {
-  return milestone in defaultTargets;
-}
-
 export function getTarget(key: keyof typeof defaultTargets): number {
   const target = Number(settings.getPreference(key));
   return Number.isInteger(target) && target >= 1 && target <= 9999 ? target : defaultTargets[key];

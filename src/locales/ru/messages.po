@@ -9,6 +9,16 @@ msgstr ""
 msgid "socialStreakDays"
 msgstr "{count, plural, one {# день} few {# дня} many {# дней} other {# дня}}"
 
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "newSummary"
+msgstr "{count, plural, one {# новая карточка} few {# новые карточки} many {# новых карточек} other {# новой карточки}}"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "reviewSummary"
+msgstr "{count, plural, one {# повтор} few {# повтора} many {# повторов} other {# повтора}}"
+
 #. Number of weeks visible in the review history.
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -26,6 +36,11 @@ msgstr "Интервал в днях: {count}"
 #: src/messages.ts
 msgid "widgetStreakPending"
 msgstr "{count} · уточняется"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "exclusionCount"
+msgstr "Исключено: {count}"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -178,8 +193,18 @@ msgstr "AnkiDroid подключён"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "connected"
+msgstr "AnkiDroid подключён"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "sync"
 msgstr "Синхронизация с AnkiDroid"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "app"
+msgstr "Приложение"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -236,11 +261,21 @@ msgstr "Бета"
 msgid "socialCancel"
 msgstr "Отмена"
 
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "goalReviews"
+msgstr "Повторы"
+
 #. Captions the large count of cards reviewed today in Study Pulse. Use lowercase.
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "pulseToday"
 msgstr "карточек сегодня"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "celebrations"
+msgstr "Награды"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -261,11 +296,6 @@ msgstr "Проверить обновления"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
-msgid "excludedDueDecksDetail"
-msgstr "Отмеченные колоды не учитываются для этой награды. Подколоды выбираются отдельно."
-
-#. js-lingui-explicit-id
-#: src/messages.ts
 msgid "checking"
 msgstr "Проверяем обновления…"
 
@@ -273,6 +303,16 @@ msgstr "Проверяем обновления…"
 #: src/friendsMessages.ts
 msgid "socialLoadingInvite"
 msgstr "Проверяем приглашение…"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "chooseMilestone"
+msgstr "Выберите один повод для награды за учебный день."
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "clearAll"
+msgstr "Снять все"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -309,6 +349,11 @@ msgstr "Подключить позже"
 #: src/messages.ts
 msgid "onboardingConnect"
 msgstr "Подключи повторы"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "connectedAt"
+msgstr "Подключено · Проверка в {time}"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -398,6 +443,16 @@ msgstr "Фокус на сегодня"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "goals"
+msgstr "Цели на день"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "goalsSaved"
+msgstr "Цели сохранены"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "newTarget"
 msgstr "Цель по новым карточкам"
 
@@ -439,9 +494,29 @@ msgid "streak"
 msgstr "Дней подряд"
 
 #. js-lingui-explicit-id
+#: src/messages.ts
+msgid "decreaseGoal"
+msgstr "Уменьшить: {label}"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "defaults"
+msgstr "По умолчанию"
+
+#. js-lingui-explicit-id
 #: src/friendsMessages.ts
 msgid "socialDeleteAccount"
 msgstr "Удалить аккаунт"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "discard"
+msgstr "Сбросить"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "discardTitle"
+msgstr "Сбросить изменения целей?"
 
 #. Name displayed to friends. It can differ from the user's Google name.
 #. js-lingui-explicit-id
@@ -483,8 +558,18 @@ msgstr "Ссылку можно использовать один раз в те
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "goalInvalid"
+msgstr "Введите число от 1 до 9999."
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "excludedDueDecks"
 msgstr "Исключённые колоды"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "findDeck"
+msgstr "Поиск колоды"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -495,6 +580,11 @@ msgstr "Заверши все повторы за день."
 #: src/messages.ts
 msgid "finishDue"
 msgstr "Завершение повторов на сегодня"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "firstShort"
+msgstr "Первая карточка"
 
 #. Celebrate the first Anki card reviewed that day.
 #. js-lingui-explicit-id
@@ -568,6 +658,11 @@ msgstr "Предпросмотр виджета"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "increaseGoal"
+msgstr "Увеличить: {label}"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "missing"
 msgstr "Установи AnkiDroid, чтобы увидеть статистику."
 
@@ -596,6 +691,11 @@ msgstr "Ссылка на приглашение скопирована"
 #: src/friendsMessages.ts
 msgid "socialInvites"
 msgstr "Приглашения"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "keepEditing"
+msgstr "Продолжить"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -686,11 +786,6 @@ msgstr "Повод для награды"
 msgid "rewardToast"
 msgstr "Цель достигнута!"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "targetInput"
-msgstr "Значение цели"
-
 #. Short lowercase form of monday under the widget week bar.
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -715,6 +810,11 @@ msgstr "Больше"
 msgid "newCards"
 msgstr "Новые"
 
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "goalNew"
+msgstr "Новые карты"
+
 #. Number of cards answered for the first time today.
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -738,8 +838,18 @@ msgstr "Друзей пока нет."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "noMatches"
+msgstr "Подходящих колод нет."
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "noReviewsDue"
 msgstr "На сегодня повторов нет"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "off"
+msgstr "Выкл."
 
 #. Section for reports too old to rank.
 #. js-lingui-explicit-id
@@ -785,6 +895,11 @@ msgstr "уточняется"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "personal"
+msgstr "Личные настройки"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "previewUnavailable"
 msgstr "Предпросмотр недоступен"
 
@@ -793,6 +908,11 @@ msgstr "Предпросмотр недоступен"
 #: src/friendsMessages.ts
 msgid "socialProfile"
 msgstr "Профиль"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "profileInvites"
+msgstr "Профиль и приглашения"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -935,6 +1055,11 @@ msgid "saturday"
 msgstr "Сб"
 
 #. js-lingui-explicit-id
+#: src/messages.ts
+msgid "saveGoals"
+msgstr "Сохранить цели"
+
+#. js-lingui-explicit-id
 #: src/friendsMessages.ts
 msgid "socialSaveName"
 msgstr "Сохранить имя"
@@ -949,6 +1074,11 @@ msgstr "Следи за занятиями, продолжай серию и р�
 #: src/messages.ts
 msgid "choose"
 msgstr "Выбрано"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "excludedDueDecksDetail"
+msgstr "Anki Streak не учитывает отмеченные колоды при подсчёте оставшихся повторов. Подколоды выбираются отдельно."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -996,6 +1126,11 @@ msgstr "Стабильный"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "channelDetail"
+msgstr "Стабильный канал получает обычные обновления. В бета-канале доступны тестовые сборки для вашей версии."
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "startReviews"
 msgstr "Начать повторения"
 
@@ -1024,6 +1159,11 @@ msgstr "Серия на первом плане"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "targetInput"
+msgstr "Интервал в днях"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "streakTarget"
 msgstr "Длина серии"
 
@@ -1043,6 +1183,11 @@ msgstr "Серия, история занятий и средние показа
 #: src/messages.ts
 msgid "widgetStreakCount"
 msgstr "Серия: {count}"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "study"
+msgstr "Занятия"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -1083,6 +1228,11 @@ msgstr "Темы"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "goalDetail"
+msgstr "Эти цели используются в заданиях, виджетах и соответствующих наградах."
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "monthStreakAward"
 msgstr "Тридцать дней"
 
@@ -1120,6 +1270,11 @@ msgstr "Сегодня"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "goalPreview"
+msgstr "Сегодня с этими целями"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "focusDetail"
 msgstr "Повторы за сегодня"
 
@@ -1154,6 +1309,11 @@ msgstr "вт"
 #: src/messages.ts
 msgid "tuesday"
 msgstr "Вт"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "undo"
+msgstr "Отменить"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -1203,6 +1363,11 @@ msgstr "ср"
 #: src/messages.ts
 msgid "wednesday"
 msgstr "Ср"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "whenReached"
+msgstr "При достижении цели"
 
 #. js-lingui-explicit-id
 #: src/messages.ts

@@ -18,7 +18,13 @@ Tap the widget to open Anki Streak. In **Widget → Character**, choose Miku, 2B
 
 **Today** shows your streak, today's reviews and first-time answers, both daily averages, and the full heatmap. In **Widget**, use **Character** to change the character across the app and home-screen widget. The preview starts with today's mood. Tap the face to preview the other mood. If you pin widgets with different dimensions, choose the one you want to preview. Tap **Layout** to choose Compact and Tall designs in the same picker. **Study Pulse** is a compact layout with a portrait on the left and three stats below today's count. **Daily Progress** shows today’s reviews and your streak, with daily averages in Compact and this week’s progress in Tall. **Daily Focus** and **Streak First** emphasize a single number.
 
-In **Settings**, see how AnkiDroid sync works and check when Anki Streak last read your data. Follow Android's appearance and language or choose a light or dark appearance and English or Russian. You can also choose a celebration for the first review, clearing due reviews, a daily review target, a daily new-card target, or every set number of streak days. Set the target and turn notifications and the count-up animation on or off independently. The app celebrates once per day, using a 4 a.m. local reset for the reward. Android schedules background checks, so notifications can arrive after you finish studying.
+## Settings
+
+Open **Settings → Daily goals** to set review and new-card targets. Tap a preset or enter a number from 1 to 9,999. Preview today’s progress before saving. **Undo** restores both previous targets for six seconds after you save. Daily Quests and the widget use these targets regardless of which celebration you choose.
+
+In **Settings → Excluded decks**, search for decks to leave out of the due count. Select subdecks individually. The exclusions affect the review button on Today, the clear-queue quest, achievement and celebration. They don’t remove cards from AnkiDroid.
+
+Open **Settings → AnkiDroid sync** to refresh counts, check the last read time or manage permissions. Follow Android's appearance and language or choose a light or dark appearance and English or Russian. Open **Settings → Celebrations** to choose a celebration for the first review, clearing due reviews, a daily review target, a daily new-card target, or every set number of streak days. Set the target and turn notifications and the count-up animation on or off independently. The app celebrates once per day, using a 4 a.m. local reset for the reward. Android schedules background checks, so notifications can arrive after you finish studying.
 
 ## Leaderboards and friends
 
@@ -28,7 +34,7 @@ See [Google sign-in with Turso](docs/turso-oauth.md#run-the-leaderboard-server) 
 
 ## Update the app
 
-Install an updater-enabled APK once to enable update checks. Anki Streak checks GitHub Releases when you open the app and every five minutes while it is active. The Settings tab shows a badge when an update is available. **Check for updates** in Settings runs a check immediately.
+Install an updater-enabled APK once to enable update checks. Anki Streak checks GitHub Releases when you open the app and every five minutes while it is active. The Settings tab shows a badge when an update is available. **Check for updates** in **Settings → App updates** runs a check immediately.
 
 When an update appears, tap **Download and install**. If Android opens its install permission settings, allow installs from Anki Streak, return to the app, and tap **Install update**. Confirm the update in the Android installer. In-place updates keep app settings and pinned widgets.
 
@@ -76,5 +82,6 @@ The dashboard and its screens observe XState 6 actors. Effect 4 handles provider
 | App preferences and Android requests | [Dashboard actor](src/dashboardMachine.ts). Starts a read on foreground, persists appearance changes, and runs one Android request at a time. |
 | Widget updates | [Refresh actor](src/widgetRefresh.ts). Concurrent reads join one refresh, appearance changes are debounced, and the latest completed publication survives a thrown refresh failure. |
 | Updates | [Update actor](src/updateMachine.ts). Checks, downloads, and hands the APK off to the Android installer. Android verifies the APK signature and owns installation. |
-| Rewards | [Settings actor](src/rewardSettingsMachine.ts) tracks permission and target edits. [Celebration](src/celebrationMachine.ts) and [count-up](src/countUpMachine.ts) actors own display timing. |
+| Study settings | [Study settings actor](src/studySettings.ts) saves goals, handles undo and refreshes the due count after deck exclusions change. |
+| Rewards | [Settings actor](src/rewardSettingsMachine.ts) tracks the milestone, streak interval and notification permission. [Celebration](src/celebrationMachine.ts) and [count-up](src/countUpMachine.ts) actors own display timing. |
 | Widget preview | [Widget preview](src/WidgetPreview.tsx) and the launcher share the Expo Widgets layout. The [patch](patches/expo-widgets@58.0.29.patch) hosts native previews and supplies launcher dimensions. |

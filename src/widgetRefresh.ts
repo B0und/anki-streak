@@ -216,7 +216,7 @@ export async function refreshWidget(): Promise<AnkiActivity> {
   return result.context.check.activity;
 }
 
-export async function refreshAfterPermissionRequest(): Promise<AnkiActivity> {
+export async function refreshAfterCurrentRead(): Promise<AnkiActivity> {
   await waitFor(widgetRefreshActor, (snapshot) => !snapshot.matches({ data: 'reading' }) && !snapshot.matches({ data: 'publishing' }));
   return refreshWidget();
 }

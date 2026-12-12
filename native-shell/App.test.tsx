@@ -17,7 +17,7 @@ runTest('navigate standalone screens and switch channel', async () => {
         check: (channel: unknown) => (channel === 'stable' ? { version: '1.5.0', size: 50 } : null),
         action: () => null,
         install: (data: unknown) => {
-          target = data;
+          target = data && typeof data === 'object' && 'channel' in data ? data.channel : undefined;
           return 'ready';
         },
       },
@@ -26,13 +26,12 @@ runTest('navigate standalone screens and switch channel', async () => {
   expect(app.shows('Anki Streak')).toBe(true);
   await app.press('Connect AnkiDroid');
   await app.press('Settings');
-  expect(app.shows('Check for OTA updates')).toBe(true);
-  await app.press('Check for OTA updates');
-  expect(app.shows('Interface is up to date')).toBe(true);
+  expect(app.shows('Check for updates')).toBe(true);
+  await app.press('Check for updates');
   await app.press('Stable');
 
-  expect(app.shows('Download and install')).toBe(true);
-  await app.press('Download and install');
+  expect(app.shows('Switch to Stable')).toBe(true);
+  await app.press('Switch to Stable');
   expect(target).toBe('stable');
   await app.press('Progress');
   await app.press('Widget');
@@ -151,4 +150,45 @@ runTest('connected study dashboard and new progress counts', async () => {
   await app.press('Settings');
   await app.press('Русский');
   expect(app.shows('English')).toBe(true);
+});
+runTest('update from the bottom bar, retry and keep the downloaded installer', async () => {
+  let tries = 0;
+  const app = await open('./App.tsx', {
+    host: {
+      handlers: {
+        connect: () => snapshot,
+        check: () => ({ version: '1.5.0-beta.7', size: 31_000_000, notes: 'Faster widgets' }),
+        install: () => {
+          if (!tries++) throw new Error('offline');
+          return 'ready';
+        },
+      },
+    },
+  });
+  await app.press('Update');
+  await app.press('Try again');
+  await app.press('Later');
+  await app.press('Settings');
+  expect(app.shows('Faster widgets')).toBe(true);
+  expect(app.shows('Install update')).toBe(true);
+  expect(tries).toBe(2);
+});
+runTest('continue after Android grants install permission only once', async () => {
+  let calls = 0;
+  const app = await open('./App.tsx', {
+    host: {
+      handlers: {
+        connect: () => snapshot,
+        check: () => ({ version: '1.5.0-beta.7', size: 31_000_000 }),
+        install: () => (++calls === 1 ? 'permission' : 'ready'),
+      },
+    },
+  });
+  await app.press('Update');
+  await app.host.send('active', true);
+  expect(calls).toBe(1);
+  await app.host.send('installAllowed', true);
+  expect(calls).toBe(2);
+  await app.press('Settings');
+  expect(app.shows('Download complete')).toBe(true);
 });

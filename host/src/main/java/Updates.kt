@@ -20,6 +20,8 @@ class ApkUpdateProvider : FileProvider()
 
 
 class Updates(private val context: Context) {
+  @Volatile private var offered: org.json.JSONObject? = null
+
   fun checkRelease(stable: Boolean): org.json.JSONObject {
     val installed = installedPackage()
     require(installed.signerDigests() == setOf(RELEASE_CERTIFICATE))
@@ -46,21 +48,41 @@ class Updates(private val context: Context) {
     val digest = asset.getString("digest").removePrefix("sha256:")
     val size = asset.getLong("size")
     require(sha256Hex.matches(digest) && size in 1..MAX_APK_BYTES)
-    return org.json.JSONObject().put("version",tag.drop(1)).put("size",size).put("digest",digest)
+    val notes = release.optString("body").lineSequence().map { it.trim() }
+      .filter { it.startsWith("- ") }.take(3).joinToString("\n") { "• " + it.drop(2).replace("**", "") }.take(460)
+    return org.json.JSONObject().put("version",tag.drop(1)).put("size",size).put("digest",digest).put("notes",notes)
+      .also { offered = it }
   }
 
-  fun download(stable: Boolean, progress: (org.json.JSONObject) -> Unit): File {
+  fun download(stable: Boolean, version: String, progress: (org.json.JSONObject) -> Unit): File {
     val installed = installedPackage()
-    val release = checkRelease(stable)
+    val release = offered?.takeIf { it.getString("version") == version && version.contains("-beta.") != stable }
+      ?: checkRelease(stable)
+    if (release.getString("version") != version) error("current")
     val tag = "v"+release.getString("version")
     val size = release.getLong("size")
     val digest = release.getString("digest")
     val dir = File(context.cacheDir,"app-update").apply { mkdirs() }
+    val apk = File(dir,"Anki-Streak.apk")
+    if (apk.isFile && apk.length() == size) {
+      val hash = MessageDigest.getInstance("SHA-256")
+      apk.inputStream().use { stream ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+          val count = stream.read(buffer)
+          if (count < 0) break
+          hash.update(buffer, 0, count)
+        }
+      }
+      if (hash.digest().toHex() == digest) {
+        validateUpdate(apk, installed, tag)
+        return apk
+      }
+    }
     val pending = File.createTempFile("update-", ".apk", dir)
     try {
       downloadApk(tag,size,pending,digest,progress)
       validateUpdate(pending, installed, tag)
-      val apk = File(dir,"Anki-Streak.apk")
       check(pending.renameTo(apk))
       return apk
     } finally { pending.delete() }

@@ -1,3 +1,4 @@
+import { UpdateAction } from './Update';
 import { version } from './generated/data';
 import { View, Text } from 'nsh';
 import { Input, Switch } from 'nsh/base';
@@ -10,8 +11,6 @@ import {
   colors as c,
   t,
   local,
-  ota,
-  install,
   build,
   selectChannel,
   checkRelease,
@@ -34,32 +33,29 @@ export function Settings() {
   return (
     <View style={{ gap: 14 }}>
       <Card title={t('updates')}>
-        <Label value={'NSH · ' + version + ' · ' + build()} />
-        <Button
-          label={local('Check for OTA updates', 'Проверить OTA-обновления')}
-          icon="download"
-          tap={() => void ota()}
-          disabled={state().busy}
-        />
-        <If when={state().ota}>
-          <Text accessibilityLiveRegion="polite" style={{ color: c().accent }}>
-            {state().ota}
-          </Text>
-        </If>
-        <Label value={t('releaseChannel')} />
+        <Label value={version + ' · NSH ' + build()} />
         <Choices values={['stable', 'beta']} selected={state().channel} select={selectChannel} />
-        <Button
-          label={
-            state().permissionNeeded ? t('installUpdate') : state().update ? t('downloadInstall') : t('check')
+        <If
+          when={state().update}
+          else={
+            <Button
+              icon="download"
+              label={local('Check for updates', 'Проверить обновления')}
+              disabled={state().checking}
+              tap={() => void checkRelease()}
+            />
           }
-          disabled={state().busy || state().checking}
-          tap={() => (state().update ? void install() : void checkRelease())}
-        />
-        <If when={state().update}>
+        >
           <Label value={releaseDetail()} />
+          <If when={state().update?.notes}>
+            <Label value={state().update?.notes || ''} />
+          </If>
+          <UpdateAction />
         </If>
-        <If when={state().apkStatus}>
-          <Label value={state().apkStatus || ''} />
+        <If when={state().apkStatus && !state().updating}>
+          <Text accessibilityLiveRegion="polite" style={{ color: c().muted }}>
+            {state().apkStatus}
+          </Text>
         </If>
         <If when={state().status}>
           <Label value={state().status} />
@@ -83,7 +79,9 @@ export function Settings() {
       <Card title={t('rewards')}>
         <Label value={t('milestone')} />
         <Each of={['firstReview', 'finishDue', 'reviewTarget', 'newTarget', 'streakTarget']} key={(id) => id}>
-          {(id) => <Button label={t(id())} primary={milestone() === id()} tap={() => save('milestone', id())} />}
+          {(id) => (
+            <Button label={t(id())} primary={milestone() === id()} tap={() => save('milestone', id())} />
+          )}
         </Each>
         <If when={targetDefault()}>
           <Label value={t('targetInput')} />

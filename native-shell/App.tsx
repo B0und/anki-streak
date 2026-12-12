@@ -1,3 +1,4 @@
+import { UpdateBar } from './Update';
 import { mount, View, Scroll, Text, computed, safeAreaInsets, windowSize } from 'nsh';
 import { Icon } from './art';
 import { Medal } from './medal';
@@ -6,21 +7,7 @@ import { Widget } from './Widget';
 import { Settings } from './Settings';
 import { Social } from './Social';
 import { Button, Card, Label, Portrait, display, row } from './ui';
-import {
-  state,
-  change,
-  connect,
-  go,
-  back,
-  post,
-  onboard,
-  character,
-  colors as c,
-  t,
-  awards,
-  install,
-  releaseDetail,
-} from './store';
+import { state, change, connect, go, back, post, onboard, character, colors as c, t, awards } from './store';
 
 const tabs = ['today', 'widget', 'progress', 'leaderboards', 'settings'] as const;
 const icons = {
@@ -76,9 +63,15 @@ function Progress() {
               <Icon name={q().icon} size={19} color={q().value >= q().target ? c().accent : c().muted} />
               <View style={{ flex: 1, gap: 6 }}>
                 <View style={row}>
-                  <Text style={{ flex: 1, fontSize: 15, fontWeight: '600', color: c().text }}>{t(q().title)}</Text>
+                  <Text style={{ flex: 1, fontSize: 15, fontWeight: '600', color: c().text }}>
+                    {t(q().title)}
+                  </Text>
                   <Text style={{ color: q().value >= q().target ? c().accent : c().muted }}>
-                    {!ready() ? '—' : q().value >= q().target ? t('questDone') : q().value + ' / ' + q().target}
+                    {!ready()
+                      ? '—'
+                      : q().value >= q().target
+                        ? t('questDone')
+                        : q().value + ' / ' + q().target}
                   </Text>
                 </View>
                 <If when={q().target > 1}>
@@ -115,7 +108,11 @@ function Progress() {
               }}
               style={{ ...row, minHeight: 62 }}
             >
-              <Icon name={awardIcon[id()]} color={earned().includes(id()) ? c().accent : c().muted} size={21} />
+              <Icon
+                name={awardIcon[id()]}
+                color={earned().includes(id()) ? c().accent : c().muted}
+                size={21}
+              />
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={{ color: c().text, fontWeight: '700' }}>{t(id() + 'Award')}</Text>
                 <Label value={t(id() + 'AwardDetail')} />
@@ -157,10 +154,14 @@ function Intro() {
         <Label value={t(title() + 'Detail')} />
         <If
           when={
-            state().step === 2 && state().activity.kind !== 'permission' && state().activity.kind !== 'loading'
+            state().step === 2 &&
+            state().activity.kind !== 'permission' &&
+            state().activity.kind !== 'loading'
           }
         >
-          <Label value={t(state().activity.kind === 'ready' ? 'onboardingConnected' : state().activity.kind)} />
+          <Label
+            value={t(state().activity.kind === 'ready' ? 'onboardingConnected' : state().activity.kind)}
+          />
         </If>
         <If when={state().step === 3}>
           <Label value={t('onboardingWidget')} />
@@ -207,22 +208,6 @@ function Screen() {
           {page() === 'today' ? 'Anki Streak' : t(page() === 'layouts' ? 'widgetLayouts' : page())}
         </Text>
       </View>
-      <If when={state().prompt && state().update}>
-        <Card>
-          <Label value={releaseDetail()} />
-          <Label value={state().apkStatus || ''} />
-          <Button
-            primary
-            label={t(state().permissionNeeded ? 'installUpdate' : 'downloadInstall')}
-            disabled={state().busy}
-            tap={() => void install()}
-          />
-          <Button
-            label={t(state().busy ? 'closeUpdatePrompt' : 'updateLater')}
-            tap={() => change({ prompt: false })}
-          />
-        </Card>
-      </If>
       <Each of={[page()]} key={(id) => id}>
         {(id) => (
           <Scroll style={{ flex: 1, width: '100%', maxWidth: 640, alignSelf: 'center' }}>
@@ -246,6 +231,9 @@ function Screen() {
           </Scroll>
         )}
       </Each>
+      <If when={state().page !== 'settings' && state().prompt && state().update}>
+        <UpdateBar />
+      </If>
       <View
         role="tablist"
         style={{ ...row, gap: 0, backgroundColor: c().surface, borderTopWidth: 1, borderTopColor: c().line }}

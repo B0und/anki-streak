@@ -26,11 +26,14 @@ export type Snapshot = {
 export type Friend = { id: string; name: string; report?: { streak: number; observedAt: number } };
 export type Board = { me?: Friend; friends: Friend[]; asOf: number };
 export type State = {
-  update?: { version: string; size: number };
+  update?: { version: string; size: number; notes?: string; build?: number };
   prompt?: boolean;
   apkStatus?: string;
   checking?: boolean;
-  permissionNeeded?: boolean;
+  updating?: boolean;
+  progress?: number;
+  ready?: boolean;
+  retry?: boolean;
   sizes: Bounds[];
   widgetId?: number;
   notificationsAllowed?: boolean;
@@ -52,7 +55,6 @@ export type State = {
   channel: 'beta' | 'stable';
   status: string;
   busy: boolean;
-  ota: string;
   board?: Board;
   code: string;
   preview: string;
@@ -78,7 +80,6 @@ export const initial: State = {
   channel: 'beta',
   status: '',
   busy: false,
-  ota: '',
   code: '',
   preview: '',
   draft: '',

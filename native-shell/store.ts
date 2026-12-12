@@ -43,10 +43,6 @@ export function go(page: string) {
   if ((page === 'friends' || page === 'leaderboards') && state().signedIn) void friends('load');
 }
 export function back() {
-  if (state().prompt) {
-    change({ prompt: false });
-    return;
-  }
   if (state().step) {
     if (state().step > 1) change({ step: state().step - 1 });
     else post('exit');
@@ -118,9 +114,13 @@ export function connect() {
   const watcher = watchReleases(() => void checkRelease(false));
   watcher.active(true);
   host.on<boolean>('active', watcher.active);
+  host.on('installAllowed', () => {
+    if (state().ready && !state().update?.build) void install();
+  });
   cleanup(() => watcher.stop());
   host.on<{ received: number; size: number; speed: number }>('progress', (p) =>
     change({
+      progress: Math.min(100, Math.floor((100 * p.received) / p.size)),
       apkStatus:
         p.received === p.size
           ? t('verifyingUpdate')
@@ -207,47 +207,35 @@ export async function friends(id: string, value = '') {
 }
 export const build = () =>
   runningPackage() ? 'OTA · ' + runningPackage()?.build : String(shellInfo().build ?? bundledBuild);
-export async function ota() {
-  if (state().busy) return;
-  change({ busy: true, ota: t('checking') });
-  try {
-    const found = await checkForPackage();
-    if (!found) {
-      change({ ota: local('Interface is up to date', 'Интерфейс обновлён') });
-      return;
-    }
-    change({ ota: t('downloading') });
-    await downloadPackage();
-    change({
-      ota: local(
-        'Update ready. Reopen after closing the app.',
-        'Обновление готово. Закройте и откройте приложение.',
-      ),
-    });
-  } catch {
-    change({ ota: t('checkFailed') });
-  } finally {
-    change({ busy: false });
-  }
-}
 const mb = (bytes: number) => (bytes / 1_000_000).toFixed(1).replace('.', russian() ? ',' : '.');
 let lastCheck = 0;
 let sequence = 0;
+
 export async function checkRelease(manual = true) {
-  const channel = state().channel;
-  if (!manual && (channel !== 'beta' || state().busy || Date.now() - lastCheck < 300_000)) return;
+  const { channel, updating, checking, ready } = state();
+  if (updating || checking || ready) return;
+  if (!manual && (channel !== 'beta' || Date.now() - lastCheck < 300_000)) return;
   if (channel === 'beta') lastCheck = Date.now();
   const ticket = ++sequence;
   change({ checking: true, apkStatus: manual ? t('checking') : state().apkStatus });
   try {
-    const update = await host.call<{ version: string; size: number } | null>('check', channel, {
-      timeout: 35_000,
-    });
+    let update = await host.call<State['update'] | null>('check', channel, { timeout: 35_000 });
     if (ticket !== sequence) return;
-    const prompt = !!update && channel === 'beta' && !manual && update.version !== state().update?.version;
+    if (!update && channel === 'beta') {
+      const pkg = await checkForPackage();
+      if (ticket !== sequence) return;
+      if (pkg) {
+        update = { version: pkg.version, size: pkg.size ?? 0, build: pkg.build, notes: pkg.notes ?? '' };
+      }
+    }
+    const previous = state().update;
+    if (!manual && previous && update?.version === previous.version && update?.build === previous.build) {
+      return;
+    }
     change({
       update: update ?? undefined,
-      prompt: prompt || state().prompt,
+      prompt: !!update && channel === 'beta',
+      retry: false,
       apkStatus: update ? '' : manual ? t('upToDate').replace('{version}', version) : '',
     });
   } catch {
@@ -257,41 +245,80 @@ export async function checkRelease(manual = true) {
   }
 }
 export function selectChannel(id: string) {
-  if (state().busy) return;
+  if (state().updating || state().channel === id) return;
   change({
     channel: id === 'beta' ? 'beta' : 'stable',
     update: undefined,
     prompt: false,
-    permissionNeeded: false,
+    ready: false,
+    checking: false,
+    retry: false,
+    apkStatus: '',
   });
   void checkRelease();
 }
 export function releaseDetail() {
   const item = state().update;
-  return item
-    ? t('updateAvailable').replace('{version}', item.version) +
-        ' · ' +
-        t('updatePromptSize').replace('{size}', mb(item.size))
-    : '';
+  if (!item) return '';
+  const name = item.build ? local('Interface update', 'Обновление интерфейса') : item.version;
+  return name + (item.size ? ' · ' + mb(item.size) + local(' MB', ' МБ') : '');
+}
+export function updateLabel() {
+  if (state().updating) return state().apkStatus || t('downloading');
+  if (state().ready) {
+    return state().update?.build ? local('Restart to update', 'Перезапустить') : t('installUpdate');
+  }
+  if (state().retry) return local('Try again', 'Повторить');
+  if (state().channel === 'stable') return local('Switch to Stable', 'Перейти на стабильную версию');
+  return local('Update', 'Обновить');
 }
 export async function install() {
-  if (state().busy) return;
+  const { update, updating, ready, channel } = state();
+  if (!update || updating) return;
+  if (ready && update.build) {
+    post('restart');
+    return;
+  }
   sequence++;
-  change({ busy: true, checking: false, apkStatus: t('downloading') });
+  change({
+    updating: true,
+    checking: false,
+    progress: 0,
+    retry: false,
+    apkStatus: ready ? t('verifyingUpdate') : t('downloading'),
+  });
   try {
-    const result = await host.call<string>('install', state().channel, { timeout: 300_000 });
-    change({
-      permissionNeeded: result === 'permission',
-      apkStatus:
-        result === 'permission'
-          ? t('installPermission')
-          : result === 'current'
-            ? t('upToDate').replace('{version}', version)
-            : t('installer'),
-    });
+    if (update.build) {
+      await downloadPackage(({ received, total }) => {
+        const size = total || update.size;
+        if (size) change({ progress: Math.min(100, Math.floor((100 * received) / size)) });
+      });
+      change({ ready: true, prompt: true, apkStatus: local('Ready to restart', 'Готово к перезапуску') });
+      return;
+    }
+    const result = await host.call<string>(
+      'install',
+      { channel, version: update.version },
+      { timeout: 300_000 },
+    );
+    if (result === 'current') {
+      change({ update: undefined, ready: false, prompt: false, apkStatus: '' });
+      void Promise.resolve().then(() => checkRelease());
+    } else {
+      change({
+        ready: true,
+        apkStatus:
+          result === 'permission'
+            ? local(
+                'Allow installs from Anki Streak, then return to the app.',
+                'Разрешите установку из Anki Streak и вернитесь в приложение.',
+              )
+            : local('Download complete', 'Загрузка завершена'),
+      });
+    }
   } catch {
-    change({ apkStatus: t('updateFailed') });
+    change({ retry: true, ready: false, apkStatus: t('updateFailed') });
   } finally {
-    change({ busy: false });
+    change({ updating: false, progress: undefined });
   }
 }

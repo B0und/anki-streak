@@ -20,6 +20,8 @@ class MainActivity : ComponentActivity() {
   private var connected = false
   private var activity = JSONObject()
   private var invite: String? = null
+  private var awaitingInstallPermission = false
+  private val updates by lazy { Updates(applicationContext) }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -74,7 +76,7 @@ class MainActivity : ComponentActivity() {
     }
     shell.handle("check") { data, reply ->
       scope.launch {
-        runCatching { withContext(Dispatchers.IO) { Updates(applicationContext).checkRelease(data=="stable") } }
+        runCatching { withContext(Dispatchers.IO) { updates.checkRelease(data=="stable") } }
           .onSuccess { reply.resolve(it) }
           .onFailure { if(it.message=="current") reply.resolve(null) else { Reporting.failure("updates.check",it); reply.reject("Check failed") } }
       }
@@ -82,11 +84,17 @@ class MainActivity : ComponentActivity() {
     shell.handle("install") { data, reply ->
       scope.launch {
         runCatching {
+          val request = data as Map<*, *>
+          val apk = withContext(Dispatchers.IO) {
+            updates.download(request["channel"] == "stable", request["version"] as String) { sample ->
+              runOnUiThread { if (!isDestroyed) shell.send("progress", sample) }
+            }
+          }
           if (!packageManager.canRequestPackageInstalls()) {
-            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:$packageName")))
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            awaitingInstallPermission = true
             return@runCatching "permission"
           }
-          val apk = withContext(Dispatchers.IO) { Updates(applicationContext).download(data == "stable") { sample -> runOnUiThread { if (!isDestroyed) shell.send("progress",sample) } } }
           val uri = FileProvider.getUriForFile(this@MainActivity,"$packageName.apk-update",apk)
           startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
@@ -158,6 +166,7 @@ class MainActivity : ComponentActivity() {
       "open" -> startActivity(requireNotNull(packageManager.getLaunchIntentForPackage("com.ichi2.anki")))
       "refresh" -> refresh(true)
       "exit" -> moveTaskToBack(true)
+      "restart" -> recreate()
       "pin" -> if (!manager.isRequestPinAppWidgetSupported || !manager.requestPinAppWidget(provider,null,null))
         android.widget.Toast.makeText(this,widgetLabels().getString("pinFallback"),android.widget.Toast.LENGTH_LONG).show()
       "notificationSettings" -> Rewards(this).openSettings()
@@ -192,7 +201,15 @@ class MainActivity : ComponentActivity() {
     }
   }
 
-  override fun onResume() { super.onResume(); if(connected) shell.send("active",true); refresh() }
+  override fun onResume() {
+    super.onResume()
+    if (awaitingInstallPermission) {
+      awaitingInstallPermission = false
+      if (connected && packageManager.canRequestPackageInstalls()) shell.send("installAllowed", true)
+    }
+    if (connected) shell.send("active", true)
+    refresh()
+  }
   override fun onPause() { if(connected) shell.send("active",false); super.onPause() }
   override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
     super.onRequestPermissionsResult(code,permissions,results)

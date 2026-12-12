@@ -20,7 +20,7 @@ class ApkUpdateProvider : FileProvider()
 
 
 class Updates(private val context: Context) {
-  fun download(stable: Boolean): File {
+  fun checkRelease(stable: Boolean): org.json.JSONObject {
     val installed = installedPackage()
     require(installed.signerDigests() == setOf(RELEASE_CERTIFICATE))
     val api = "https://api.github.com/repos/B0und/anki-streak/releases"
@@ -41,13 +41,24 @@ class Updates(private val context: Context) {
     require(releaseTag.matches(tag) && tag.contains("-beta.") != stable)
     val assets = release.getJSONArray("assets")
     val asset = (0 until assets.length()).map { assets.getJSONObject(it) }.single { it.getString("name") == "Anki-Streak.apk" }
+    require(asset.getString("state")=="uploaded" && asset.getString("browser_download_url")=="https://github.com/B0und/anki-streak/releases/download/$tag/Anki-Streak.apk")
+    require(!release.getBoolean("draft") && release.getBoolean("prerelease")!=stable)
     val digest = asset.getString("digest").removePrefix("sha256:")
     val size = asset.getLong("size")
     require(sha256Hex.matches(digest) && size in 1..MAX_APK_BYTES)
+    return org.json.JSONObject().put("version",tag.drop(1)).put("size",size).put("digest",digest)
+  }
+
+  fun download(stable: Boolean, progress: (org.json.JSONObject) -> Unit): File {
+    val installed = installedPackage()
+    val release = checkRelease(stable)
+    val tag = "v"+release.getString("version")
+    val size = release.getLong("size")
+    val digest = release.getString("digest")
     val dir = File(context.cacheDir,"app-update").apply { mkdirs() }
     val pending = File.createTempFile("update-", ".apk", dir)
     try {
-      downloadApk(tag,size,pending,digest)
+      downloadApk(tag,size,pending,digest,progress)
       validateUpdate(pending, installed, tag)
       val apk = File(dir,"Anki-Streak.apk")
       check(pending.renameTo(apk))
@@ -84,7 +95,7 @@ class Updates(private val context: Context) {
 }
 
 private fun downloadApk(
-  tag: String, expectedSize: Long, file: File, expectedDigest: String
+  tag: String, expectedSize: Long, file: File, expectedDigest: String, progress: (org.json.JSONObject) -> Unit
 ) {
   var url = URI("https://github.com/B0und/anki-streak/releases/download/$tag/Anki-Streak.apk")
   repeat(4) {
@@ -103,6 +114,8 @@ private fun downloadApk(
         200 -> {
           val digest = MessageDigest.getInstance("SHA-256")
           var total = 0L
+          val started = android.os.SystemClock.elapsedRealtime()
+          var last = started
           connection.inputStream.use { input ->
             file.outputStream().use { output ->
               val buffer = ByteArray(64 * 1024)
@@ -113,6 +126,11 @@ private fun downloadApk(
                 check(total <= expectedSize)
                 digest.update(buffer, 0, bytes)
                 output.write(buffer, 0, bytes)
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now-last >= 500 || total == expectedSize) {
+                  progress(org.json.JSONObject().put("size",expectedSize).put("received",total).put("speed",total*1000/maxOf(1L,now-started)))
+                  last=now
+                }
               }
             }
           }

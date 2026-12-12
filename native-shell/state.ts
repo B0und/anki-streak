@@ -10,7 +10,11 @@ export type Activity = {
   history?: { counts: number[]; todayRow: number };
 };
 export type Preferences = Record<string, string>;
+export type Bounds = { width: number; height: number; size: 'compact' | 'tall'; id: number };
 export type Snapshot = {
+  sizes?: Bounds[];
+  notificationsAllowed?: boolean;
+  lastCheck?: string;
   prefs: Omit<Preferences, 'excluded'> & { excluded?: string[] };
   activity: Activity;
   dark: boolean;
@@ -22,6 +26,20 @@ export type Snapshot = {
 export type Friend = { id: string; name: string; report?: { streak: number; observedAt: number } };
 export type Board = { me?: Friend; friends: Friend[]; asOf: number };
 export type State = {
+  update?: { version: string; size: number };
+  prompt?: boolean;
+  apkStatus?: string;
+  checking?: boolean;
+  permissionNeeded?: boolean;
+  sizes: Bounds[];
+  widgetId?: number;
+  notificationsAllowed?: boolean;
+  lastCheck?: string;
+  refreshing?: boolean;
+  syncStatus?: string;
+  deckStatus?: string;
+  link?: string;
+  extraAwards?: number;
   page: string;
   prefs: Preferences;
   activity: Activity;
@@ -47,6 +65,7 @@ export type State = {
 };
 export type Change = Partial<State>;
 export const initial: State = {
+  sizes: [],
   page: 'today',
   prefs: {},
   activity: { kind: 'loading' },

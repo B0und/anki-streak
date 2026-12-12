@@ -6,7 +6,21 @@ import { Widget } from './Widget';
 import { Settings } from './Settings';
 import { Social } from './Social';
 import { Button, Card, Label, Portrait, display, row } from './ui';
-import { state, change, connect, go, back, post, onboard, character, colors as c, t, awards } from './store';
+import {
+  state,
+  change,
+  connect,
+  go,
+  back,
+  post,
+  onboard,
+  character,
+  colors as c,
+  t,
+  awards,
+  install,
+  releaseDetail,
+} from './store';
 
 const tabs = ['today', 'widget', 'progress', 'leaderboards', 'settings'] as const;
 const icons = {
@@ -19,43 +33,101 @@ const icons = {
 
 const activity = () => state().activity;
 const title = () => ['', 'onboardingWelcome', 'onboardingConnect', 'onboardingRoutine'][state().step];
+const earned = computed(() =>
+  awards.filter((id) => state().prefs['earned-achievements']?.split(',').includes(id)),
+);
+const awardIcon = {
+  firstReview: 'sparkles',
+  clearQueue: 'check',
+  weekStreak: 'flame',
+  monthStreak: 'trophy',
+} as const;
+const quests = computed(() => {
+  const { today, newToday, dueReviews } = activity();
+  return [
+    { title: 'firstReview', icon: 'book-open', value: today ? 1 : 0, target: 1 },
+    {
+      title: 'questReviews',
+      icon: 'list-checks',
+      value: today ?? 0,
+      target: Number(state().prefs.reviewTarget || 20),
+    },
+    { title: 'questNew', icon: 'layers', value: newToday ?? 0, target: Number(state().prefs.newTarget || 5) },
+    { title: 'questDue', icon: 'check', value: today && dueReviews === 0 ? 1 : 0, target: 1 },
+  ] as const;
+});
 function Progress() {
+  const ready = computed(() => activity().kind === 'ready');
   return (
     <View style={{ gap: 14 }}>
       <Card title={t('dailyQuests')}>
-        <Each of={['firstReview', 'reviewTarget', 'newTarget', 'finishDue']} key={(id) => id}>
-          {(id) => (
-            <View style={{ ...row, minHeight: 48 }}>
-              <Text style={{ flex: 1, color: c().text }}>{t(id())}</Text>
-              <Text style={{ color: c().accent, fontWeight: '700' }}>
-                {id() === 'firstReview'
-                  ? activity().today
-                    ? '✓'
-                    : '—'
-                  : id() === 'finishDue'
-                    ? activity().today && !activity().dueReviews
-                      ? '✓'
-                      : (activity().dueReviews ?? '—')
-                    : String((id() === 'reviewTarget' ? activity().today : activity().newToday) ?? '—') +
-                      ' / ' +
-                      (state().prefs[id()] || (id() === 'reviewTarget' ? '20' : '5'))}
-              </Text>
+        <Label
+          value={
+            ready()
+              ? t('questsComplete')
+                  .replace('{count}', String(quests().filter((q) => q.value >= q.target).length))
+                  .replace('{total}', '4')
+              : '—'
+          }
+        />
+        <Each of={quests()} key={(q) => q.title}>
+          {(q) => (
+            <View style={{ ...row, minHeight: 64 }}>
+              <Icon name={q().icon} size={19} color={q().value >= q().target ? c().accent : c().muted} />
+              <View style={{ flex: 1, gap: 6 }}>
+                <View style={row}>
+                  <Text style={{ flex: 1, fontSize: 15, fontWeight: '600', color: c().text }}>{t(q().title)}</Text>
+                  <Text style={{ color: q().value >= q().target ? c().accent : c().muted }}>
+                    {!ready() ? '—' : q().value >= q().target ? t('questDone') : q().value + ' / ' + q().target}
+                  </Text>
+                </View>
+                <If when={q().target > 1}>
+                  <View style={{ height: 4, marginRight: 46, backgroundColor: c().subtle, borderRadius: 2 }}>
+                    <View
+                      style={{
+                        height: 4,
+                        borderRadius: 2,
+                        backgroundColor: c().accent,
+                        width: `${Math.min(1, q().value / q().target) * 100}%`,
+                      }}
+                    />
+                  </View>
+                </If>
+              </View>
             </View>
           )}
         </Each>
       </Card>
       <Card title={t('achievements')}>
+        <Label
+          value={t('achievementsEarned').replace('{count}', String(earned().length)).replace('{total}', '4')}
+        />
         <Each of={awards} key={(id) => id}>
           {(id) => (
-            <Button
-              label={t(id() + 'Award')}
-              icon="medal"
-              disabled={!state().prefs['earned-achievements']?.split(',').includes(id())}
-              tap={() => change({ award: id() })}
-            />
+            <View
+              role="button"
+              accessibilityState={{ disabled: !earned().includes(id()) }}
+              accessibilityLabel={
+                t(id() + 'Award') + ' · ' + t(earned().includes(id()) ? 'replayAward' : 'awardLocked')
+              }
+              onPress={() => {
+                if (earned().includes(id())) change({ award: id(), extraAwards: 0 });
+              }}
+              style={{ ...row, minHeight: 62 }}
+            >
+              <Icon name={awardIcon[id()]} color={earned().includes(id()) ? c().accent : c().muted} size={21} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={{ color: c().text, fontWeight: '700' }}>{t(id() + 'Award')}</Text>
+                <Label value={t(id() + 'AwardDetail')} />
+              </View>
+              <Icon name={earned().includes(id()) ? 'play' : 'lock'} size={16} color={c().muted} />
+            </View>
           )}
         </Each>
       </Card>
+      <If when={!ready()}>
+        <Label value={t('questsUnavailable')} />
+      </If>
     </View>
   );
 }
@@ -63,16 +135,48 @@ function Intro() {
   return (
     <Scroll style={{ flex: 1 }}>
       <View style={{ padding: 24, gap: 18 }}>
+        <Label value={t('onboardingStep').replace('{step}', String(state().step))} />
         <Button label={t('onboardingSkip')} tap={() => onboard(0)} />
-        <Portrait drawable={character().happy} style={{ width: '100%', height: 218 }} />
+        <View
+          style={{
+            height: Math.min(windowSize().height * 0.3, 238),
+            backgroundColor: c().hero,
+            borderRadius: 18,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <If
+            when={state().step === 1}
+            else={<Icon name={state().step === 2 ? 'book-open' : 'trophy'} size={46} color={c().accent} />}
+          >
+            <Portrait drawable={character().happy} style={{ width: '100%', height: '100%' }} />
+          </If>
+        </View>
         <Text style={{ ...display, fontSize: 32, color: c().text }}>{t(title())}</Text>
         <Label value={t(title() + 'Detail')} />
+        <If
+          when={
+            state().step === 2 && state().activity.kind !== 'permission' && state().activity.kind !== 'loading'
+          }
+        >
+          <Label value={t(state().activity.kind === 'ready' ? 'onboardingConnected' : state().activity.kind)} />
+        </If>
+        <If when={state().step === 3}>
+          <Label value={t('onboardingWidget')} />
+        </If>
         <If when={state().step === 2 && state().activity.kind === 'permission'}>
           <Button primary label={t('connect')} tap={() => post('permission')} />
         </If>
         <Button
           primary
-          label={t(state().step === 3 ? 'onboardingFinish' : 'onboardingContinue')}
+          label={t(
+            state().step === 3
+              ? 'onboardingFinish'
+              : state().step === 2 && state().activity.kind === 'permission'
+                ? 'onboardingLater'
+                : 'onboardingContinue',
+          )}
           tap={() => onboard((state().step + 1) % 4)}
         />
         <If when={state().step > 1}>
@@ -103,6 +207,22 @@ function Screen() {
           {page() === 'today' ? 'Anki Streak' : t(page() === 'layouts' ? 'widgetLayouts' : page())}
         </Text>
       </View>
+      <If when={state().prompt && state().update}>
+        <Card>
+          <Label value={releaseDetail()} />
+          <Label value={state().apkStatus || ''} />
+          <Button
+            primary
+            label={t(state().permissionNeeded ? 'installUpdate' : 'downloadInstall')}
+            disabled={state().busy}
+            tap={() => void install()}
+          />
+          <Button
+            label={t(state().busy ? 'closeUpdatePrompt' : 'updateLater')}
+            tap={() => change({ prompt: false })}
+          />
+        </Card>
+      </If>
       <Each of={[page()]} key={(id) => id}>
         {(id) => (
           <Scroll style={{ flex: 1, width: '100%', maxWidth: 640, alignSelf: 'center' }}>
@@ -140,6 +260,19 @@ function Screen() {
               style={{ minHeight: 54, flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3 }}
             >
               <Icon name={icons[id()]} color={selected() === id() ? c().accent : c().muted} size={24} />
+              <If when={id() === 'settings' && state().update}>
+                <View
+                  style={{
+                    position: 'absolute',
+                    top: 3,
+                    right: 15,
+                    width: 9,
+                    height: 9,
+                    borderRadius: 5,
+                    backgroundColor: c().accent,
+                  }}
+                />
+              </If>
               <Text
                 style={{
                   fontWeight: '600',
@@ -177,6 +310,11 @@ function App() {
                   <Medal award={awards.find((id) => id === award()) ?? 'firstReview'} accent={c().accent} />
                   <Text style={{ ...display, fontSize: 34, color: '#FFF3CE' }}>{t(award() + 'Award')}</Text>
                   <Text style={{ fontSize: 16, color: '#E0C9B4' }}>{t(award() + 'AwardDetail')}</Text>
+                  <If when={state().extraAwards}>
+                    <Text style={{ color: '#FFF3CE' }}>
+                      {t('additionalAwards').replace('{count}', String(state().extraAwards))}
+                    </Text>
+                  </If>
                   <Button primary label={t('awardContinue')} tap={() => change({ award: '' })} />
                 </View>
               </Scroll>

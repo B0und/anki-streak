@@ -1,15 +1,30 @@
-buildscript { repositories { google(); mavenCentral() }; dependencies { classpath 'com.android.tools.build:gradle:9.2.1' } }
+buildscript {
+  repositories {
+    def mirror = System.getenv("MAVEN_CACHE_DIR")
+    if (mirror) maven { url = uri(mirror) }
+    google()
+    mavenCentral()
+  }
+  dependencies {
+    classpath "com.android.tools.build:gradle:9.2.1"
+    classpath "org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.2.21"
+  }
+}
 apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 android {
+  buildFeatures { compose = true; buildConfig = true }
   namespace 'com.ankistreak.anime'
   compileSdk 37
   ndkVersion '27.1.12297006'
   defaultConfig {
     applicationId 'com.ankistreak.anime'
+    def dsn = System.getenv('SENTRY_DSN') ?: 'https://584401fc6aa20fab5f97fe0077376223@o4512294891290624.ingest.us.sentry.io/4512537085870080'
+    buildConfigField 'String', 'SENTRY_DSN', groovy.json.JsonOutput.toJson(dsn)
     minSdk 26
     targetSdk 37
     versionCode 42
-    versionName '1.5.0-beta.4'
+    versionName '1.5.0-beta.5'
     ndk { abiFilters 'arm64-v8a' }
   }
   sourceSets.main {
@@ -19,6 +34,11 @@ android {
   packaging.jniLibs.useLegacyPackaging = true
 }
 dependencies {
+  implementation 'androidx.glance:glance-appwidget:1.2.0'
+  implementation 'androidx.work:work-runtime-ktx:2.10.5'
+  implementation 'androidx.compose.ui:ui-graphics:1.7.6'
+  implementation "androidx.compose.runtime:runtime:1.7.8"
+  implementation 'io.sentry:sentry:8.57.0'
   implementation 'androidx.activity:activity:1.8.2'
   testImplementation "org.json:json:20240303"
   testImplementation "junit:junit:4.13.2"

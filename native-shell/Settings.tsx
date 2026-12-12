@@ -1,6 +1,22 @@
+import { version } from './generated/data';
 import { View, Text } from 'nsh';
 import { Input, Switch } from 'nsh/base';
-import { state, post, change, save, go, colors as c, t, local, ota, install, build } from './store';
+import {
+  state,
+  post,
+  change,
+  save,
+  go,
+  colors as c,
+  t,
+  local,
+  ota,
+  install,
+  build,
+  selectChannel,
+  checkRelease,
+  releaseDetail,
+} from './store';
 import { Button, Card, Choices, Label, row } from './ui';
 
 const targetDefault = () => ({ reviewTarget: '20', newTarget: '5', streakTarget: '7' })[milestone()];
@@ -18,7 +34,7 @@ export function Settings() {
   return (
     <View style={{ gap: 14 }}>
       <Card title={t('updates')}>
-        <Label value={'NSH · 1.5.0-beta.4 · ' + build()} />
+        <Label value={'NSH · ' + version + ' · ' + build()} />
         <Button
           label={local('Check for OTA updates', 'Проверить OTA-обновления')}
           icon="download"
@@ -31,22 +47,20 @@ export function Settings() {
           </Text>
         </If>
         <Label value={t('releaseChannel')} />
-        <Choices
-          values={['stable', 'beta']}
-          selected={state().channel}
-          select={(id) => {
-            if (!state().busy) change({ channel: id === 'beta' ? 'beta' : 'stable', status: '' });
-          }}
-        />
+        <Choices values={['stable', 'beta']} selected={state().channel} select={selectChannel} />
         <Button
           label={
-            state().channel === 'stable'
-              ? t('downloadInstall')
-              : local('Check for a newer APK', 'Проверить новую версию APK')
+            state().permissionNeeded ? t('installUpdate') : state().update ? t('downloadInstall') : t('check')
           }
-          disabled={state().busy}
-          tap={() => void install()}
+          disabled={state().busy || state().checking}
+          tap={() => (state().update ? void install() : void checkRelease())}
         />
+        <If when={state().update}>
+          <Label value={releaseDetail()} />
+        </If>
+        <If when={state().apkStatus}>
+          <Label value={state().apkStatus || ''} />
+        </If>
         <If when={state().status}>
           <Label value={state().status} />
         </If>
@@ -87,6 +101,10 @@ export function Settings() {
         </If>
         <If when={milestone() === 'finishDue'}>
           <Label value={t('excludedDueDecks')} />
+          <Label value={t('excludedDueDecksDetail')} />
+          <If when={state().deckStatus}>
+            <Label value={t(state().deckStatus || '')} />
+          </If>
           <Each of={state().decks} key={(d) => d.id}>
             {(deck) => (
               <Button
@@ -125,11 +143,20 @@ export function Settings() {
             </View>
           )}
         </Each>
+        <If when={checked('notifications') && state().notificationsAllowed === false}>
+          <Button label={t('notificationsBlocked')} tap={() => post('notificationSettings')} />
+        </If>
         <Label value={t('rewardTiming')} />
       </Card>
       <Card title={t('sync')}>
         <Label value={t('syncDetail')} />
-        <Button label={t('refresh')} tap={() => post('refresh')} />
+        <If when={state().lastCheck}>
+          <Label value={t('lastCheck').replace('{time}', state().lastCheck || '')} />
+        </If>
+        <If when={state().syncStatus}>
+          <Label value={t(state().syncStatus || '')} />
+        </If>
+        <Button label={t('refresh')} disabled={state().refreshing} tap={() => post('refresh')} />
         <Button label={t('permissions')} tap={() => post('settings')} />
       </Card>
     </View>

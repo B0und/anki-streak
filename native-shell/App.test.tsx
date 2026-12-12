@@ -14,6 +14,7 @@ runTest('navigate standalone screens and switch channel', async () => {
     host: {
       handlers: {
         connect: () => snapshot,
+        check: (channel: unknown) => (channel === 'stable' ? { version: '1.5.0', size: 50 } : null),
         action: () => null,
         install: (data: unknown) => {
           target = data;
@@ -48,14 +49,106 @@ runTest('finish onboarding and sign in', async () => {
       handlers: {
         connect: () => ({ ...snapshot, onboard: true }),
         action: () => null,
-        friends: () => ({ me: null, friends: [{ name: 'Ada', id: '1', report: { streak: 8 } }] }),
+        friends: () => ({
+          me: null,
+          asOf: 1000,
+          friends: [{ name: 'Ada', id: '1', report: { streak: 8, observedAt: 1000 } }],
+        }),
       },
     },
   });
   await app.press('Continue');
-  await app.press('Continue');
+  await app.press('Connect later');
   await app.press('Go to Today');
   await app.press('Leaderboards');
   await app.press('Sign in with Google');
   expect(app.shows('1. Ada')).toBe(true);
+});
+
+runTest('pinned dimensions and independent launcher layouts survive navigation', async () => {
+  const app = await open('./App.tsx', {
+    host: {
+      handlers: {
+        connect: () => ({
+          ...snapshot,
+          sizes: [
+            { id: 7, width: 340, height: 92, size: 'compact' },
+            { id: 3, width: 300, height: 84, size: 'compact' },
+          ],
+        }),
+        check: () => null,
+        action: () => null,
+      },
+    },
+  });
+  await app.press('Widget');
+  await app.press('300 × 84');
+  await app.press('Layout');
+  await app.press('Study Pulse');
+  await app.press('Tall');
+  await app.press('Daily quests');
+  await app.host.send('back', null);
+  expect(app.shows('Daily quests')).toBe(true);
+  await app.press('Compact');
+  expect(app.shows('Study Pulse')).toBe(true);
+  expect(JSON.stringify(app.host.posts())).toContain('layout-compact');
+  expect(JSON.stringify(app.host.posts())).toContain('layout-tall');
+});
+runTest('background release check prompts and sign-in groups stale and tied scores', async () => {
+  const now = 200_000_000;
+  const app = await open('./App.tsx', {
+    host: {
+      handlers: {
+        connect: () => ({ ...snapshot, signedIn: true }),
+        check: () => ({ version: '1.5.0-beta.6', size: 30_000_000 }),
+        friends: () => ({
+          asOf: now,
+          me: null,
+          friends: [
+            { id: '1', name: 'Ada', report: { streak: 8, observedAt: now } },
+            { id: '2', name: 'Ben', report: { streak: 8, observedAt: now } },
+            { id: '3', name: 'Cal', report: { streak: 20, observedAt: 1 } },
+            { id: '4', name: 'Dee', report: null },
+          ],
+        }),
+      },
+    },
+  });
+  await app.press('Later');
+  await app.press('Leaderboards');
+  expect(app.shows('1. Ada')).toBe(true);
+  expect(app.shows('1. Ben')).toBe(true);
+  expect(app.shows('Older streaks')).toBe(true);
+  expect(app.shows('Waiting for streaks')).toBe(true);
+});
+runTest('connected study dashboard and new progress counts', async () => {
+  const app = await open('./App.tsx', {
+    host: {
+      handlers: {
+        connect: () => ({
+          ...snapshot,
+          prefs: { theme: 'emilia', 'earned-achievements': 'firstReview,weekStreak,clearQueue' },
+          activity: {
+            kind: 'ready',
+            today: 21,
+            newToday: 2,
+            dueReviews: 0,
+            dailyLearned: 3,
+            dailyReviewed: 20,
+            streak: 8,
+            history: { counts: [2, 3, 4], todayRow: 2 },
+          },
+        }),
+        check: () => null,
+        action: () => null,
+      },
+    },
+  });
+  expect(app.shows('17 weeks')).toBe(true);
+  await app.press('Progress');
+  expect(app.shows('3 of 4 done')).toBe(true);
+  expect(app.shows('3 of 4 earned')).toBe(true);
+  await app.press('Settings');
+  await app.press('Русский');
+  expect(app.shows('English')).toBe(true);
 });

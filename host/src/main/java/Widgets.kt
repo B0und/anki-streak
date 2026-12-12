@@ -1,18 +1,19 @@
 package com.ankistreak.anime
 
-import android.app.PendingIntent
-import android.app.job.*
+import androidx.work.CoroutineWorker
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import android.appwidget.*
 import android.content.*
-import android.graphics.*
 import android.os.Bundle
-import android.widget.ImageView
-import android.widget.RemoteViews
-import com.longbridge.nsh.NshComponent
 import org.json.JSONObject
 import java.time.LocalDateTime
 import java.util.concurrent.Executors
-import kotlin.math.*
 
 internal val Context.settings get() = getSharedPreferences("anki-streak-settings", Context.MODE_PRIVATE)
 internal val Context.widgetPrefs get() = WidgetTheme.preferences(this)
@@ -24,30 +25,40 @@ internal fun Context.ru() = when (settings.getString("language","system")) {
   else -> settings.getString("language","") == "ru"
 }
 
+internal fun celebrationDay(): String {
+  val day = LocalDateTime.now().minusHours(4).toLocalDate()
+  return "${day.year}-${day.monthValue}-${day.dayOfMonth}"
+}
+
 internal object Study {
   private val publication = Publication()
   private val worker = Executors.newSingleThreadExecutor()
-  private val callbacks = mutableListOf<(JSONObject) -> Unit>()
-  @Synchronized fun refresh(context: Context, done: (JSONObject) -> Unit = {}) {
+  private var last: JSONObject? = null
+  private val callbacks = mutableListOf<(JSONObject,Boolean) -> Unit>()
+
+  @Synchronized fun refresh(context: Context, done: (JSONObject,Boolean) -> Unit) {
     callbacks.add(done)
     if (callbacks.size > 1) return
     val app = context.applicationContext
     worker.execute {
-      val data = runCatching { JSONObject(StudyReader(app).readActivity(app)) }
-        .getOrElse { app.cached ?: JSONObject().put("kind", "unavailable") }
-      if (data.optString("kind") == "ready") {
+      // Requests arriving after this point may carry new Anki permission or deck choices.
+      val listeners = synchronized(this) { callbacks.toList().also { callbacks.clear() } }
+      val fresh = runCatching { JSONObject(StudyReader(app).readActivity(app)) }
+        .onFailure { Reporting.failure("ankidroid.read",it) }.getOrNull()
+      val data = fresh ?: last ?: app.cached ?: JSONObject().put("kind","unavailable")
+      last = data
+      if (fresh != null && data.optString("kind") == "ready") {
         runCatching {
           reconcileStreak(app.cached, data)
-          app.settings.edit().putString("last-review-activity", data.toString()).apply()
+          app.settings.edit().putString("last-review-activity", data.toString())
+            .putLong("lastCheck",System.currentTimeMillis()).apply()
           reward(app, data)
-        }.onFailure { android.util.Log.e("Study","Could not save review activity",it) }
+        }.onFailure { Reporting.failure("ankidroid.save",it) }
       }
-      runCatching { publish(app, data) }
-      val listeners = synchronized(this) { callbacks.toList().also { callbacks.clear() } }
-      listeners.forEach { runCatching { it(data) } }
+      val success = runCatching { publish(app, data) }.getOrDefault(false) && fresh != null
+      listeners.forEach { runCatching { it(data,success) } }
     }
   }
-
   private fun reward(app: Context, data: JSONObject) {
     val p = app.settings
     val milestone = p.getString("milestone","firstReview")!!
@@ -62,108 +73,62 @@ internal object Study {
       "streakTarget" -> !data.optBoolean("streakPending") && streak > 0 && streak % (target ?: 7) == 0
       else -> true
     }
-    if (hit) Rewards(app).record(LocalDateTime.now().minusHours(4).toLocalDate().toString(),
+    if (hit) Rewards(app).record(celebrationDay(),
       p.getString("animate",null) != "off", p.getString("notifications",null) == "on",
-      if (app.ru()) "Цель достигнута!" else "Milestone reached!", "Anki Streak", "Anki Streak")
+      app.widgetLabels().getString("rewardToast"), app.widgetLabels().getString("cheers"), app.widgetLabels().getString("rewards"))
   }
 
-  fun redraw(context: Context) {
-    publication.invalidate()
+  fun redraw(context: Context, change: () -> Unit = {}, done: (Boolean) -> Unit = {}) {
+    publication.invalidate(change)
     val app = context.applicationContext
-    worker.execute { publish(app, app.cached ?: JSONObject()) }
+    worker.execute { done(runCatching { publish(app, last ?: app.cached ?: JSONObject()) }.getOrDefault(false)) }
   }
 
-  private fun publish(app: Context, data: JSONObject) {
+  private fun publish(app: Context, data: JSONObject): Boolean {
+    var success = true
     for (id in app.manager.getAppWidgetIds(app.provider)) {
       val ticket = publication.begin()
-      val options = app.manager.getAppWidgetOptions(id)
-      val w = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 300).coerceIn(100, 640)
-      val h = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 92).coerceIn(52, 400)
-      val views = RemoteViews(app.packageName, R.layout.widget)
-      views.setImageViewBitmap(R.id.card, render(app, data, w, h))
-      views.setOnClickPendingIntent(R.id.card, PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
-      publication.submit(ticket) { app.manager.updateAppWidget(id, views) }
+      runCatching {
+        val views = kotlinx.coroutines.runBlocking { app.widgetViews(app.manager.getAppWidgetOptions(id), data) }
+        publication.submit(ticket) { app.manager.updateAppWidget(id, views) }
+      }.onFailure { success = false; Reporting.failure("widget.publish",it) }
     }
-  }
-}
-
-private fun render(app: Context, data: JSONObject, w: Int, h: Int, preview: Map<*, *>? = null): Bitmap {
-  val size = if (h >= 140) "tall" else "compact"
-  val layout = preview?.get("layout") as? String ?: app.settings.getString("layout-$size",app.settings.getString("layout","current"))
-  val theme = if (preview == null) WidgetTheme.selected(app) else WidgetTheme.fromId(preview["theme"] as? String)
-  val happy = preview?.get("happy") as? Boolean ?: (data.optInt("today") > 0)
-  val portrait = if (happy) theme.happyPortrait else theme.waitingPortrait
-  val image = Bitmap.createBitmap(w * 2, h * 2, Bitmap.Config.ARGB_8888)
-  val canvas = Canvas(image)
-  canvas.scale(2f,2f)
-  val ink = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-  val transparency = preview?.get("opacity")?.toString()?.toIntOrNull() ?: app.widgetPrefs.getInt("backgroundTransparency",0)
-  val alpha = 255 * (100 - transparency.coerceIn(0,100)) / 100
-  ink.color = Color.argb(alpha, 12, 16, 20)
-  canvas.drawRoundRect(0f,0f,w.toFloat(),h.toFloat(),18f,18f,ink)
-  val art = BitmapFactory.decodeResource(app.resources,portrait,BitmapFactory.Options().apply { inSampleSize = 2 })
-  val aw = min(w * .43f,h * art.width.toFloat()/art.height)
-  val ah = aw * art.height / art.width
-  val x = if (layout == "studyPulse") 0f else w-aw
-  canvas.drawBitmap(art,null,RectF(x,h-ah,x+aw,h.toFloat()),ink)
-  val left = if (x == 0f) aw + 6 else 12f
-  val width = w-aw-18
-  val ru = app.ru()
-  val reviews = data.optInt("today")
-  val streak = data.optInt("streak").toString() + if (data.optBoolean("streakPending")) "…" else ""
-  val ready = data.optString("kind") == "ready"
-  val lines = when {
-    !ready -> listOf("Anki Streak", if (ru) "Открыть AnkiDroid" else "Connect AnkiDroid")
-    layout == "first" -> listOf("$streak",if (ru) "Дней подряд" else "Day streak")
-    layout == "focus" -> listOf("$reviews",if (ru) "Сегодня" else "Reviews today")
-    layout == "dailyQuests" -> listOf(if (ru) "Цели" else "Daily quests",
-      "$reviews / ${app.settings.getString("reviewTarget","20")}  ·  ${data.optInt("newToday")} / ${app.settings.getString("newTarget","5")}",
-      (if (ru) "Осталось " else "Due ") + data.optInt("dueReviews"))
-    else -> listOf("$reviews " + if (ru) "сегодня" else "today",
-      "$streak " + if (ru) "дней подряд" else "day streak",
-      "Ø ${data.optInt("dailyReviewed")}   +${data.optInt("dailyLearned")}")
-  }
-  val step = h.toFloat() / (lines.size+1)
-  lines.forEachIndexed { index, line ->
-    ink.color = if(index == 0) Color.WHITE else Color.rgb(185,230,222)
-    ink.typeface = Typeface.DEFAULT_BOLD
-    ink.textSize = min(step * (if(index == 0) 1.15f else .77f),if(index == 0) 42f else 18f)
-    if (ink.measureText(line) > width) ink.textSize *= width / ink.measureText(line)
-    canvas.drawText(line,left,step*(index+1) + ink.textSize*.33f,ink)
-  }
-  return image
-}
-
-class Preview(private val context: Context): NshComponent {
-  private val image = ImageView(context)
-  override fun view() = image
-  override fun setProp(name: String, value: Any?) {
-    val sample = value as? Map<*,*> ?: return
-    image.setImageBitmap(render(context,context.cached ?: JSONObject(),(sample["width"] as Number).toInt(),
-      (sample["height"] as Number).toInt(),sample))
+    return success
   }
 }
 
 class AnkiStreakProvider: AppWidgetProvider() {
+  override fun onReceive(context: Context, intent: Intent) {
+    if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED || intent.action == Intent.ACTION_LOCALE_CHANGED || intent.action == Intent.ACTION_BOOT_COMPLETED) {
+      onUpdate(context,context.manager,context.manager.getAppWidgetIds(context.provider))
+    } else super.onReceive(context,intent)
+  }
   override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
     schedule(context)
     Study.redraw(context)
     val pending = goAsync()
-    Study.refresh(context) { pending.finish() }
+    Study.refresh(context) { _,_ -> pending.finish() }
   }
-  override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) = Study.redraw(context)
+  override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
+    val pending = goAsync()
+    Study.redraw(context) { pending.finish() }
+  }
 }
 
 fun schedule(context: Context) {
-  val scheduler = context.getSystemService(JobScheduler::class.java)
-  if (scheduler.getPendingJob(421) == null) scheduler.schedule(JobInfo.Builder(421, ComponentName(context,RefreshJob::class.java))
-    .setPeriodic(900000L).build())
+  val scheduler = context.getSystemService(android.app.job.JobScheduler::class.java)
+  // Retire the beta.4 job without cancelling a WorkManager job that reused its ID.
+  if (scheduler.getPendingJob(421)?.service?.className == "com.ankistreak.anime.RefreshJob") scheduler.cancel(421)
+  WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+    "anki-streak-refresh", ExistingPeriodicWorkPolicy.KEEP,
+    PeriodicWorkRequestBuilder<RefreshWorker>(15, TimeUnit.MINUTES).build()
+  )
 }
 
-class RefreshJob: JobService() {
-  override fun onStartJob(params: JobParameters): Boolean {
-    Study.refresh(this) { jobFinished(params,false) }
-    return true
+class RefreshWorker(context: Context, params: WorkerParameters): CoroutineWorker(context,params) {
+  override suspend fun doWork(): Result = suspendCancellableCoroutine { continuation ->
+    Study.refresh(applicationContext) { _,success ->
+      if (continuation.isActive) continuation.resume(if (success) Result.success() else Result.retry())
+    }
   }
-  override fun onStopJob(params: JobParameters) = true
 }

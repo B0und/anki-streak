@@ -7,6 +7,7 @@
     <provider android:authorities="com.ichi2.anki.flashcards" />
   </queries>
   <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
   <application android:allowBackup="false" android:label="Anki Streak" android:icon="@drawable/launcher_miku" android:theme="@android:style/Theme.Material.NoActionBar">
     <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize">
       <intent-filter android:autoVerify="true">
@@ -44,10 +45,14 @@
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity-alias>
     <receiver android:name=".AnkiStreakProvider" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+        <action android:name="android.intent.action.LOCALE_CHANGED"/>
+        <action android:name="android.intent.action.BOOT_COMPLETED"/>
+      </intent-filter>
       <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
       <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget"/>
     </receiver>
-    <service android:name=".RefreshJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
     <receiver android:name=".StudyZoneReceiver" android:exported="false">
       <intent-filter>
         <action android:name="android.intent.action.TIMEZONE_CHANGED" />

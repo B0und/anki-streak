@@ -42,7 +42,14 @@ class Rewards(private val context: Context) {
     return app.lastUpdateTime <= app.firstInstallTime
   }
 
-  private fun canPostMilestone(): Boolean =
+  fun openSettings() {
+    val channelBlocked = notifications.areNotificationsEnabled() && notifications.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE
+    val intent = if (channelBlocked) Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID,CHANNEL_ID)
+      else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+    context.startActivity(intent.putExtra(Settings.EXTRA_APP_PACKAGE,context.packageName))
+  }
+
+  fun canPostMilestone(): Boolean =
     notifications.areNotificationsEnabled() &&
       (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&

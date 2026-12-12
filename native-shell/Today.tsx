@@ -1,5 +1,5 @@
 import { View, Text, computed, signal, cleanup, effect, reduceMotion, windowSize } from 'nsh';
-import { Laurels } from './art';
+import { Laurels, ReviewStamp } from './art';
 import { colors as c, t, state, character, post, change } from './store';
 import { Card, Button, Label, Portrait, row, display } from './ui';
 
@@ -40,6 +40,7 @@ function History() {
         </Each>
       </View>
       <View style={{ ...row, justifyContent: 'flex-end', gap: 4 }}>
+        <Text style={{ color: c().muted, flex: 1, fontSize: 12 }}>{t('historyWeeks')}</Text>
         <Label value={t('less')} />
         <Each of={c().heat} key="index">
           {(color) => <View style={{ width: 11, height: 11, borderRadius: 3, backgroundColor: color() }} />}
@@ -114,21 +115,44 @@ export function Today() {
           </Text>
         </View>
       </View>
-      <Button
-        primary={permission() || due()}
-        icon="arrow-up-right"
-        disabled={!permission() && !due()}
-        label={t(
-          permission()
-            ? 'connect'
-            : due()
-              ? 'startReviews'
-              : activity().today
-                ? 'reviewsComplete'
-                : 'noReviewsDue',
-        )}
-        tap={() => post(permission() ? 'permission' : 'open')}
-      />
+      <If
+        when={activity().today && !due()}
+        else={
+          <Button
+            primary={permission() || due()}
+            icon="arrow-up-right"
+            disabled={!permission() && !due()}
+            label={t(
+              permission()
+                ? 'connect'
+                : activity().kind !== 'ready'
+                  ? 'reviewsUnavailable'
+                  : due()
+                    ? 'startReviews'
+                    : activity().today
+                      ? 'reviewsComplete'
+                      : 'noReviewsDue',
+            )}
+            tap={() => post(permission() ? 'permission' : 'open')}
+          />
+        }
+      >
+        <View
+          style={{ ...row, minHeight: 60, paddingHorizontal: 16, borderRadius: 14, backgroundColor: c().subtle }}
+        >
+          <Text style={{ color: c().text, fontWeight: '700', flex: 1 }}>{t('reviewsComplete')}</Text>
+          <ReviewStamp
+            ink={
+              state().prefs.appearance === 'dark' || (state().prefs.appearance !== 'light' && state().dark)
+                ? '#FF927D'
+                : '#9F2D26'
+            }
+          />
+        </View>
+      </If>
+      <If when={state().status}>
+        <Label value={state().status} />
+      </If>
       <If when={activity().kind !== 'ready' && activity().kind !== 'loading'}>
         <Label value={t(activity().kind)} />
       </If>

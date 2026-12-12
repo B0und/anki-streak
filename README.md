@@ -40,7 +40,7 @@ The beta requires Android 8 or later. NSH renders the companion screens. The And
 
 On Linux x86_64, run `bun install --frozen-lockfile` and `bun scripts/build-nsh.ts --check` before the Android build below. The script downloads the pinned NSH v0.9.0 artifacts, verifies their SHA-256 checksums, type-checks and exercises the shell, and builds its embedded bytecode. Set `EXPO_PUBLIC_LEADERBOARD_URL` to the production API origin for a release with Leaderboards.
 
-Use a release tag of the form `vMAJOR.MINOR.PATCH-beta.N`. Match `expo.version` to the tag without the `v` and use a new Android version code. Stage the signed APK and notes with the release script below. For beta tags it pushes to `beta/nsh` and publishes a GitHub prerelease. The stable updater offers the next compatible stable release. Its Android version code must exceed the beta's.
+Use a release tag of the form `vMAJOR.MINOR.PATCH-beta.N`. Match `expo.version` to the tag without the `v`. Publish the stable version of the same series first, then build the beta with the stable APK’s Android `versionCode`. Increase `N` for each beta in the series. In **Settings → App updates**, choose **Beta** to try the NSH build or **Stable** to return. The publisher checks the pair and publishes beta tags from `beta/nsh` as GitHub prereleases.
 
 For the beta, `bun scripts/check-apk-size.ts --nsh-beta path/to/Anki-Streak.apk` applies the normal app and portrait budgets and a separate 24 MB compressed budget for the single-ABI NSH runtime.
 

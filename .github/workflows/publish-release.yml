@@ -83,7 +83,12 @@ jobs:
             gh release download "$previous_tag" --pattern Anki-Streak.apk --output previous.apk
             previous_code=$(apk_version_code previous.apk)
             [[ "$previous_code" =~ ^[1-9][0-9]*$ ]]
-            if (( version_code <= previous_code )); then
+            if [[ "$latest" == false ]]; then
+              if [[ "${tag%-beta.*}" != "$previous_tag" ]] || (( version_code != previous_code )); then
+                echo "::error::A switchable beta must match the latest stable release series and versionCode ($previous_tag, $previous_code)"
+                exit 1
+              fi
+            elif (( version_code <= previous_code )); then
               echo "::error::APK versionCode $version_code must exceed $previous_tag versionCode $previous_code"
               exit 1
             fi

@@ -3,6 +3,7 @@ import { useActor } from '@xstate/react';
 
 import { historyColumns, historyRows } from '../activity';
 import type { Palette } from '../appearance';
+import { releaseChannel, releaseChannels } from '../appUpdateRelease';
 import type { useDashboard } from '../dashboardMachine';
 import { dueReviewDecks } from '../dueReviewDecks';
 import { social } from '../friendsMessages';
@@ -182,18 +183,24 @@ export function useDecksSection(actions: Actions, _: Translate) {
   return { row, load() { send({ type: 'reload' }); } };
 }
 
-export function updateRows(actions: Actions, _: Translate, { kind, update, version, check, install, progress }: Updates): Row[] {
+export function updateRows(actions: Actions, _: Translate, { kind, update, version, check, install, progress, channel, chooseChannel }: Updates): Row[] {
   const busy = kind === 'checking' || kind === 'downloading' || kind === 'opening-installer';
   const status = kind === 'checking' ? _(messages.checking) : kind === 'download-failed' ? _(messages.updateFailed)
     : kind === 'opening-installer' ? _(messages.installer) : kind === 'permission' ? _(messages.installPermission)
     : kind === 'check-failed' ? _(messages.checkFailed) : update ? _(messages.updateAvailable.id, { version: update.version })
+    : kind === 'current' && channel !== releaseChannel(version) ? _(messages.channelUnavailable)
     : _(messages[kind === 'current' ? 'upToDate' : 'version'].id, { version });
   if (kind === 'downloading' && update) {
     const fraction = Math.min(1, (progress?.bytesReceived ?? 0) / update.size);
     return [{ id: 'downloading', kind: 'progress', label: _(messages[fraction === 1 ? 'verifyingUpdate' : 'downloading']),
       detail: `${Math.floor(fraction * 100)}%`, fraction }];
   }
-  return [{ id: 'update-status', kind: 'update', status, control: actions.button('update.action',
+  return [text('release-channel-label', _(messages.releaseChannel)), {
+    id: 'release-channel', kind: 'choices', options: releaseChannels.map((value) =>
+      actions.button(`update.channel.${value}`, _(messages[value]), () => chooseChannel(value), {
+        selected: value === channel, disabled: kind === 'opening-installer',
+      })),
+  }, { id: 'update-status', kind: 'update', status, control: actions.button('update.action',
     _(messages[update ? kind === 'ready' || kind === 'permission' ? 'installUpdate' : 'downloadInstall' : 'check']),
     update ? install : check, { disabled: busy, primary: !!update }) }];
 }

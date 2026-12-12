@@ -3,7 +3,8 @@ import { Effect, Option } from 'effect';
 import { AppState } from 'react-native';
 import { createCallbackLogic, setup, types } from 'xstate';
 
-import { appUpdater, checkForAppUpdate, decodeDownloadProgress, type AppUpdate, type DownloadProgress } from './appUpdateRelease';
+import { appUpdater, checkForAppUpdate, decodeDownloadProgress, releaseChannel,
+  type AppUpdate, type DownloadProgress, type ReleaseChannel } from './appUpdateRelease';
 import { runAppEffect } from './effectReporting';
 
 const automaticCheckIntervalMs = 5 * 60 * 1000;
@@ -12,6 +13,7 @@ type CheckPhase = 'idle' | 'current' | 'check-failed' | 'available' | 'download-
 type UpdateContext = {
   version: string;
   canUpdate: boolean;
+  channel: ReleaseChannel;
   lastCheck: number;
   update: AppUpdate | null;
   progress: DownloadProgress | null;
@@ -48,7 +50,8 @@ const observeProgress = createCallbackLogic({
 function startCheck(resume: CheckPhase) {
   return ({ context, event }: { context: UpdateContext; event: { manual: boolean } }) => {
     const now = Date.now();
-    if (!context.canUpdate || (!event.manual && now - context.lastCheck < automaticCheckIntervalMs)) return;
+    if (!context.canUpdate || (!event.manual &&
+      (context.channel !== releaseChannel(context.version) || now - context.lastCheck < automaticCheckIntervalMs))) return;
     return { target: 'checking' as const, context: { ...context, lastCheck: now, resume, manual: event.manual } };
   };
 }
@@ -59,21 +62,28 @@ const updatesSetup = setup({
     events: {
       check: types<{ manual: boolean }>(),
       install: types<void>(),
+      chooseChannel: types<{ channel: ReleaseChannel }>(),
       progress: types<{ sample: DownloadProgress }>(),
       dismissPrompt: types<void>(),
     },
   },
 });
 
-const updatesMachine = updatesSetup.createMachine({
+export const updatesMachine = updatesSetup.createMachine({
   id: 'appUpdates',
-  context: () => ({
-    ...appUpdater.getInstalledBuild(), lastCheck: -Infinity, update: null, progress: null, showPrompt: false,
-    manual: false, resume: 'idle',
-  }),
+  context: () => {
+    const build = appUpdater.getInstalledBuild();
+    return { ...build, channel: releaseChannel(build.version), lastCheck: -Infinity, update: null, progress: null,
+      showPrompt: false, manual: false, resume: 'idle' };
+  },
   initial: 'idle',
   invoke: { src: automaticChecks },
   on: {
+    chooseChannel: ({ context, event }) => {
+      if (!context.canUpdate || event.channel === context.channel) return;
+      return { target: '.checking', reenter: true, context: { ...context, channel: event.channel, update: null,
+        progress: null, showPrompt: false, lastCheck: Date.now(), manual: true, resume: 'idle' } };
+    },
     dismissPrompt: ({ context }) => ({ context: { ...context, showPrompt: false } }),
   },
   states: {
@@ -91,9 +101,10 @@ const updatesMachine = updatesSetup.createMachine({
         },
       },
       invoke: updatesSetup.createInvoke({
-        schemas: { input: types<string>() },
-        src: ({ input, signal }): Promise<AppUpdate | null> => runAppEffect('updates.check', checkForAppUpdate(input), { signal }),
-        input: ({ context }) => context.version,
+        schemas: { input: types<{ version: string; channel: ReleaseChannel }>() },
+        src: ({ input, signal }): Promise<AppUpdate | null> => runAppEffect('updates.check',
+          checkForAppUpdate(input.version, input.channel), { signal }),
+        input: ({ context }) => ({ version: context.version, channel: context.channel }),
         onDone: ({ context, event }) => {
           const update = event.output;
           if (!update) return { target: 'current', context: { ...context, update, showPrompt: false } };
@@ -111,6 +122,7 @@ const updatesMachine = updatesSetup.createMachine({
     downloading: {
       entry: ({ context }) => ({ context: { ...context, progress: null } }),
       on: {
+        chooseChannel: {},
         progress: ({ context, event }) => {
           const { sample } = event;
           if (!context.update || sample.tag !== context.update.tag || sample.bytesReceived > context.update.size) return;
@@ -132,13 +144,19 @@ const updatesMachine = updatesSetup.createMachine({
       })],
     },
     'opening-installer': {
+      on: { chooseChannel: {} },
       invoke: updatesSetup.createInvoke({
-        src: ({ signal }): Promise<'ready' | 'permission'> => runAppEffect('updates.open-installer', Effect.gen(function*() {
+        schemas: { input: types<AppUpdate | null>() },
+        input: ({ context }) => context.update,
+        src: ({ input, signal }): Promise<'ready' | 'permission'> => runAppEffect('updates.open-installer', Effect.gen(function*() {
           if (!appUpdater.canInstallUpdates()) {
             yield* Effect.tryPromise(() => appUpdater.openInstallSettings());
             return 'permission';
           }
-          yield* Effect.tryPromise(() => appUpdater.installUpdate());
+          yield* Effect.tryPromise(() => {
+            if (!input) throw new Error('Missing release');
+            return appUpdater.installUpdate(input.tag);
+          });
           return 'ready';
         }), { signal }),
         onDone: ({ context, event }) => ({
@@ -164,6 +182,7 @@ export function useAppUpdates() {
     kind,
     check() { send({ type: 'check', manual: true }); },
     install() { send({ type: 'install' }); },
+    chooseChannel(channel: ReleaseChannel) { send({ type: 'chooseChannel', channel }); },
     dismissPrompt() { send({ type: 'dismissPrompt' }); },
   };
 }

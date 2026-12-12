@@ -31,7 +31,7 @@ private const val MAX_APK_BYTES = 128L * 1024 * 1024
 private const val PROGRESS_INTERVAL_MS = 500L
 private const val DOWNLOAD_PROGRESS_EVENT = "downloadProgress"
 private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
-private val releaseTag = Regex("v[0-9]+\\.[0-9]+\\.[0-9]+")
+private val releaseTag = Regex("v[0-9]+\\.[0-9]+\\.[0-9]+(?:-beta\\.[1-9][0-9]*)?")
 private val sha256Hex = Regex("[0-9a-f]{64}")
 
 class ApkUpdateProvider : FileProvider()
@@ -103,16 +103,21 @@ class AppUpdateModule : Module() {
       }
     }
 
-    AsyncFunction("installUpdate") {
-      val activity = requireNotNull(appContext.currentActivity)
-      check(canInstallUpdates())
-      check(updateFile.isFile)
-      val uri = FileProvider.getUriForFile(context, "${context.packageName}.apk-update", updateFile)
-      activity.startActivity(
-        Intent(Intent.ACTION_VIEW).setDataAndType(uri, APK_MIME_TYPE)
-          .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-      )
-    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("installUpdate") Coroutine { tag: String ->
+      val uri = withContext(Dispatchers.IO) {
+        require(releaseTag.matches(tag))
+        check(canInstallUpdates())
+        check(updateFile.isFile)
+        validateUpdate(updateFile, installedPackage(), tag)
+        FileProvider.getUriForFile(context, "${context.packageName}.apk-update", updateFile)
+      }
+      withContext(Dispatchers.Main) {
+        requireNotNull(appContext.currentActivity).startActivity(
+          Intent(Intent.ACTION_VIEW).setDataAndType(uri, APK_MIME_TYPE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        )
+      }
+    }
   }
 
   private fun reportProgress(tag: String, bytesReceived: Long, bytesPerSecond: Long) {
@@ -129,7 +134,20 @@ class AppUpdateModule : Module() {
     val apk = requireNotNull(context.packageManager.getPackageArchiveInfo(file.path, signingFlags))
     require(apk.packageName == installed.packageName)
     require(apk.versionName == tag.removePrefix("v"))
-    require(PackageInfoCompat.getLongVersionCode(apk) > PackageInfoCompat.getLongVersionCode(installed))
+    val candidateCode = PackageInfoCompat.getLongVersionCode(apk)
+    val installedCode = PackageInfoCompat.getLongVersionCode(installed)
+    val candidateVersion = apk.versionName.orEmpty()
+    val installedVersion = installed.versionName.orEmpty()
+    val sameSeries = candidateVersion.substringBefore('-') == installedVersion.substringBefore('-')
+    require(candidateVersion != installedVersion)
+    if (candidateCode == installedCode) {
+      require(sameSeries)
+      val previousBeta = installedVersion.substringAfter("-beta.", "").toLongOrNull()
+      val nextBeta = candidateVersion.substringAfter("-beta.", "").toLongOrNull()
+      require(previousBeta == null || nextBeta == null || nextBeta > previousBeta)
+    } else {
+      require(candidateCode > installedCode)
+    }
     require(apk.signerDigests() == installed.signerDigests())
   }
 

@@ -26,9 +26,17 @@ test('the surface connects, sends actions and replaces the visible page', async 
   expect(app.host.posts()).toContainEqual({ name: 'action', data: { id: 'nav.settings' } });
   await app.host.send('model', {
     ...model, page: { id: 'settings', title: 'Settings', sections: [
-      { id: 'sync', title: 'AnkiDroid sync', rows: [] },
+      { id: 'updates', title: 'App updates', style: 'settings', rows: [
+        { id: 'release-channel', kind: 'choices', options: [
+          { id: 'update.channel.stable', label: 'Stable' },
+          { id: 'update.channel.beta', label: 'Beta', selected: true },
+        ] },
+      ] },
     ] },
   });
-  expect(app.shows('AnkiDroid sync')).toBe(true);
+  expect(app.shows('App updates')).toBe(true);
+  expect(app.shows('Beta')).toBe(true);
+  await app.press('Stable');
+  expect(app.host.posts()).toContainEqual({ name: 'action', data: { id: 'update.channel.stable' } });
   expect(app.shows('Refresh')).toBe(false);
 });

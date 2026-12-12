@@ -7,30 +7,38 @@ export const appUpdater = requireNativeModule<{
   canInstallUpdates(): boolean;
   openInstallSettings(): Promise<void>;
   downloadUpdate(tag: string, digest: string, size: number): Promise<void>;
-  installUpdate(): Promise<void>;
+  installUpdate(tag: string): Promise<void>;
 }>('AppUpdate');
 
 const repository = 'B0und/anki-streak';
 const apkName = 'Anki-Streak.apk';
 const requestTimeoutMs = 15_000;
 
-type Version = [major: number, minor: number, patch: number];
+export const releaseChannels = ['stable', 'beta'] as const;
+export type ReleaseChannel = (typeof releaseChannels)[number];
 
-function parseVersion(value: string): Version | null {
-  const parts = value.split('.');
-  if (parts.length !== 3 || parts.some((part) => !/^(0|[1-9]\d*)$/.test(part))) return null;
-  const [major, minor, patch] = parts.map(Number);
-  if (major === undefined || minor === undefined || patch === undefined ||
-    ![major, minor, patch].every(Number.isSafeInteger)) return null;
-  return [major, minor, patch];
+const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.([1-9]\d*))?$/;
+
+function parseVersion(value: string) {
+  const match = versionPattern.exec(value);
+  if (!match) return null;
+  const [, major, minor, patch, beta] = match;
+  const core = [Number(major), Number(minor), Number(patch)];
+  const iteration = Number(beta ?? 0);
+  if (![...core, iteration].every(Number.isSafeInteger)) return null;
+  return { series: `${major}.${minor}.${patch}`, core, iteration };
 }
 
-function isNewer(candidate: Version, installed: Version): boolean {
-  const [major, minor, patch] = candidate;
-  const [installedMajor, installedMinor, installedPatch] = installed;
-  if (major !== installedMajor) return major > installedMajor;
-  if (minor !== installedMinor) return minor > installedMinor;
-  return patch > installedPatch;
+export function releaseChannel(version: string): ReleaseChannel {
+  return versionPattern.exec(version)?.[4] ? 'beta' : 'stable';
+}
+
+function compareVersions(candidate: readonly number[], installed: readonly number[]) {
+  for (const [index, part] of candidate.entries()) {
+    const difference = part - (installed[index] ?? 0);
+    if (difference) return difference;
+  }
+  return 0;
 }
 
 export type AppUpdate = { tag: string; version: string; digest: string; size: number };
@@ -50,8 +58,8 @@ const apkMetadata = Schema.Struct({
   size: Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(128 * 1024 * 1024)),
 });
 const releaseWithAssets = Schema.Struct({
-  draft: Schema.Literal(false),
-  prerelease: Schema.Literal(false),
+  draft: Schema.Boolean,
+  prerelease: Schema.Boolean,
   tag_name: Schema.String,
   assets: Schema.Array(Schema.Struct({ name: Schema.String, browser_download_url: Schema.optionalKey(Schema.Unknown),
     state: Schema.optionalKey(Schema.Unknown), digest: Schema.optionalKey(Schema.Unknown), size: Schema.optionalKey(Schema.Unknown) })),
@@ -61,28 +69,44 @@ class ReleaseCheckError extends Schema.TaggedError<ReleaseCheckError>()('Release
   reason: Schema.String,
 }) {}
 
-export const checkForAppUpdate = Effect.fnUntraced(function*(installed: string) {
-  const body = yield* Effect.tryPromise({
-    try: async (signal) => {
-      const response = await fetch(`https://api.github.com/repos/${repository}/releases/latest`, {
-        headers: { Accept: 'application/vnd.github+json' },
-        signal,
-      });
-      if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}`);
-      return response.json();
-    },
-    catch: (cause) => new ReleaseCheckError({ reason: String(cause) }),
-  });
-  const release = yield* Schema.decodeUnknownEffect(releaseWithAssets)(body);
-  const tag = release.tag_name;
-  if (tag === 'v0') return null;
-  const version = tag.slice(1);
-  const candidate = tag.startsWith('v') && parseVersion(version);
-  const stableVersion = installed.replace(/-beta\.[1-9]\d*$/, '');
-  const current = parseVersion(stableVersion);
-  if (!candidate || !current) return yield* new ReleaseCheckError({ reason: 'Invalid app version' });
-  if (!isNewer(candidate, current) && !(version === stableVersion && installed !== stableVersion)) return null;
+const fetchReleases = (path: string) => Effect.tryPromise({
+  try: async (signal) => {
+    const response = await fetch(`https://api.github.com/repos/${repository}/releases${path}`, {
+      headers: { Accept: 'application/vnd.github+json' }, signal,
+    });
+    if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}`);
+    const body: unknown = await response.json();
+    return body;
+  },
+  catch: (cause) => new ReleaseCheckError({ reason: String(cause) }),
+});
 
+export const checkForAppUpdate = Effect.fnUntraced(function*(installed: string, channel: ReleaseChannel) {
+  const current = parseVersion(installed);
+  if (!current) return yield* new ReleaseCheckError({ reason: 'Invalid installed version' });
+
+  const releases = channel === 'stable'
+    ? [yield* Schema.decodeUnknownEffect(releaseWithAssets)(yield* fetchReleases('/latest'))]
+    : yield* Schema.decodeUnknownEffect(Schema.Array(releaseWithAssets))(yield* fetchReleases('?per_page=100'));
+  const candidates = releases.flatMap((release) => {
+    if (release.draft || release.prerelease !== (channel === 'beta')) return [];
+    const version = release.tag_name.slice(1);
+    const parsed = release.tag_name.startsWith('v') ? parseVersion(version) : null;
+    if (!parsed || (parsed.iteration > 0) !== release.prerelease) return [];
+    if (channel === 'beta') {
+      if (parsed.series !== current.series || parsed.iteration <= current.iteration) return [];
+      // The first two NSH previews predate paired builds and have lower Android version codes.
+      if (parsed.series === '1.5.0' && parsed.iteration < 3) return [];
+    } else {
+      const order = compareVersions(parsed.core, current.core);
+      if (order < 0 || (order === 0 && current.iteration === 0)) return [];
+    }
+    return [{ release, version, iteration: parsed.iteration }];
+  });
+  const candidate = candidates.sort((a, b) => b.iteration - a.iteration)[0];
+  if (!candidate) return null;
+  const { release, version } = candidate;
+  const tag = release.tag_name;
   const apk = yield* Schema.decodeUnknownEffect(apkMetadata)(release.assets.find((asset) => asset.name === apkName));
   if (apk.browser_download_url !== `https://github.com/${repository}/releases/download/${tag}/${apkName}`) {
     return yield* new ReleaseCheckError({ reason: 'Unexpected release APK address' });

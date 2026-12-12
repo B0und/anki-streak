@@ -1,10 +1,10 @@
 {
   "name": "Anki Streak",
   "id": "com.ankistreak.anime",
-  "version": "1.5.0-beta.6",
-  "build": 42008,
+  "version": "1.5.0-beta.7",
+  "build": 42010,
   "updater": {
-    "url": "https://github.com/B0und/anki-streak/releases/download/v1.5.0-beta.6/latest.json",
+    "url": "https://github.com/B0und/anki-streak/releases/download/v1.5.0-beta.7/latest.json",
     "publicKey": "XEphrRam6OLDQG0ZbTWBkWx8SxBI+1974PbSNOeEZj4=",
     "packages": { "roots": ["Xe64p9M9disQY5G5QasPc6ahYBlC46uLSRwSLBUBB98="] }
   },

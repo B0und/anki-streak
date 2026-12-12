@@ -7,6 +7,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WidgetCardTest {
+  @Test fun launcherUsesStableWholeDpFrames() {
+    // Android 16 Launcher3 reports a 572 × 255 px compact widget at 2x density.
+    val header = 127.5f - 54f
+    val cell = (286f - 81f - 12f) / 3
+    assertEquals(73f, header.frameDp.value, 0f)
+    assertEquals(64f, cell.frameDp.value, 0f)
+  }
+
   // Captured by evaluating v1.5.0's widgetProps and AnkiStreak JSX at the same bounds.
   @Test fun stableLayoutCases() {
     val catalog = JSONObject(File("../.nsh-build/assets/widgets.json").readText())

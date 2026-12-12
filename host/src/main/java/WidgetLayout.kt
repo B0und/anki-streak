@@ -19,6 +19,9 @@ import androidx.glance.unit.ColorProvider
 import kotlin.math.*
 
 private val base = GlanceModifier
+// Stable converted size and width arguments to whole dp at the layout boundary.
+// Keep fractional precision for font sizes and glyph alignment.
+internal val Float.frameDp get() = toInt().dp
 private val ivory = Color(0xFFFFFDF8)
 private val gray = Color(0xFFDDD7CF)
 private val muted = Color(0xFFBDB5AB)
@@ -57,9 +60,9 @@ internal fun WidgetCard.content(portrait: Int, preview: Boolean) {
             metric(label("connectWidget"), ivory, 13f, base.padding(start=8.dp), lines=3)
           }
         } else Column {
-          Box(base.size(w.dp,available.dp)) {
+          Box(base.size(w.frameDp,available.frameDp)) {
             Box(base.fillMaxSize().padding(end=(if (week) margin else 6f).dp), contentAlignment=Alignment.BottomEnd) {
-              Image(image, null, base.size((imageHeight*aspect).dp,imageHeight.dp), contentScale=ContentScale.Fit)
+              Image(image, null, base.size((imageHeight*aspect).frameDp,imageHeight.frameDp), contentScale=ContentScale.Fit)
             }
             if (week) weekSummary() else summary()
           }
@@ -73,8 +76,8 @@ internal fun WidgetCard.content(portrait: Int, preview: Boolean) {
 
 @Composable
 private fun WidgetCard.summary() {
-  Box(base.size(w.dp,textHeight.dp).padding(start=margin.dp), contentAlignment=Alignment.CenterStart) {
-    Column(base.width(textWidth.dp)) {
+  Box(base.size(w.frameDp,textHeight.frameDp).padding(start=margin.dp), contentAlignment=Alignment.CenterStart) {
+    Column(base.width(textWidth.frameDp)) {
       metric(value, ivory, valueSize, bold=true)
       metric(caption, gray, labelSize, lines=if (narrow && !short) 2 else 1)
       if (quests) {
@@ -102,8 +105,8 @@ private fun WidgetCard.questBars() {
   val track = width-12
   val font = if (narrow) 10f else 13f
   Column {
-    Box(base.size(w.dp,1.dp).background(accent.copy(alpha=.2f))) {}
-    Row(base.size(w.dp,(questFooter-1).dp), horizontalAlignment=Alignment.CenterHorizontally,
+    Box(base.size(w.frameDp,1.dp).background(accent.copy(alpha=.2f))) {}
+    Row(base.size(w.frameDp,(questFooter-1).dp), horizontalAlignment=Alignment.CenterHorizontally,
       verticalAlignment=Alignment.CenterVertically) {
       for ((name,count,target) in listOf(Triple("shortReviews",today,reviewGoal), Triple("newCards",learned,newGoal))) {
         val done = min(count,target)
@@ -133,7 +136,7 @@ private fun WidgetCard.weekSummary() {
   val font = weekFont
   val top = ceil(font)
   Box(base.fillMaxSize()) {
-    Box(base.size(w.dp,area.dp), contentAlignment=Alignment.CenterStart) {
+    Box(base.size(w.frameDp,area.frameDp), contentAlignment=Alignment.CenterStart) {
       Box(base.size((weekWidth+margin).dp,(top+ceil(captionSize*1.3f)).dp)) {
         metric(value,ivory,font,bold=true,rail=margin)
         metric(caption,muted,captionSize,base.padding(top=top.dp),rail=margin)
@@ -150,8 +153,8 @@ private fun WidgetCard.weekBars(background: Color) {
   val gap = if (narrow) 5 else 6
   val pitch = (w.roundToInt() - 2*margin + gap)/7
   Column {
-    Box(base.size(w.dp,1.dp).background(accent.copy(alpha=.2f))) {}
-    Row(base.size(w.dp,(weekFooter-1).dp).padding(start=margin.dp,end=margin.dp,top=(if(narrow) 7 else 10).dp)) {
+    Box(base.size(w.frameDp,1.dp).background(accent.copy(alpha=.2f))) {}
+    Row(base.size(w.frameDp,(weekFooter-1).dp).padding(start=margin.dp,end=margin.dp,top=(if(narrow) 7 else 10).dp)) {
       listOf("Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday").forEachIndexed { index, name ->
         val width = ((index+1)*pitch).roundToInt() - (index*pitch).roundToInt() - gap
         val state = day(index)
@@ -193,22 +196,22 @@ private fun WidgetCard.pulseCard(root: GlanceModifier, image: ImageProvider) {
   val captionWidth = width-ceil(font*value.length*.65f)-6
   Box(root.appWidgetBackground().cornerRadius(11.dp), contentAlignment=Alignment.BottomStart) {
     Column {
-      Box(base.size(w.dp,header.dp).background(surface(colors.getString("surface"))).padding(top=2.dp,end=inset.dp),
+      Box(base.size(w.frameDp,header.frameDp).background(surface(colors.getString("surface"))).padding(top=2.dp,end=inset.dp),
         contentAlignment=Alignment.CenterStart) {
         Row(verticalAlignment=Alignment.Bottom) {
           metric(value,color(colors.getString("hero")),font,bold=true,rail=rail)
           metric(caption,labelColor,minOf(7f,header*.16f,(captionWidth-5)/(caption.length*.65f)),
-            base.width(captionWidth.dp).padding(start=5.dp,bottom=floor(font*.16f).dp))
+            base.width(captionWidth.frameDp).padding(start=5.dp,bottom=floor(font*.16f).dp))
         }
       }
-      Row(base.size(w.dp,footer.dp).background(surface(colors.getString("footer"))).padding(start=rail.dp,end=inset.dp),
+      Row(base.size(w.frameDp,footer.frameDp).background(surface(colors.getString("footer"))).padding(start=rail.dp,end=inset.dp),
         verticalAlignment=Alignment.CenterVertically) {
         for ((name,count,drawable) in metrics) {
-          Box(base.size(cell.dp,footer.dp), contentAlignment=Alignment.CenterStart) {
+          Box(base.size(cell.frameDp,footer.frameDp), contentAlignment=Alignment.CenterStart) {
             Column {
               metric(name,labelColor,small)
               Row(verticalAlignment=Alignment.CenterVertically) {
-                Image(ImageProvider(drawable),null,base.size(icon.dp),colorFilter=ColorFilter.tint(ColorProvider(detail)))
+                Image(ImageProvider(drawable),null,base.size(icon.frameDp),colorFilter=ColorFilter.tint(ColorProvider(detail)))
                 metric(count,detail,number,rail=3f)
               }
             }
@@ -216,8 +219,8 @@ private fun WidgetCard.pulseCard(root: GlanceModifier, image: ImageProvider) {
         }
       }
     }
-    Box(base.size(rail.dp,portrait.dp), contentAlignment=Alignment.BottomCenter) {
-      Image(image,null,base.size((rail-inset).dp,portrait.dp),contentScale=ContentScale.Fit)
+    Box(base.size(rail.dp,portrait.frameDp), contentAlignment=Alignment.BottomCenter) {
+      Image(image,null,base.size((rail-inset).frameDp,portrait.frameDp),contentScale=ContentScale.Fit)
     }
   }
 }

@@ -30,9 +30,9 @@ See [Google sign-in with Turso](docs/turso-oauth.md#run-the-leaderboard-server) 
 
 This branch builds the standalone Android NSH beta for arm64 phones running Android 8 or later. The beta and stable APKs share the same application ID, release key and Android version code within each series. In **Settings → App updates**, select **Stable** and tap **Switch to Stable** to switch back. If Android asks for permission, allow installs from Anki Streak and return to the app to continue automatically. To go back to NSH, select **Beta** in the stable app. The beta uses its own encrypted Google session, so you may have to sign in again.
 
-Tap **Update** above the tabs, or use **Settings → App updates → Check for updates**. Anki Streak checks for a newer APK first, then for a signed NSH interface package. You can keep using the app during the download. Tap **Restart to update** to apply an interface package. The first update changes build 42008 to **OTA · 42009**. NSH can roll back a failed launch. Android host, widget renderer, permission and runtime changes require an APK and Android’s install confirmation.
+Tap **Update** above the tabs, or use **Settings → App updates → Check for updates**. Anki Streak checks for a newer APK first, then for a signed NSH interface package. You can keep using the app during the download. Tap **Restart to update** to apply an interface package. The first update changes build 42010 to **OTA · 42011**. NSH can roll back a failed launch. Android host, widget renderer, permission and runtime changes require an APK and Android’s install confirmation.
 
-The launcher and the in-app preview share the same AndroidX Glance layout. The Android tests compare the layout with 67 reference cases from stable v1.5.0. The NSH app checks for newer beta APKs at launch and every five minutes in the foreground.
+The launcher and the in-app preview share the same AndroidX Glance layout. The Android tests compare the layout with 67 reference cases from stable v1.5.0 and cover fractional launcher bounds. On Android 16 at 2× density, the Emilia Study Pulse (572 × 255 px) and Daily Focus (572 × 534 px) launcher crops matched stable pixel for pixel at 44% transparency. The NSH app checks for newer beta APKs at launch and every five minutes in the foreground.
 
 Release builds report selected Android failures to the existing Anki Streak Sentry project. Set SENTRY_DSN to use a separate project. Events include the operation, error category, version, Android API level and device model. Reports omit raw exceptions, credentials and request bodies.
 
@@ -50,7 +50,7 @@ This checks the pinned NSH 0.9.0 downloads, bundles the XState actor and transla
 For each beta, increment the suffix in host/build.gradle and native-shell/nsh.json. Match versionCode to the latest stable APK, advance the NSH build beyond all previous OTA packages and set the updater URL to the new tag. The build generates the NSH version label from the configuration. Publish only from beta/nsh. The corresponding stable release must already exist.
 
 ```sh
-tag=v1.5.0-beta.6
+tag=v1.5.0-beta.7
 out=dist/$tag
 keys=$HOME/.config/anki-streak/signing
 tools=$ANDROID_HOME/build-tools/37.0.0
@@ -70,11 +70,11 @@ cli=.nsh-build/0.9.0/nsh/bin/nsh
 trust=$keys/nsh
 base=https://github.com/B0und/anki-streak/releases/download/$tag
 "$cli" publish native-shell --key "$trust/release.secret" --cert "$trust/release.cert" \
-  --build 42009 --source-map none -o "$out/interface.nshpkg"
+  --build 42011 --source-map none -o "$out/interface.nshpkg"
 "$cli" verify "$out/interface.nshpkg" --root "$trust/root.pub"
 "$cli" update-manifest --entry native-shell --key "$trust/update.secret" \
   --package "$out/interface.nshpkg" --base-url "$base" -o "$out"
 scripts/publish-release.sh "$tag" "$out/notes.md"
 ```
 
-For later interface releases, run the checks again and use a strictly increasing build and a fresh package filename such as interface-42010.nshpkg. Upload that package to the same prerelease first. Then replace latest.json and latest.json.sig together using `gh release upload "$tag" "$out/latest.json" "$out/latest.json.sig" --clobber`. Keep earlier packages available for clients with a cached manifest. Verify the public files and check the new build on the phone.
+For later interface releases, run the checks again and use a strictly increasing build and a fresh package filename such as interface-42012.nshpkg. Upload that package to the same prerelease first. Then replace latest.json and latest.json.sig together using `gh release upload "$tag" "$out/latest.json" "$out/latest.json.sig" --clobber`. Keep earlier packages available for clients with a cached manifest. Verify the public files and check the new build on the phone.

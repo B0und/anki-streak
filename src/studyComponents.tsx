@@ -17,15 +17,16 @@ export function Action({ children, onPress, primary, disabled }: {
   );
 }
 
-export function Choices<T extends string>({ choices, value, onChange, label }: {
+export function Choices<T extends string>({ choices, value, onChange, label, disabled, accessibilityLabel }: {
   choices: readonly T[]; value: T; onChange(value: T): void; label(value: T): string;
+  disabled?: boolean; accessibilityLabel?: string;
 }) {
   return (
-    <XStack accessibilityRole="radiogroup" bg="subtle" p={4} gap={4} rounded={13}>
+    <XStack accessibilityRole="radiogroup" accessibilityLabel={accessibilityLabel} bg="subtle" p={4} gap={4} rounded={13}>
       {choices.map((choice) => {
         const checked = value === choice;
-        return <View key={choice} accessibilityRole="radio" accessibilityState={{ checked }}
-          onPress={() => onChange(choice)} flex={1} minH={48} justify="center" items="center"
+        return <View key={choice} accessibilityRole="radio" accessibilityState={{ checked, disabled }}
+          onPress={disabled ? undefined : () => onChange(choice)} flex={1} minH={48} justify="center" items="center"
           px={3} rounded={10} bg={checked ? 'surface' : 'transparent'} opacity="press:0.75">
           <Text color={checked ? 'accent' : 'muted'} fontWeight="700" text="center">{label(choice)}</Text>
         </View>;

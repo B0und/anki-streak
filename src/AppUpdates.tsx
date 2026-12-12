@@ -3,10 +3,10 @@ import { Download } from 'lucide-react-native';
 import { Modal, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
 import { Text, View, XStack, YStack } from 'tamagui';
 
-import type { AppUpdate, DownloadProgress } from './appUpdateRelease';
+import { releaseChannel, releaseChannels, type AppUpdate, type DownloadProgress } from './appUpdateRelease';
 import { messages } from './messages';
 import { SettingsGroup } from './SettingsScreen';
-import { Action } from './studyComponents';
+import { Action, Choices } from './studyComponents';
 import { useAppUpdates } from './updateMachine';
 import { useAppAppearance } from './useAppAppearance';
 
@@ -14,7 +14,7 @@ export function AppUpdates() {
   const { _ } = useLingui();
   const { fontScale } = useWindowDimensions();
   const { palette: { accent } } = useAppAppearance();
-  const { kind, update, version, canUpdate, check, install, progress } = useAppUpdates();
+  const { kind, update, version, canUpdate, check, install, progress, channel, chooseChannel } = useAppUpdates();
   if (!canUpdate) return null;
 
   const rowHeight = Math.max(58, 52 * fontScale);
@@ -33,9 +33,14 @@ export function AppUpdates() {
     : kind === 'permission' ? _(messages.installPermission)
     : kind === 'check-failed' ? _(messages.checkFailed)
     : update ? _(messages.updateAvailable.id, { version: update.version })
+    : kind === 'current' && channel !== releaseChannel(version) ? _(messages.channelUnavailable)
     : _(messages[kind === 'current' ? 'upToDate' : 'version'].id, { version });
 
   return <SettingsGroup title={_(messages.updates)} icon={Download} color={accent}>
+    <Text color="muted" fontSize={13}>{_(messages.releaseChannel)}</Text>
+    <Choices choices={releaseChannels} value={channel} onChange={chooseChannel}
+      label={(value) => _(messages[value])} disabled={kind === 'opening-installer'}
+      accessibilityLabel={_(messages.releaseChannel)} />
     <XStack items="center" gap={12} h={rowHeight}>
       <Text accessibilityLiveRegion="polite" color="muted" fontSize={13} flex={1} numberOfLines={2}>{status}</Text>
       <View accessibilityRole="button" accessibilityState={{ disabled: busy }}

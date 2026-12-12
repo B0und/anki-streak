@@ -224,6 +224,12 @@ msgstr "Back"
 msgid "transparency"
 msgstr "Background transparency"
 
+#. The Android app release channel for testing beta builds.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "beta"
+msgstr "Beta"
+
 #. Dismiss a friend or account confirmation.
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
@@ -717,6 +723,11 @@ msgstr "New cards today"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "channelUnavailable"
+msgstr "No compatible release is available for this channel."
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "emptyDueDecks"
 msgstr "No decks found in AnkiDroid."
 
@@ -808,6 +819,12 @@ msgstr "Refresh"
 #: src/messages.ts
 msgid "refreshing"
 msgstr "Refreshing…"
+
+#. Choose which Android app releases to check for.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "releaseChannel"
+msgstr "Release channel"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -970,6 +987,12 @@ msgstr "Sign out"
 #: src/Onboarding.tsx
 msgid "onboardingSkip"
 msgstr "Skip"
+
+#. The regular Android app release channel.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "stable"
+msgstr "Stable"
 
 #. js-lingui-explicit-id
 #: src/messages.ts

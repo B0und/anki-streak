@@ -49,6 +49,12 @@ The APK is at `android/app/build/outputs/apk/release/app-release.apk` relative t
 
 For a GitHub release, set `expo.version` in `app.json` to the release version and increase `expo.android.versionCode`. Sign the APK with the existing release key. Publish a stable release tagged `vMAJOR.MINOR.PATCH` and upload the APK as `Anki-Streak.apk`. Place it at `dist/<tag>/Anki-Streak.apk` and run `scripts/publish-release.sh <tag> <release-notes.md>` from the project root. This pushes the signed APK to a staging branch and GitHub Actions publishes the release using its repository token. After you verify the public release, delete the staging branch with `git push origin --delete release-assets/<tag>`. The updater reads the version from the tag and the SHA-256 digest from GitHub's asset metadata.
 
+### Stable and beta releases
+
+To try a beta, open **Settings → App updates**, choose **Beta**, then download and confirm the Android update. Choose **Stable** to return. The installed build determines the default channel each time the app opens.
+
+Publish the stable APK first. Build the matching beta on `beta/nsh` with the same numeric version and Android `versionCode`, and append `-beta.N` to the version name. Increase `N` for each beta in the series. The publisher checks the pair and publishes the beta as a prerelease. Android accepts both directions as signed updates, so settings and pinned widgets stay in place.
+
 ### Error monitoring
 
 Release builds report to the [Anki Streak Android project in Sentry](https://unbound-ys.sentry.io/projects/anki-streak-android/). Set `EXPO_PUBLIC_SENTRY_DSN` to a different public DSN when testing against a separate project. The app reports Effect failures with an operation, an error code, the app version, and Android device information. Sentry groups sign-in reports by the failed step, such as getting a challenge, obtaining a Google credential, or exchanging the token. Reports omit account details, tokens, request contents, and raw error messages.

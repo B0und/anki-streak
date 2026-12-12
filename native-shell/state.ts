@@ -1,0 +1,71 @@
+export type Activity = {
+  kind: string;
+  streak?: number;
+  streakPending?: boolean;
+  today?: number;
+  newToday?: number;
+  dueReviews?: number;
+  dailyReviewed?: number;
+  dailyLearned?: number;
+  history?: { counts: number[]; todayRow: number };
+};
+export type Preferences = Record<string, string>;
+export type Snapshot = {
+  prefs: Omit<Preferences, 'excluded'> & { excluded?: string[] };
+  activity: Activity;
+  dark: boolean;
+  ru: boolean;
+  signedIn: boolean;
+  onboard: boolean;
+  invite?: string;
+};
+export type Friend = { id: string; name: string; report?: { streak: number; observedAt: number } };
+export type Board = { me?: Friend; friends: Friend[]; asOf: number };
+export type State = {
+  page: string;
+  prefs: Preferences;
+  activity: Activity;
+  dark: boolean;
+  ru: boolean;
+  signedIn: boolean;
+  size: 'compact' | 'tall';
+  flip: boolean;
+  award: string;
+  channel: 'beta' | 'stable';
+  status: string;
+  busy: boolean;
+  ota: string;
+  board?: Board;
+  code: string;
+  preview: string;
+  draft: string;
+  decks: { id: string; name: string }[];
+  excluded: string[];
+  celebrate: boolean;
+  confirm: string;
+  step: number;
+};
+export type Change = Partial<State>;
+export const initial: State = {
+  page: 'today',
+  prefs: {},
+  activity: { kind: 'loading' },
+  dark: false,
+  ru: false,
+  signedIn: false,
+  size: 'compact',
+  flip: false,
+  award: '',
+  channel: 'beta',
+  status: '',
+  busy: false,
+  ota: '',
+  code: '',
+  preview: '',
+  draft: '',
+  decks: [],
+  excluded: [],
+  celebrate: false,
+  confirm: '',
+  step: 0,
+};

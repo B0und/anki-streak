@@ -1,12 +1,10 @@
 node_modules/
-.expo/
 /android/
 /ios/
 dist/
 /modules/*/android/build/
 /modules/*/android/.cxx/
 
-.tamagui/
 .agent_sources/
 
 .env
@@ -15,3 +13,8 @@ dist/
 
 /.nsh-build/
 /native-shell/.nsh/
+
+/host/.gradle/
+/host/build/
+/host/.kotlin/
+/native-shell/generated/

@@ -1,0 +1,10 @@
+pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+dependencyResolutionManagement {
+  repositories {
+    def mirror = System.getenv("MAVEN_CACHE_DIR")
+    if (mirror) maven { url = uri(mirror) }
+    google()
+    mavenCentral()
+  }
+}
+rootProject.name = 'AnkiStreak'

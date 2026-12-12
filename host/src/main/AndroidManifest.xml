@@ -1,0 +1,66 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="com.ichi2.anki.permission.READ_WRITE_DATABASE" />
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <queries>
+    <package android:name="com.ichi2.anki" />
+    <provider android:authorities="com.ichi2.anki.flashcards" />
+  </queries>
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <application android:allowBackup="false" android:label="Anki Streak" android:icon="@drawable/launcher_miku" android:theme="@android:style/Theme.Material.NoActionBar">
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize">
+      <intent-filter android:autoVerify="true">
+        <action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/>
+        <data android:scheme="https" android:host="calendar.unbound-dev.com" android:pathPrefix="/anki-streak/invite/"/>
+      </intent-filter>
+      <intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="ankistreak"/></intent-filter>
+    </activity>
+    <activity android:name=".LauncherEntryActivity" android:exported="false" android:theme="@android:style/Theme.NoDisplay" android:taskAffinity=""/>
+    <activity-alias android:name=".Launcher_miku" android:targetActivity=".LauncherEntryActivity" android:enabled="true" android:exported="true" android:icon="@drawable/launcher_miku">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+    </activity-alias>
+    <activity-alias android:name=".Launcher_2b" android:targetActivity=".LauncherEntryActivity" android:enabled="false" android:exported="true" android:icon="@drawable/launcher_2b">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+    </activity-alias>
+    <activity-alias android:name=".Launcher_emilia" android:targetActivity=".LauncherEntryActivity" android:enabled="false" android:exported="true" android:icon="@drawable/launcher_emilia">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+    </activity-alias>
+    <activity-alias android:name=".Launcher_rudeus" android:targetActivity=".LauncherEntryActivity" android:enabled="false" android:exported="true" android:icon="@drawable/launcher_rudeus">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+    </activity-alias>
+    <activity-alias android:name=".Launcher_roxy" android:targetActivity=".LauncherEntryActivity" android:enabled="false" android:exported="true" android:icon="@drawable/launcher_roxy">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+    </activity-alias>
+    <activity-alias android:name=".Launcher_sylphiette" android:targetActivity=".LauncherEntryActivity" android:enabled="false" android:exported="true" android:icon="@drawable/launcher_sylphiette">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+    </activity-alias>
+    <activity-alias android:name=".Launcher_eris" android:targetActivity=".LauncherEntryActivity" android:enabled="false" android:exported="true" android:icon="@drawable/launcher_eris">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+    </activity-alias>
+    <activity-alias android:name=".Launcher_ruijerd" android:targetActivity=".LauncherEntryActivity" android:enabled="false" android:exported="true" android:icon="@drawable/launcher_ruijerd">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+    </activity-alias>
+    <activity-alias android:name=".Launcher_astolfo" android:targetActivity=".LauncherEntryActivity" android:enabled="false" android:exported="true" android:icon="@drawable/launcher_astolfo">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+    </activity-alias>
+    <receiver android:name=".AnkiStreakProvider" android:exported="true">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget"/>
+    </receiver>
+    <service android:name=".RefreshJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
+    <receiver android:name=".StudyZoneReceiver" android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+      </intent-filter>
+    </receiver>
+    <provider
+      android:name=".ApkUpdateProvider"
+      android:authorities="${applicationId}.apk-update"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data
+        android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/anki_streak_update_paths" />
+    </provider>
+  </application>
+</manifest>

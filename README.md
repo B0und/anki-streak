@@ -16,69 +16,61 @@ Tap the widget to open Anki Streak. In **Widget → Character**, choose Miku, 2B
 
 ## Today, themes, and widget layouts
 
-**Today** shows your streak, today's reviews and first-time answers, both daily averages, and the full heatmap. In **Widget**, use **Character** to change the character across the app and home-screen widget. The preview starts with today's mood. Tap the face icon to preview the other mood. If you pin widgets with different dimensions, choose the one you want to preview. Tap **Layout** to choose Compact and Tall designs in the same picker. **Study Pulse** is a compact layout with a portrait on the left and three stats below today's count. **Daily Progress** shows today’s reviews and your streak, with daily averages in Compact and this week’s progress in Tall. **Daily Focus** and **Streak First** emphasize a single number.
+**Today** shows your streak, today's reviews and first-time answers, both daily averages, and the full heatmap. In **Widget**, use **Character** to change the character across the app and home-screen widget. The preview starts with today's mood. Tap the face icon to preview the other mood. Choose Compact or Tall to preview that size. Tap **Layout** to choose Compact and Tall designs in the same picker. **Study Pulse** is a compact layout with a portrait on the left and review statistics on the right. **Daily Progress** shows today’s reviews and your streak, with daily averages. **Daily Focus** and **Streak First** emphasize a single number.
 
-In **Settings**, see how AnkiDroid sync works and check when Anki Streak last read your data. Follow Android's appearance and language or choose a light or dark appearance and English or Russian. You can also choose a celebration for the first review, clearing due reviews, a daily review target, a daily new-card target, or every set number of streak days. Set the target and turn notifications and the count-up animation on or off independently. The app celebrates once per day, using a 4 a.m. local reset for the reward. Android schedules background checks, so notifications can arrive after you finish studying.
+In **Settings**, see how AnkiDroid sync works. Follow Android's appearance and language or choose a light or dark appearance and English or Russian. You can also choose a celebration for the first review, clearing due reviews, a daily review target, a daily new-card target, or every set number of streak days. Set the target and turn notifications and the count-up animation on or off independently. The app celebrates once per day, using a 4 a.m. local reset for the reward. Android schedules background checks, so notifications can arrive after you finish studying.
 
 ## Leaderboards and friends
 
 Sign in with Google from **Leaderboards** to compare Anki streaks. In **Settings → Friends**, choose your display name and tap **Share invite link**. The recipient opens the link in Anki Streak and confirms the invitation. Once you’re friends, you can see each other’s streaks. Each link works once and expires after 24 hours.
 
-See [Google sign-in with Turso](docs/turso-oauth.md#run-the-leaderboard-server) to configure the API and Android build.
+See [Google sign-in with Turso](docs/turso-oauth.md#run-the-leaderboard-server) for the API setup.
 
 ## Update the app
 
-Install an updater-enabled APK once to enable update checks. Anki Streak checks GitHub Releases when you open the app and every five minutes while it is active. The Settings tab shows a badge when an update is available. **Check for updates** in Settings runs a check immediately.
+This branch builds the standalone Android NSH beta for arm64 phones running Android 8 or later. The beta and stable APKs share the same application ID, release key and Android version code within each series. In **Settings → App updates**, select **Stable** and tap **Download and install** to switch back. If Android asks for permission, allow installs from Anki Streak and repeat the action. To go back to NSH, select **Beta** in the stable app. The beta uses its own encrypted Google session, so you may have to sign in again.
 
-When an update appears, tap **Download and install**. If Android opens its install permission settings, allow installs from Anki Streak, return to the app, and tap **Install update**. Confirm the update in the Android installer. In-place updates keep app settings and pinned widgets.
-
-The in-app updater is available on Android 8.0 or later with the project's release-signed APK. Development builds use a separate signing key and are updated with a matching development APK.
-
-## Build the Native Shell beta
-
-The beta requires Android 8 or later. NSH renders the companion screens. The Android host still runs the existing XState actors, AnkiDroid integration, and Glance widget renderer. The launcher provider, application ID, and signing key are shared with the stable app, so the signed beta installs as an update and keeps app data and widget IDs.
-
-On Linux x86_64, run `bun install --frozen-lockfile` and `bun scripts/build-nsh.ts --check` before the Android build below. The script downloads the pinned NSH v0.9.0 artifacts, verifies their SHA-256 checksums, type-checks and exercises the shell, and builds its embedded bytecode. Set `EXPO_PUBLIC_LEADERBOARD_URL` to the production API origin for a release with Leaderboards.
-
-Use a release tag of the form `vMAJOR.MINOR.PATCH-beta.N`. Match `expo.version` to the tag without the `v`. Publish the stable version of the same series first, then build the beta with the stable APK’s Android `versionCode`. Increase `N` for each beta in the series. In **Settings → App updates**, choose **Beta** to try the NSH build or **Stable** to return. The publisher checks the pair and publishes beta tags from `beta/nsh` as GitHub prereleases.
-
-For the beta, `bun scripts/check-apk-size.ts --nsh-beta path/to/Anki-Streak.apk` applies the normal app and portrait budgets and a separate 24 MB compressed budget for the single-ABI NSH runtime.
+For interface changes within this beta, tap **Check for OTA updates**. NSH checks a signed manifest and downloads a newer signed package if available. Close the app from Recents and reopen it. The build label in Settings changes from 42004 to **OTA · 42005** for the first update. NSH tries the new package on startup and can roll back a failed launch. Android host, widget renderer, permission and runtime changes require an APK.
 
 ## Build an APK
 
-Use Bun, a Node.js release supported by Expo (22.19 or newer), unzip, JDK 21, and the Android SDK. Install Android SDK Platform 37.0, Build-Tools 37.0.0, NDK 27.1.12297006, and CMake 3.22.1. Set `JAVA_HOME` and `ANDROID_HOME`.
+Use Linux x86_64, Bun, Node.js, curl, unzip, JDK 21, Android SDK Platform 37, Build-Tools 37.0.0 and NDK 27.1.12297006. Set JAVA_HOME and ANDROID_HOME.
 
 ```sh
 bun install --frozen-lockfile
-bunx expo prebuild --platform android --no-install
-cd android
-./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
+bun run check
 ```
 
-The APK is at `android/app/build/outputs/apk/release/app-release.apk` relative to the project root. It is signed with the local development key for sideloading. The APK includes the JavaScript bundle and runs without Metro.
+This checks the pinned NSH 0.9.0 downloads, bundles the XState actor and translations, tests the NSH UI, checks the widget model and Android code, and generates the unsigned release APK. Use `bun run android` for a build without the full test suite. The Android host owns AnkiDroid access, widgets, credentials, notifications and the APK installer.
 
-For a GitHub release, set `expo.version` in `app.json` to the release version and increase `expo.android.versionCode`. Sign the APK with the existing release key. Publish a stable release tagged `vMAJOR.MINOR.PATCH` and upload the APK as `Anki-Streak.apk`. Place it at `dist/<tag>/Anki-Streak.apk` and run `scripts/publish-release.sh <tag> <release-notes.md>` from the project root. This pushes the signed APK to a staging branch and GitHub Actions publishes the release using its repository token. After you verify the public release, delete the staging branch with `git push origin --delete release-assets/<tag>`. The updater reads the version from the tag and the SHA-256 digest from GitHub's asset metadata.
+For each beta, increment the suffix in host/build.gradle and native-shell/nsh.json. Match versionCode to the latest stable APK, advance the NSH build beyond all previous OTA packages and set the updater URL to the new tag. Update the version label in Settings. Publish only from beta/nsh. The corresponding stable release must already exist.
 
-### Error monitoring
+```sh
+tag=v1.5.0-beta.4
+out=dist/$tag
+keys=$HOME/.config/anki-streak/signing
+tools=$ANDROID_HOME/build-tools/37.0.0
+mkdir -p "$out"
+"$tools/apksigner" sign --ks "$keys/release.p12" --ks-pass "file:$keys/keystore-password" \
+  --out "$out/Anki-Streak.apk" host/build/outputs/apk/release/AnkiStreak-release-unsigned.apk
+"$tools/apksigner" verify --print-certs "$out/Anki-Streak.apk"
+bun scripts/check-apk-size.ts --nsh-beta "$out/Anki-Streak.apk"
+```
 
-Release builds report to the [Anki Streak Android project in Sentry](https://unbound-ys.sentry.io/projects/anki-streak-android/). Set `EXPO_PUBLIC_SENTRY_DSN` to a different public DSN when testing against a separate project. The app reports Effect failures with an operation, an error code, the app version, and Android device information. Sentry groups sign-in reports by the failed step, such as getting a challenge, obtaining a Google credential, or exchanging the token. Reports omit account details, tokens, request contents, and raw error messages.
+## Publish signed NSH updates
 
-### APK size and character art
+Keep the root secret offline. Use a valid release certificate for this app ID and the update signing key corresponding to the public key in native-shell/nsh.json. Only the public trust configuration goes in Git. For the initial release run the commands below after building the APK. Supply release notes in the output directory and tag the checked commit.
 
-The release script checks the signed APK before staging it, and the publisher repeats the same check against the tagged source. The APK has a 28 MB budget for everything outside the character portraits. Each waiting and happy portrait has its own 800 kB budget, so a new character has room for up to 1.6 MB of art. Check a built APK locally with `bun scripts/check-apk-size.ts path/to/Anki-Streak.apk`.
+```sh
+cli=.nsh-build/0.9.0/nsh/bin/nsh
+trust=$keys/nsh
+base=https://github.com/B0und/anki-streak/releases/download/$tag
+"$cli" publish native-shell --key "$trust/release.secret" --cert "$trust/release.cert" \
+  --build 42005 --source-map none -o "$out/interface.nshpkg"
+"$cli" verify "$out/interface.nshpkg" --root "$trust/root.pub"
+"$cli" update-manifest --entry native-shell --key "$trust/update.secret" \
+  --package "$out/interface.nshpkg" --base-url "$base" -o "$out"
+scripts/publish-release.sh "$tag" "$out/notes.md"
+```
 
-Place new character art in the Android module’s `drawable-nodpi` directory as `<character>_waiting.webp` and `<character>_happy.webp`. Encode each with `cwebp -lossless -exact -m 6 -q 100 input.png -o output.webp`. In lossless mode, `-q 100` sets the encoder’s compression effort. Use the Android drawable name in the theme so the app and launcher share one copy. Compare the decoded RGBA pixels and dimensions to the original before replacing it. Review any budget change along with the files that need the extra space.
-
-Generate the character's app and widget colors from one seed using the [character palette workflow](docs/character-palettes.md).
-
-## State transitions
-
-The dashboard and its screens observe XState 6 actors. Effect 4 handles provider validation, cancellable release checks, and Android requests. Android owns launcher dimensions, OS permissions, and background scheduling. See the [glossary](GLOSSARY.md) for app terms.
-
-| Flow | Owner |
-| --- | --- |
-| App preferences and Android requests | [Dashboard actor](src/dashboardMachine.ts). Starts a read on foreground, persists appearance changes, and runs one Android request at a time. |
-| Widget updates | [Refresh actor](src/widgetRefresh.ts). Concurrent reads join one refresh, appearance changes are debounced, and the latest completed publication survives a thrown refresh failure. |
-| Updates | [Update actor](src/updateMachine.ts). Checks, downloads, and hands the APK off to the Android installer. Android verifies the APK signature and owns installation. |
-| Rewards | [Settings actor](src/rewardSettingsMachine.ts) tracks permission and target edits. [Celebration](src/celebrationMachine.ts) and [count-up](src/countUpMachine.ts) actors own display timing. |
-| Widget preview | The [NSH Android host](modules/anki-activity/android/src/main/java/expo/modules/ankiactivity/StreakShellModule.kt) embeds the same Glance layout used on the launcher. The [Expo Widgets patch](patches/expo-widgets@58.0.29.patch) renders the preview and supplies launcher dimensions. |
+For later interface releases, run the checks again and use a strictly increasing build and a fresh package filename such as interface-42006.nshpkg. Upload that package to the same prerelease first. Then replace latest.json and latest.json.sig together using `gh release upload "$tag" "$out/latest.json" "$out/latest.json.sig" --clobber`. Keep earlier packages available for clients with a cached manifest. Verify the public files and check the new build on the phone.

@@ -2,10 +2,8 @@
   "name": "anki-streak",
   "version": "1.0.0",
   "private": true,
-  "main": "index.ts",
   "scripts": {
-    "start": "expo start",
-    "android": "bun scripts/build-nsh.ts && expo run:android",
+    "android": "bun scripts/build-nsh.ts && host/gradlew -p host assembleRelease",
     "lint": "effect-tsgo --tsrs-lint oxlint",
     "typecheck": "effect-tsgo tsrs --noEmit && tsrs --noEmit -p scripts/tsconfig.json && effect-tsgo tsrs --noEmit -p server/tsconfig.json",
     "check": "bun scripts/check-local.ts",
@@ -26,33 +24,15 @@
   },
   "dependencies": {
     "@effect/platform-bun": "4.1.4",
-    "@expo/ui": "^58.0.29",
     "@formatjs/intl-getcanonicallocales": "3.4.0",
     "@formatjs/intl-locale": "5.5.0",
     "@formatjs/intl-pluralrules": "7.1.0",
     "@lingui/core": "^6.12.0",
-    "@lingui/react": "6.12.0",
-    "@sentry/core": "10.75.2",
     "@tursodatabase/database": "0.8.4",
     "@xstate/effect": "1.0.0-beta.2",
-    "@xstate/react": "7.0.0-beta.0",
     "better-auth": "1.7.29",
     "effect": "4.1.4",
-    "expo": "58.0.26",
-    "expo-background-task": "~58.0.13",
-    "expo-clipboard": "58.0.4",
-    "expo-constants": "~58.0.16",
-    "expo-secure-store": "58.0.3",
-    "expo-status-bar": "~58.0.5",
-    "expo-system-ui": "~58.0.7",
-    "expo-task-manager": "~58.0.14",
-    "expo-widgets": "58.0.29",
     "kysely": "0.29.9",
-    "react": "19.3.0",
-    "react-native": "^0.88.1",
-    "react-native-nitro-google-signin": "2.3.1",
-    "react-native-nitro-modules": "0.37.2",
-    "react-native-safe-area-context": "^5.11.1",
     "xstate": "6.0.0-beta.3"
   },
   "devDependencies": {
@@ -63,15 +43,11 @@
     "@lingui/format-po": "6.12.0",
     "@oxlint/plugins": "1.94.0",
     "@types/bun": "1.4.5",
-    "@types/react": "^19.3.0",
     "colorjs.io": "0.7.1",
     "oxlint": "1.94.0",
     "sharp": "0.35.5",
     "tla-ts": "0.0.10",
     "tsrs": "7.1.0-beta.tsrs3",
     "typescript": "7.0.2"
-  },
-  "patchedDependencies": {
-    "expo-widgets@58.0.29": "patches/expo-widgets@58.0.29.patch"
   }
 }

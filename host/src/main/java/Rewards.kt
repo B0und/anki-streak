@@ -1,0 +1,71 @@
+package com.ankistreak.anime
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Resources
+import android.graphics.drawable.Icon
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+
+private const val CHANNEL_ID = "study-milestones"
+private const val CELEBRATION_NOTIFICATION = 41
+private val milestoneLock = Any()
+
+class Rewards(private val context: Context) {
+  fun record(day: String, animate: Boolean, notify: Boolean, title: String, body: String, channel: String) {
+      synchronized(milestoneLock) {
+        if (animate && preferences.getString("lastCelebrationDay", null) != day) {
+          preferences.edit().putString("lastCelebrationDay", day).putString("pendingCelebration", day).apply()
+        }
+        if (notify && preferences.getString("lastNotificationDay", null) != day &&
+          postNotificationIfAllowed(title, body, channel)) {
+          preferences.edit().putString("lastNotificationDay", day).apply()
+        }
+      }
+    }
+
+  fun shouldOnboard(): Boolean {
+    when (preferences.getString("onboarding", null)) {
+      "complete" -> return false
+      "started" -> return true
+    }
+    // The flags overload requires Android 13. Anki Streak runs on Android 8 and later.
+    @Suppress("DEPRECATION")
+    val app = context.packageManager.getPackageInfo(context.packageName, 0)
+    return app.lastUpdateTime <= app.firstInstallTime
+  }
+
+  private fun canPostMilestone(): Boolean =
+    notifications.areNotificationsEnabled() &&
+      (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
+        notifications.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+
+  private fun postNotificationIfAllowed(title: String, body: String, channel: String): Boolean {
+    if (!canPostMilestone()) return false
+    val open = Intent(Intent.ACTION_VIEW, Uri.parse("ankistreak://celebration")).setClassName(context.packageName, "${context.packageName}.MainActivity")
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    val tap = PendingIntent.getActivity(context, CELEBRATION_NOTIFICATION, open, PendingIntent.FLAG_IMMUTABLE)
+    notifications.createNotificationChannel(NotificationChannel(CHANNEL_ID, channel, NotificationManager.IMPORTANCE_DEFAULT))
+    if (!canPostMilestone()) return false
+    val builder = Notification.Builder(context, CHANNEL_ID)
+    notifications.notify(
+      CELEBRATION_NOTIFICATION,
+      builder.setSmallIcon(android.R.drawable.star_on)
+        .setLargeIcon(Icon.createWithResource(context, WidgetTheme.selected(context).happyPortrait))
+        .setContentTitle(title).setContentText(body)
+        .setContentIntent(tap).setAutoCancel(true).build()
+    )
+    return true
+  }
+
+  private val preferences get() = context.getSharedPreferences("anki-streak-settings", Context.MODE_PRIVATE)
+  private val notifications get() = context.getSystemService(NotificationManager::class.java)
+}

@@ -66,7 +66,7 @@ function checkApk(path: string, portraits: ReturnType<typeof checkPortraits>, be
     throw new Error('The APK must include compressed native libraries.');
   }
   const bundles = entries.filter(({ name }) => name === 'assets/index.android.bundle');
-  if (bundles.length !== 1 || !deflated(bundles[0]?.method)) throw new Error('The APK must include a compressed JavaScript bundle.');
+  if (!beta && (bundles.length !== 1 || !deflated(bundles[0]?.method))) throw new Error('The APK must include a compressed JavaScript bundle.');
 
   const sizes = new Set(portraits.map(({ size }) => size));
   const candidates = entries.filter(({ size }) => sizes.has(size)).map((entry) => {
@@ -86,6 +86,7 @@ function checkApk(path: string, portraits: ReturnType<typeof checkPortraits>, be
   const size = statSync(path).size;
   let runtimeBytes = 0;
   if (beta) {
+    if (bundles.length || libraries.some(({name}) => /hermes|reactnative|expo/i.test(name))) throw new Error('Unexpected secondary runtime');
     const [runtime, extra] = libraries.filter(({ name }) => name.endsWith('/libnsh.so'));
     if (extra || !runtime || !entries.some(({ name }) => name === 'assets/nsh/bundle.nshc')) {
       throw new Error('The NSH beta must include one Android NSH runtime and its bytecode bundle.');

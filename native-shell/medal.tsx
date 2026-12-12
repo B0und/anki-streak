@@ -3,7 +3,7 @@ import {
   type CanvasNumber, type CanvasRenderingContext2D,
 } from 'nsh';
 
-import type { Achievement } from '../src/studyProgress';
+import type { Award as Achievement } from './store';
 
 const gold = '#FFD98A';
 const amber = '#C58442';

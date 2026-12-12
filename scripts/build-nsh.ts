@@ -47,6 +47,7 @@ if (!await Bun.file(aar).exists()) {
   renameSync(join(cache, 'nsh-embed-android', 'nsh.aar'), aar);
 }
 
+run(['bun', 'scripts/prepare-shell.ts']);
 if (process.argv.includes('--check')) {
   run([cli, 'check', 'native-shell']);
   run([cli, 'test', 'native-shell']);
@@ -55,3 +56,8 @@ const bundle = join(root, '.nsh-build', 'assets', 'nsh');
 run([cli, 'build', 'native-shell', '--release', '--out', bundle]);
 copyFileSync(join(root, 'native-shell', 'LICENSE-APACHE'), join(bundle, 'LICENSE-APACHE'));
 copyFileSync(join(root, 'native-shell', 'LICENSE-LUCIDE'), join(bundle, 'LICENSE-LUCIDE'));
+const { default: config } = await import('../native-shell/nsh.json');
+mkdirSync(join(bundle, 'assets'), { recursive: true });
+writeFileSync(join(bundle, 'assets', 'nsh-updater.json'), JSON.stringify({
+  id: config.id, version: config.version, build: config.build, ...config.updater,
+}));

@@ -33,16 +33,18 @@ jobs:
             size_flags=(--nsh-beta)
             release_flags=(--prerelease)
             latest=false
+            ota=(latest.json latest.json.sig interface.nshpkg)
           else
             [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
             size_flags=()
             release_flags=()
             latest=true
+            ota=()
           fi
           mkdir release
           cd release
           gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.ref' | grep -Fx "refs/tags/$tag"
-          for file in Anki-Streak.apk SHA256SUMS.txt release-notes.md; do
+          for file in Anki-Streak.apk SHA256SUMS.txt release-notes.md "${ota[@]}"; do
             curl --fail --silent --show-error --location --retry 2 \
               "https://raw.githubusercontent.com/$GH_REPO/$STAGING_COMMIT/.release/$file" --output "$file"
           done
@@ -95,6 +97,6 @@ jobs:
             if ! gh release view "$tag" >/dev/null 2>&1; then
               gh release create "$tag" --verify-tag --draft "${release_flags[@]}" --title "Anki Streak $tag" --notes-file release-notes.md
             fi
-            gh release upload "$tag" Anki-Streak.apk SHA256SUMS.txt --clobber
+            gh release upload "$tag" Anki-Streak.apk SHA256SUMS.txt "${ota[@]}" --clobber
             gh release edit "$tag" --draft=false --latest="$latest"
           fi

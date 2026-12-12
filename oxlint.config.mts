@@ -46,45 +46,9 @@ export default defineConfig({
       rules: { 'no-console': 'off' }, // Local check scripts report results on stdout.
     },
     {
-      files: ['plugins/withLauncherThemes.ts'],
-      rules: {
-        'unicorn/consistent-function-scoping': 'off', // Keep the launcher filter beside its manifest update.
-      },
-    },
-    {
-      files: ['src/activity.ts'],
-      rules: {
-        'quality/no-unknown-returns': 'off', // The native interface stays unknown until its Effect Schema decoders.
-        'unicorn/prefer-top-level-await': 'off', // Activity reads and recovery are per-request Effect work.
-      },
-    },
-    {
-      files: ['src/appUpdateRelease.ts'],
-      rules: {
-        // Response.json() is typed as any. The response is decoded before it is used.
-        'typescript/no-unsafe-assignment': 'off',
-        'typescript/no-unsafe-return': 'off',
-      },
-    },
-    {
-      files: ['src/dashboardMachine.ts'],
-      rules: {
-        'no-console': ['error', { allow: ['warn'] }], // Preserve diagnostics from the foreground refresh callback.
-        'typescript/use-unknown-in-catch-callback-variable': 'off', // Existing rejection logging passes the value through.
-      },
-    },
-    {
       files: ['native-shell/**/*.tsx'],
       // NSH's compiler supplies If and Each to TSX without imports.
       rules: { 'react/jsx-no-undef': 'off' },
-    },
-    {
-      files: ['src/widgetRefresh.ts'],
-      rules: { 'import/no-namespace': 'off' }, // Expo exposes these native operations as module namespaces.
-    },
-    {
-      files: ['src/rewardSettingsMachine.ts'],
-      rules: { 'unicorn/prefer-string-replace-all': 'off' }, // The existing global regex already replaces every match.
     },
   ],
   ignorePatterns: [
@@ -98,6 +62,8 @@ export default defineConfig({
     'src/locales/*/messages.ts',
     'android/**',
     'native-shell/.nsh/**',
+    'native-shell/generated/**',
+    'host/build/**',
     '.nsh-build/**',
     'ios/**',
   ],

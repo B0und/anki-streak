@@ -1,0 +1,31 @@
+buildscript { repositories { google(); mavenCentral() }; dependencies { classpath 'com.android.tools.build:gradle:9.2.1' } }
+apply plugin: 'com.android.application'
+android {
+  namespace 'com.ankistreak.anime'
+  compileSdk 37
+  ndkVersion '27.1.12297006'
+  defaultConfig {
+    applicationId 'com.ankistreak.anime'
+    minSdk 26
+    targetSdk 37
+    versionCode 42
+    versionName '1.5.0-beta.4'
+    ndk { abiFilters 'arm64-v8a' }
+  }
+  sourceSets.main {
+    assets.srcDir '../.nsh-build/assets'
+    res.srcDir '../modules/anki-activity/android/src/main/res'
+  }
+  packaging.jniLibs.useLegacyPackaging = true
+}
+dependencies {
+  implementation 'androidx.activity:activity:1.8.2'
+  testImplementation "org.json:json:20240303"
+  testImplementation "junit:junit:4.13.2"
+  implementation files('../.nsh-build/0.9.0/maven/com/longbridge/nsh/0.9.0/nsh-0.9.0.aar')
+  implementation 'androidx.core:core:1.18.0'
+  implementation 'androidx.credentials:credentials:1.6.0'
+  implementation 'androidx.credentials:credentials-play-services-auth:1.6.0'
+  implementation 'com.google.android.libraries.identity.googleid:googleid:1.2.0'
+  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+}

@@ -38,7 +38,7 @@ export function UpdateBar() {
         <View
           role="button"
           accessibilityLabel={t('updates')}
-          onPress={() => go('settings')}
+          onPress={() => go('updates')}
           style={{ flex: 1, minHeight: 44, justifyContent: 'center' }}
         >
           <Text style={{ color: c().text, fontSize: 15, fontWeight: '700' }}>

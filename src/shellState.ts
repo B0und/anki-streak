@@ -1,12 +1,31 @@
 import { createActor, setup, types } from 'xstate';
-import type { State, Change } from '../native-shell/state';
+import type { State, Change, Goals } from '../native-shell/state';
 
 export function start(initial: State, render: (state: State) => void) {
   const machine = setup({
-    schemas: { context: types<State>(), events: { change: types<{ patch: Change }>(), back: types<void>() } },
+    schemas: {
+      context: types<State>(),
+      events: {
+        change: types<{ patch: Change }>(),
+        saved: types<{ previous?: Goals }>(),
+        back: types<void>(),
+      },
+    },
   }).createMachine({
     context: initial,
+    initial: 'idle',
+    states: {
+      idle: {},
+      saved: {
+        after: { 6000: ({ context }) => ({ target: 'idle', context: { ...context, undo: undefined } }) },
+      },
+    },
     on: {
+      saved: ({ context, event }) => ({
+        target: '.saved',
+        reenter: true,
+        context: { ...context, undo: event.previous },
+      }),
       change: ({ context, event }) => ({ context: { ...context, ...event.patch } }),
       back: ({ context }) => ({
         context: {
@@ -16,9 +35,9 @@ export function start(initial: State, render: (state: State) => void) {
             ? context.page
             : ['layouts', 'themes'].includes(context.page)
               ? 'widget'
-              : context.page === 'friends'
-                ? 'settings'
-                : 'today',
+              : ['settings', 'widget', 'progress', 'leaderboards'].includes(context.page)
+                ? 'today'
+                : 'settings',
           flip: false,
         },
       }),
@@ -30,6 +49,9 @@ export function start(initial: State, render: (state: State) => void) {
   return {
     change(patch: Change) {
       actor.send({ type: 'change', patch });
+    },
+    saved(previous?: Goals) {
+      actor.send({ type: 'saved', previous });
     },
     back() {
       actor.send({ type: 'back' });

@@ -4,7 +4,8 @@ import { Icon } from './art';
 import { Medal } from './medal';
 import { Today } from './Today';
 import { Widget } from './Widget';
-import { Settings } from './Settings';
+import { GoalNotice } from './Goals';
+import { Settings, settingsTitle } from './Settings';
 import { Social } from './Social';
 import { Button, Card, Label, Portrait, display, row } from './ui';
 import { state, change, connect, go, back, post, onboard, character, colors as c, t, awards } from './store';
@@ -189,8 +190,8 @@ function Intro() {
 }
 function Screen() {
   const page = computed(() => state().page);
-  const sub = () => ['themes', 'layouts', 'friends'].includes(page());
-  const selected = () => (page() === 'friends' ? 'settings' : sub() ? 'widget' : page());
+  const sub = () => !tabs.some((tab) => tab === page());
+  const selected = () => (['themes', 'layouts'].includes(page()) ? 'widget' : sub() ? 'settings' : page());
   return (
     <View style={{ flex: 1 }}>
       <View style={{ ...row, minHeight: 62, paddingHorizontal: 20 }}>
@@ -204,14 +205,29 @@ function Screen() {
             <Icon name="arrow-left" size={22} color={c().accent} />
           </View>
         </If>
-        <Text role="header" style={{ ...display, fontSize: 28, color: c().text, flex: 1 }}>
-          {page() === 'today' ? 'Anki Streak' : t(page() === 'layouts' ? 'widgetLayouts' : page())}
+        <Text
+          role="header"
+          style={{
+            ...(selected() === 'settings' ? { fontWeight: '700' as const } : display),
+            fontSize: selected() === 'settings' ? (sub() ? 23 : 30) : 28,
+            color: c().text,
+            flex: 1,
+          }}
+        >
+          {page() === 'today'
+            ? 'Anki Streak'
+            : settingsTitle(page() === 'layouts' ? 'widgetLayouts' : page())}
         </Text>
       </View>
       <Each of={[page()]} key={(id) => id}>
         {(id) => (
           <Scroll style={{ flex: 1, width: '100%', maxWidth: 640, alignSelf: 'center' }}>
-            <View style={{ paddingHorizontal: 20, paddingBottom: 24 }}>
+            <View
+              style={{
+                paddingHorizontal: selected() === 'settings' ? 18 : 20,
+                paddingBottom: selected() === 'settings' ? 16 : 24,
+              }}
+            >
               <If when={id() === 'today'}>
                 <Today />
               </If>
@@ -221,7 +237,7 @@ function Screen() {
               <If when={id() === 'progress'}>
                 <Progress />
               </If>
-              <If when={id() === 'settings'}>
+              <If when={selected() === 'settings' && id() !== 'friends'}>
                 <Settings />
               </If>
               <If when={id() === 'leaderboards' || id() === 'friends'}>
@@ -231,7 +247,10 @@ function Screen() {
           </Scroll>
         )}
       </Each>
-      <If when={state().page !== 'settings' && state().prompt && state().update}>
+      <If when={state().undo && ['settings', 'rewards'].includes(page())}>
+        <GoalNotice />
+      </If>
+      <If when={selected() !== 'settings' && state().prompt && state().update}>
         <UpdateBar />
       </If>
       <View

@@ -26,6 +26,7 @@ runTest('navigate standalone screens and switch channel', async () => {
   expect(app.shows('Anki Streak')).toBe(true);
   await app.press('Connect AnkiDroid');
   await app.press('Settings');
+  await app.press('App updates');
   expect(app.shows('Check for updates')).toBe(true);
   await app.press('Check for updates');
   await app.press('Stable');
@@ -148,6 +149,7 @@ runTest('connected study dashboard and new progress counts', async () => {
   expect(app.shows('3 of 4 done')).toBe(true);
   expect(app.shows('3 of 4 earned')).toBe(true);
   await app.press('Settings');
+  await app.press('Language');
   await app.press('Русский');
   expect(app.shows('English')).toBe(true);
 });
@@ -169,6 +171,7 @@ runTest('update from the bottom bar, retry and keep the downloaded installer', a
   await app.press('Try again');
   await app.press('Later');
   await app.press('Settings');
+  await app.press('App updates');
   expect(app.shows('Faster widgets')).toBe(true);
   expect(app.shows('Install update')).toBe(true);
   expect(tries).toBe(2);
@@ -190,5 +193,58 @@ runTest('continue after Android grants install permission only once', async () =
   await app.host.send('installAllowed', true);
   expect(calls).toBe(2);
   await app.press('Settings');
+  await app.press('App updates');
   expect(app.shows('Download complete')).toBe(true);
+});
+runTest('edit both daily goals without changing the celebration, undo and discard', async () => {
+  const app = await open('./App.tsx', {
+    host: { handlers: { connect: () => snapshot, check: () => null, action: () => null } },
+  });
+  await app.press('Settings');
+  await app.press('Daily goals');
+  await app.press('30');
+  await app.press('15');
+  await app.press('Save goals');
+  expect(app.shows('First review')).toBe(true);
+  expect(app.shows('30')).toBe(true);
+  expect(app.shows('15')).toBe(true);
+  expect(JSON.stringify(app.host.posts())).toContain('"reviewTarget":"30"');
+  await app.press('Undo');
+  expect(app.shows('20')).toBe(true);
+  expect(app.shows('5')).toBe(true);
+  await app.press('Daily goals');
+  await app.press('50');
+  await app.host.send('back', null);
+  await app.press('Keep editing');
+  await app.press('Widget');
+  await app.press('Discard');
+  expect(app.shows('Layout')).toBe(true);
+  await app.press('Settings');
+  expect(app.shows('20')).toBe(true);
+});
+runTest('deck exclusions stay accessible for any celebration and goals return to the milestone', async () => {
+  const app = await open('./App.tsx', {
+    host: { handlers: { connect: () => snapshot, check: () => null, action: () => null } },
+  });
+  await app.press('Settings');
+  await app.press('Excluded decks');
+  await app.host.send('decks', [
+    { id: '7', name: 'Japanese' },
+    { id: '8', name: 'Biology' },
+  ]);
+  await app.type('text:Find a deck', 'JAP');
+  expect(app.shows('Biology')).toBe(false);
+  await app.press('Japanese');
+  expect(app.shows('1 excluded')).toBe(true);
+  await app.press('Clear all');
+  expect(app.shows('0 excluded')).toBe(true);
+  await app.host.send('back', null);
+  await app.press('Celebrations');
+  await app.press('Review goal · 20');
+  await app.press('Daily goals');
+  await app.press('30');
+  await app.press('Save goals');
+  expect(app.shows('Review goal · 30')).toBe(true);
+  await app.host.send('back', null);
+  expect(app.shows('Personal')).toBe(true);
 });

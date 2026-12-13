@@ -19,9 +19,9 @@ if (!result.success || !result.outputs[0]) throw new AggregateError(result.logs)
 await Bun.write(dir + '/actor.js', result.outputs[0]);
 await Bun.write(
   dir + '/actor.d.ts',
-  `import type {State,Change} from '../state';
+  `import type {State,Change,Goals} from '../state';
 export declare function watchReleases(check:()=>void):{active(value:boolean):void;stop():void};
-export declare function start(initial:State,render:(value:State)=>void):{change(patch:Change):void;back():void;stop():void};`,
+export declare function start(initial:State,render:(value:State)=>void):{change(patch:Change):void;saved(previous?:Goals):void;back():void;stop():void};`,
 );
 function labels(locale: 'en' | 'ru') {
   const i18n = getI18n(locale);

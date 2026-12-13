@@ -1,6 +1,6 @@
 import { UpdateAction } from './Update';
 import { version } from './generated/data';
-import { View, Text } from 'nsh';
+import { View, Text, computed, windowSize } from 'nsh';
 import { Input, Switch } from 'nsh/base';
 import {
   state,
@@ -9,111 +9,308 @@ import {
   save,
   go,
   colors as c,
+  darkMode,
   t,
   local,
   build,
   selectChannel,
   checkRelease,
   releaseDetail,
+  targets,
 } from './store';
 import { Button, Card, Choices, Label, row } from './ui';
+import { Icon } from './art';
+import { GoalEditor, GoalsCard, goalsTitle } from './Goals';
+import type { iconPaths } from './iconPaths';
 
-const targetDefault = () => ({ reviewTarget: '20', newTarget: '5', streakTarget: '7' })[milestone()];
+export function settingsTitle(page: string) {
+  if (page === 'goals') return goalsTitle();
+  if (page === 'rewards') return local('Celebrations', 'Празднования');
+  return t(page);
+}
 const milestone = () => state().prefs.milestone || 'firstReview';
 const checked = (id: string) =>
   id === 'animate' ? state().prefs.animate !== 'off' : state().prefs.notifications === 'on';
-function toggle(id: string) {
-  const excluded = state().excluded.includes(id)
-    ? state().excluded.filter((v) => v !== id)
-    : [...state().excluded, id];
+const count = () => local(state().excluded.length + ' excluded', 'Исключено · ' + state().excluded.length);
+function trigger(id: string) {
+  if (id === 'reviewTarget') return local('Review goal', 'Повторения') + ' · ' + targets().reviewTarget;
+  if (id === 'newTarget') return local('New card goal', 'Новые карты') + ' · ' + targets().newTarget;
+  if (id === 'streakTarget') {
+    return local('Streak interval in days', 'Интервал в днях') + ' · ' + (state().prefs.streakTarget || 7);
+  }
+  return t(id);
+}
+const access = () =>
+  state().activity.kind === 'ready' ? local('Connected', 'Подключено') : t(state().activity.kind);
+function summary(id: string) {
+  const prefs = state().prefs;
+  switch (id) {
+    case 'appearance':
+      return t(prefs.appearance || 'system');
+    case 'language':
+      return prefs.language === 'en' ? 'English' : prefs.language === 'ru' ? 'Русский' : t('system');
+    case 'friends':
+      return local('Profile and invites', 'Профиль и приглашения');
+    case 'rewards':
+      return milestone() === 'firstReview'
+        ? local('First review', 'Первое повторение')
+        : trigger(milestone());
+    case 'excludedDueDecks':
+      return count();
+    case 'sync':
+      return (
+        access() +
+        (state().lastCheck ? ' · ' + t('lastCheck').replace('{time}', state().lastCheck || '') : '')
+      );
+    default:
+      return state().update ? releaseDetail() : t('beta') + ' · ' + version.split('-')[0];
+  }
+}
+const sections: { page: string; icon: keyof typeof iconPaths; light: string; dark: string }[][] = [
+  [
+    { page: 'appearance', icon: 'palette', light: '#6040A0', dark: '#CEBFFF' },
+    { page: 'language', icon: 'globe-2', light: '#24669A', dark: '#9BD3FF' },
+    { page: 'friends', icon: 'users', light: '#923954', dark: '#FFC0CA' },
+  ],
+  [
+    { page: 'rewards', icon: 'sparkles', light: '#8B5500', dark: '#FFD579' },
+    { page: 'excludedDueDecks', icon: 'layers', light: '#24669A', dark: '#9BD3FF' },
+  ],
+  [
+    { page: 'sync', icon: 'refresh-ccw', light: '#006C60', dark: '#8EF0DC' },
+    { page: 'updates', icon: 'download', light: '#24669A', dark: '#9BD3FF' },
+  ],
+];
+function Item(p: { page: string; icon: keyof typeof iconPaths; light: string; dark: string; line: boolean }) {
+  const tint = () => (darkMode() ? p.dark : p.light);
+  const stack = () =>
+    p.page === 'sync' ||
+    windowSize().width < 375 ||
+    summary(p.page).length + settingsTitle(p.page).length > 29;
+  return (
+    <View
+      role="button"
+      onPress={() => go(p.page)}
+      activeStyle={{ backgroundColor: c().subtle }}
+      accessibilityLabel={settingsTitle(p.page) + ', ' + summary(p.page)}
+      style={{ ...row, gap: 12, paddingHorizontal: 14 }}
+    >
+      <View
+        style={{
+          width: 36,
+          height: 36,
+          borderRadius: 12,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: tint() + '1C',
+        }}
+      >
+        <Icon name={p.icon} size={19} color={tint()} />
+      </View>
+      <View
+        style={{
+          ...row,
+          flex: 1,
+          minHeight: 62,
+          borderTopWidth: p.line ? 1 : 0,
+          borderTopColor: c().line,
+          paddingVertical: 9,
+        }}
+      >
+        <View
+          style={{
+            flex: 1,
+            flexDirection: stack() ? 'column' : 'row',
+            alignItems: stack() ? 'flex-start' : 'center',
+            gap: 4,
+          }}
+        >
+          <Text style={{ fontWeight: '600', fontSize: 16, color: c().text }}>{settingsTitle(p.page)}</Text>
+          <Text style={{ flexShrink: 1, marginLeft: stack() ? 0 : 'auto', fontSize: 14, color: c().muted }}>
+            {summary(p.page)}
+          </Text>
+        </View>
+        <Icon name="chevron-right" size={16} color={c().muted} />
+      </View>
+    </View>
+  );
+}
+function Overview() {
+  return (
+    <View style={{ gap: 19, paddingTop: 6 }}>
+      <If when={state().activity.kind === 'permission'}>
+        <Button primary label={t('connect')} tap={() => post('permission')} />
+      </If>
+      <GoalsCard />
+      <Each of={sections} key={(s) => s[0].page}>
+        {(section) => (
+          <View style={{ gap: 8 }}>
+            <Text role="header" style={{ paddingLeft: 4, color: c().muted, fontWeight: '600', fontSize: 14 }}>
+              {section()[0].page === 'appearance'
+                ? local('Personal', 'Личное')
+                : section()[0].page === 'rewards'
+                  ? local('Study', 'Учёба')
+                  : local('App', 'Приложение')}
+            </Text>
+            <View style={{ backgroundColor: c().surface, borderRadius: 20, overflow: 'hidden' }}>
+              <Each of={section()} key={(s) => s.page}>
+                {(item) => (
+                  <Item
+                    page={item().page}
+                    icon={item().icon}
+                    light={item().light}
+                    dark={item().dark}
+                    line={item().page !== section()[0].page}
+                  />
+                )}
+              </Each>
+            </View>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+}
+function exclude(excluded: string[]) {
   change({ excluded });
   post('excluded', excluded);
 }
-export function Settings() {
+function Decks() {
+  const filtered = computed(() =>
+    state().decks.filter((d) => d.name.toLowerCase().includes((state().search || '').trim().toLowerCase())),
+  );
   return (
-    <View style={{ gap: 14 }}>
-      <Card title={t('updates')}>
-        <Label value={version + ' · NSH ' + build()} />
-        <Choices values={['stable', 'beta']} selected={state().channel} select={selectChannel} />
-        <If
-          when={state().update}
-          else={
-            <Button
-              icon="download"
-              label={local('Check for updates', 'Проверить обновления')}
-              disabled={state().checking}
-              tap={() => void checkRelease()}
-            />
-          }
-        >
-          <Label value={releaseDetail()} />
-          <If when={state().update?.notes}>
-            <Label value={state().update?.notes || ''} />
-          </If>
-          <UpdateAction />
-        </If>
-        <If when={state().apkStatus && !state().updating}>
-          <Text accessibilityLiveRegion="polite" style={{ color: c().muted }}>
-            {state().apkStatus}
-          </Text>
-        </If>
-        <If when={state().status}>
-          <Label value={state().status} />
-        </If>
-      </Card>
-      <Card title={t('appearance')}>
-        <Choices
-          values={['system', 'light', 'dark']}
-          selected={state().prefs.appearance || 'system'}
-          select={(id) => save('appearance', id)}
+    <View style={{ gap: 12 }}>
+      <Label
+        value={local(
+          'Selected decks are left out of the due count in Anki Streak. Choose subdecks separately.',
+          'Выбранные колоды не входят в число карточек к повторению в Anki Streak. Подколоды выбирайте отдельно.',
+        )}
+      />
+      <Input
+        accessibilityLabel={local('Find a deck', 'Найти колоду')}
+        placeholder={local('Find a deck', 'Найти колоду')}
+        value={state().search || ''}
+        onChange={({ value }) => change({ search: value })}
+        style={{
+          padding: 14,
+          minHeight: 48,
+          color: c().text,
+          backgroundColor: c().surface,
+          borderRadius: 14,
+        }}
+      />
+      <View style={row}>
+        <Text style={{ flex: 1, fontWeight: '600', color: c().text }}>{count()}</Text>
+        <Button
+          label={local('Clear all', 'Снять все')}
+          disabled={!state().excluded.length}
+          tap={() => exclude([])}
         />
-      </Card>
-      <Card title={t('language')}>
-        <Choices
-          values={['system', 'en', 'ru']}
-          selected={state().prefs.language || 'system'}
-          select={(id) => save('language', id)}
-        />
-      </Card>
-      <Button label={t('friends')} icon="users" tap={() => go('friends')} />
-      <Card title={t('rewards')}>
-        <Label value={t('milestone')} />
-        <Each of={['firstReview', 'finishDue', 'reviewTarget', 'newTarget', 'streakTarget']} key={(id) => id}>
-          {(id) => (
-            <Button label={t(id())} primary={milestone() === id()} tap={() => save('milestone', id())} />
+      </View>
+      <If when={state().deckStatus}>
+        <Label value={t(state().deckStatus || '')} />
+      </If>
+      <If when={!state().deckStatus && !filtered().length}>
+        <Label value={local('No matching decks', 'Колоды не найдены')} />
+      </If>
+      <View style={{ backgroundColor: c().surface, borderRadius: 16 }}>
+        <Each of={filtered()} key={(d) => d.id}>
+          {(deck) => (
+            <View
+              role="checkbox"
+              accessibilityLabel={deck().name}
+              accessibilityState={{ checked: state().excluded.includes(deck().id) }}
+              onPress={() =>
+                exclude(
+                  state().excluded.includes(deck().id)
+                    ? state().excluded.filter((v) => v !== deck().id)
+                    : [...state().excluded, deck().id],
+                )
+              }
+              style={{ ...row, minHeight: 54, padding: 14 }}
+            >
+              <Text
+                style={{
+                  flex: 1,
+                  color: state().excluded.includes(deck().id) ? c().accent : c().text,
+                  fontSize: 16,
+                }}
+              >
+                {deck().name}
+              </Text>
+              <Icon
+                name={state().excluded.includes(deck().id) ? 'square-check' : 'square'}
+                size={20}
+                color={c().accent}
+              />
+            </View>
           )}
         </Each>
-        <If when={targetDefault()}>
-          <Label value={t('targetInput')} />
-          <Input
-            accessibilityLabel={t('targetInput')}
-            keyboardType="number-pad"
-            selectTextOnFocus
-            maxLength={4}
-            value={state().prefs[milestone()] || targetDefault()}
-            onChange={({ value }) => {
-              if (/^[1-9]\d{0,3}$/.test(value)) save(milestone(), value);
-            }}
-            style={{ color: c().text, minHeight: 48, padding: 10, backgroundColor: c().subtle }}
-          />
-        </If>
-        <If when={milestone() === 'finishDue'}>
-          <Label value={t('excludedDueDecks')} />
-          <Label value={t('excludedDueDecksDetail')} />
-          <If when={state().deckStatus}>
-            <Label value={t(state().deckStatus || '')} />
-          </If>
-          <Each of={state().decks} key={(d) => d.id}>
-            {(deck) => (
-              <Button
-                label={deck().name}
-                icon={state().excluded.includes(deck().id) ? 'square-check' : 'square'}
-                tap={() => toggle(deck().id)}
+      </View>
+      <Button
+        label={t('reloadDueDecks')}
+        icon="refresh-ccw"
+        disabled={state().deckStatus === 'loadingDueDecks'}
+        tap={() => post('decks')}
+      />
+    </View>
+  );
+}
+function Rewards() {
+  return (
+    <View style={{ gap: 12 }}>
+      <Label value={local('Choose one milestone per study day.', 'Выберите одно событие на учебный день.')} />
+      <View role="radiogroup" style={{ borderRadius: 18, overflow: 'hidden', backgroundColor: c().surface }}>
+        <Each of={['firstReview', 'finishDue', 'reviewTarget', 'newTarget', 'streakTarget']} key={(id) => id}>
+          {(id) => (
+            <View
+              role="radio"
+              accessibilityState={{ checked: milestone() === id() }}
+              onPress={() => save('milestone', id())}
+              style={{
+                ...row,
+                minHeight: 54,
+                padding: 14,
+                backgroundColor: milestone() === id() ? c().subtle : c().surface,
+              }}
+            >
+              <Text style={{ flex: 1, fontSize: 16, color: milestone() === id() ? c().accent : c().text }}>
+                {trigger(id())}
+              </Text>
+              <Icon
+                name={milestone() === id() ? 'circle-check' : 'circle'}
+                size={18}
+                color={milestone() === id() ? c().accent : c().muted}
               />
-            )}
-          </Each>
-          <Button label={t('reloadDueDecks')} tap={() => post('decks')} />
-        </If>
+            </View>
+          )}
+        </Each>
+      </View>
+      <If when={['reviewTarget', 'newTarget'].includes(milestone())}>
+        <Button label={goalsTitle()} icon="pencil" tap={() => go('goals')} />
+      </If>
+      <If when={milestone() === 'streakTarget'}>
+        <Label value={t('targetInput')} />
+        <Input
+          accessibilityLabel={t('targetInput')}
+          keyboardType="number-pad"
+          selectTextOnFocus
+          maxLength={4}
+          value={state().prefs.streakTarget || '7'}
+          onChange={({ value }) => {
+            if (/^[1-9]\d{0,3}$/.test(value)) save('streakTarget', value);
+          }}
+          style={{
+            color: c().text,
+            minHeight: 48,
+            padding: 10,
+            backgroundColor: c().subtle,
+            borderRadius: 12,
+          }}
+        />
+      </If>
+      <Card title={local('When you reach it', 'При достижении цели')}>
         <Each of={['notifications', 'animate']} key={(id) => id}>
           {(id) => (
             <View style={{ ...row, minHeight: 48 }}>
@@ -146,17 +343,112 @@ export function Settings() {
         </If>
         <Label value={t('rewardTiming')} />
       </Card>
-      <Card title={t('sync')}>
-        <Label value={t('syncDetail')} />
+    </View>
+  );
+}
+function Updates() {
+  return (
+    <View style={{ gap: 14 }}>
+      <Card title={t('releaseChannel')}>
+        <Label value={version + ' · NSH ' + build()} />
+        <Choices values={['stable', 'beta']} selected={state().channel} select={selectChannel} />
+        <If
+          when={state().update}
+          else={
+            <Button
+              icon="download"
+              primary
+              label={t('check')}
+              disabled={state().checking}
+              tap={() => void checkRelease()}
+            />
+          }
+        >
+          <Label value={releaseDetail()} />
+          <If when={state().update?.notes}>
+            <Label value={state().update?.notes || ''} />
+          </If>
+          <UpdateAction />
+        </If>
+        <If when={state().apkStatus && !state().updating}>
+          <Text accessibilityLiveRegion="polite" style={{ color: c().muted }}>
+            {state().apkStatus}
+          </Text>
+        </If>
+        <If when={state().status}>
+          <Label value={state().status} />
+        </If>
+      </Card>
+      <Label
+        value={local(
+          'Beta checks for a new APK first, then a signed interface update. Checks run at launch and every five minutes while the app is open.',
+          'Сначала проверяется новая бета-версия APK, затем подписанное обновление интерфейса. Проверки идут при запуске и каждые пять минут, пока приложение открыто.',
+        )}
+      />
+    </View>
+  );
+}
+function Sync() {
+  return (
+    <View style={{ gap: 14 }}>
+      <Card title={access()}>
         <If when={state().lastCheck}>
           <Label value={t('lastCheck').replace('{time}', state().lastCheck || '')} />
         </If>
         <If when={state().syncStatus}>
           <Label value={t(state().syncStatus || '')} />
         </If>
-        <Button label={t('refresh')} disabled={state().refreshing} tap={() => post('refresh')} />
-        <Button label={t('permissions')} tap={() => post('settings')} />
       </Card>
+      <If when={state().activity.kind === 'permission'}>
+        <Button primary label={t('connect')} tap={() => post('permission')} />
+      </If>
+      <Button
+        primary
+        icon="refresh-ccw"
+        label={t('refresh')}
+        disabled={state().refreshing}
+        tap={() => post('refresh')}
+      />
+      <Button label={t('permissions')} tap={() => post('settings')} />
+      <Label value={t('syncDetail')} />
+    </View>
+  );
+}
+export function Settings() {
+  return (
+    <View>
+      <If when={state().page === 'settings'}>
+        <Overview />
+      </If>
+      <If when={state().page === 'goals'}>
+        <GoalEditor />
+      </If>
+      <If when={state().page === 'appearance'}>
+        <Choices
+          values={['system', 'light', 'dark']}
+          selected={state().prefs.appearance || 'system'}
+          select={(id) => save('appearance', id)}
+        />
+      </If>
+      <If when={state().page === 'language'}>
+        <Choices
+          values={['system', 'en', 'ru']}
+          selected={state().prefs.language || 'system'}
+          select={(id) => save('language', id)}
+        />
+      </If>
+      <If when={state().page === 'excludedDueDecks'}>
+        <Decks />
+      </If>
+      <If when={state().page === 'rewards'}>
+        <Rewards />
+      </If>
+      <If when={state().page === 'updates'}>
+        <Updates />
+      </If>
+      <If when={state().page === 'sync'}>
+        <Sync />
+      </If>
     </View>
   );
 }

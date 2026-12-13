@@ -25,7 +25,13 @@ export type Snapshot = {
 };
 export type Friend = { id: string; name: string; report?: { streak: number; observedAt: number } };
 export type Board = { me?: Friend; friends: Friend[]; asOf: number };
+export type Goals = { reviewTarget: string; newTarget: string };
 export type State = {
+  goals?: Goals;
+  undo?: Goals;
+  returnTo?: string;
+  discardTo?: string;
+  search?: string;
   update?: { version: string; size: number; notes?: string; build?: number };
   prompt?: boolean;
   apkStatus?: string;

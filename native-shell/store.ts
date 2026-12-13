@@ -2,7 +2,7 @@ import { host, signal, computed, cleanup } from 'nsh';
 import { checkForPackage, downloadPackage, runningPackage, shellInfo } from 'nsh/updater';
 import { start, watchReleases } from './generated/actor';
 import { characters, labels, palettes, themeIds, version, bundledBuild } from './generated/data';
-import type { State, Snapshot, Board } from './state';
+import type { State, Snapshot, Board, Goals } from './state';
 
 import { initial } from './state';
 export const state = signal(initial);
@@ -10,14 +10,11 @@ const actor = start(initial, (next) => state.set(next));
 export const change = actor.change;
 export const theme = computed(() => themeIds.find((id) => id === state().prefs.theme) ?? 'miku');
 export const character = computed(() => characters[theme()]);
-export const colors = computed(() => {
+export const darkMode = computed(() => {
   const { prefs, dark } = state();
-  return palettes[theme()].app[
-    (prefs.appearance === 'dark' || (prefs.appearance !== 'light' && dark)) && prefs.appearance !== 'light'
-      ? 'dark'
-      : 'light'
-  ];
+  return prefs.appearance === 'dark' || (prefs.appearance !== 'light' && dark);
 });
+export const colors = computed(() => palettes[theme()].app[darkMode() ? 'dark' : 'light']);
 export const russian = computed(
   () => state().prefs.language === 'ru' || (state().prefs.language !== 'en' && state().ru),
 );
@@ -35,17 +32,51 @@ export function post(id: string, value?: unknown) {
 export function save(id: string, value: string) {
   change({ prefs: { ...state().prefs, [id]: value } });
   post(id, id === 'transparency' ? Number(value) : value);
-  if (id === 'milestone' && value === 'finishDue') post('decks');
+}
+export const defaults = { reviewTarget: '20', newTarget: '5' };
+export function targets(): Goals {
+  const { reviewTarget, newTarget } = state().prefs;
+  return { reviewTarget: reviewTarget || defaults.reviewTarget, newTarget: newTarget || defaults.newTarget };
+}
+export function applyGoals(goals: Goals, undo = false) {
+  const previous = targets();
+  change({ prefs: { ...state().prefs, ...goals }, goals: undefined });
+  post('goals', goals);
+  actor.saved(undo ? undefined : previous);
+  if (!undo) go(state().returnTo || 'settings');
 }
 export function go(page: string) {
-  change({ page, flip: false, status: '', confirm: '' });
-  if (page === 'settings' && state().prefs.milestone === 'finishDue') post('decks');
+  const { goals } = state();
+  if (
+    state().page === 'goals' &&
+    goals &&
+    (goals.reviewTarget !== targets().reviewTarget || goals.newTarget !== targets().newTarget)
+  ) {
+    change({ discardTo: page });
+    return;
+  }
+  change({
+    page,
+    flip: false,
+    status: '',
+    confirm: '',
+    search: '',
+    discardTo: undefined,
+    returnTo: page === 'goals' && state().page === 'rewards' ? 'rewards' : undefined,
+    goals: page === 'goals' ? targets() : undefined,
+  });
+  if (page === 'excludedDueDecks') post('decks');
   if ((page === 'friends' || page === 'leaderboards') && state().signedIn) void friends('load');
 }
 export function back() {
   if (state().step) {
     if (state().step > 1) change({ step: state().step - 1 });
     else post('exit');
+    return;
+  }
+  if (state().page === 'goals' && !state().award) {
+    if (state().discardTo) change({ discardTo: undefined });
+    else go(state().returnTo || 'settings');
     return;
   }
   if (state().confirm) {

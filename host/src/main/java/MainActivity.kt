@@ -177,6 +177,16 @@ class MainActivity : ComponentActivity() {
         val decks = withContext(Dispatchers.IO) { runCatching { StudyReader(applicationContext).readDecks(applicationContext) }.getOrNull()?.sortedBy { it["name"] } }
         shell.send("decks",decks)
       }
+      "goals" -> {
+        val goals = value as Map<*, *>
+        val reviews = (goals["reviewTarget"] as String).toInt()
+        val newCards = (goals["newTarget"] as String).toInt()
+        require(reviews in 1..9999 && newCards in 1..9999)
+        redrawWidgets {
+          settings.edit().putString("reviewTarget", reviews.toString())
+            .putString("newTarget", newCards.toString()).apply()
+        }
+      }
       "excluded" -> {
         widgetPrefs.edit().putStringSet("dueReviewExcludedDecks",(value as List<*>).filterIsInstance<String>().toSet()).apply()
         refresh()

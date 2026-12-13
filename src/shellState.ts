@@ -36,7 +36,7 @@ export function start(initial: State, render: (state: State) => void) {
             : ['layouts', 'themes'].includes(context.page)
               ? 'widget'
               : ['settings', 'widget', 'progress', 'leaderboards'].includes(context.page)
-                ? 'today'
+                ? 'home'
                 : 'settings',
           flip: false,
         },

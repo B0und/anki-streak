@@ -60,7 +60,8 @@ runTest('finish onboarding and sign in', async () => {
   });
   await app.press('Continue');
   await app.press('Connect later');
-  await app.press('Go to Today');
+  await app.press('Go to Home');
+  expect(app.accessibility('Home')?.selected).toBe(true);
   await app.press('Leaderboards');
   await app.press('Sign in with Google');
   expect(app.shows('1. Ada')).toBe(true);
@@ -320,14 +321,17 @@ runTest('a carried streak starts a new interval and an empty queue still opens A
   });
   await app.press('Learn new cards');
   expect(JSON.stringify(app.host.posts())).toContain('"id":"open"');
-  await app.press('Progress');
   expect(app.shows('7 days to the next celebration')).toBe(true);
   await app.host.send('snapshot', {
     ...carried,
     activity: { ...carried.activity, today: 1, queueCleared: false },
   });
   expect(app.shows('Streak milestone reached')).toBe(true);
+  await app.press('Progress');
+  expect(app.shows('Current streak')).toBe(false);
+  expect(app.shows('Streak milestone reached')).toBe(false);
   expect(app.shows('1 of 4 done')).toBe(true);
+  await app.press('Home');
   await app.host.send('snapshot', { ...carried, activity: { kind: 'unavailable' } });
   expect(app.shows('Streak milestone reached')).toBe(false);
   await app.press('Settings');
@@ -471,6 +475,41 @@ const connected = {
     dailyReviewed: 64, dueReviews: 0, queueCleared: true, history: { counts: [1, 21], todayRow: 0 } },
 };
 
+runTest('Progress starts with quests and Home keeps daily labels and streak intervals separate', async () => {
+  for (const lang of ['en', 'ru'] as const) {
+    const text = labels[lang];
+    const ready = { ...connected, ru: lang === 'ru' };
+    const app = await open('./App.tsx', {
+      width: 320,
+      host: { handlers: { connect: () => ready, check: () => null, action: () => null } },
+    });
+    const home = lang === 'ru' ? 'Главная' : 'Home';
+    const reached = lang === 'ru' ? 'Цель серии достигнута' : 'Streak milestone reached';
+    expect(app.accessibility(home)?.selected).toBe(true);
+    expect(app.shows(reached)).toBe(true);
+    const history = app.layout(text.activity);
+    await app.host.send('snapshot', { ...ready, activity: { ...ready.activity, streakPending: true } });
+    expect(app.shows(reached)).toBe(false);
+    expect(app.shows(text.streakPending)).toBe(true);
+    expect(app.layout(text.activity)).toEqual(history);
+    await app.host.send('snapshot', { ...ready, prefs: { ...ready.prefs, animate: 'off' } });
+    expect(app.shows(reached)).toBe(false);
+    expect(app.layout(text.activity)).toEqual(history);
+    await app.press(text.progress);
+    expect(app.shows(lang === 'ru' ? 'Текущая серия' : 'Current streak')).toBe(false);
+    expect((app.layout(text.dailyQuests)?.y ?? 1000) < 100).toBe(true);
+    expect(app.shows(text.achievements)).toBe(true);
+    await app.host.send('back', null);
+    expect(app.accessibility(home)?.selected).toBe(true);
+    await app.press(text.settings);
+    await app.press(text.dailyQuests);
+    expect(app.shows(text.today + ' · 21 / 20')).toBe(true);
+    await app.host.send('home', null);
+    expect(app.accessibility(home)?.selected).toBe(true);
+    app.dispose();
+  }
+});
+
 runTest('loading, permission and successful sync keep study and settings controls stationary', async () => {
   for (const [width, ru] of [[320, true], [320, false], [390, true], [390, false]] as const) {
     const text = labels[ru ? 'ru' : 'en'];
@@ -560,7 +599,7 @@ runTest('leaving during a channel switch resumes checks for the installed app wh
   await app.press(other);
   const switching = app.press('Switch to ' + other);
   await downloading;
-  await app.press('Today');
+  await app.press('Home');
   expect(app.shows('Anki Streak')).toBe(true);
   finish('ready');
   await switching;

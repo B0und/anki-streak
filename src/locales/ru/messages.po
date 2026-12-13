@@ -549,7 +549,7 @@ msgstr "Поставь цель на сегодня"
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "onboardingFinish"
-msgstr "Открыть «Сегодня»"
+msgstr "На главную"
 
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
@@ -560,6 +560,12 @@ msgstr "Не удалось войти через Google. Попробуйте �
 #: src/messages.ts
 msgid "happyMood"
 msgstr "Радость"
+
+#. First tab in the main navigation.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "home"
+msgstr "Главная"
 
 #. js-lingui-explicit-id
 #: src/messages.ts

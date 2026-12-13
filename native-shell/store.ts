@@ -115,7 +115,7 @@ export function back() {
     return;
   }
   if (state().page === 'updates' && !state().award) restoreChannel();
-  if (state().page === 'today' && !state().award) post('exit');
+  if (state().page === 'home' && !state().award) post('exit');
   else actor.back();
 }
 export function onboard(step: number) {
@@ -205,7 +205,7 @@ export function connect() {
   host.on<Snapshot>('snapshot', (s) => snapshot(s, false));
   host.on('back', back);
   host.on('sessionExpired', () => signOut('unauthorized'));
-  host.on('home', () => go('today'));
+  host.on('home', () => go('home'));
   host.on<string>('invite', invite);
   host.on<State['decks'] | null>('decks', (decks) =>
     change({

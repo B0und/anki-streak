@@ -59,7 +59,46 @@ function History() {
 
 const openLabel = () => local('Open AnkiDroid', 'Открыть AnkiDroid');
 
-export function Today() {
+const streakTarget = () => Number(state().prefs.streakTarget) || 7;
+const portraitWidth = () => (Math.min(windowSize().width, 640) - 40) * 0.48;
+
+function StreakMilestone() {
+  const enabled = computed(() => {
+    const { prefs, notificationsAllowed } = state();
+    return prefs.milestone === 'streakTarget' &&
+      (prefs.animate !== 'off' || (prefs.notifications === 'on' && notificationsAllowed !== false));
+  });
+  const remaining = computed(() => {
+    const { streak = 0, today } = state().activity;
+    const progress = streak % streakTarget();
+    // At a multiple carried over from yesterday, today's review begins a new interval.
+    return progress === 0 && streak > 0 && today ? 0 : streakTarget() - progress;
+  });
+  return (
+    <If when={enabled()}>
+      <View style={{ minHeight: 64, width: '84%', gap: 7 }}>
+        <If when={state().activity.kind === 'ready' && !state().activity.streakPending}>
+          <View style={{ height: 5, backgroundColor: c().line, borderRadius: 3 }}>
+            <View style={{
+              height: 5, borderRadius: 3, backgroundColor: c().accent,
+              width: `${100 * (1 - remaining() / streakTarget())}%`,
+            }} />
+          </View>
+          <Text style={{ color: c().text, fontSize: 13, lineHeight: 17, textAlign: 'center' }}>
+            {remaining()
+              ? local(
+                  remaining() + (remaining() === 1 ? ' day' : ' days') + ' to the next celebration',
+                  'Дней до награды: ' + remaining(),
+                )
+              : local('Streak milestone reached', 'Цель серии достигнута')}
+          </Text>
+        </If>
+      </View>
+    </If>
+  );
+}
+
+export function Home() {
   const activity = computed(() => state().activity);
   const animate = computed(() => state().celebrate && !state().award && !state().step);
   const elapsed = signal(1200);
@@ -89,7 +128,7 @@ export function Today() {
   const unavailable = () => ['missing', 'unsupported'].includes(activity().kind);
   const due = () => (activity().dueReviews ?? 0) > 0;
   const learn = () => (activity().newToday ?? 0) < Number(state().prefs.newTarget || 5);
-  const hero = () => character()[activity().today ? 'happy' : 'waiting'];
+  const mood = () => activity().today ? 'happy' : 'waiting';
   return (
     <View style={{ gap: 14 }}>
       <View
@@ -102,27 +141,33 @@ export function Today() {
         }}
       >
         <Portrait
-          drawable={hero()}
-          style={{ position: 'absolute', bottom: 0, right: 0, width: '48%', height: 198 }}
+          drawable={character()[mood()]}
+          style={{
+            position: 'absolute', bottom: 0, right: 0, width: '48%',
+            height: Math.min(198, portraitWidth() / character().portraitAspect[mood()]),
+          }}
         />
-        <View style={{ width: '53%', minHeight: 112, alignItems: 'center', justifyContent: 'center' }}>
-          <Laurels color={c().accent} />
-          <Text
-            adjustsFontSizeToFit
-            style={{
-              ...display,
-              color: c().text,
-              fontSize: 58,
-              width: '58%',
-              textAlign: 'center',
-              numberOfLines: 1,
-            }}
-          >
-            {count(activity().streak, 0)}
-          </Text>
-          <Text style={{ color: c().accent, fontSize: 14, fontWeight: '700' }}>
-            {t(activity().streakPending ? 'streakPending' : 'streak')}
-          </Text>
+        <View style={{ width: '53%', alignItems: 'center' }}>
+          <View style={{ width: '100%', minHeight: 112, alignItems: 'center', justifyContent: 'center' }}>
+            <Laurels color={c().accent} />
+            <Text
+              adjustsFontSizeToFit
+              style={{
+                ...display,
+                color: c().text,
+                fontSize: 58,
+                width: '58%',
+                textAlign: 'center',
+                numberOfLines: 1,
+              }}
+            >
+              {count(activity().streak, 0)}
+            </Text>
+            <Text style={{ color: c().accent, fontSize: 14, fontWeight: '700' }}>
+              {t(activity().streakPending ? 'streakPending' : 'streak')}
+            </Text>
+          </View>
+          <StreakMilestone />
         </View>
       </View>
       <If

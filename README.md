@@ -14,13 +14,17 @@ When your phone changes time zones, Anki Streak keeps the streak it observed bef
 
 Tap the widget to open Anki Streak. In **Widget → Character**, choose Miku, 2B, Emilia, Astolfo from Fate/Apocrypha, or one of five Mushoku Tensei characters (Rudeus, Roxy, Sylphiette, Eris, and Ruijerd). Your choice changes the artwork, palette, and launcher icon. Use **Background transparency** to fade the themed panel behind the artwork and stats. Long-press the widget and drag the horizontal or vertical handles to resize it. The theme and background setting apply to every Anki Streak widget on your phone.
 
-## Today, themes, and widget layouts
+## Home, Progress and widget layouts
 
-**Today** shows your streak, today's reviews and first-time answers, both daily averages, and the full heatmap. In **Widget**, use **Character** to change the character across the app and home-screen widget. The preview starts with today's mood. Tap the face icon to preview the other mood. Choose Compact or Tall and select the dimensions of a pinned widget to preview its exact layout. Tap **Layout** to choose Compact and Tall designs in the same picker. **Study Pulse** is a compact layout with a portrait on the left and review statistics on the right. **Daily Progress** shows today’s reviews and your streak, with daily averages in Compact and the current week in Tall. **Daily quests** shows completed goals and adds both target bars in Tall. **Daily Focus** and **Streak First** emphasize a single number.
+**Home** shows your streak, today's reviews and first-time answers, both daily averages, and the full heatmap. If you celebrate streak milestones, the streak card also shows how many days are left until the next one.
+
+**Progress** opens with daily quests, followed by achievements. Tap an earned achievement to replay it.
+
+In **Widget**, use **Character** to change the character across the app and home-screen widget. The preview starts with today's mood. Tap the face icon to preview the other mood. Choose Compact or Tall and select the dimensions of a pinned widget to preview its exact layout. Tap **Layout** to choose Compact and Tall designs in the same picker. **Study Pulse** is a compact layout with a portrait on the left and review statistics on the right. **Daily Progress** shows today’s reviews and your streak, with daily averages in Compact and the current week in Tall. **Daily quests** shows completed goals and adds both target bars in Tall. **Daily Focus** and **Streak First** emphasize a single number.
 
 In **Settings → Daily quests**, edit both targets together.
 
-Open **Settings → Review queue** to choose which decks count toward due reviews. All decks, including new decks and subdecks, are included by default. Unchecking a deck saves its ID until you check it again or tap **Include all**. Search only filters the list. Queue choices affect Today and the clear-queue quest, achievement and celebration. Clearing the queue requires at least one review in an included deck that day and no remaining due cards in included decks. All cards still count toward streaks and daily totals.
+Open **Settings → Review queue** to choose which decks count toward due reviews. All decks, including new decks and subdecks, are included by default. Unchecking a deck saves its ID until you check it again or tap **Include all**. Search only filters the list. Queue choices affect Home and the clear-queue quest, achievement and celebration. Clearing the queue requires at least one review in an included deck that day and no remaining due cards in included decks. All cards still count toward streaks and daily totals.
 
 Each refresh reads today’s counts and queue from AnkiDroid. The app can reuse completed days within the same local hour. After importing or syncing older reviews, tap **Settings → AnkiDroid sync → Refresh** to rebuild the history immediately. A failed read shows unavailable data until the next successful refresh.
 
@@ -62,7 +66,7 @@ For a stable release on `main`, increase `versionCode` in `host/build.gradle`. S
 For a beta on `beta/nsh`, start from the latest stable source and keep its Android version code. Append `-beta.N` to the version, incrementing N for each beta in the series. Use a new NSH build and updater URL. Publish the corresponding stable release first.
 
 ```sh
-tag=v1.8.0
+tag=v1.8.1
 out=dist/$tag
 keys=$HOME/.config/anki-streak/signing
 tools=$ANDROID_HOME/build-tools/37.0.0
@@ -91,4 +95,4 @@ scripts/publish-release.sh "$tag" "$out/notes.md"
 
 The publishing script pushes the release branch, tag and a temporary staging branch. GitHub Actions verifies the signed APK and update assets and publishes the release. Verify that the public release page, APK, checksums, package and both manifest files are downloadable, then delete the staging branch with `git push origin --delete "release-assets/$tag"`.
 
-Publish the initial manifest with the same build as the APK. The release check rejects a different build to avoid offering a redundant download. For later interface releases, run the checks again and use a strictly increasing build and a fresh package filename such as interface-45001.nshpkg. Upload that package to the same GitHub release first. Then replace latest.json and latest.json.sig together using `gh release upload "$tag" "$out/latest.json" "$out/latest.json.sig" --clobber`. Keep earlier packages available for clients with a cached manifest. Verify the public files and check the new build on the phone.
+Publish the initial manifest with the same build as the APK. The release check rejects a different build to avoid offering a redundant download. For later interface releases, run the checks again and use a strictly increasing build and a fresh package filename such as interface-46001.nshpkg. Upload that package to the same GitHub release first. Then replace latest.json and latest.json.sig together using `gh release upload "$tag" "$out/latest.json" "$out/latest.json.sig" --clobber`. Keep earlier packages available for clients with a cached manifest. Verify the public files and check the new build on the phone.

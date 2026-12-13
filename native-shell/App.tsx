@@ -2,7 +2,7 @@ import { UpdateBar } from './Update';
 import { mount, View, Scroll, Text, computed, effect, safeAreaInsets, setColorScheme, windowSize } from 'nsh';
 import { Icon } from './art';
 import { Medal } from './medal';
-import { Today } from './Today';
+import { Home } from './Home';
 import { Widget } from './Widget';
 import { GoalNotice } from './Goals';
 import { Settings, settingsTitle, PreferenceSheet } from './Settings';
@@ -25,9 +25,9 @@ import {
   awards,
 } from './store';
 
-const tabs = ['today', 'widget', 'progress', 'leaderboards', 'settings'] as const;
+const tabs = ['home', 'widget', 'progress', 'leaderboards', 'settings'] as const;
 const icons = {
-  today: 'house',
+  home: 'house',
   widget: 'panels-top-left',
   progress: 'trophy',
   leaderboards: 'chart-no-axes-column-increasing',
@@ -59,78 +59,10 @@ const quests = computed(() => {
     { title: 'questDue', icon: 'check', value: queueCleared ? 1 : 0, target: 1 },
   ] as const;
 });
-const days = () => state().activity.streak || 0;
-const interval = () => Number(state().prefs.streakTarget) || 7;
-const left = () => {
-  const remaining = interval() - (days() % interval());
-  return remaining === interval() && days() > 0 && activity().today ? 0 : remaining;
-};
-function StreakCard() {
-  return (
-    <View
-      style={{
-        borderRadius: 21,
-        backgroundColor: c().hero,
-        overflow: 'hidden',
-        minHeight: 158,
-        justifyContent: 'center',
-        paddingLeft: 18,
-        paddingVertical: 14,
-      }}
-    >
-      <Portrait
-        drawable={character()[activity().today ? 'happy' : 'waiting']}
-        style={{ position: 'absolute', right: 0, bottom: 0, width: '46%', height: 154 }}
-      />
-      <View style={{ width: '52%', gap: 6 }}>
-        <Text style={{ color: c().text, fontWeight: '600' }}>{local('Current streak', 'Текущая серия')}</Text>
-        <Text adjustsFontSizeToFit style={{ fontWeight: '700', fontSize: 32, color: c().accent, numberOfLines: 1 }}>
-          {activity().kind === 'ready'
-            ? local(days() + (days() === 1 ? ' day' : ' days'), 'Дней: ' + days())
-            : '—'}
-        </Text>
-        <If when={activity().streakPending}>
-          <Label value={t('streakPending')} />
-        </If>
-        <If
-          when={
-            activity().kind === 'ready' &&
-            !activity().streakPending &&
-            state().prefs.milestone === 'streakTarget' &&
-            (state().prefs.animate !== 'off' ||
-              (state().prefs.notifications === 'on' && state().notificationsAllowed !== false))
-          }
-        >
-          <View style={{ height: 6, backgroundColor: c().line, borderRadius: 3 }}>
-            <View
-              style={{
-                height: 6,
-                backgroundColor: c().accent,
-                borderRadius: 3,
-                width: `${100 * (1 - left() / interval())}%`,
-              }}
-            />
-          </View>
-          <Label
-            value={
-              left()
-                ? local(
-                    left() + (left() === 1 ? ' day' : ' days') + ' to the next celebration',
-                    'Дней до награды: ' + left(),
-                  )
-                : local('Streak milestone reached', 'Цель серии достигнута')
-            }
-          />
-        </If>
-      </View>
-    </View>
-  );
-}
 function Progress() {
   const ready = computed(() => activity().kind === 'ready');
   return (
     <View style={{ gap: 14 }}>
-      <StreakCard />
       <View style={{ ...row, justifyContent: 'space-between', paddingHorizontal: 4 }}>
         <Text style={{ fontSize: 15, fontWeight: '600', color: c().muted }}>{t('dailyQuests')}</Text>
         <Label
@@ -311,7 +243,7 @@ function Screen() {
             flex: 1,
           }}
         >
-          {page() === 'today'
+          {page() === 'home'
             ? 'Anki Streak'
             : settingsTitle(page() === 'layouts' ? 'widgetLayouts' : page())}
         </Text>
@@ -325,8 +257,8 @@ function Screen() {
                 paddingBottom: selected() === 'settings' ? 16 : 24,
               }}
             >
-              <If when={id() === 'today'}>
-                <Today />
+              <If when={id() === 'home'}>
+                <Home />
               </If>
               <If when={['widget', 'themes', 'layouts'].includes(id())}>
                 <Widget />

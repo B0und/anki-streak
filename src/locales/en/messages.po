@@ -549,7 +549,7 @@ msgstr "Give today a goal"
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "onboardingFinish"
-msgstr "Go to Today"
+msgstr "Go to Home"
 
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
@@ -560,6 +560,12 @@ msgstr "Google sign-in failed. Try again."
 #: src/messages.ts
 msgid "happyMood"
 msgstr "Happy"
+
+#. First tab in the main navigation.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "home"
+msgstr "Home"
 
 #. js-lingui-explicit-id
 #: src/messages.ts

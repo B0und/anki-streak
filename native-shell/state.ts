@@ -86,7 +86,7 @@ export type State = {
 export type Change = Partial<State>;
 export const initialState = (channel: State['channel']): State => ({
   sizes: [],
-  page: 'today',
+  page: 'home',
   prefs: {},
   activity: { kind: 'loading' },
   dark: false,

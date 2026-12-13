@@ -15,9 +15,4 @@ if [[ ! -d "$ANDROID_HOME/platforms" ]]; then
   exit 1
 fi
 
-if [[ ! -x android/gradlew ]]; then
-  bunx --no-install expo prebuild --platform android --no-install
-fi
-
-cd android
-exec ./gradlew :anki-activity:compileReleaseKotlin :anki-activity:lintRelease -PreactNativeArchitectures=arm64-v8a
+exec host/gradlew -p host testDebugUnitTest lintRelease assembleRelease

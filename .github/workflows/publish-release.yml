@@ -30,19 +30,18 @@ jobs:
           trap 'echo "::error::Release command failed at line $LINENO: $BASH_COMMAND"' ERR
           tag=${RELEASE_BRANCH#release-assets/}
           if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]]; then
-            size_flags=(--nsh-beta)
             release_flags=(--prerelease)
             latest=false
           else
             [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-            size_flags=()
             release_flags=()
             latest=true
           fi
+          ota=(latest.json latest.json.sig interface.nshpkg)
           mkdir release
           cd release
           gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.ref' | grep -Fx "refs/tags/$tag"
-          for file in Anki-Streak.apk SHA256SUMS.txt release-notes.md; do
+          for file in Anki-Streak.apk SHA256SUMS.txt release-notes.md "${ota[@]}"; do
             curl --fail --silent --show-error --location --retry 2 \
               "https://raw.githubusercontent.com/$GH_REPO/$STAGING_COMMIT/.release/$file" --output "$file"
           done
@@ -64,8 +63,9 @@ jobs:
 
           mkdir source
           gh api "repos/$GH_REPO/tarball/$tag" |
-            tar -xz -C source --strip-components=1 --wildcards '*/scripts/check-apk-size.ts' '*/modules/anki-activity/android/src/main/res/drawable-nodpi'
-          bun source/scripts/check-apk-size.ts "${size_flags[@]}" Anki-Streak.apk
+            tar -xz -C source --strip-components=1 --wildcards '*/scripts/check-apk-size.ts' '*/scripts/check-ota.ts' '*/native-shell/nsh.json' '*/modules/anki-activity/android/src/main/res/drawable-nodpi'
+          bun source/scripts/check-apk-size.ts Anki-Streak.apk
+          bun source/scripts/check-ota.ts .
 
           apk_version_code() {
             local metadata
@@ -95,6 +95,6 @@ jobs:
             if ! gh release view "$tag" >/dev/null 2>&1; then
               gh release create "$tag" --verify-tag --draft "${release_flags[@]}" --title "Anki Streak $tag" --notes-file release-notes.md
             fi
-            gh release upload "$tag" Anki-Streak.apk SHA256SUMS.txt --clobber
+            gh release upload "$tag" Anki-Streak.apk SHA256SUMS.txt "${ota[@]}" --clobber
             gh release edit "$tag" --draft=false --latest="$latest"
           fi

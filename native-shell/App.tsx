@@ -1,0 +1,460 @@
+import { UpdateBar } from './Update';
+import { mount, View, Scroll, Text, computed, effect, safeAreaInsets, setColorScheme, windowSize } from 'nsh';
+import { Icon } from './art';
+import { Medal } from './medal';
+import { Today } from './Today';
+import { Widget } from './Widget';
+import { GoalNotice } from './Goals';
+import { Settings, settingsTitle, PreferenceSheet } from './Settings';
+import { Confirmation, Social, SocialFeedback } from './Social';
+import { Button, Label, Portrait, display, row } from './ui';
+import {
+  state,
+  change,
+  connect,
+  readSnapshot,
+  go,
+  back,
+  post,
+  onboard,
+  character,
+  darkMode,
+  colors as c,
+  local,
+  t,
+  awards,
+} from './store';
+
+const tabs = ['today', 'widget', 'progress', 'leaderboards', 'settings'] as const;
+const icons = {
+  today: 'house',
+  widget: 'panels-top-left',
+  progress: 'trophy',
+  leaderboards: 'chart-no-axes-column-increasing',
+  settings: 'settings',
+} as const;
+
+const activity = () => state().activity;
+const title = () => ['', 'onboardingWelcome', 'onboardingConnect', 'onboardingRoutine'][state().step];
+const earned = computed(() =>
+  awards.filter((id) => state().prefs['earned-achievements']?.split(',').includes(id)),
+);
+const awardIcon = {
+  firstReview: 'sparkles',
+  clearQueue: 'check',
+  weekStreak: 'flame',
+  monthStreak: 'trophy',
+} as const;
+const quests = computed(() => {
+  const { today, newToday, queueCleared } = activity();
+  return [
+    { title: 'firstReview', icon: 'book-open', value: today ? 1 : 0, target: 1 },
+    {
+      title: 'questReviews',
+      icon: 'list-checks',
+      value: today ?? 0,
+      target: Number(state().prefs.reviewTarget || 20),
+    },
+    { title: 'questNew', icon: 'layers', value: newToday ?? 0, target: Number(state().prefs.newTarget || 5) },
+    { title: 'questDue', icon: 'check', value: queueCleared ? 1 : 0, target: 1 },
+  ] as const;
+});
+const days = () => state().activity.streak || 0;
+const interval = () => Number(state().prefs.streakTarget) || 7;
+const left = () => {
+  const remaining = interval() - (days() % interval());
+  return remaining === interval() && days() > 0 && activity().today ? 0 : remaining;
+};
+function StreakCard() {
+  return (
+    <View
+      style={{
+        borderRadius: 21,
+        backgroundColor: c().hero,
+        overflow: 'hidden',
+        minHeight: 158,
+        justifyContent: 'center',
+        paddingLeft: 18,
+        paddingVertical: 14,
+      }}
+    >
+      <Portrait
+        drawable={character()[activity().today ? 'happy' : 'waiting']}
+        style={{ position: 'absolute', right: 0, bottom: 0, width: '46%', height: 154 }}
+      />
+      <View style={{ width: '52%', gap: 6 }}>
+        <Text style={{ color: c().text, fontWeight: '600' }}>{local('Current streak', 'Текущая серия')}</Text>
+        <Text adjustsFontSizeToFit style={{ fontWeight: '700', fontSize: 32, color: c().accent, numberOfLines: 1 }}>
+          {activity().kind === 'ready'
+            ? local(days() + (days() === 1 ? ' day' : ' days'), 'Дней: ' + days())
+            : '—'}
+        </Text>
+        <If when={activity().streakPending}>
+          <Label value={t('streakPending')} />
+        </If>
+        <If
+          when={
+            activity().kind === 'ready' &&
+            !activity().streakPending &&
+            state().prefs.milestone === 'streakTarget' &&
+            (state().prefs.animate !== 'off' ||
+              (state().prefs.notifications === 'on' && state().notificationsAllowed !== false))
+          }
+        >
+          <View style={{ height: 6, backgroundColor: c().line, borderRadius: 3 }}>
+            <View
+              style={{
+                height: 6,
+                backgroundColor: c().accent,
+                borderRadius: 3,
+                width: `${100 * (1 - left() / interval())}%`,
+              }}
+            />
+          </View>
+          <Label
+            value={
+              left()
+                ? local(
+                    left() + (left() === 1 ? ' day' : ' days') + ' to the next celebration',
+                    'Дней до награды: ' + left(),
+                  )
+                : local('Streak milestone reached', 'Цель серии достигнута')
+            }
+          />
+        </If>
+      </View>
+    </View>
+  );
+}
+function Progress() {
+  const ready = computed(() => activity().kind === 'ready');
+  return (
+    <View style={{ gap: 14 }}>
+      <StreakCard />
+      <View style={{ ...row, justifyContent: 'space-between', paddingHorizontal: 4 }}>
+        <Text style={{ fontSize: 15, fontWeight: '600', color: c().muted }}>{t('dailyQuests')}</Text>
+        <Label
+          value={
+            ready()
+              ? t('questsComplete')
+                  .replace('{count}', String(quests().filter((q) => q.value >= q.target).length))
+                  .replace('{total}', '4')
+              : '—'
+          }
+        />
+      </View>
+      <View style={{ backgroundColor: c().surface, paddingHorizontal: 15, borderRadius: 18 }}>
+        <Each of={quests()} key={(q) => q.title}>
+          {(q) => (
+            <View
+              style={{
+                ...row,
+                minHeight: 57,
+                borderTopWidth: q().title === 'firstReview' ? 0 : 1,
+                borderTopColor: c().line,
+              }}
+            >
+              <Icon name={q().icon} size={19} color={q().value >= q().target ? c().accent : c().muted} />
+              <View style={{ flex: 1, gap: 6 }}>
+                <View style={row}>
+                  <Text style={{ flex: 1, fontSize: 15, fontWeight: '600', color: c().text }}>
+                    {t(q().title)}
+                  </Text>
+                  <Text style={{ color: q().value >= q().target ? c().accent : c().muted }}>
+                    {!ready()
+                      ? '—'
+                      : q().value >= q().target
+                        ? t('questDone')
+                        : q().title === 'questDue' && activity().dueReviews
+                          ? local(activity().dueReviews + ' left', 'Осталось: ' + activity().dueReviews)
+                          : q().value + ' / ' + q().target}
+                  </Text>
+                </View>
+                <If when={q().target > 1}>
+                  <View style={{ height: 5, marginRight: 0, backgroundColor: c().subtle, borderRadius: 2 }}>
+                    <View
+                      style={{
+                        height: 4,
+                        borderRadius: 2,
+                        backgroundColor: c().accent,
+                        width: `${Math.min(1, q().value / q().target) * 100}%`,
+                      }}
+                    />
+                  </View>
+                </If>
+              </View>
+            </View>
+          )}
+        </Each>
+      </View>
+      <View style={{ ...row, justifyContent: 'space-between', paddingHorizontal: 4 }}>
+        <Text style={{ fontSize: 15, fontWeight: '600', color: c().muted }}>{t('achievements')}</Text>
+        <Label
+          value={t('achievementsEarned').replace('{count}', String(earned().length)).replace('{total}', '4')}
+        />
+      </View>
+      <View style={{ backgroundColor: c().surface, paddingHorizontal: 15, borderRadius: 18 }}>
+        <Each of={awards} key={(id) => id}>
+          {(id) => (
+            <View
+              role="button"
+              accessibilityState={{ disabled: !earned().includes(id()) }}
+              accessibilityLabel={
+                t(id() + 'Award') + ' · ' + t(earned().includes(id()) ? 'replayAward' : 'awardLocked')
+              }
+              onPress={() => {
+                if (earned().includes(id())) change({ award: id(), extraAwards: 0 });
+              }}
+              style={{ ...row, minHeight: 62 }}
+            >
+              <Icon
+                name={awardIcon[id()]}
+                color={earned().includes(id()) ? c().accent : c().muted}
+                size={21}
+              />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={{ color: c().text, fontWeight: '700' }}>{t(id() + 'Award')}</Text>
+                <Label value={t(id() + 'AwardDetail')} />
+              </View>
+              <Icon name={earned().includes(id()) ? 'play' : 'lock'} size={16} color={c().muted} />
+            </View>
+          )}
+        </Each>
+      </View>
+      <If when={!ready() && activity().kind !== 'loading'}>
+        <Label value={t(activity().kind)} />
+      </If>
+    </View>
+  );
+}
+function Intro() {
+  return (
+    <Scroll style={{ flex: 1 }}>
+      <View style={{ padding: 24, gap: 18 }}>
+        <Label value={t('onboardingStep').replace('{step}', String(state().step))} />
+        <Button label={t('onboardingSkip')} tap={() => onboard(0)} />
+        <View
+          style={{
+            height: Math.min(windowSize().height * 0.3, 238),
+            backgroundColor: c().hero,
+            borderRadius: 18,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <If
+            when={state().step === 1}
+            else={<Icon name={state().step === 2 ? 'book-open' : 'trophy'} size={46} color={c().accent} />}
+          >
+            <Portrait drawable={character().happy} style={{ width: '100%', height: '100%' }} />
+          </If>
+        </View>
+        <Text style={{ ...display, fontSize: 32, color: c().text }}>{t(title())}</Text>
+        <Label value={t(title() + 'Detail')} />
+        <If when={state().step === 2}>
+          <View style={{ minHeight: 48, justifyContent: 'center' }}>
+            <If
+              when={state().activity.kind === 'permission'}
+              else={
+                <Label value={t(state().activity.kind === 'ready' ? 'onboardingConnected'
+                  : state().activity.kind === 'loading' ? 'refreshing' : state().activity.kind)} />
+              }
+            >
+              <Button primary label={t('connect')} tap={() => post('permission')} />
+            </If>
+          </View>
+        </If>
+        <If when={state().step === 3}>
+          <Label value={t('onboardingWidget')} />
+        </If>
+        <Button
+          primary
+          label={t(
+            state().step === 3
+              ? 'onboardingFinish'
+              : state().step === 2 && state().activity.kind === 'permission'
+                ? 'onboardingLater'
+                : 'onboardingContinue',
+          )}
+          tap={() => onboard((state().step + 1) % 4)}
+        />
+        <If when={state().step > 1}>
+          <Button label={t('back')} tap={back} />
+        </If>
+      </View>
+    </Scroll>
+  );
+}
+function Screen() {
+  const page = computed(() => state().page);
+  const sub = () => !tabs.some((tab) => tab === page());
+  const selected = () => (['themes', 'layouts'].includes(page()) ? 'widget' : sub() ? 'settings' : page());
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={{ ...row, minHeight: 62, paddingHorizontal: 20 }}>
+        <If when={sub()}>
+          <View
+            role="button"
+            accessibilityLabel={t('back')}
+            onPress={back}
+            style={{ width: 48, height: 48, justifyContent: 'center' }}
+          >
+            <Icon name="arrow-left" size={22} color={c().accent} />
+          </View>
+        </If>
+        <Text
+          role="header"
+          style={{
+            ...(['settings', 'progress'].includes(selected()) ? { fontWeight: '700' as const } : display),
+            fontSize: ['settings', 'progress'].includes(selected()) ? (sub() ? 23 : 30) : 28,
+            color: c().text,
+            flex: 1,
+          }}
+        >
+          {page() === 'today'
+            ? 'Anki Streak'
+            : settingsTitle(page() === 'layouts' ? 'widgetLayouts' : page())}
+        </Text>
+      </View>
+      <Each of={[page()]} key={(id) => id}>
+        {(id) => (
+          <Scroll style={{ flex: 1, width: '100%', maxWidth: 640, alignSelf: 'center' }}>
+            <View
+              style={{
+                paddingHorizontal: selected() === 'settings' ? 18 : 20,
+                paddingBottom: selected() === 'settings' ? 16 : 24,
+              }}
+            >
+              <If when={id() === 'today'}>
+                <Today />
+              </If>
+              <If when={['widget', 'themes', 'layouts'].includes(id())}>
+                <Widget />
+              </If>
+              <If when={id() === 'progress'}>
+                <Progress />
+              </If>
+              <If when={selected() === 'settings' && id() !== 'friends'}>
+                <Settings />
+              </If>
+              <If when={id() === 'leaderboards' || id() === 'friends'}>
+                <Social />
+              </If>
+            </View>
+          </Scroll>
+        )}
+      </Each>
+      <If when={page() === 'leaderboards' || page() === 'friends'}>
+        <SocialFeedback />
+      </If>
+      <If when={state().undo && ['settings', 'rewards'].includes(page())}>
+        <GoalNotice />
+      </If>
+      <If when={selected() !== 'settings' && state().prompt && state().update}>
+        <UpdateBar />
+      </If>
+      <View
+        role="tablist"
+        style={{ ...row, gap: 0, backgroundColor: c().surface, borderTopWidth: 1, borderTopColor: c().line }}
+      >
+        <Each of={tabs} key={(id) => id}>
+          {(id) => (
+            <View
+              role="tab"
+              accessibilityLabel={t(id())}
+              accessibilityState={{ selected: selected() === id() }}
+              onPress={() => go(id())}
+              style={{ minHeight: 54, flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3 }}
+            >
+              <Icon name={icons[id()]} color={selected() === id() ? c().accent : c().muted} size={24} />
+              <If when={id() === 'settings' && state().update}>
+                <View
+                  style={{
+                    position: 'absolute',
+                    top: 3,
+                    right: 15,
+                    width: 9,
+                    height: 9,
+                    borderRadius: 5,
+                    backgroundColor: c().accent,
+                  }}
+                />
+              </If>
+              <Text
+                style={{
+                  fontWeight: '600',
+                  fontSize: id() === 'leaderboards' || windowSize().width < 360 ? 10 : 12,
+                  color: selected() === id() ? c().accent : c().muted,
+                }}
+              >
+                {t(id())}
+              </Text>
+            </View>
+          )}
+        </Each>
+      </View>
+      <If when={page() === 'settings'}>
+        <PreferenceSheet />
+      </If>
+      <If when={page() === 'friends' && state().signedIn}>
+        <Confirmation />
+      </If>
+    </View>
+  );
+}
+function Content() {
+  effect(() => setColorScheme(darkMode() ? 'dark' : 'light'));
+  return (
+    <View
+      style={{
+        flex: 1,
+        paddingTop: safeAreaInsets()().top,
+        paddingBottom: safeAreaInsets()().bottom,
+        backgroundColor: c().background,
+      }}
+    >
+      <If
+        when={state().step > 0}
+        else={
+          <If when={state().award} else={<Screen />}>
+            {(award) => (
+              <Scroll style={{ flex: 1, backgroundColor: '#231713' }}>
+                <View style={{ alignItems: 'center', gap: 14, padding: 20 }}>
+                  <Medal award={awards.find((id) => id === award()) ?? 'firstReview'} accent={c().accent} />
+                  <Text style={{ ...display, fontSize: 34, color: '#FFF3CE' }}>{t(award() + 'Award')}</Text>
+                  <Text style={{ fontSize: 16, color: '#E0C9B4' }}>{t(award() + 'AwardDetail')}</Text>
+                  <If when={state().extraAwards}>
+                    <Text style={{ color: '#FFF3CE' }}>
+                      {t('additionalAwards').replace('{count}', String(state().extraAwards))}
+                    </Text>
+                  </If>
+                  <Button primary label={t('awardContinue')} tap={() => change({ award: '' })} />
+                </View>
+              </Scroll>
+            )}
+          </If>
+        }
+      >
+        <Intro />
+      </If>
+    </View>
+  );
+}
+function App() {
+  connect();
+  return (
+    <If
+      when={state().connected}
+      else={
+        <View style={{ flex: 1, justifyContent: 'center', padding: 24 }}>
+          <If when={state().status}>
+            <Button primary label={local('Try again', 'Повторить')} tap={readSnapshot} />
+          </If>
+        </View>
+      }
+    >
+      <Content />
+    </If>
+  );
+}
+mount(App);

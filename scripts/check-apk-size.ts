@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const appBudget = 28_000_000;
+const nshRuntimeBudget = 24_000_000;
 const portraitBudget = 800_000;
 const portraitDirectory = fileURLToPath(new URL('../modules/anki-activity/android/src/main/res/drawable-nodpi/', import.meta.url));
 const bytes = new Intl.NumberFormat('en-US');
@@ -65,7 +66,6 @@ function checkApk(path: string, portraits: ReturnType<typeof checkPortraits>) {
     throw new Error('The APK must include compressed native libraries.');
   }
   const bundles = entries.filter(({ name }) => name === 'assets/index.android.bundle');
-  if (bundles.length !== 1 || !deflated(bundles[0]?.method)) throw new Error('The APK must include a compressed JavaScript bundle.');
 
   const sizes = new Set(portraits.map(({ size }) => size));
   const candidates = entries.filter(({ size }) => sizes.has(size)).map((entry) => {
@@ -83,9 +83,19 @@ function checkApk(path: string, portraits: ReturnType<typeof checkPortraits>) {
   }
 
   const size = statSync(path).size;
-  const base = size - portraitBytes;
+  if (bundles.length || libraries.some(({name}) => /hermes|reactnative|expo/i.test(name))) throw new Error('Unexpected secondary runtime');
+  const [runtime, extra] = libraries.filter(({ name }) => name.endsWith('/libnsh.so'));
+  if (extra || !runtime || !entries.some(({ name }) => name === 'assets/nsh/bundle.nshc')) {
+    throw new Error('The APK must include one Android NSH runtime and its bytecode bundle.');
+  }
+  const runtimeBytes = runtime.compressedSize;
+  if (runtimeBytes > nshRuntimeBudget) {
+    throw new Error(`The NSH runtime is ${bytes.format(runtimeBytes)} bytes. Its budget is ${bytes.format(nshRuntimeBudget)} bytes.`);
+  }
+  process.stdout.write(`NSH runtime ${bytes.format(runtimeBytes)} of ${bytes.format(nshRuntimeBudget)} bytes.\n`);
+  const base = size - portraitBytes - runtimeBytes;
   if (base > appBudget) {
-    throw new Error(`The APK without portraits is ${bytes.format(base)} bytes. The app budget is ${bytes.format(appBudget)} bytes.`);
+    throw new Error(`The app payload is ${bytes.format(base)} bytes. The app budget is ${bytes.format(appBudget)} bytes.`);
   }
   process.stdout.write(`APK ${bytes.format(size)} bytes. App ${bytes.format(base)} of ${bytes.format(appBudget)} bytes. Portraits ${bytes.format(portraitBytes)} bytes.\n`);
 }

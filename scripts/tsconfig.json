@@ -1,8 +1,23 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
-    "types": ["bun", "react", "react-native"],
-    "lib": ["ESNext", "DOM"]
+    "types": [
+      "bun"
+    ],
+    "lib": [
+      "ESNext",
+      "DOM"
+    ],
+    "paths": {
+      "nsh": [
+        "../native-shell/.nsh/types/nsh/index.d.ts"
+      ],
+      "nsh/*": [
+        "../native-shell/.nsh/types/nsh/*.d.ts"
+      ]
+    }
   },
-  "include": ["./*.ts"]
+  "include": [
+    "./*.ts"
+  ]
 }

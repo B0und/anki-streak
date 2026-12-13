@@ -1,0 +1,259 @@
+package com.ankistreak.anime
+
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import android.content.*
+import android.content.res.Configuration
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.view.WindowInsets
+import android.widget.TextView
+import androidx.core.content.FileProvider
+import com.longbridge.nsh.*
+import kotlinx.coroutines.*
+import org.json.JSONObject
+
+class MainActivity : ComponentActivity() {
+  private lateinit var shell: NshView
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+  private var connected = false
+  private var invite: String? = null
+  private var awaitingInstallPermission = false
+  private val updates by lazy { Updates(applicationContext) }
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    invite = inviteFrom(intent)
+    schedule(this)
+    updates.schedule()
+    scope.launch(Dispatchers.IO) {
+      runCatching { updates.cleanCache() }.onFailure { Reporting.failure("updates.cleanup", it) }
+    }
+    shell = NshView(this)
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        if (connected) shell.send("back", null) else finish()
+      }
+    })
+    shell.setErrorListener { message ->
+      android.util.Log.e("AnkiStreak",message)
+      Reporting.failure("shell.load")
+      setContentView(TextView(this).apply {
+        text = "Anki Streak could not start. Tap to reopen."
+        gravity = android.view.Gravity.CENTER
+        setOnClickListener { recreate() }
+      })
+    }
+    shell.registerComponent("streak.portrait") { Portrait(it.context) }
+    shell.registerComponent("streak.widget") { Preview(it.context) }
+    shell.handle("connect") { _, reply ->
+      connected = true
+      reply.resolve(snapshot())
+      deliverCelebration()
+      invite = null
+    }
+    shell.handle("action") { data, reply ->
+      runCatching { action(data as Map<*,*>) }
+        .onSuccess { reply.resolve(null) }.onFailure {
+          val key=(data as? Map<*,*>)?.get("id")
+          Reporting.failure("android.action",it)
+          val reason=when(key) {
+            "share" -> "inviteShareFailed"; "theme" -> "themeError"; "transparency" -> "transparencyError"
+            "permission" -> "permissionError"; "open" -> "openError"; "pin" -> "pinFallback"
+            else -> "settingsError"
+          }
+          shell.send("actionError",reason)
+          reply.reject("Action unavailable")
+        }
+    }
+    shell.handle("friends") { data, reply ->
+      scope.launch {
+        val friends = Friends(this@MainActivity)
+        val signingIn = (data as? Map<*, *>)?.get("id") == "signin"
+        runCatching { friends.run(data as Map<*,*>) }
+          .onSuccess { reply.resolve(it) }.onFailure {
+            when {
+              !friends.signedIn && !signingIn -> reply.resolve(JSONObject().put("signedOut", true))
+              friends.signedIn && signingIn ->
+                reply.resolve(JSONObject().put("signedIn", true).put("failure", "friendsUnavailable"))
+              else -> { Reporting.failure("friends.request",it); reply.reject("Request failed") }
+            }
+          }
+      }
+    }
+    shell.handle("canPrefetch") { _, reply -> reply.resolve(updates.allowDownload()) }
+    shell.handle("check") { data, reply ->
+      scope.launch {
+        runCatching { withContext(Dispatchers.IO) { updates.checkRelease(data=="stable") } }
+          .onSuccess { reply.resolve(it) }
+          .onFailure { if(it.message=="current") reply.resolve(null) else { Reporting.failure("updates.check",it); reply.reject("Check failed") } }
+      }
+    }
+    shell.handle("install") { data, reply ->
+      scope.launch {
+        runCatching {
+          val request = data as Map<*, *>
+          val apk = withContext(Dispatchers.IO) {
+            updates.download(request["channel"] == "stable", request["version"] as String, request["prepare"] == true) { sample ->
+              runOnUiThread { if (!isDestroyed) shell.send("progress", sample) }
+            }
+          }
+          if (request["prepare"] == true) return@runCatching "prepared"
+          if (!packageManager.canRequestPackageInstalls()) {
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            awaitingInstallPermission = true
+            return@runCatching "permission"
+          }
+          val uri = FileProvider.getUriForFile(this@MainActivity,"$packageName.apk-update",apk)
+          startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+          "ready"
+        }.onSuccess { reply.resolve(it) }.onFailure { if (it.message == "current") reply.resolve("current") else { Reporting.failure("updates.install",it); reply.reject("Install failed") } }
+      }
+    }
+    setContentView(shell)
+    PackageLauncher.load(shell)
+  }
+
+  private fun inviteFrom(intent: Intent): String? = intent.data?.lastPathSegment?.takeIf { it.matches(Regex("[\\w-]{22}")) }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    invite = inviteFrom(intent)
+    if (connected) {
+      if (invite != null) shell.send("invite",invite) else shell.send("home",null)
+      invite = null
+    }
+  }
+
+  private fun snapshot(): JSONObject {
+    val p = JSONObject()
+    val keys = listOf("appearance","language","milestone","notifications","animate","reviewTarget","newTarget","streakTarget",
+      "layout-compact","layout-tall","earned-achievements","onboarding")
+    for (key in keys) p.put(key,settings.getString(key,null))
+    for (size in listOf("compact","tall")) p.put("layout-$size",layoutFor(size))
+    p.put("theme",WidgetTheme.selected(this).id).put("transparency",widgetPrefs.getInt("backgroundTransparency",0).toString())
+    p.put("autoDownload", if (updates.automatic) "on" else "off")
+    p.put("excluded",org.json.JSONArray(widgetPrefs.getStringSet(DUE_REVIEW_EXCLUDED_DECKS,emptySet())!!.toList()))
+    return JSONObject().put("prefs",p).put("sizes",pinnedSizes()).put("activity",Study.current()).put("invite",invite)
+      .put("onboard",Rewards(this).shouldOnboard()).put("ru",resources.configuration.locales[0].language == "ru")
+      .put("dark",resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
+      .put("notificationsAllowed",Rewards(this).canPostMilestone())
+      .put("lastCheck",settings.getLong("lastCheck",0).takeIf { it>0 }?.let { android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(it)) })
+      .put("signedIn",Friends(this).signedIn)
+  }
+
+  private fun deliverCelebration() {
+    if (!connected || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+    if (settings.getString("animate", null) != "off" &&
+      settings.getString("pendingCelebration", null) == celebrationDay()) {
+      shell.send("celebrate", true)
+      settings.edit().remove("pendingCelebration").apply()
+    }
+  }
+
+  private fun refresh(manual: Boolean = false) {
+    Study.refresh(this, manual) { result,success ->
+      runOnUiThread {
+        if (isDestroyed) return@runOnUiThread
+        if (connected && manual) shell.send("sync",if (success && result.optString("kind")=="ready") "refreshSuccess" else "refreshError")
+        if (connected) shell.send("snapshot",snapshot())
+        deliverCelebration()
+        val friends = Friends(this)
+        if (result.optString("kind") == "ready" && !result.optBoolean("streakPending") && friends.signedIn) {
+          scope.launch {
+            runCatching { friends.report(result) }.onFailure {
+              if (!isDestroyed && connected && !friends.signedIn) shell.send("sessionExpired", null)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private fun redrawWidgets(change: () -> Unit) {
+    Study.redraw(this,change) { success -> if (!success) runOnUiThread {
+      if (!isDestroyed) shell.send("actionError","widgetAppearanceFailed")
+    } }
+  }
+
+  private fun action(data: Map<*,*>) {
+    val key = data["id"] as String
+    val value = data["value"]
+    when (key) {
+      "studyTick" -> refresh()
+      "autoDownload" -> updates.setAutomatic(value == "on")
+      "permission" -> requestPermissions(arrayOf(ANKI_PERMISSION),1)
+      "open" -> startActivity(requireNotNull(packageManager.getLaunchIntentForPackage("com.ichi2.anki")))
+      "refresh" -> refresh(true)
+      "exit" -> moveTaskToBack(true)
+      "pin" -> if (!manager.isRequestPinAppWidgetSupported || !manager.requestPinAppWidget(provider,null,null))
+        android.widget.Toast.makeText(this,widgetLabels().getString("pinFallback"),android.widget.Toast.LENGTH_LONG).show()
+      "notificationSettings" -> Rewards(this).openSettings()
+      "copy" -> getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Anki Streak",value as String))
+      "settings" -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))
+      "share" -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,value as String),null))
+      "decks" -> scope.launch {
+        val decks = withContext(Dispatchers.IO) { runCatching { StudyReader(applicationContext).readDecks(applicationContext) }.getOrNull()?.sortedBy { it["name"] } }
+        shell.send("decks",decks)
+      }
+      "goals" -> {
+        val goals = value as Map<*, *>
+        val reviews = (goals["reviewTarget"] as String).toInt()
+        val newCards = (goals["newTarget"] as String).toInt()
+        require(reviews in 1..9999 && newCards in 1..9999)
+        redrawWidgets {
+          settings.edit().putString("reviewTarget", reviews.toString())
+            .putString("newTarget", newCards.toString()).apply()
+        }
+      }
+      "excluded" -> {
+        Study.setExcluded(this, (value as List<*>).filterIsInstance<String>().toSet())
+        refresh()
+      }
+      "theme" -> {
+        val theme = WidgetTheme.fromId(value as String)
+        redrawWidgets { widgetPrefs.edit().putString("theme",theme.id).apply() }
+        reconcileLauncherIcon(this,theme)
+      }
+      "transparency" -> {
+        redrawWidgets { widgetPrefs.edit().putInt("backgroundTransparency",(value as Number).toInt().coerceIn(0,100)).apply() }
+      }
+      else -> {
+        require(key in setOf("appearance","language","milestone","notifications","animate","reviewTarget","newTarget","streakTarget",
+          "layout-compact","layout-tall","earned-achievements","onboarding"))
+        if (key.startsWith("layout-") || key == "language" || key.endsWith("Target")) {
+          redrawWidgets { settings.edit().putString(key,value as String).apply() }
+        } else settings.edit().putString(key,value as String).apply()
+        if (key == "notifications" && value == "on" && android.os.Build.VERSION.SDK_INT >= 33)
+          requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),2)
+      }
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    if (awaitingInstallPermission) {
+      awaitingInstallPermission = false
+      if (connected) shell.send("installAllowed", packageManager.canRequestPackageInstalls())
+    }
+    if (connected) {
+      shell.send("snapshot", snapshot())
+      shell.send("active", true)
+    }
+    refresh()
+  }
+  override fun onPostResume() {
+    super.onPostResume()
+    deliverCelebration()
+  }
+  override fun onPause() { if(connected) shell.send("active",false); super.onPause() }
+  override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+    super.onRequestPermissionsResult(code,permissions,results)
+    if (code == 1) refresh()
+    if (code == 2 && connected) shell.send("snapshot",snapshot())
+  }
+  override fun onDestroy() { scope.cancel(); shell.destroy(); super.onDestroy() }
+}

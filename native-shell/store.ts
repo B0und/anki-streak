@@ -1,0 +1,449 @@
+import { host, signal, computed, cleanup } from 'nsh';
+import { checkForPackage, downloadPackage, runningPackage, shellInfo } from 'nsh/updater';
+import { start, watchReleases } from './generated/actor';
+import { characters, labels, palettes, themeIds, version, bundledBuild, installedChannel } from './generated/data';
+import type { State, Snapshot, Board, Goals, DownloadSample } from './state';
+
+import { initialState } from './state';
+const initial = initialState(installedChannel);
+export const state = signal(initial);
+const actor = start(initial, (next) => state.set(next));
+export const change = actor.change;
+export const theme = computed(() => themeIds.find((id) => id === state().prefs.theme) ?? 'miku');
+export const character = computed(() => characters[theme()]);
+export const darkMode = computed(() => {
+  const { prefs, dark } = state();
+  return prefs.appearance === 'dark' || (prefs.appearance !== 'light' && dark);
+});
+export const colors = computed(() => palettes[theme()].app[darkMode() ? 'dark' : 'light']);
+export const russian = computed(
+  () => state().prefs.language === 'ru' || (state().prefs.language !== 'en' && state().ru),
+);
+export function t(id: string) {
+  return labels[russian() ? 'ru' : 'en']?.[id] ?? id;
+}
+export function local(en: string, ru: string) {
+  return russian() ? ru : en;
+}
+export function post(id: string, value?: unknown) {
+  if (id === 'decks') change({ deckStatus: 'loadingDueDecks' });
+  if (id === 'refresh') change({ refreshing: true, syncStatus: 'refreshing', status: '' });
+  host.post('action', { id, value });
+}
+export function save(id: string, value: string) {
+  change({ prefs: { ...state().prefs, [id]: value } });
+  post(id, id === 'transparency' ? Number(value) : value);
+}
+export function excludedCount() {
+  const { decks, excluded, activity, deckStatus } = state();
+  if (deckStatus === '' || deckStatus === 'emptyDueDecks') {
+    return decks.filter((deck) => excluded.includes(deck.id)).length;
+  }
+  return activity.activeExclusions?.length ?? excluded.length;
+}
+export const defaults = { reviewTarget: '20', newTarget: '5' };
+export function targets(): Goals {
+  const { reviewTarget, newTarget } = state().prefs;
+  return { reviewTarget: reviewTarget || defaults.reviewTarget, newTarget: newTarget || defaults.newTarget };
+}
+export function applyGoals(goals: Goals, undo = false) {
+  const previous = targets();
+  change({ prefs: { ...state().prefs, ...goals }, goals: undefined });
+  post('goals', goals);
+  actor.saved(undo ? undefined : previous);
+  if (!undo) go(state().returnTo || 'settings');
+}
+export function go(page: string) {
+  if (page === 'appearance' || page === 'language') {
+    change({ sheet: page });
+    return;
+  }
+  const { goals, page: previous } = state();
+  if (previous === 'updates' && page !== 'updates') restoreChannel();
+  if (
+    state().page === 'goals' &&
+    goals &&
+    (goals.reviewTarget !== targets().reviewTarget || goals.newTarget !== targets().newTarget)
+  ) {
+    change({ discardTo: page });
+    return;
+  }
+  change({
+    page,
+    sheet: undefined,
+    flip: false,
+    status: '',
+    socialStatus: undefined,
+    syncStatus: state().refreshing ? 'refreshing' : undefined,
+    confirm: undefined,
+    search: '',
+    discardTo: undefined,
+    returnTo: page === 'friends' && previous === 'leaderboards' ? previous
+      : (page === 'goals' || page === 'excludedDueDecks') && previous === 'rewards' ? previous : undefined,
+    goals: page === 'goals' ? targets() : undefined,
+  });
+  if (page === 'excludedDueDecks') post('decks');
+  if ((page === 'friends' || page === 'leaderboards') && state().signedIn) {
+    if (!state().board || !['friends', 'leaderboards'].includes(previous)) void friends('load');
+  }
+}
+export function back() {
+  if (state().sheet) {
+    change({ sheet: undefined });
+    return;
+  }
+  if (state().page === 'excludedDueDecks' && state().returnTo && !state().award) {
+    go('rewards');
+    return;
+  }
+  if (state().step) {
+    if (state().step > 1) change({ step: state().step - 1 });
+    else post('exit');
+    return;
+  }
+  if (state().page === 'goals' && !state().award) {
+    if (state().discardTo) change({ discardTo: undefined });
+    else go(state().returnTo || 'settings');
+    return;
+  }
+  if (state().confirm) {
+    dismissConfirmation();
+    return;
+  }
+  if (state().page === 'friends' && state().returnTo && !state().award) {
+    go('leaderboards');
+    return;
+  }
+  if (state().page === 'updates' && !state().award) restoreChannel();
+  if (state().page === 'today' && !state().award) post('exit');
+  else actor.back();
+}
+export function onboard(step: number) {
+  save('onboarding', step ? 'started' : 'complete');
+  change({ step });
+}
+export const awards = ['firstReview', 'clearQueue', 'weekStreak', 'monthStreak'] as const;
+export type Award = (typeof awards)[number];
+function snapshot(data: Snapshot, first: boolean) {
+  const { activity, prefs, dark, ru, signedIn } = data;
+  const { excluded, ...settings } = prefs;
+  const step = first && data.onboard ? 1 : state().step;
+  const sizes = data.sizes ?? [];
+  const selected = sizes.find((item) => item.id === state().widgetId);
+  const size =
+    selected?.size ??
+    (first && sizes.length && !sizes.some((item) => item.size === 'compact') ? 'tall' : state().size);
+  if (!signedIn && state().signedIn) signOut('unauthorized');
+  change({
+    connected: true,
+    prefs: settings,
+    deckStatus: state().page === 'excludedDueDecks' ? state().deckStatus : undefined,
+    activity,
+    dark,
+    ru,
+    signedIn,
+    excluded: excluded || [],
+    step,
+    sizes,
+    size,
+    notificationsAllowed: data.notificationsAllowed,
+    lastCheck: data.lastCheck,
+  });
+  if (activity.kind === 'ready') {
+    const earned = new Set((prefs['earned-achievements'] || '').split(',').filter(Boolean));
+    let longest = activity.streak || 0,
+      run = 0;
+    for (const n of activity.history?.counts || []) {
+      run = n ? run + 1 : 0;
+      longest = Math.max(longest, run);
+    }
+    const hits = [
+      longest > 0,
+      !!activity.queueCleared,
+      !activity.streakPending && longest >= 7,
+      !activity.streakPending && longest >= 30,
+    ];
+    const fresh = awards.filter((id, i) => hits[i] && !earned.has(id));
+    if (fresh.length) {
+      save('earned-achievements', [...earned, ...fresh].join(','));
+      change({ award: fresh.at(-1) ?? '', extraAwards: fresh.length - 1 });
+    }
+  }
+  if (data.invite) invite(data.invite);
+}
+export function dismissConfirmation() {
+  change({ confirm: undefined, code: state().confirm?.kind === 'accept' ? '' : state().code });
+}
+function invite(code: string) {
+  if (state().page === 'updates') restoreChannel();
+  change({ code, page: 'friends', sheet: undefined, confirm: undefined, returnTo: undefined });
+  if (state().signedIn) void friends(state().board?.me ? 'preview' : 'load', code);
+}
+export function readSnapshot() {
+  change({ status: '' });
+  void host.call<Snapshot>('connect')
+    .then((s) => snapshot(s, true))
+    .catch(() => change({ status: 'Offline' }));
+}
+export function connect() {
+  const watcher = watchReleases(() => void checkRelease(false), () => post('studyTick'));
+  watcher.active(true);
+  host.on<boolean>('active', watcher.active);
+  host.on<boolean>('installAllowed', (allowed) => {
+    if (!state().ready || state().apkStatus !== 'permission') return;
+    if (allowed) void install();
+    else if (state().page !== 'updates') restoreChannel();
+  });
+  cleanup(() => watcher.stop());
+  host.on<DownloadSample>('progress', (p) =>
+    change({
+      progress: Math.min(100, Math.floor((100 * p.received) / p.size)),
+      apkStatus: p.received === p.size ? 'verifyingUpdate' : p,
+    }),
+  );
+  cleanup(() => actor.stop());
+  host.on<Snapshot>('snapshot', (s) => snapshot(s, false));
+  host.on('back', back);
+  host.on('sessionExpired', () => signOut('unauthorized'));
+  host.on('home', () => go('today'));
+  host.on<string>('invite', invite);
+  host.on<State['decks'] | null>('decks', (decks) =>
+    change({
+      decks: decks ?? [],
+      deckStatus: !decks ? 'unavailableDueDecks' : decks.length ? '' : 'emptyDueDecks',
+    }),
+  );
+  host.on<string>('sync', (syncStatus) => change({ syncStatus, refreshing: false }));
+  host.on<string>('actionError', (message) => change({ status: t(message) }));
+  host.on('celebrate', () => change({ celebrate: true }));
+  readSnapshot();
+}
+
+let session = 0;
+function signOut(socialStatus?: string) {
+  session++;
+  change({
+    signedIn: false, busy: false, link: undefined, board: undefined, draft: undefined,
+    code: '', confirm: undefined, socialStatus,
+  });
+}
+
+export const displayName = () => state().draft ?? state().board?.me?.name ?? '';
+export async function friends(id: string, value = '') {
+  if (state().busy) return;
+  const current = session;
+  change({ busy: true, socialStatus: undefined, status: '', confirm: undefined });
+  try {
+    const result = await host.call<
+      Board & { failure?: string; signedOut?: boolean; signedIn?: boolean; cancelled?: boolean; code?: string; name?: string }
+    >('friends', { id, value }, { timeout: id === 'signin' ? 0 : 90_000 });
+    if (session !== current || result.cancelled) return;
+    if (result.failure) {
+      change({ socialStatus: result.failure, signedIn: result.signedIn ?? state().signedIn });
+      return;
+    }
+    if (result.signedOut) {
+      signOut(id === 'signout' || id === 'delete' ? undefined : 'unauthorized');
+      return;
+    }
+    if (id === 'invite') {
+      const link = 'https://calendar.unbound-dev.com/anki-streak/invite/' + result.code;
+      change({ link });
+      post('share', t('inviteMessage').replace('{link}', link));
+      return;
+    }
+    if (id === 'preview') {
+      if (state().page === 'friends' && state().code === value && result.name) {
+        change({ confirm: { kind: 'accept', id: value, name: result.name } });
+      }
+      return;
+    }
+    if (!Array.isArray(result.friends)) throw new Error('Missing leaderboard');
+    const saved = id === 'profile' && displayName() === value;
+    change({ signedIn: true, board: result, draft: saved ? undefined : state().draft });
+    if (id === 'accept' && state().code === value) change({ code: '', socialStatus: 'friendAdded' });
+    if (
+      ['signin', 'profile', 'load'].includes(id) &&
+      result.me &&
+      state().page === 'friends' &&
+      /^[\w-]{22}$/.test(state().code)
+    ) {
+      change({ busy: false });
+      await friends('preview', state().code);
+    }
+  } catch {
+    if (current === session) change({ socialStatus: id === 'signin' ? 'signInFailed' : 'friendsUnavailable' });
+  } finally {
+    if (current === session) change({ busy: false });
+  }
+}
+export const build = () => runningPackage()?.build ?? shellInfo().build ?? bundledBuild;
+const mb = (bytes: number) => (bytes / 1_000_000).toFixed(1).replace('.', russian() ? ',' : '.');
+let lastCheck = 0;
+let sequence = 0;
+
+const canPrefetch = () => host.call<boolean>('canPrefetch', null).catch(() => false);
+
+async function stageInterface(ticket: number) {
+  if (state().prefs.autoDownload === 'off') return;
+  if (!(await canPrefetch()) || ticket !== sequence) return;
+  const pkg = await checkForPackage();
+  if (!pkg || pkg.build <= Math.max(bundledBuild, build(), state().stagedBuild ?? 0) || ticket !== sequence) return;
+  if (!(await canPrefetch()) || ticket !== sequence || state().prefs.autoDownload === 'off') return;
+  await downloadPackage();
+  change({ stagedBuild: pkg.build });
+}
+
+export async function checkRelease(manual = true) {
+  const { channel, updating, checking, ready, update: previous, apkStatus } = state();
+  if (updating || checking) return;
+  if (!manual && (channel !== installedChannel || Date.now() - lastCheck < 300_000)) return;
+  if (channel === installedChannel) lastCheck = Date.now();
+  const ticket = ++sequence;
+  change({ checking: true, apkStatus: manual ? 'checking' : state().apkStatus });
+  try {
+    let apkFailed = false;
+    const update = await host.call<State['update'] | null>('check', channel, { timeout: 35_000 }).catch(() => {
+      apkFailed = true;
+      return null;
+    });
+    if (ticket !== sequence) return;
+    if (!update && channel === installedChannel && !ready) {
+      // The signed package loader activates a staged interface at the next launch.
+      // A failed interface check must not turn a successful APK check into an error.
+      await stageInterface(ticket).catch(() => undefined);
+      if (ticket !== sequence) return;
+    }
+    if (!update && apkFailed) throw new Error('Release check failed');
+    if (!update && ready) {
+      change({ apkStatus });
+      return;
+    }
+    const auto =
+      !!update &&
+      channel === installedChannel &&
+      state().prefs.autoDownload !== 'off' &&
+      (await canPrefetch());
+    if (ticket !== sequence) return;
+    const same = previous && update?.version === previous.version;
+    if (same && ready) {
+      change({ apkStatus });
+      return;
+    }
+    if (!manual && same && !auto) {
+      return;
+    }
+    change({
+      update: update ?? undefined,
+      ready: false,
+      prompt: !!update && channel === installedChannel && (!same || state().prompt),
+      retry: false,
+      apkStatus: update || !manual ? undefined
+        : channel === installedChannel ? 'upToDate'
+        : channel === 'beta' ? 'noBeta' : 'noStable',
+    });
+    if (auto) await install(true);
+  } catch {
+    if (ticket === sequence && manual) change({ apkStatus: 'checkFailed' });
+  } finally {
+    if (ticket === sequence) change({ checking: false });
+  }
+}
+export function selectChannel(id: string) {
+  if (state().updating || state().channel === id) return;
+  if (id !== installedChannel) lastCheck = 0;
+  change({
+    channel: id === 'beta' ? 'beta' : 'stable',
+    update: undefined,
+    prompt: false,
+    ready: false,
+    checking: false,
+    retry: false,
+    apkStatus: undefined,
+  });
+  void checkRelease();
+}
+function restoreChannel() {
+  if (state().channel !== installedChannel && !state().updating) selectChannel(installedChannel);
+}
+export function releaseDetail() {
+  const item = state().update;
+  if (!item) return '';
+  return item.version + (item.size ? ' · ' + mb(item.size) + local(' MB', ' МБ') : '');
+}
+export function apkMessage() {
+  const status = state().apkStatus;
+  if (!status) return '';
+  if (typeof status === 'object') {
+    const { received, size, speed } = status;
+    const amount = t('downloadSize').replace('{received}', mb(received)).replace('{total}', mb(size));
+    const rate = speed >= 1_000_000
+      ? t('downloadSpeedMb').replace('{speed}', mb(speed))
+      : t('downloadSpeedKb').replace('{speed}', String(Math.round(speed / 1000)));
+    return amount + ' · ' + rate;
+  }
+  switch (status) {
+    case 'upToDate': return t(status).replace('{version}', version);
+    case 'noBeta': return local('No compatible beta is available.', 'Нет подходящей бета-версии.');
+    case 'noStable': return local('No compatible stable release is available.', 'Нет подходящей стабильной версии.');
+    case 'prepared': return local('Ready to install', 'Готово к установке');
+    case 'downloaded': return local('Download complete', 'Загрузка завершена');
+    case 'permission': return local(
+      'Allow installs from Anki Streak, then return to the app.',
+      'Разрешите установку из Anki Streak и вернитесь в приложение.',
+    );
+    case 'checking':
+    case 'checkFailed':
+    case 'downloading':
+    case 'updateFailed':
+    case 'verifyingUpdate':
+      return t(status);
+  }
+}
+export function updateLabel() {
+  if (state().updating) return apkMessage() || t('downloading');
+  if (state().ready) return t('installUpdate');
+  if (state().retry) return local('Try again', 'Повторить');
+  if (state().channel !== installedChannel) {
+    return state().channel === 'stable'
+      ? local('Switch to Stable', 'Перейти на стабильную версию')
+      : local('Switch to Beta', 'Перейти на бета-версию');
+  }
+  return local('Update', 'Обновить');
+}
+export async function install(prepare = false) {
+  const { update, updating, ready, channel } = state();
+  if (!update || updating) return;
+  sequence++;
+  change({
+    updating: true,
+    checking: false,
+    progress: 0,
+    retry: false,
+    apkStatus: ready ? 'verifyingUpdate' : 'downloading',
+  });
+  try {
+    const result = await host.call<string>(
+      'install',
+      { channel, version: update.version, prepare },
+      { timeout: 300_000 },
+    );
+    if (result === 'prepared') {
+      change({ ready: true, apkStatus: 'prepared' });
+    } else if (result === 'current') {
+      change({ update: undefined, ready: false, prompt: false, apkStatus: undefined });
+      void Promise.resolve().then(() => checkRelease());
+    } else {
+      change({
+        ready: true,
+        apkStatus: result === 'permission' ? 'permission' : 'downloaded',
+      });
+    }
+  } catch {
+    change({ retry: !prepare, ready: false, apkStatus: 'updateFailed' });
+  } finally {
+    change({ updating: false, progress: undefined });
+    // Keep the requested APK until Android returns from the install-permission screen.
+    if (state().page !== 'updates' && state().apkStatus !== 'permission') restoreChannel();
+  }
+}

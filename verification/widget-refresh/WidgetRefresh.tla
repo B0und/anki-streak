@@ -3,10 +3,10 @@ CONSTANT SkipFreshnessCheck
 
 VARIABLES current, queued, submitted, expectedAtHandoff
 
-NoSnapshot == [reviews |-> "none", streak |-> "none", theme |-> "none", language |-> "none", questTarget |-> "none"]
+NoSnapshot == [reviews |-> "none", streak |-> "none", theme |-> "none", language |-> "none", questTarget |-> "none", size |-> "none"]
 
 Init ==
-    /\ current \in [reviews: {"none", "earlier"}, streak: {"confirmed"}, theme: {"miku"}, language: {"en"}, questTarget: {"initial"}]
+    /\ current \in [reviews: {"none", "earlier"}, streak: {"confirmed"}, theme: {"miku"}, language: {"en"}, questTarget: {"initial"}, size: {"compact"}]
     /\ queued = NoSnapshot
     /\ submitted = NoSnapshot
     /\ expectedAtHandoff = NoSnapshot
@@ -14,6 +14,11 @@ Init ==
 ChangeReviews ==
     /\ current.reviews # "later"
     /\ current' = [current EXCEPT !.reviews = "later"]
+    /\ UNCHANGED <<queued, submitted, expectedAtHandoff>>
+
+ReadFailed ==
+    /\ current.reviews \in {"earlier", "later"}
+    /\ current' = [current EXCEPT !.reviews = "unavailable"]
     /\ UNCHANGED <<queued, submitted, expectedAtHandoff>>
 
 ChangeTheme ==
@@ -36,6 +41,17 @@ ChangeQuestTarget ==
     /\ current' = [current EXCEPT !.questTarget = "edited"]
     /\ UNCHANGED <<queued, submitted, expectedAtHandoff>>
 
+Resize ==
+    /\ current.size = "compact"
+    /\ current' = [current EXCEPT !.size = "tall"]
+    /\ UNCHANGED <<queued, submitted, expectedAtHandoff>>
+
+ChangeQueue ==
+    /\ current.reviews = "earlier"
+    /\ current' = [current EXCEPT !.reviews = "none"]
+    /\ queued' = NoSnapshot
+    /\ UNCHANGED <<submitted, expectedAtHandoff>>
+
 QueuePublication ==
     /\ current.reviews # "none"
     /\ queued = NoSnapshot
@@ -49,8 +65,8 @@ SubmitSnapshot ==
     /\ queued' = NoSnapshot
     /\ UNCHANGED current
 
-Next == ChangeReviews \/ ChangeStreak \/ ChangeTheme \/ ChangeLanguage \/ ChangeQuestTarget \/ QueuePublication \/ SubmitSnapshot
+Next == ReadFailed \/ ChangeReviews \/ ChangeStreak \/ ChangeTheme \/ ChangeLanguage \/ ChangeQuestTarget \/ Resize \/ ChangeQueue \/ QueuePublication \/ SubmitSnapshot
 
-NoStalePublication == submitted = expectedAtHandoff
+NoStalePublication == submitted = expectedAtHandoff /\ (submitted = NoSnapshot \/ submitted.reviews # "none")
 
 =============================================================================

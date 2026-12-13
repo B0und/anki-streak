@@ -6,7 +6,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { TamaguiProvider, Text, Theme } from 'tamagui';
 
 import { AchievementCelebration } from '../AchievementCelebration';
-import { UpdatePrompt } from '../AppUpdates';
 import { Onboarding, useOnboarding } from '../Onboarding';
 import { ProgressProvider } from '../progressContext';
 import { StudySettings } from '../studySettings';
@@ -26,7 +25,6 @@ function Navigation() {
   const dashboard = useDashboard();
   const { palette, mode } = useAppAppearance();
   const onboarding = useOnboarding();
-  const showUpdatePrompt = UpdatesActorContext.useSelector(({ context }) => context.showPrompt);
   const base = mode === 'dark' ? DarkTheme : DefaultTheme;
 
   return <Theme name={`${mode}_${dashboard.themeId}`}>
@@ -43,7 +41,7 @@ function Navigation() {
           </Stack>
         </View>
       </ThemeProvider>
-      {!onboarding.done ? <Onboarding flow={onboarding} /> : showUpdatePrompt ? <UpdatePrompt /> : <AchievementCelebration />}
+      {!onboarding.done ? <Onboarding flow={onboarding} /> : <AchievementCelebration />}
       {dashboard.notice && <Text pointerEvents="none" accessibilityLiveRegion="polite" p={10} text="center"
         position="absolute" b={82} l={16} r={16} rounded={10} color="color" bg="subtle">
         {_(messages[dashboard.notice])}

@@ -49,24 +49,24 @@ export function DueReviewDecks({ palette }: { palette: Palette }) {
   const empty = loading ? 'loadingDueDecks' : snapshot.matches('unavailable') ? 'unavailableDueDecks'
     : decks.length ? 'noMatches' : 'emptyDueDecks';
   return <YStack flex={1} gap={10} pb={12}>
-    <Text color="muted" lineHeight="20px">{_(messages.excludedDueDecksDetail)}</Text>
-    <Input accessibilityLabel={_(messages.findDeck)} placeholder={_(messages.findDeck)} minH={48}
+    <Text color="muted" lineHeight="20px">{_(messages.excludedDueDecksDetail)} {_(messages.deckHelp)}</Text>
+    <Input accessibilityLabel={_(messages.findDeck)} placeholder={_(messages.findDeck)} placeholderTextColor="muted" minH={48}
       value={query} onChangeText={(value) => send({ type: 'search', value })} bg="surface" color="color" rounded={14} />
     <XStack items="center" justify="space-between">
-      <Text color="color" fontWeight="600">{_(messages.exclusionCount.id, { count: excluded.length })}</Text>
-      <View accessibilityRole="button" minH={48} justify="center" px={8} accessibilityState={{ disabled: !excluded.length }}
+      <Text color="color" fontWeight="600">{snapshot.matches('ready') ? _(messages.includedCount.id, { included: decks.filter(d=>!excluded.includes(d.id)).length, total: decks.length }) : ''}</Text>
+      <View accessible accessibilityLabel={_(messages.includeAll)} accessibilityRole="button" minH={48} justify="center" px={8} accessibilityState={{ disabled: !excluded.length }}
         onPress={excluded.length ? () => study.send({ type: 'exclude', ids: [] }) : undefined}>
-        <Text color={excluded.length ? 'accent' : 'muted'}>{_(messages.clearAll)}</Text>
+        <Text color={excluded.length ? 'accent' : 'muted'}>{_(messages.includeAll)}</Text>
       </View>
     </XStack>
     <FlatList style={{ flex: 1 }} keyboardShouldPersistTaps="handled" data={snapshot.matches('ready') ? visible : []}
       keyExtractor={({ id }) => id} extraData={excluded}
       ListEmptyComponent={<Text color="muted" accessibilityLiveRegion="polite">{_(messages[empty])}</Text>}
       renderItem={({ item: { id, name } }) => {
-        const checked = excluded.includes(id);
+        const checked = !excluded.includes(id);
         return <XStack accessibilityRole="checkbox" accessibilityState={{ checked }}
-          onPress={() => study.send({ type: 'exclude', ids: checked ? excluded.filter((other) => other !== id) : [...excluded, id] })}
-          minH={54} px={14} py={10} gap={12} items="center" borderBottomWidth={1} borderBottomColor="border-color"
+          onPress={() => study.send({ type: 'exclude', ids: !checked ? excluded.filter((other) => other !== id) : [...excluded, id] })}
+          rounded={12} minH={54} px={14} py={10} gap={12} items="center" borderBottomWidth={1} borderBottomColor="border-color"
           bg={checked ? 'subtle' : 'surface'} opacity="press:0.75">
           <Text color={checked ? 'accent' : 'color'} flex={1}>{name}</Text>
           {checked ? <CheckSquare size={20} color={palette.accent} /> : <Square size={20} color={palette.muted} />}

@@ -1,3 +1,4 @@
+import { StudySettings } from './studySettings';
 import { useLingui } from '@lingui/react';
 import { ArrowUpRight } from 'lucide-react-native';
 import { useWindowDimensions } from 'react-native';
@@ -22,9 +23,10 @@ export function TodayScreen({ dashboard, palette, celebration, stampInk }: {
   const ready = activity?.kind === 'ready' ? activity : null;
   const canStart = Boolean(ready && ready.dueReviews > 0);
   const canConnect = activity?.kind === 'permission';
-  const actionable = canStart || canConnect;
+  const filtered = StudySettings.useSelector(({context}) => context.excluded.length > 0);
+  const actionable = canStart || canConnect || Boolean(ready && filtered);
   const reviewLabel = ready
-    ? canStart ? 'startReviews' : ready.today > 0 ? 'reviewsComplete' : 'noReviewsDue'
+    ? canStart ? 'startReviews' : filtered ? 'queueDone' : ready.today > 0 ? 'reviewsComplete' : 'noReviewsDue'
     : canConnect ? 'connect' : dashboard.initialCheckComplete ? 'reviewsUnavailable' : 'startReviews';
   const theme = themes[themeId];
   const mood = ready?.mood ?? 'waiting';

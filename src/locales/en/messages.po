@@ -3,10 +3,20 @@ msgstr ""
 "Language: en\n"
 "Content-Type: text/plain; charset=utf-8\n"
 
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "nextReward"
+msgstr "{count, plural, one {# day to the next celebration} other {# days to the next celebration}}"
+
 #. Length of an Anki study streak in days.
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
 msgid "socialStreakDays"
+msgstr "{count, plural, one {# day} other {# days}}"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "dayCount"
 msgstr "{count, plural, one {# day} other {# days}}"
 
 #. js-lingui-explicit-id
@@ -31,6 +41,11 @@ msgstr "{count, plural, one {# week} other {# weeks}}"
 msgid "every"
 msgstr "{count, plural, one {Every day} other {Every # days}}"
 
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "streakInterval"
+msgstr "{count, plural, one {Every streak day} other {Every # streak days}}"
+
 #. Short widget streak count while a travel day is unconfirmed.
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -41,6 +56,11 @@ msgstr "{count} · pending"
 #: src/messages.ts
 msgid "exclusionCount"
 msgstr "{count} excluded"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "leftDue"
+msgstr "{count} left"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -58,6 +78,11 @@ msgstr "{count} of {total} earned"
 msgid "widgetStreak"
 msgstr "{count}-day streak"
 
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "includedCount"
+msgstr "{included} of {total} included"
+
 #. Accessibility description of the widget. name is the character’s name.
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -69,6 +94,11 @@ msgstr "{name}. Streak: {streak}. Reviews today: {today}. Average reviews: {revi
 #: src/messages.ts
 msgid "downloadSize"
 msgstr "{received} / {total} MB"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "questSummary"
+msgstr "{reviews} reviews · {cards} new"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -153,6 +183,11 @@ msgstr "All Caught Up"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "allDecks"
+msgstr "All decks"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "permission"
 msgstr "Allow access to read your review activity."
 
@@ -164,7 +199,7 @@ msgstr "Allow Anki Streak to read your review counts and due cards from AnkiDroi
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "installPermission"
-msgstr "Allow installs from Anki Streak in Android settings, then return and tap Install update."
+msgstr "Allow installs from Anki Streak, then return to the app."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -215,6 +250,11 @@ msgstr "App updates"
 #: src/messages.ts
 msgid "appearance"
 msgstr "Appearance"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "autoDownload"
+msgstr "Auto-download on unmetered networks"
 
 #. Compact widget label for average new cards answered per day. Keep it short.
 #. js-lingui-explicit-id
@@ -293,6 +333,11 @@ msgstr "Check code"
 #: src/messages.ts
 msgid "check"
 msgstr "Check for updates"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "excludedDueDecksDetail"
+msgstr "Checked decks count toward due reviews. New decks are included automatically. Uncheck a deck to leave it out until you add it back. Subdecks are separate."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -435,6 +480,11 @@ msgstr "Couldn’t update the background. Try again."
 msgid "socialCreateProfile"
 msgstr "Create profile"
 
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "currentStreak"
+msgstr "Current streak"
+
 #. Name of a widget layout.
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -563,11 +613,6 @@ msgstr "Enter a number from 1 to 9,999."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
-msgid "excludedDueDecks"
-msgstr "Excluded decks"
-
-#. js-lingui-explicit-id
-#: src/messages.ts
 msgid "findDeck"
 msgstr "Find a deck"
 
@@ -655,6 +700,11 @@ msgstr "Happy"
 #: src/messages.ts
 msgid "homeWidgetPreview"
 msgstr "Home widget preview"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "includeAll"
+msgstr "Include all"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -843,6 +893,11 @@ msgstr "No matching decks."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "queueDone"
+msgstr "No reviews due in included decks · Open AnkiDroid"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "noReviewsDue"
 msgstr "No reviews due today"
 
@@ -927,6 +982,11 @@ msgstr "Rank {rank}"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "downloadReady"
+msgstr "Ready to install"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "waiting"
 msgstr "Ready when you are."
 
@@ -1006,6 +1066,11 @@ msgstr "Review history"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
+msgid "excludedDueDecks"
+msgstr "Review queue"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
 msgid "firstReviewAwardDetail"
 msgstr "Review your first card."
 
@@ -1077,11 +1142,6 @@ msgstr "Selected"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
-msgid "excludedDueDecksDetail"
-msgstr "Selected decks are left out of the due count in Anki Streak. Choose subdecks separately."
-
-#. js-lingui-explicit-id
-#: src/messages.ts
 msgid "notifications"
 msgstr "Send a notification"
 
@@ -1126,11 +1186,6 @@ msgstr "Stable"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
-msgid "channelDetail"
-msgstr "Stable gets regular updates. Beta checks for a preview paired with your installed version."
-
-#. js-lingui-explicit-id
-#: src/messages.ts
 msgid "startReviews"
 msgstr "Start today’s reviews"
 
@@ -1161,6 +1216,11 @@ msgstr "Streak First"
 #: src/messages.ts
 msgid "targetInput"
 msgstr "Streak interval in days"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "milestoneToday"
+msgstr "Streak milestone reached"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -1225,6 +1285,11 @@ msgstr "Theme"
 #: src/messages.ts
 msgid "themes"
 msgstr "Themes"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "deckHelp"
+msgstr "These choices don’t affect your streak or daily totals."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -1325,6 +1390,11 @@ msgstr "Update AnkiDroid to a version that supports card searches."
 #: src/friendsMessages.ts
 msgid "socialUpdated"
 msgstr "Updated {time}"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "channelDetail"
+msgstr "Updates for your installed channel are checked automatically. Android asks before installing an APK. Switching channels is manual."
 
 #. js-lingui-explicit-id
 #: src/messages.ts

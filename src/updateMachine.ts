@@ -1,7 +1,7 @@
 import { createActorContext } from '@xstate/react';
 import { Effect, Option } from 'effect';
 import { AppState } from 'react-native';
-import { createCallbackLogic, setup, types } from 'xstate';
+import { createActor, createCallbackLogic, setup, types } from 'xstate';
 
 import { appUpdater, checkForAppUpdate, decodeDownloadProgress, releaseChannel,
   type AppUpdate, type DownloadProgress, type ReleaseChannel } from './appUpdateRelease';
@@ -13,6 +13,8 @@ type CheckPhase = 'idle' | 'current' | 'check-failed' | 'available' | 'download-
 type UpdateContext = {
   version: string;
   canUpdate: boolean;
+  automatic: boolean;
+  preparing: boolean;
   channel: ReleaseChannel;
   lastCheck: number;
   update: AppUpdate | null;
@@ -26,14 +28,20 @@ const automaticChecks = createCallbackLogic({
   run: ({ sendBack }) => {
     const check = () => sendBack({ type: 'check', manual: false });
     check();
-    const listener = AppState.addEventListener('change', (state) => { if (state === 'active') check(); });
-    // oxlint-disable-next-line no-restricted-globals -- The existing update actor owns this foreground polling interval and clears it on stop.
-    const timer = setInterval(() => { if (AppState.currentState === 'active') check(); }, automaticCheckIntervalMs);
-    return () => {
-      listener.remove();
-      // oxlint-disable-next-line no-restricted-globals -- Dispose the polling interval when the actor stops.
-      clearInterval(timer);
-    };
+    const listener = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        sendBack({ type: 'resumed' });
+        check();
+      }
+    });
+    const timer = createActor(setup({}).createMachine({
+      initial: 'waiting',
+      states: {
+        waiting: { after: { [automaticCheckIntervalMs]: { target: 'tick' } } },
+        tick: { entry: () => { if (AppState.currentState === 'active') check(); }, always: { target: 'waiting' } },
+      },
+    })).start();
+    return () => { listener.remove(); timer.stop(); };
   },
 });
 
@@ -62,6 +70,8 @@ const updatesSetup = setup({
     events: {
       check: types<{ manual: boolean }>(),
       install: types<void>(),
+      resumed: types<void>(),
+      automatic: types<{ enabled: boolean }>(),
       chooseChannel: types<{ channel: ReleaseChannel }>(),
       progress: types<{ sample: DownloadProgress }>(),
       dismissPrompt: types<void>(),
@@ -73,12 +83,16 @@ export const updatesMachine = updatesSetup.createMachine({
   id: 'appUpdates',
   context: () => {
     const build = appUpdater.getInstalledBuild();
-    return { ...build, channel: releaseChannel(build.version), lastCheck: -Infinity, update: null, progress: null,
+    return { ...build, preparing: false, channel: releaseChannel(build.version), lastCheck: -Infinity, update: null, progress: null,
       showPrompt: false, manual: false, resume: 'idle' };
   },
   initial: 'idle',
   invoke: { src: automaticChecks },
   on: {
+    automatic: ({ context, event }, enq) => {
+      enq(appUpdater.setAutomatic, event.enabled);
+      return { context: { ...context, automatic: event.enabled } };
+    },
     chooseChannel: ({ context, event }) => {
       if (!context.canUpdate || event.channel === context.channel) return;
       return { target: '.checking', reenter: true, context: { ...context, channel: event.channel, update: null,
@@ -108,9 +122,12 @@ export const updatesMachine = updatesSetup.createMachine({
         onDone: ({ context, event }) => {
           const update = event.output;
           if (!update) return { target: 'current', context: { ...context, update, showPrompt: false } };
+          const same = context.update?.digest === update.digest && context.update.tag === update.tag;
+          const preparing = context.automatic && context.channel === releaseChannel(context.version) &&
+            (!same || context.resume === 'available' || context.resume === 'download-failed') && appUpdater.canPrefetch();
           return {
-            target: context.update?.digest === update.digest ? context.resume : 'available',
-            context: { ...context, update,
+            target: preparing ? 'downloading' : same ? context.resume : 'available',
+            context: { ...context, update, preparing,
               showPrompt: context.showPrompt || (!context.manual && context.update?.tag !== update.tag) },
           };
         },
@@ -131,16 +148,18 @@ export const updatesMachine = updatesSetup.createMachine({
         },
       },
       invoke: [{ src: observeProgress }, updatesSetup.createInvoke({
-        schemas: { input: types<AppUpdate | null>() },
+        schemas: { input: types<{ item: AppUpdate | null; auto: boolean }>() },
         src: ({ input, signal }) => runAppEffect('updates.download',
           Effect.tryPromise(() => {
-            if (!input) throw new Error('Missing release');
-            return appUpdater.downloadUpdate(input.tag, input.digest, input.size);
+            if (!input.item) throw new Error('Missing release');
+            return appUpdater.downloadUpdate(input.item.tag, input.item.digest, input.item.size, input.auto);
           }), { signal },
         ),
-        input: ({ context }) => context.update,
-        onDone: { target: 'opening-installer' },
-        onError: { target: 'download-failed' },
+        input: ({ context }) => ({ item: context.update, auto: context.preparing }),
+        onDone: ({ context }) => ({ target: context.preparing ? 'ready' : 'opening-installer',
+          context: { ...context, preparing: false } }),
+        onError: ({ context }) => ({ target: context.preparing ? 'available' : 'download-failed',
+          context: { ...context, preparing: false } }),
       })],
     },
     'opening-installer': {
@@ -166,7 +185,7 @@ export const updatesMachine = updatesSetup.createMachine({
         onError: { target: 'download-failed' },
       }),
     },
-    permission: { on: { check: startCheck('permission'), install: { target: 'opening-installer' } } },
+    permission: { on: { resumed: () => appUpdater.canInstallUpdates() ? { target: 'opening-installer' } : undefined, check: startCheck('permission'), install: { target: 'opening-installer' } } },
     ready: { on: { check: startCheck('ready'), install: { target: 'opening-installer' } } },
   },
 });
@@ -180,6 +199,7 @@ export function useAppUpdates() {
   return {
     ...snapshot.context,
     kind,
+    setAutomatic(enabled: boolean) { send({ type: 'automatic', enabled }); },
     check() { send({ type: 'check', manual: true }); },
     install() { send({ type: 'install' }); },
     chooseChannel(channel: ReleaseChannel) { send({ type: 'chooseChannel', channel }); },

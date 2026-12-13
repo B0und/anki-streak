@@ -1,5 +1,6 @@
+import { UpdatePrompt } from '../../AppUpdates';
 import { useLingui } from '@lingui/react';
-import { Tabs } from 'expo-router/js-tabs';
+import { BottomTabBar, Tabs } from 'expo-router/js-tabs';
 import { ChartNoAxesColumnIncreasing, House, PanelsTopLeft, Settings, Trophy } from 'lucide-react-native';
 import { useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -13,10 +14,11 @@ import { screenMaxWidth } from '../../screenLayout';
 export default function TabLayout() {
   const { _ } = useLingui();
   const { palette } = useAppAppearance();
+  const prompt = UpdatesActorContext.useSelector(({ context }) => context.showPrompt);
   const updateAvailable = UpdatesActorContext.useSelector(({ context }) => context.update !== null);
   const { width } = useWindowDimensions();
   const { left, right } = useSafeAreaInsets();
-  return <Tabs backBehavior="initialRoute" screenOptions={{
+  return <Tabs tabBar={(props) => <>{prompt && props.state.routes[props.state.index]?.name !== 'settings' && <UpdatePrompt />}<BottomTabBar {...props} /></>} backBehavior="initialRoute" screenOptions={{
     headerShown: false,
     tabBarActiveTintColor: palette.accent,
     tabBarInactiveTintColor: palette.muted,

@@ -1,5 +1,6 @@
 import { useLingui } from '@lingui/react';
-import { Modal, ScrollView, StyleSheet } from 'react-native';
+import { useAppAppearance } from './useAppAppearance';
+import { Switch } from 'react-native';
 import { Text, View, XStack, YStack } from 'tamagui';
 
 import { releaseChannel, releaseChannels, type AppUpdate, type DownloadProgress } from './appUpdateRelease';
@@ -9,7 +10,8 @@ import { useAppUpdates } from './updateMachine';
 
 export function AppUpdates() {
   const { _ } = useLingui();
-  const { kind, update, version, canUpdate, check, install, progress, channel, chooseChannel } = useAppUpdates();
+  const { palette } = useAppAppearance();
+  const { kind, update, version, automatic, setAutomatic, canUpdate, check, install, progress, channel, chooseChannel } = useAppUpdates();
   if (!canUpdate) return <Text color="muted">{_(messages.version.id, { version })}</Text>;
 
   if (kind === 'downloading' && update) {
@@ -26,7 +28,7 @@ export function AppUpdates() {
     : kind === 'opening-installer' ? _(messages.installer)
     : kind === 'permission' ? _(messages.installPermission)
     : kind === 'check-failed' ? _(messages.checkFailed)
-    : update ? _(messages.updateAvailable.id, { version: update.version })
+    : kind === 'ready' ? _(messages.downloadReady) : update ? _(messages.updateAvailable.id, { version: update.version })
     : kind === 'current' && channel !== releaseChannel(version) ? _(messages.channelUnavailable)
     : kind === 'current' ? _(messages.upToDate.id, { version }) : null;
 
@@ -38,6 +40,10 @@ export function AppUpdates() {
     <Action primary disabled={busy} onPress={update ? install : check}>
       {_(messages[update ? installReady ? 'installUpdate' : 'downloadInstall' : 'check'])}
     </Action>
+    <XStack items="center" gap={12} minH={52}>
+      <Text flex={1} color="color">{_(messages.autoDownload)}</Text>
+      <Switch trackColor={{true:palette.accent,false:palette.line}} thumbColor={automatic ? palette.onAccent : palette.muted} accessibilityLabel={_(messages.autoDownload)} value={automatic} onValueChange={setAutomatic} />
+    </XStack>
     <Text color="muted" fontWeight="600">{_(messages.releaseChannel)}</Text>
     <Choices choices={releaseChannels} value={channel} onChange={chooseChannel}
       label={(value) => _(messages[value])} disabled={kind === 'opening-installer'}
@@ -59,22 +65,19 @@ export function UpdatePrompt() {
   const action = kind === 'permission' || kind === 'ready' ? 'installUpdate'
     : kind === 'download-failed' ? 'retryUpdate' : 'downloadInstall';
 
-  return <Modal transparent visible onRequestClose={dismissPrompt} animationType="fade"
-    statusBarTranslucent navigationBarTranslucent>
-    <ScrollView style={styles.scrim} contentContainerStyle={styles.dialogFrame} bounces={false}>
-      <YStack accessibilityViewIsModal w="100%" maxW={380} bg="surface" rounded={24} p={24} gap={16}>
-        <Text accessibilityRole="header" color="color" fontSize={22} fontWeight="700">
-          {_(messages.updateAvailable.id, { version: update.version })}
-        </Text>
-        {kind === 'downloading' ? <UpdateDownloadProgress update={update} progress={progress} />
-          : <Text accessibilityLiveRegion="polite" color="muted" fontSize={15}>{detail}</Text>}
-        <YStack gap={8}>
-          {!busy && <Action primary onPress={install}>{_(messages[action])}</Action>}
-          <Action onPress={dismissPrompt}>{_(messages[busy ? 'closeUpdatePrompt' : 'updateLater'])}</Action>
-        </YStack>
+  return <YStack bg="surface" px={16} py={8} gap={6}>
+    <XStack items="center" gap={10}>
+      <YStack flex={1}>
+        <Text color="color" fontSize={15} fontWeight="600">{_(messages.updateAvailable.id, { version: update.version })}</Text>
+        {kind !== 'downloading' && <Text color="muted" fontSize={13}>{kind === 'ready' ? _(messages.downloadReady) : detail}</Text>}
       </YStack>
-    </ScrollView>
-  </Modal>;
+      <View accessibilityRole="button" minH={48} justify="center" onPress={dismissPrompt}>
+        <Text color="accent" fontWeight="600">{_(messages.updateLater)}</Text>
+      </View>
+    </XStack>
+    {kind === 'downloading' && <UpdateDownloadProgress update={update} progress={progress} />}
+    {!busy && <Action primary onPress={install}>{_(messages[action])}</Action>}
+  </YStack>;
 }
 
 function UpdateDownloadProgress({ update, progress }: { update: AppUpdate; progress: DownloadProgress | null }) {
@@ -111,8 +114,3 @@ function UpdateDownloadProgress({ update, progress }: { update: AppUpdate; progr
 function formatMegabytes(bytes: number, locale: string) {
   return (bytes / 1_000_000).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false });
 }
-
-const styles = StyleSheet.create({
-  scrim: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.58)' },
-  dialogFrame: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 48 },
-});

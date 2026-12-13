@@ -1,12 +1,14 @@
-import { Effect, Schema } from 'effect';
+import { Effect, Schedule, Schema } from 'effect';
 import { requireNativeModule } from 'expo';
 
 export const appUpdater = requireNativeModule<{
   addListener(event: 'downloadProgress', listener: (event: unknown) => void): { remove(): void };
-  getInstalledBuild(): { version: string; canUpdate: boolean };
+  getInstalledBuild(): { version: string; canUpdate: boolean; automatic: boolean };
+  setAutomatic(enabled: boolean): void;
+  canPrefetch(): boolean;
   canInstallUpdates(): boolean;
   openInstallSettings(): Promise<void>;
-  downloadUpdate(tag: string, digest: string, size: number): Promise<void>;
+  downloadUpdate(tag: string, digest: string, size: number, auto: boolean): Promise<void>;
   installUpdate(tag: string): Promise<void>;
 }>('AppUpdate');
 
@@ -94,16 +96,17 @@ export const checkForAppUpdate = Effect.fnUntraced(function*(installed: string, 
     const parsed = release.tag_name.startsWith('v') ? parseVersion(version) : null;
     if (!parsed || (parsed.iteration > 0) !== release.prerelease) return [];
     if (channel === 'beta') {
-      if (parsed.series !== current.series || parsed.iteration <= current.iteration) return [];
+      const order = compareVersions(parsed.core, current.core);
+      if (order < 0 || (order === 0 && parsed.iteration <= current.iteration)) return [];
       // The first two NSH previews predate paired builds and have lower Android version codes.
       if (parsed.series === '1.5.0' && parsed.iteration < 3) return [];
     } else {
       const order = compareVersions(parsed.core, current.core);
       if (order < 0 || (order === 0 && current.iteration === 0)) return [];
     }
-    return [{ release, version, iteration: parsed.iteration }];
+    return [{ release, version, core: parsed.core, iteration: parsed.iteration }];
   });
-  const candidate = candidates.sort((a, b) => b.iteration - a.iteration)[0];
+  const candidate = candidates.sort((a, b) => compareVersions(b.core, a.core) || b.iteration - a.iteration)[0];
   if (!candidate) return null;
   const { release, version } = candidate;
   const tag = release.tag_name;
@@ -112,4 +115,4 @@ export const checkForAppUpdate = Effect.fnUntraced(function*(installed: string, 
     return yield* new ReleaseCheckError({ reason: 'Unexpected release APK address' });
   }
   return { tag, version, digest: apk.digest.slice('sha256:'.length), size: apk.size } satisfies AppUpdate;
-}, Effect.timeout(requestTimeoutMs));
+}, Effect.retry({ times: 1, schedule: Schedule.spaced(1500), while: (error) => error instanceof ReleaseCheckError && !error.reason.includes('HTTP 4') }), Effect.timeout(requestTimeoutMs));

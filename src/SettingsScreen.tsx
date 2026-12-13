@@ -1,18 +1,19 @@
 import { useLingui } from '@lingui/react';
 import { useRouter } from 'expo-router';
-import { ChevronRight, Download, Globe2, Layers, Palette, Pencil, RefreshCcw, Sparkles, Users } from 'lucide-react-native';
+import { ChevronRight, Download, Globe2, Layers, Palette, Target, Check, RefreshCcw, Sparkles, Users } from 'lucide-react-native';
 import type { ReactNode } from 'react';
-import { useWindowDimensions } from 'react-native';
+import { useActor } from '@xstate/react';
+import { setup, types } from 'xstate';
+import { appearanceOptions, languageOptions } from './preferences';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Modal, Pressable, useWindowDimensions } from 'react-native';
 import { Text, View, XStack, YStack } from 'tamagui';
 
 import { useDashboard } from './dashboardMachine';
 import { social } from './friendsMessages';
 import { messages } from './messages';
 import { useRewardSettings } from './rewardSettingsMachine';
-import { screenInset, screenMaxWidth } from './screenLayout';
-import { Portrait } from './studyComponents';
-import { StudySettings, useGoals } from './studySettings';
-import { themes } from './themes';
+import { StudySettings } from './studySettings';
 import { useAppUpdates } from './updateMachine';
 import { useAppAppearance } from './useAppAppearance';
 
@@ -52,35 +53,14 @@ export function SettingsRow({ icon: Icon, title, value, detail, onPress, tone, d
   </XStack>;
 }
 
-function DailyGoalsCard() {
-  const { _ } = useLingui();
-  const router = useRouter();
-  const { themeId, mood } = useDashboard();
-  const theme = themes[themeId];
-  const { palette } = useAppAppearance();
-  const goals = useGoals();
-  const { width, fontScale } = useWindowDimensions();
-  const narrow = width < 370 || fontScale > 1.2;
-  const inset = narrow ? 12 : 20;
-  const portraitWidth = (Math.min(width, screenMaxWidth) - screenInset * 2) * (narrow ? .38 : .47);
-  return <YStack bg="hero" minH={137} rounded={20} overflow="hidden" justify="center"
-    accessibilityRole="button" onPress={() => router.push('/preferences/goals')} opacity="press:0.8">
-    <Portrait drawable={theme[mood]} aspect={theme.portraitAspect[mood]} height={127} maxWidth={portraitWidth} />
-    <YStack pl={inset} pr={portraitWidth} py={15} gap={12}>
-      <XStack items="center" gap={9}>
-        <Text color="color" fontSize={17} fontWeight="700" shrink={1}>{_(messages.goals)}</Text>
-        <Pencil size={16} color={palette.accent} />
-      </XStack>
-      <XStack>
-        {([[goals.reviews, messages.shortReviews], [goals.newCards, messages.goalNew]] as const).map(([count, label], index) =>
-          <YStack key={label.id} flex={1} pl={index ? 12 : 0} pr={4} borderLeftWidth={index} borderLeftColor="border-color">
-            <Text color="accent" fontSize={34} fontWeight="700" numberOfLines={1} adjustsFontSizeToFit>{count}</Text>
-            <Text color="color" fontSize={13}>{_(label)}</Text>
-          </YStack>)}
-      </XStack>
-    </YStack>
-  </YStack>;
-}
+const picker = setup({
+  schemas: { context: types<{ sheet: 'appearance' | 'language' | null }>(), events: {
+    show: types<{ sheet: 'appearance' | 'language' | null }>(),
+  } },
+}).createMachine({
+  context: { sheet: null },
+  on: { show: ({ event }) => ({ context: { sheet: event.sheet } }) },
+});
 
 export function SavedGoals() {
   const { _ } = useLingui();
@@ -98,7 +78,12 @@ export function SavedGoals() {
 export function SettingsScreen() {
   const { _, i18n } = useLingui();
   const router = useRouter();
-  const { appearance, languagePreference, syncStatus, lastCheckedAt } = useDashboard();
+  const dashboard = useDashboard();
+  const { appearance, languagePreference, syncStatus, lastCheckedAt } = dashboard;
+  const [{ context: { sheet } }, pick] = useActor(picker);
+  const close = () => pick({ type: 'show', sheet: null });
+  const { bottom } = useSafeAreaInsets();
+  const { palette } = useAppAppearance();
   const { milestone, animate, notifications, blocked, draft } = useRewardSettings();
   const { channel, version, canUpdate, update } = useAppUpdates();
   const { goals, excluded } = StudySettings.useSelector(({ context }) => context);
@@ -106,7 +91,7 @@ export function SettingsScreen() {
     firstReview: _(messages.firstShort), finishDue: _(messages.finishDue),
     reviewTarget: _(messages.reviewSummary.id, { count: goals.reviews }),
     newTarget: _(messages.newSummary.id, { count: goals.newCards }),
-    streakTarget: _(messages.every.id, { count: Number(draft) }),
+    streakTarget: _(messages.streakInterval.id, { count: Number(draft) || 1 }),
   };
   const time = lastCheckedAt === undefined ? '—' : new Date(lastCheckedAt).toLocaleTimeString(i18n.locale, { hour: '2-digit', minute: '2-digit' });
   const permission = syncStatus === 'permission';
@@ -116,23 +101,26 @@ export function SettingsScreen() {
     onPress={() => router.push('/preferences/sync')} />;
   return <>
     {permission && <YStack rounded={18} overflow="hidden">{sync}</YStack>}
-    <DailyGoalsCard />
+
     <SavedGoals />
     <Group title={_(messages.personal)}>
       <SettingsRow icon={Palette} tone="violet" title={_(messages.appearance)} value={_(messages[appearance])}
-        onPress={() => router.push('/preferences/appearance')} />
+        onPress={() => pick({type:'show',sheet:'appearance'})} />
       <SettingsRow icon={Globe2} tone="blue" divider title={_(messages.language)}
         value={languagePreference === 'system' ? _(messages.system) : languagePreference === 'en' ? 'English' : 'Русский'}
-        onPress={() => router.push('/preferences/language')} />
+        onPress={() => pick({type:'show',sheet:'language'})} />
       <SettingsRow icon={Users} tone="pink" divider title={_(social.friends)} value={_(messages.profileInvites)}
         onPress={() => router.push('/friends')} />
     </Group>
     <Group title={_(messages.study)}>
-      <SettingsRow icon={Sparkles} tone="gold" title={_(messages.celebrations)}
+      <SettingsRow icon={Target} tone="blue" title={_(messages.dailyQuests)}
+        value={_(messages.questSummary.id, { reviews: goals.reviews, cards: goals.newCards })}
+        onPress={() => router.push('/preferences/goals')} />
+      <SettingsRow divider icon={Sparkles} tone="gold" title={_(messages.celebrations)}
         value={animate || notifications ? summary[milestone] : _(messages.off)}
         detail={blocked ? _(messages.notificationsBlocked) : undefined} onPress={() => router.push('/preferences/celebrations')} />
       <SettingsRow icon={Layers} tone="blue" divider title={_(messages.excludedDueDecks)}
-        value={_(messages.exclusionCount.id, { count: excluded.length })} onPress={() => router.push('/preferences/decks')} />
+        value={excluded.length ? _(messages.exclusionCount.id, { count: excluded.length }) : _(messages.allDecks)} onPress={() => router.push('/preferences/decks')} />
     </Group>
     {(!permission || canUpdate) && <Group title={_(messages.app)}>
       {!permission && sync}
@@ -140,5 +128,25 @@ export function SettingsScreen() {
         value={update ? _(messages.updateAvailable.id, { version: update.version }) : `${_(messages[channel])} · ${version}`}
         highlight={!!update} onPress={() => router.push('/preferences/updates')} />}
     </Group>}
+    {sheet && <Modal transparent animationType="fade" onRequestClose={close}>
+      <YStack flex={1} justify="flex-end">
+        <Pressable accessibilityLabel={_(messages.back)} onPress={close} style={{position:'absolute',inset:0,backgroundColor:'#0009'}} />
+        <YStack bg="surface" borderTopLeftRadius={26} borderTopRightRadius={26} px={18} pt={18} pb={bottom+18}>
+          <Text color="color" accessibilityRole="header" fontSize={23} fontWeight="700" px={14} mb={12}>{_(messages[sheet])}</Text>
+          {(sheet === 'appearance' ? appearanceOptions : languageOptions).map(key => {
+            const selected = (sheet === 'appearance' ? appearance : languagePreference) === key;
+            return <XStack key={key} minH={56} rounded={14} bg={selected ? 'subtle' : 'surface'} items="center" px={14}
+              accessible accessibilityRole="radio" accessibilityLabel={key==='en'?'English':key==='ru'?'Русский':_(messages[key])} accessibilityState={{checked:selected}} onPress={()=>{
+                if(key==='en'||key==='ru'||(key==='system'&&sheet==='language')) dashboard.setLanguage(key);
+                else dashboard.setAppearance(key);
+                close();
+              }}>
+              <Text flex={1} fontSize={16} color={selected?'accent':'color'}>{key==='en'?'English':key==='ru'?'Русский':_(messages[key])}</Text>
+              {selected && <Check color={palette.accent} size={20}/>}
+            </XStack>;
+          })}
+        </YStack>
+      </YStack>
+    </Modal>}
   </>;
 }

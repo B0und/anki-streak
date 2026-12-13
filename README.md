@@ -20,9 +20,9 @@ Tap the widget to open Anki Streak. In **Widget → Character**, choose Miku, 2B
 
 ## Settings
 
-Open **Settings → Daily goals** to set review and new-card targets. Tap a preset or enter a number from 1 to 9,999. Preview today’s progress before saving. **Undo** restores both previous targets for six seconds after you save. Daily Quests and the widget use these targets regardless of which celebration you choose.
+Open **Settings → Daily quests** to set review and new-card targets. Tap a preset or enter a number from 1 to 9,999. Preview today’s progress before saving. **Undo** restores both previous targets for six seconds after you save. Daily Quests and the widget use these targets regardless of which celebration you choose.
 
-In **Settings → Excluded decks**, search for decks to leave out of the due count. Select subdecks individually. The exclusions affect the review button on Today, the clear-queue quest, achievement and celebration. They don’t remove cards from AnkiDroid.
+Open **Settings → Review queue** to choose which decks count toward due reviews. All decks, including new decks and subdecks, are included by default. Unchecking a deck saves its ID until you check it again or tap **Include all**. Search only filters the list. Queue choices affect Today and the clear-queue quest, achievement and celebration. All cards still count toward streaks and daily totals.
 
 Open **Settings → AnkiDroid sync** to refresh counts, check the last read time or manage permissions. Follow Android's appearance and language or choose a light or dark appearance and English or Russian. Open **Settings → Celebrations** to choose a celebration for the first review, clearing due reviews, a daily review target, a daily new-card target, or every set number of streak days. Set the target and turn notifications and the count-up animation on or off independently. The app celebrates once per day, using a 4 a.m. local reset for the reward. Android schedules background checks, so notifications can arrive after you finish studying.
 
@@ -34,9 +34,7 @@ See [Google sign-in with Turso](docs/turso-oauth.md#run-the-leaderboard-server) 
 
 ## Update the app
 
-Install an updater-enabled APK once to enable update checks. Anki Streak checks GitHub Releases when you open the app and every five minutes while it is active. The Settings tab shows a badge when an update is available. **Check for updates** in **Settings → App updates** runs a check immediately.
-
-When an update appears, tap **Download and install**. If Android opens its install permission settings, allow installs from Anki Streak, return to the app, and tap **Install update**. Confirm the update in the Android installer. In-place updates keep app settings and pinned widgets.
+Anki Streak checks the installed channel at launch and every five minutes while active. By default, Android also schedules a background check about every six hours on unmetered networks. Turn off **Auto-download on unmetered networks** in **Settings → App updates** for manual downloads. Checks for a different channel always require an explicit download. A verified APK can be reused after a restart. Tap **Install update** to confirm in Android. If Android asks for permission, allow installs from Anki Streak and return to the app.
 
 The in-app updater is available on Android 8.0 or later with the project's release-signed APK. Development builds use a separate signing key and are updated with a matching development APK.
 

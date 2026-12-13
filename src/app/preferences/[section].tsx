@@ -2,7 +2,7 @@ import { useLingui } from '@lingui/react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Bell, CheckCircle2, Circle, Layers, Sparkles, Target } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Input, Switch, Text, XStack, YStack } from 'tamagui';
+import { Input, Switch, Text, View, XStack, YStack } from 'tamagui';
 
 import { AppUpdates } from '../../AppUpdates';
 import { useDashboard } from '../../dashboardMachine';
@@ -42,19 +42,28 @@ function Celebrations() {
         </XStack>;
       })}
     </YStack>
-    {milestone === 'streakTarget' && <XStack items="center" gap={12}>
+    {milestone === 'streakTarget' && <YStack gap={8}>
+      <XStack items="center" gap={12}>
       <Text color="color" flex={1}>{_(messages.targetInput)}</Text>
       <Input accessibilityLabel={_(messages.targetInput)} value={draft} maxLength={4} keyboardType="number-pad"
         selectTextOnFocus minH={48} minW={82} text="center" bg="surface" color="color"
         borderColor="border-color focus:accent" borderWidth={1} rounded={10}
         onChangeText={(value) => send({ type: 'draft', value })} onBlur={() => send({ type: 'finishEditing' })} />
-    </XStack>}
+      </XStack>
+      <XStack gap={8}>
+        {['3','7','14','30'].map(value => <View key={value} flex={1} minH={46} rounded={12} items="center" justify="center"
+          bg={draft===value?'accent':'subtle'} accessibilityRole="button" accessibilityState={{selected:draft===value}}
+          onPress={()=>send({type:'draft',value})}>
+          <Text color={draft===value?'on-accent':'accent'} fontWeight="600">{value}</Text>
+        </View>)}
+      </XStack>
+    </YStack>}
     {milestone === 'finishDue' && <YStack rounded={16} overflow="hidden">
-      <SettingsRow icon={Layers} title={_(messages.excludedDueDecks)} value={_(messages.exclusionCount.id, { count: excluded.length })}
+      <SettingsRow icon={Layers} title={_(messages.excludedDueDecks)} value={excluded.length ? _(messages.exclusionCount.id, { count: excluded.length }) : _(messages.allDecks)}
         onPress={() => router.push('/preferences/decks')} />
     </YStack>}
     {(milestone === 'reviewTarget' || milestone === 'newTarget') && <YStack rounded={16} overflow="hidden">
-      <SettingsRow icon={Target} title={_(messages.goals)} onPress={() => router.push('/preferences/goals')} />
+      <SettingsRow icon={Target} title={_(messages.dailyQuests)} onPress={() => router.push('/preferences/goals')} />
     </YStack>}
     <Text accessibilityRole="header" color="muted" fontWeight="600">{_(messages.whenReached)}</Text>
     <YStack bg="surface" rounded={18} px={14}>
@@ -114,7 +123,7 @@ export default function PreferencesRoute() {
   };
   const page = Object.keys(pages).find((key): key is keyof typeof pages => key === section);
   return <YStack flex={1} pb={bottom}>
-    <Screen scroll={page !== 'decks'} title={_(messages[page === 'decks' ? 'excludedDueDecks' : page ?? 'settings'])} onBack={back}>
+    <Screen compactTitle scroll={page !== 'decks'} title={_(messages[page === 'decks' ? 'excludedDueDecks' : page === 'goals' ? 'dailyQuests' : page ?? 'settings'])} onBack={back}>
       {page ? pages[page] : <Action onPress={back}>{_(messages.back)}</Action>}
     </Screen>
   </YStack>;

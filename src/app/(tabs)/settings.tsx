@@ -5,7 +5,7 @@ import { SettingsScreen } from '../../SettingsScreen';
 
 export default function SettingsRoute() {
   const { _ } = useLingui();
-  return <Screen title={_(messages.settings)}>
+  return <Screen compactTitle title={_(messages.settings)}>
     <SettingsScreen />
   </Screen>;
 }

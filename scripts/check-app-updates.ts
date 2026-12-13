@@ -15,18 +15,29 @@ function release(tag: string) {
 
 let installed = '1.5.0';
 let permitted = false;
+let unmetered = false;
+let automatic = true;
+let interrupt = false;
+const modes: boolean[] = [];
 const downloads: string[] = [];
 const installs: string[] = [];
 const listener = () => ({ remove() {} });
 await mock.module('react-native', () => ({ AppState: { currentState: 'active', addEventListener: listener } }));
 await mock.module('expo', () => ({ requireNativeModule: () => ({
-  getInstalledBuild: () => ({ version: installed, canUpdate: true }),
+  getInstalledBuild: () => ({ version: installed, canUpdate: true, automatic }),
   addListener: listener,
+  setAutomatic(enabled: boolean) { automatic = enabled; },
+  canPrefetch: () => unmetered,
   canInstallUpdates: () => permitted,
   openInstallSettings: () => Promise.resolve(),
-  downloadUpdate(tag: string, hash: string, size: number) {
+  downloadUpdate(tag: string, hash: string, size: number, prepare: boolean) {
     equal(hash, digest);
     equal(size, 10);
+    modes.push(prepare);
+    if (interrupt) {
+      interrupt = false;
+      return Promise.reject(new Error('Connection interrupted'));
+    }
     downloads.push(tag);
     return Promise.resolve();
   },
@@ -40,7 +51,7 @@ const { updatesMachine } = await import('../src/updateMachine');
 const { checkForAppUpdate } = await import('../src/appUpdateRelease');
 const stable = release('v1.5.0');
 const beta = release('v1.5.0-beta.12');
-const releases = [stable, release('v1.6.0-beta.1'), release('v1.5.0-beta.3'), beta,
+const releases = [stable, release('v1.5.0-beta.3'), beta,
   { ...release('v1.5.0-beta.13'), draft: true }, { ...release('v1.5.0-beta.14'), prerelease: false }];
 const pending = Promise.withResolvers<Response>();
 let holdStable = true;
@@ -75,7 +86,7 @@ try {
     await waitFor(actor, (state) => state.matches('permission'), options);
     equal(actor.getSnapshot().context.channel, 'beta');
     permitted = true;
-    actor.send({ type: 'install' });
+    actor.send({ type: 'resumed' });
     await waitFor(actor, (state) => state.matches('ready'), options);
     actor.send({ type: 'chooseChannel', channel: 'stable' });
     equal(actor.getSnapshot().context.update, null);
@@ -100,10 +111,45 @@ try {
     betaActor.stop();
   }
 
+  installed = '1.4.0';
+  const metered = createActor(updatesMachine).start();
+  try {
+    await waitFor(metered, state => state.matches('available'), options);
+    equal(downloads.length, 2);
+    metered.send({ type: 'automatic', enabled: false });
+    equal(automatic, false);
+  } finally { metered.stop(); }
+  unmetered = true;
+  const disabled = createActor(updatesMachine).start();
+  try {
+    await waitFor(disabled, state => state.matches('available'), options);
+    equal(downloads.length, 2);
+    disabled.send({type:'automatic', enabled:true});
+    equal(automatic, true);
+  } finally { disabled.stop(); }
+  interrupt = true;
+  unmetered = true;
+  const auto = createActor(updatesMachine).start();
+  try {
+    await waitFor(auto, state => state.matches('available'), options);
+    equal(installs.length, 2);
+    auto.send({type:'check', manual:true});
+    await waitFor(auto, state => state.matches('ready'), options);
+    deepEqual(modes, [false,false,true,true]);
+    equal(downloads.length, 3);
+    equal(installs.length, 2);
+    auto.send({type:'install'});
+    await waitFor(auto, state => state.matches('ready'), options);
+    deepEqual(installs, downloads);
+  } finally { auto.stop(); }
+
   equal((await Effect.runPromise(checkForAppUpdate('1.4.0', 'stable')))?.tag, stable.tag_name);
   equal(await Effect.runPromise(checkForAppUpdate('1.6.0-beta.1', 'stable')), null);
-  equal(await Effect.runPromise(checkForAppUpdate('1.4.0', 'beta')), null);
+  equal((await Effect.runPromise(checkForAppUpdate('1.4.0', 'beta')))?.tag, beta.tag_name);
   equal((await Effect.runPromise(checkForAppUpdate('1.5.0-beta.3', 'beta')))?.tag, beta.tag_name);
+  releases.push(release('v1.6.0-beta.1'));
+  equal((await Effect.runPromise(checkForAppUpdate('1.5.0-beta.12', 'beta')))?.tag, 'v1.6.0-beta.1');
+  releases.pop();
   releases.push({ ...release('v1.5.0-beta.15'), assets: stable.assets });
   await rejects(Effect.runPromise(checkForAppUpdate('1.5.0', 'beta')));
   releases.splice(0, releases.length, release('v1.5.0-beta.2'));

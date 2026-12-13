@@ -151,7 +151,7 @@ runTest('connected study dashboard and new progress counts', async () => {
   await app.press('Settings');
   await app.press('Language');
   await app.press('Русский');
-  expect(app.shows('English')).toBe(true);
+  expect(app.shows('Русский')).toBe(true);
 });
 runTest('update from the bottom bar, retry and keep the downloaded installer', async () => {
   let tries = 0;
@@ -201,18 +201,16 @@ runTest('edit both daily goals without changing the celebration, undo and discar
     host: { handlers: { connect: () => snapshot, check: () => null, action: () => null } },
   });
   await app.press('Settings');
-  await app.press('Daily goals');
+  await app.press('Daily quests');
   await app.press('30');
   await app.press('15');
   await app.press('Save goals');
   expect(app.shows('First review')).toBe(true);
-  expect(app.shows('30')).toBe(true);
-  expect(app.shows('15')).toBe(true);
+  expect(app.shows('30 reviews · 15 new')).toBe(true);
   expect(JSON.stringify(app.host.posts())).toContain('"reviewTarget":"30"');
   await app.press('Undo');
-  expect(app.shows('20')).toBe(true);
-  expect(app.shows('5')).toBe(true);
-  await app.press('Daily goals');
+  expect(app.shows('20 reviews · 5 new')).toBe(true);
+  await app.press('Daily quests');
   await app.press('50');
   await app.host.send('back', null);
   await app.press('Keep editing');
@@ -220,14 +218,14 @@ runTest('edit both daily goals without changing the celebration, undo and discar
   await app.press('Discard');
   expect(app.shows('Layout')).toBe(true);
   await app.press('Settings');
-  expect(app.shows('20')).toBe(true);
+  expect(app.shows('20 reviews · 5 new')).toBe(true);
 });
 runTest('deck exclusions stay accessible for any celebration and goals return to the milestone', async () => {
   const app = await open('./App.tsx', {
     host: { handlers: { connect: () => snapshot, check: () => null, action: () => null } },
   });
   await app.press('Settings');
-  await app.press('Excluded decks');
+  await app.press('Review queue');
   await app.host.send('decks', [
     { id: '7', name: 'Japanese' },
     { id: '8', name: 'Biology' },
@@ -235,16 +233,45 @@ runTest('deck exclusions stay accessible for any celebration and goals return to
   await app.type('text:Find a deck', 'JAP');
   expect(app.shows('Biology')).toBe(false);
   await app.press('Japanese');
-  expect(app.shows('1 excluded')).toBe(true);
-  await app.press('Clear all');
-  expect(app.shows('0 excluded')).toBe(true);
+  expect(app.shows('1 of 2 included')).toBe(true);
+  await app.host.send('decks', [
+    { id: '7', name: 'Japanese' },
+    { id: '8', name: 'Biology' },
+    { id: '9', name: 'New deck' },
+  ]);
+  expect(app.shows('2 of 3 included')).toBe(true);
+  await app.press('Include all');
+  expect(app.shows('3 of 3 included')).toBe(true);
   await app.host.send('back', null);
   await app.press('Celebrations');
   await app.press('Review goal · 20');
-  await app.press('Daily goals');
+  await app.press('Daily quests');
   await app.press('30');
   await app.press('Save goals');
   expect(app.shows('Review goal · 30')).toBe(true);
   await app.host.send('back', null);
   expect(app.shows('Personal')).toBe(true);
+});
+
+runTest('preparing a new beta never launches the installer without a press', async () => {
+  const calls: boolean[] = [];
+  const app = await open('./App.tsx', {
+    host: {
+      handlers: {
+        connect: () => snapshot,
+        check: () => ({ version: '1.8.0-beta.1', size: 30_000_000 }),
+        canPrefetch: () => true,
+        install: (request: unknown) => {
+          const prepare =
+            !!request && typeof request === 'object' && 'prepare' in request && !!request.prepare;
+          calls.push(prepare);
+          return prepare ? 'prepared' : 'ready';
+        },
+      },
+    },
+  });
+  expect(app.shows('Install update')).toBe(true);
+  expect(JSON.stringify(calls)).toBe('[true]');
+  await app.press('Install update');
+  expect(JSON.stringify(calls)).toBe('[true,false]');
 });

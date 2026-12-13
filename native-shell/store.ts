@@ -46,6 +46,10 @@ export function applyGoals(goals: Goals, undo = false) {
   if (!undo) go(state().returnTo || 'settings');
 }
 export function go(page: string) {
+  if (page === 'appearance' || page === 'language') {
+    change({ sheet: page });
+    return;
+  }
   const { goals } = state();
   if (
     state().page === 'goals' &&
@@ -57,18 +61,28 @@ export function go(page: string) {
   }
   change({
     page,
+    sheet: undefined,
     flip: false,
     status: '',
     confirm: '',
     search: '',
     discardTo: undefined,
-    returnTo: page === 'goals' && state().page === 'rewards' ? 'rewards' : undefined,
+    returnTo:
+      (page === 'goals' || page === 'excludedDueDecks') && state().page === 'rewards' ? 'rewards' : undefined,
     goals: page === 'goals' ? targets() : undefined,
   });
   if (page === 'excludedDueDecks') post('decks');
   if ((page === 'friends' || page === 'leaderboards') && state().signedIn) void friends('load');
 }
 export function back() {
+  if (state().sheet) {
+    change({ sheet: undefined });
+    return;
+  }
+  if (state().page === 'excludedDueDecks' && state().returnTo && !state().award) {
+    go('rewards');
+    return;
+  }
   if (state().step) {
     if (state().step > 1) change({ step: state().step - 1 });
     else post('exit');
@@ -250,7 +264,11 @@ export async function checkRelease(manual = true) {
   const ticket = ++sequence;
   change({ checking: true, apkStatus: manual ? t('checking') : state().apkStatus });
   try {
-    let update = await host.call<State['update'] | null>('check', channel, { timeout: 35_000 });
+    let apkFailed = false;
+    let update = await host.call<State['update'] | null>('check', channel, { timeout: 35_000 }).catch(() => {
+      apkFailed = true;
+      return null;
+    });
     if (ticket !== sequence) return;
     if (!update && channel === 'beta') {
       const pkg = await checkForPackage();
@@ -259,16 +277,25 @@ export async function checkRelease(manual = true) {
         update = { version: pkg.version, size: pkg.size ?? 0, build: pkg.build, notes: pkg.notes ?? '' };
       }
     }
+    if (!update && apkFailed) throw new Error('Release check failed');
     const previous = state().update;
-    if (!manual && previous && update?.version === previous.version && update?.build === previous.build) {
+    const auto =
+      !!update &&
+      channel === 'beta' &&
+      state().prefs.autoDownload !== 'off' &&
+      (await host.call<boolean>('canPrefetch', null).catch(() => false));
+    if (ticket !== sequence) return;
+    const same = previous && update?.version === previous.version && update?.build === previous.build;
+    if (!manual && same && !auto) {
       return;
     }
     change({
       update: update ?? undefined,
-      prompt: !!update && channel === 'beta',
+      prompt: !!update && channel === 'beta' && (!same || state().prompt),
       retry: false,
       apkStatus: update ? '' : manual ? t('upToDate').replace('{version}', version) : '',
     });
+    if (auto) await install(true);
   } catch {
     if (ticket === sequence && manual) change({ apkStatus: t('checkFailed') });
   } finally {
@@ -303,7 +330,7 @@ export function updateLabel() {
   if (state().channel === 'stable') return local('Switch to Stable', 'Перейти на стабильную версию');
   return local('Update', 'Обновить');
 }
-export async function install() {
+export async function install(prepare = false) {
   const { update, updating, ready, channel } = state();
   if (!update || updating) return;
   if (ready && update.build) {
@@ -324,15 +351,17 @@ export async function install() {
         const size = total || update.size;
         if (size) change({ progress: Math.min(100, Math.floor((100 * received) / size)) });
       });
-      change({ ready: true, prompt: true, apkStatus: local('Ready to restart', 'Готово к перезапуску') });
+      change({ ready: true, apkStatus: local('Ready to restart', 'Готово к перезапуску') });
       return;
     }
     const result = await host.call<string>(
       'install',
-      { channel, version: update.version },
+      { channel, version: update.version, prepare },
       { timeout: 300_000 },
     );
-    if (result === 'current') {
+    if (result === 'prepared') {
+      change({ ready: true, apkStatus: local('Ready to install', 'Готово к установке') });
+    } else if (result === 'current') {
       change({ update: undefined, ready: false, prompt: false, apkStatus: '' });
       void Promise.resolve().then(() => checkRelease());
     } else {
@@ -348,7 +377,7 @@ export async function install() {
       });
     }
   } catch {
-    change({ retry: true, ready: false, apkStatus: t('updateFailed') });
+    change({ retry: !prepare, ready: false, apkStatus: t('updateFailed') });
   } finally {
     change({ updating: false, progress: undefined });
   }

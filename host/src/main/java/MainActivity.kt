@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
     activity = cached ?: JSONObject().put("kind","loading")
     invite = inviteFrom(intent)
     schedule(this)
+    updates.schedule()
     shell = NshView(this)
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {
@@ -74,6 +75,7 @@ class MainActivity : ComponentActivity() {
           }
       }
     }
+    shell.handle("canPrefetch") { _, reply -> reply.resolve(updates.allowDownload()) }
     shell.handle("check") { data, reply ->
       scope.launch {
         runCatching { withContext(Dispatchers.IO) { updates.checkRelease(data=="stable") } }
@@ -86,10 +88,11 @@ class MainActivity : ComponentActivity() {
         runCatching {
           val request = data as Map<*, *>
           val apk = withContext(Dispatchers.IO) {
-            updates.download(request["channel"] == "stable", request["version"] as String) { sample ->
+            updates.download(request["channel"] == "stable", request["version"] as String, request["prepare"] == true) { sample ->
               runOnUiThread { if (!isDestroyed) shell.send("progress", sample) }
             }
           }
+          if (request["prepare"] == true) return@runCatching "prepared"
           if (!packageManager.canRequestPackageInstalls()) {
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             awaitingInstallPermission = true
@@ -125,6 +128,7 @@ class MainActivity : ComponentActivity() {
     for (key in keys) p.put(key,settings.getString(key,null))
     for (size in listOf("compact","tall")) p.put("layout-$size",layoutFor(size))
     p.put("theme",WidgetTheme.selected(this).id).put("transparency",widgetPrefs.getInt("backgroundTransparency",0).toString())
+    p.put("autoDownload", if (updates.automatic) "on" else "off")
     p.put("excluded",org.json.JSONArray(widgetPrefs.getStringSet("dueReviewExcludedDecks",emptySet())!!.toList()))
     return JSONObject().put("prefs",p).put("sizes",pinnedSizes()).put("activity",activity).put("invite",invite)
       .put("onboard",Rewards(this).shouldOnboard()).put("ru",ru())
@@ -162,6 +166,7 @@ class MainActivity : ComponentActivity() {
     val key = data["id"] as String
     val value = data["value"]
     when (key) {
+      "autoDownload" -> updates.setAutomatic(value == "on")
       "permission" -> requestPermissions(arrayOf(ANKI_PERMISSION),1)
       "open" -> startActivity(requireNotNull(packageManager.getLaunchIntentForPackage("com.ichi2.anki")))
       "refresh" -> refresh(true)

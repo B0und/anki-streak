@@ -19,7 +19,52 @@ private val sha256Hex = Regex("[0-9a-f]{64}")
 class ApkUpdateProvider : FileProvider()
 
 
+internal fun releaseOrder(version: String): List<Long>? {
+  if (!releaseTag.matches("v$version")) return null
+  return (version.substringBefore('-').split('.') + version.substringAfter("-beta.", "0"))
+    .map { it.toLongOrNull() ?: return null }
+}
+
+internal fun compareRelease(left: String, right: String): Int {
+  val a = requireNotNull(releaseOrder(left))
+  val b = requireNotNull(releaseOrder(right))
+  for (i in a.indices) if (a[i] != b[i]) return a[i].compareTo(b[i])
+  return 0
+}
+
 class Updates(private val context: Context) {
+  private val preferences get() = context.getSharedPreferences("app-updates", Context.MODE_PRIVATE)
+  val automatic get() = preferences.getBoolean("unmetered", true)
+  fun allowDownload() = automatic &&
+    context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == false
+
+  fun setAutomatic(enabled: Boolean) {
+    preferences.edit().putBoolean("unmetered", enabled).apply()
+    schedule()
+  }
+
+  fun schedule() {
+    val scheduler = context.getSystemService(android.app.job.JobScheduler::class.java) ?: return
+    val jobId = 717044
+    val component = android.content.ComponentName(context, UpdateJob::class.java)
+    if (!automatic) scheduler.cancel(jobId)
+    else if (scheduler.getPendingJob(jobId)?.service != component) {
+      runCatching {
+        scheduler.schedule(android.app.job.JobInfo.Builder(jobId, component)
+          .setRequiredNetworkType(android.app.job.JobInfo.NETWORK_TYPE_UNMETERED)
+          .setPeriodic(java.util.concurrent.TimeUnit.HOURS.toMillis(6))
+          .setPersisted(true).build())
+      }
+    }
+  }
+
+  fun prepareInstalledChannel() {
+    if (!allowDownload()) return
+    val stable = !installedPackage().versionName.orEmpty().contains("-beta.")
+    val version = checkRelease(stable).getString("version")
+    if (allowDownload()) download(stable, version, true) {}
+  }
+
   @Volatile private var offered: org.json.JSONObject? = null
 
   fun checkRelease(stable: Boolean): org.json.JSONObject {
@@ -32,15 +77,23 @@ class Updates(private val context: Context) {
     val body = try { request.inputStream.bufferedReader().use { it.readText() } } finally { request.disconnect() }
     val release = if (stable) org.json.JSONObject(body) else {
       val list = org.json.JSONArray(body)
-      val prefix = "v" + installed.versionName!!.substringBefore("-beta.") + "-beta."
-      val current = installed.versionName!!.substringAfterLast(".").toLong()
+      val current = installed.versionName.orEmpty()
       (0 until list.length()).map { list.getJSONObject(it) }.filter {
-        it.getString("tag_name").startsWith(prefix) && it.getBoolean("prerelease") && !it.getBoolean("draft")
-      }.filter { (it.getString("tag_name").removePrefix(prefix).toLongOrNull() ?: 0) > current }
-        .maxByOrNull { it.getString("tag_name").removePrefix(prefix).toLong() } ?: error("current")
+        val tag = it.optString("tag_name")
+        val version = tag.removePrefix("v")
+        tag.startsWith("v") && version.contains("-beta.") && releaseOrder(version) != null &&
+          it.optBoolean("prerelease") && !it.optBoolean("draft") && compareRelease(version, current) > 0
+      }.maxWithOrNull { a, b ->
+        compareRelease(a.getString("tag_name").drop(1), b.getString("tag_name").drop(1))
+      } ?: error("current")
     }
     val tag = release.getString("tag_name")
     require(releaseTag.matches(tag) && tag.contains("-beta.") != stable)
+    if (stable) {
+      val current = installed.versionName.orEmpty()
+      val order = compareRelease(tag.drop(1), current.substringBefore('-'))
+      if (order < 0 || (order == 0 && !current.contains("-beta."))) error("current")
+    }
     val assets = release.getJSONArray("assets")
     val asset = (0 until assets.length()).map { assets.getJSONObject(it) }.single { it.getString("name") == "Anki-Streak.apk" }
     require(asset.getString("state")=="uploaded" && asset.getString("browser_download_url")=="https://github.com/B0und/anki-streak/releases/download/$tag/Anki-Streak.apk")
@@ -54,16 +107,28 @@ class Updates(private val context: Context) {
       .also { offered = it }
   }
 
-  fun download(stable: Boolean, version: String, progress: (org.json.JSONObject) -> Unit): File {
-    val installed = installedPackage()
+  fun download(stable: Boolean, version: String, auto: Boolean = false, progress: (org.json.JSONObject) -> Unit): File {
     val release = offered?.takeIf { it.getString("version") == version && version.contains("-beta.") != stable }
       ?: checkRelease(stable)
     if (release.getString("version") != version) error("current")
     val tag = "v"+release.getString("version")
     val size = release.getLong("size")
     val digest = release.getString("digest")
-    val dir = File(context.cacheDir,"app-update").apply { mkdirs() }
-    val apk = File(dir,"Anki-Streak.apk")
+    return prepare(tag, digest, size, auto, progress)
+  }
+
+  fun file(tag: String): File {
+    require(releaseTag.matches(tag))
+    return File(context.cacheDir, "app-update/$tag.apk")
+  }
+
+  fun prepare(tag: String, digest: String, size: Long, auto: Boolean, progress: (org.json.JSONObject) -> Unit): File = synchronized(Updates::class.java) {
+    require(sha256Hex.matches(digest) && size in 1..MAX_APK_BYTES)
+    val installed = installedPackage()
+    require(installed.signerDigests() == setOf(RELEASE_CERTIFICATE))
+    val apk = file(tag)
+    val dir = requireNotNull(apk.parentFile).apply { mkdirs() }
+    dir.listFiles()?.filter { it.name.startsWith("update-") || it.name == "v"+installed.versionName+".apk" }?.forEach { it.delete() }
     if (apk.isFile && apk.length() == size) {
       val hash = MessageDigest.getInstance("SHA-256")
       apk.inputStream().use { stream ->
@@ -81,12 +146,27 @@ class Updates(private val context: Context) {
     }
     val pending = File.createTempFile("update-", ".apk", dir)
     try {
-      downloadApk(tag,size,pending,digest,progress)
+      if (auto) check(allowDownload())
+      downloadApk(tag,size,pending,digest) { sample ->
+        if (auto) check(allowDownload() && !Thread.currentThread().isInterrupted)
+        progress(sample)
+      }
       validateUpdate(pending, installed, tag)
       check(pending.renameTo(apk))
       return apk
     } finally { pending.delete() }
   }
+
+  fun verifiedFile(tag: String): File {
+    val apk = file(tag)
+    val installed = installedPackage()
+    require(installed.signerDigests() == setOf(RELEASE_CERTIFICATE))
+    validateUpdate(apk, installed, tag)
+    return apk
+  }
+
+  fun canUpdate(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+    installedPackage().signerDigests() == setOf(RELEASE_CERTIFICATE)
 
   private fun validateUpdate(file: File, installed: PackageInfo, tag: String) {
     @Suppress("DEPRECATION")
@@ -189,3 +269,29 @@ private fun PackageInfo.signerDigests(): Set<String> {
 }
 
 private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
+
+class UpdateJob : android.app.job.JobService() {
+  private var thread: Thread? = null
+
+  override fun onStartJob(params: android.app.job.JobParameters): Boolean {
+    val handler = android.os.Handler(mainLooper)
+    thread = kotlin.concurrent.thread(name = "update-prefetch") {
+      val worker = Thread.currentThread()
+      val retry = runCatching { Updates(applicationContext).prepareInstalledChannel() }
+        .exceptionOrNull() is java.io.IOException
+      handler.post {
+        if (worker === thread) {
+          thread = null
+          jobFinished(params, retry)
+        }
+      }
+    }
+    return true
+  }
+
+  override fun onStopJob(params: android.app.job.JobParameters): Boolean {
+    thread?.interrupt()
+    thread = null
+    return true
+  }
+}

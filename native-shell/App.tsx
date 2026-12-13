@@ -7,8 +7,21 @@ import { Widget } from './Widget';
 import { GoalNotice } from './Goals';
 import { Settings, settingsTitle } from './Settings';
 import { Social } from './Social';
-import { Button, Card, Label, Portrait, display, row } from './ui';
-import { state, change, connect, go, back, post, onboard, character, colors as c, t, awards } from './store';
+import { Button, Label, Portrait, display, row } from './ui';
+import {
+  state,
+  change,
+  connect,
+  go,
+  back,
+  post,
+  onboard,
+  character,
+  colors as c,
+  local,
+  t,
+  awards,
+} from './store';
 
 const tabs = ['today', 'widget', 'progress', 'leaderboards', 'settings'] as const;
 const icons = {
@@ -44,11 +57,76 @@ const quests = computed(() => {
     { title: 'questDue', icon: 'check', value: today && dueReviews === 0 ? 1 : 0, target: 1 },
   ] as const;
 });
+const days = () => state().activity.streak || 0;
+const interval = () => Number(state().prefs.streakTarget) || 7;
+const left = () => (days() ? (interval() - (days() % interval())) % interval() : interval());
+function StreakCard() {
+  return (
+    <View
+      style={{
+        borderRadius: 21,
+        backgroundColor: c().hero,
+        overflow: 'hidden',
+        minHeight: 158,
+        justifyContent: 'center',
+        paddingLeft: 18,
+        paddingVertical: 14,
+      }}
+    >
+      <Portrait
+        drawable={character()[activity().today ? 'happy' : 'waiting']}
+        style={{ position: 'absolute', right: 0, bottom: 0, width: '46%', height: 154 }}
+      />
+      <View style={{ width: '52%', gap: 6 }}>
+        <Text style={{ color: c().text, fontWeight: '600' }}>{local('Current streak', 'Текущая серия')}</Text>
+        <Text style={{ fontWeight: '700', fontSize: 32, color: c().accent }}>
+          {local(days() + (days() === 1 ? ' day' : ' days'), 'Дней: ' + days())}
+        </Text>
+        <If when={activity().streakPending}>
+          <Label value={t('streakPending')} />
+        </If>
+        <If
+          when={
+            !activity().streakPending &&
+            state().prefs.milestone === 'streakTarget' &&
+            (state().prefs.animate !== 'off' ||
+              (state().prefs.notifications === 'on' && state().notificationsAllowed !== false))
+          }
+        >
+          <View style={{ height: 6, backgroundColor: c().line, borderRadius: 3 }}>
+            <View
+              style={{
+                height: 6,
+                backgroundColor: c().accent,
+                borderRadius: 3,
+                width: `${100 * (1 - left() / interval())}%`,
+              }}
+            />
+          </View>
+          <Label
+            value={
+              left()
+                ? local(
+                    left() + (left() === 1 ? ' day' : ' days') + ' to the next celebration',
+                    'Дней до награды: ' + left(),
+                  )
+                : local('Streak milestone reached', 'Цель серии достигнута')
+            }
+          />
+        </If>
+      </View>
+    </View>
+  );
+}
 function Progress() {
   const ready = computed(() => activity().kind === 'ready');
   return (
     <View style={{ gap: 14 }}>
-      <Card title={t('dailyQuests')}>
+      <If when={ready()}>
+        <StreakCard />
+      </If>
+      <View style={{ ...row, justifyContent: 'space-between', paddingHorizontal: 4 }}>
+        <Text style={{ fontSize: 15, fontWeight: '600', color: c().muted }}>{t('dailyQuests')}</Text>
         <Label
           value={
             ready()
@@ -58,9 +136,18 @@ function Progress() {
               : '—'
           }
         />
+      </View>
+      <View style={{ backgroundColor: c().surface, paddingHorizontal: 15, borderRadius: 18 }}>
         <Each of={quests()} key={(q) => q.title}>
           {(q) => (
-            <View style={{ ...row, minHeight: 64 }}>
+            <View
+              style={{
+                ...row,
+                minHeight: 57,
+                borderTopWidth: q().title === 'firstReview' ? 0 : 1,
+                borderTopColor: c().line,
+              }}
+            >
               <Icon name={q().icon} size={19} color={q().value >= q().target ? c().accent : c().muted} />
               <View style={{ flex: 1, gap: 6 }}>
                 <View style={row}>
@@ -72,11 +159,13 @@ function Progress() {
                       ? '—'
                       : q().value >= q().target
                         ? t('questDone')
-                        : q().value + ' / ' + q().target}
+                        : q().title === 'questDue' && activity().dueReviews
+                          ? local(activity().dueReviews + ' left', 'Осталось: ' + activity().dueReviews)
+                          : q().value + ' / ' + q().target}
                   </Text>
                 </View>
                 <If when={q().target > 1}>
-                  <View style={{ height: 4, marginRight: 46, backgroundColor: c().subtle, borderRadius: 2 }}>
+                  <View style={{ height: 5, marginRight: 0, backgroundColor: c().subtle, borderRadius: 2 }}>
                     <View
                       style={{
                         height: 4,
@@ -91,11 +180,14 @@ function Progress() {
             </View>
           )}
         </Each>
-      </Card>
-      <Card title={t('achievements')}>
+      </View>
+      <View style={{ ...row, justifyContent: 'space-between', paddingHorizontal: 4 }}>
+        <Text style={{ fontSize: 15, fontWeight: '600', color: c().muted }}>{t('achievements')}</Text>
         <Label
           value={t('achievementsEarned').replace('{count}', String(earned().length)).replace('{total}', '4')}
         />
+      </View>
+      <View style={{ backgroundColor: c().surface, paddingHorizontal: 15, borderRadius: 18 }}>
         <Each of={awards} key={(id) => id}>
           {(id) => (
             <View
@@ -122,7 +214,7 @@ function Progress() {
             </View>
           )}
         </Each>
-      </Card>
+      </View>
       <If when={!ready()}>
         <Label value={t('questsUnavailable')} />
       </If>
@@ -208,8 +300,8 @@ function Screen() {
         <Text
           role="header"
           style={{
-            ...(selected() === 'settings' ? { fontWeight: '700' as const } : display),
-            fontSize: selected() === 'settings' ? (sub() ? 23 : 30) : 28,
+            ...(['settings', 'progress'].includes(selected()) ? { fontWeight: '700' as const } : display),
+            fontSize: ['settings', 'progress'].includes(selected()) ? (sub() ? 23 : 30) : 28,
             color: c().text,
             flex: 1,
           }}

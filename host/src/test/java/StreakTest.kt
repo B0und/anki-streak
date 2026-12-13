@@ -5,6 +5,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class StreakTest {
+  @Test fun orderAndroidReleasesBySeriesThenIteration() {
+    assertTrue(compareRelease("1.7.0-beta.1", "1.6.0-beta.99") > 0)
+    assertTrue(compareRelease("1.7.0-beta.10", "1.7.0-beta.9") > 0)
+    assertTrue(compareRelease("1.6.0-beta.99", "1.7.0-beta.1") < 0)
+    assertNull(releaseOrder("1.7.0-beta.x"))
+    assertNull(releaseOrder("1.7.0-beta.0"))
+  }
+
   @Test fun discardOldRender() {
     val publication = Publication()
     val old = publication.begin()

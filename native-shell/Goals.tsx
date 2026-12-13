@@ -1,86 +1,13 @@
-import { View, Text, windowSize } from 'nsh';
+import { View, Text } from 'nsh';
 import { Input } from 'nsh/base';
-import { Icon } from './art';
-import { Button, Card, Label, Portrait, row } from './ui';
-import {
-  state,
-  change,
-  back,
-  go,
-  applyGoals,
-  targets,
-  defaults,
-  local,
-  t,
-  character,
-  colors as c,
-} from './store';
+import { Button, Card, Label, row } from './ui';
+import { state, change, back, go, applyGoals, targets, defaults, local, t, colors as c } from './store';
 import type { Goals } from './state';
 
-export const goalsTitle = () => local('Daily goals', 'Цели на день');
+export const goalsTitle = () => t('dailyQuests');
 const label = (id: keyof Goals) =>
   id === 'reviewTarget' ? local('Reviews', 'Повторения') : local('New cards', 'Новые карты');
 const fields = ['reviewTarget', 'newTarget'] as const;
-const compact = () =>
-  windowSize().width < 370 || targets().reviewTarget.length + targets().newTarget.length > 6;
-export function GoalsCard() {
-  return (
-    <View
-      role="button"
-      accessibilityLabel={
-        goalsTitle() +
-        ', ' +
-        label('reviewTarget') +
-        ' ' +
-        targets().reviewTarget +
-        ', ' +
-        label('newTarget') +
-        ' ' +
-        targets().newTarget
-      }
-      onPress={() => go('goals')}
-      activeStyle={{ opacity: 0.8 }}
-      style={{
-        backgroundColor: c().hero,
-        borderRadius: 20,
-        overflow: 'hidden',
-        minHeight: 137,
-        justifyContent: 'center',
-        paddingLeft: compact() ? 12 : 18,
-        paddingVertical: 15,
-        gap: 13,
-      }}
-    >
-      <Portrait
-        drawable={character()[state().activity.today ? 'happy' : 'waiting']}
-        style={{ position: 'absolute', bottom: 0, right: 0, width: compact() ? '31%' : '45%', height: 130 }}
-      />
-      <View style={row}>
-        <Text style={{ fontWeight: '700', fontSize: 17, color: c().text }}>{goalsTitle()}</Text>
-        <Icon name="pencil" size={16} color={c().accent} />
-      </View>
-      <View style={{ ...row, gap: compact() ? 10 : 18 }}>
-        <Each of={fields} key={(id) => id}>
-          {(id) => (
-            <View
-              style={{
-                gap: 3,
-                borderLeftWidth: id() === 'newTarget' ? 1 : 0,
-                borderLeftColor: c().line,
-                paddingLeft: id() === 'newTarget' ? (compact() ? 10 : 16) : 0,
-              }}
-            >
-              <Text style={{ fontSize: compact() ? 26 : 33, fontWeight: '700', color: c().accent }}>
-                {targets()[id()]}
-              </Text>
-              <Text style={{ fontSize: compact() ? 11 : 13, color: c().text }}>{label(id())}</Text>
-            </View>
-          )}
-        </Each>
-      </View>
-    </View>
-  );
-}
 const draft = () => state().goals || targets();
 const valid = (value: string) => /^[1-9]\d{0,3}$/.test(value);
 function Field(p: { id: keyof Goals }) {
@@ -162,6 +89,12 @@ export function GoalEditor() {
       when={state().discardTo}
       else={
         <View style={{ gap: 12 }}>
+          <Label
+            value={local(
+              'Progress, widgets and matching celebrations use these targets.',
+              'Эти цели используются в заданиях, виджетах и соответствующих наградах.',
+            )}
+          />
           <Field id="reviewTarget" />
           <Field id="newTarget" />
           <Button

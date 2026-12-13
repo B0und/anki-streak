@@ -1,6 +1,6 @@
 import { View, Text, computed, signal, cleanup, effect, reduceMotion, windowSize } from 'nsh';
 import { Laurels, ReviewStamp } from './art';
-import { colors as c, t, state, character, post, change } from './store';
+import { colors as c, local, t, state, character, post, change } from './store';
 import { Card, Button, Label, Portrait, row, display } from './ui';
 
 function History() {
@@ -28,7 +28,8 @@ function History() {
                       flex: 1,
                       height: Math.max(6, (Math.min(windowSize().width, 640) - 155) / 19),
                       borderRadius: 3,
-                      backgroundColor: x() * 7 + y() > today() ? 'transparent' : c().heat[cells()[x() * 7 + y()]],
+                      backgroundColor:
+                        x() * 7 + y() > today() ? 'transparent' : c().heat[cells()[x() * 7 + y()]],
                       borderWidth: history() && x() * 7 + y() === today() ? 1.4 : 0,
                       borderColor: c().accent,
                     }}
@@ -116,29 +117,42 @@ export function Today() {
         </View>
       </View>
       <If
-        when={activity().today && !due()}
+        when={activity().today && !due() && !state().excluded.length}
         else={
           <Button
             primary={permission() || due()}
             icon="arrow-up-right"
-            disabled={!permission() && !due()}
-            label={t(
-              permission()
-                ? 'connect'
-                : activity().kind !== 'ready'
-                  ? 'reviewsUnavailable'
-                  : due()
-                    ? 'startReviews'
-                    : activity().today
-                      ? 'reviewsComplete'
-                      : 'noReviewsDue',
-            )}
+            disabled={!permission() && !due() && (!state().excluded.length || activity().kind !== 'ready')}
+            label={
+              activity().kind === 'ready' && !due() && state().excluded.length
+                ? local(
+                    'No reviews due in included decks · Open AnkiDroid',
+                    'В выбранных колодах нет повторов · Открыть AnkiDroid',
+                  )
+                : t(
+                    permission()
+                      ? 'connect'
+                      : activity().kind !== 'ready'
+                        ? 'reviewsUnavailable'
+                        : due()
+                          ? 'startReviews'
+                          : activity().today
+                            ? 'reviewsComplete'
+                            : 'noReviewsDue',
+                  )
+            }
             tap={() => post(permission() ? 'permission' : 'open')}
           />
         }
       >
         <View
-          style={{ ...row, minHeight: 60, paddingHorizontal: 16, borderRadius: 14, backgroundColor: c().subtle }}
+          style={{
+            ...row,
+            minHeight: 60,
+            paddingHorizontal: 16,
+            borderRadius: 14,
+            backgroundColor: c().subtle,
+          }}
         >
           <Text style={{ color: c().text, fontWeight: '700', flex: 1 }}>{t('reviewsComplete')}</Text>
           <ReviewStamp

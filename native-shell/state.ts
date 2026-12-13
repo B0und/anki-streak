@@ -32,6 +32,8 @@ export type State = {
   returnTo?: string;
   discardTo?: string;
   search?: string;
+  sheet?: string;
+  streakDraft?: string;
   update?: { version: string; size: number; notes?: string; build?: number };
   prompt?: boolean;
   apkStatus?: string;

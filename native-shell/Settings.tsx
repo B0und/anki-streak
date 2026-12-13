@@ -1,7 +1,7 @@
 import { UpdateAction } from './Update';
 import { version } from './generated/data';
-import { View, Text, computed, windowSize } from 'nsh';
-import { Input, Switch } from 'nsh/base';
+import { View, Text, computed, safeAreaInsets, windowSize } from 'nsh';
+import { Input, Switch, Sheet } from 'nsh/base';
 import {
   state,
   post,
@@ -20,10 +20,11 @@ import {
 } from './store';
 import { Button, Card, Choices, Label, row } from './ui';
 import { Icon } from './art';
-import { GoalEditor, GoalsCard, goalsTitle } from './Goals';
+import { GoalEditor, goalsTitle } from './Goals';
 import type { iconPaths } from './iconPaths';
 
 export function settingsTitle(page: string) {
+  if (page === 'excludedDueDecks') return local('Review queue', 'Очередь повторений');
   if (page === 'goals') return goalsTitle();
   if (page === 'rewards') return local('Celebrations', 'Празднования');
   return t(page);
@@ -31,12 +32,19 @@ export function settingsTitle(page: string) {
 const milestone = () => state().prefs.milestone || 'firstReview';
 const checked = (id: string) =>
   id === 'animate' ? state().prefs.animate !== 'off' : state().prefs.notifications === 'on';
-const count = () => local(state().excluded.length + ' excluded', 'Исключено · ' + state().excluded.length);
+const count = () =>
+  !state().excluded.length
+    ? local('All decks', 'Все колоды')
+    : local(state().excluded.length + ' excluded', 'Исключено · ' + state().excluded.length);
 function trigger(id: string) {
   if (id === 'reviewTarget') return local('Review goal', 'Повторения') + ' · ' + targets().reviewTarget;
   if (id === 'newTarget') return local('New card goal', 'Новые карты') + ' · ' + targets().newTarget;
   if (id === 'streakTarget') {
-    return local('Streak interval in days', 'Интервал в днях') + ' · ' + (state().prefs.streakTarget || 7);
+    const days = state().prefs.streakTarget || '7';
+    return local(
+      days === '1' ? 'Every streak day' : 'Every ' + days + ' streak days',
+      'Серия · интервал в днях: ' + days,
+    );
   }
   return t(id);
 }
@@ -51,7 +59,16 @@ function summary(id: string) {
       return prefs.language === 'en' ? 'English' : prefs.language === 'ru' ? 'Русский' : t('system');
     case 'friends':
       return local('Profile and invites', 'Профиль и приглашения');
+    case 'goals':
+      return local(
+        targets().reviewTarget + ' reviews · ' + targets().newTarget + ' new',
+        'Повторы: ' + targets().reviewTarget + ' · Новые: ' + targets().newTarget,
+      );
     case 'rewards':
+      if (!checked('animate') && !checked('notifications')) return local('Off', 'Выкл.');
+      if (checked('notifications') && state().notificationsAllowed === false) {
+        return local('Notifications blocked', 'Уведомления запрещены');
+      }
       return milestone() === 'firstReview'
         ? local('First review', 'Первое повторение')
         : trigger(milestone());
@@ -73,6 +90,7 @@ const sections: { page: string; icon: keyof typeof iconPaths; light: string; dar
     { page: 'friends', icon: 'users', light: '#923954', dark: '#FFC0CA' },
   ],
   [
+    { page: 'goals', icon: 'target', light: '#24669A', dark: '#9BD3FF' },
     { page: 'rewards', icon: 'sparkles', light: '#8B5500', dark: '#FFD579' },
     { page: 'excludedDueDecks', icon: 'layers', light: '#24669A', dark: '#9BD3FF' },
   ],
@@ -86,7 +104,7 @@ function Item(p: { page: string; icon: keyof typeof iconPaths; light: string; da
   const stack = () =>
     p.page === 'sync' ||
     windowSize().width < 375 ||
-    summary(p.page).length + settingsTitle(p.page).length > 29;
+    summary(p.page).length + settingsTitle(p.page).length > 34;
   return (
     <View
       role="button"
@@ -135,20 +153,73 @@ function Item(p: { page: string; icon: keyof typeof iconPaths; light: string; da
     </View>
   );
 }
+const page = () => state().sheet || 'appearance';
+const selected = () => state().prefs[page()] || 'system';
+function PreferenceSheet() {
+  return (
+    <Sheet
+      open={!!state().sheet}
+      closeOnSwipe
+      accessibilityLabel={t(page())}
+      onOpenChange={({ open }) => {
+        if (!open) change({ sheet: undefined });
+      }}
+      backdropStyle={{ backgroundColor: '#00000099' }}
+      popupStyle={{
+        padding: 18,
+        paddingBottom: safeAreaInsets()().bottom + 16,
+        borderTopLeftRadius: 26,
+        borderTopRightRadius: 26,
+        backgroundColor: c().surface,
+      }}
+    >
+      <Text role="header" style={{ fontWeight: '700', fontSize: 23, margin: 12, color: c().text }}>
+        {t(page())}
+      </Text>
+      <Each
+        of={page() === 'appearance' ? ['system', 'light', 'dark'] : ['system', 'en', 'ru']}
+        key={(id) => id}
+      >
+        {(id) => (
+          <View
+            role="radio"
+            accessibilityState={{ checked: selected() === id() }}
+            onPress={() => {
+              save(page(), id());
+              change({ sheet: undefined });
+            }}
+            style={{
+              ...row,
+              minHeight: 56,
+              paddingHorizontal: 14,
+              borderRadius: 14,
+              backgroundColor: selected() === id() ? c().subtle : c().surface,
+            }}
+          >
+            <Text style={{ flex: 1, fontSize: 16, color: selected() === id() ? c().accent : c().text }}>
+              {id() === 'en' ? 'English' : id() === 'ru' ? 'Русский' : t(id())}
+            </Text>
+            <Icon name={selected() === id() ? 'circle-check' : 'circle'} size={19} color={c().accent} />
+          </View>
+        )}
+      </Each>
+    </Sheet>
+  );
+}
 function Overview() {
   return (
     <View style={{ gap: 19, paddingTop: 6 }}>
       <If when={state().activity.kind === 'permission'}>
         <Button primary label={t('connect')} tap={() => post('permission')} />
       </If>
-      <GoalsCard />
+
       <Each of={sections} key={(s) => s[0].page}>
         {(section) => (
           <View style={{ gap: 8 }}>
             <Text role="header" style={{ paddingLeft: 4, color: c().muted, fontWeight: '600', fontSize: 14 }}>
               {section()[0].page === 'appearance'
                 ? local('Personal', 'Личное')
-                : section()[0].page === 'rewards'
+                : section()[0].page === 'goals'
                   ? local('Study', 'Учёба')
                   : local('App', 'Приложение')}
             </Text>
@@ -183,8 +254,8 @@ function Decks() {
     <View style={{ gap: 12 }}>
       <Label
         value={local(
-          'Selected decks are left out of the due count in Anki Streak. Choose subdecks separately.',
-          'Выбранные колоды не входят в число карточек к повторению в Anki Streak. Подколоды выбирайте отдельно.',
+          'Checked decks count toward due reviews. New decks are included automatically. Uncheck a deck to leave it out until you add it back. Subdecks are separate.',
+          'Отмеченные колоды входят в очередь повторений. Новые колоды включаются автоматически. Снимите отметку, чтобы исключить колоду до повторного выбора. Подколоды выбираются отдельно.',
         )}
       />
       <Input
@@ -201,9 +272,16 @@ function Decks() {
         }}
       />
       <View style={row}>
-        <Text style={{ flex: 1, fontWeight: '600', color: c().text }}>{count()}</Text>
+        <Text style={{ flex: 1, fontWeight: '600', color: c().text }}>
+          {state().decks.length
+            ? state().decks.filter((d) => !state().excluded.includes(d.id)).length +
+              local(' of ', ' из ') +
+              state().decks.length +
+              local(' included', ' выбрано')
+            : count()}
+        </Text>
         <Button
-          label={local('Clear all', 'Снять все')}
+          label={local('Include all', 'Включить все')}
           disabled={!state().excluded.length}
           tap={() => exclude([])}
         />
@@ -220,7 +298,7 @@ function Decks() {
             <View
               role="checkbox"
               accessibilityLabel={deck().name}
-              accessibilityState={{ checked: state().excluded.includes(deck().id) }}
+              accessibilityState={{ checked: !state().excluded.includes(deck().id) }}
               onPress={() =>
                 exclude(
                   state().excluded.includes(deck().id)
@@ -233,14 +311,14 @@ function Decks() {
               <Text
                 style={{
                   flex: 1,
-                  color: state().excluded.includes(deck().id) ? c().accent : c().text,
+                  color: !state().excluded.includes(deck().id) ? c().accent : c().text,
                   fontSize: 16,
                 }}
               >
                 {deck().name}
               </Text>
               <Icon
-                name={state().excluded.includes(deck().id) ? 'square-check' : 'square'}
+                name={!state().excluded.includes(deck().id) ? 'square-check' : 'square'}
                 size={20}
                 color={c().accent}
               />
@@ -287,28 +365,79 @@ function Rewards() {
           )}
         </Each>
       </View>
+      <If when={milestone() === 'finishDue'}>
+        <Button
+          icon="layers"
+          label={settingsTitle('excludedDueDecks')}
+          detail={count()}
+          tap={() => go('excludedDueDecks')}
+        />
+      </If>
       <If when={['reviewTarget', 'newTarget'].includes(milestone())}>
         <Button label={goalsTitle()} icon="pencil" tap={() => go('goals')} />
       </If>
       <If when={milestone() === 'streakTarget'}>
-        <Label value={t('targetInput')} />
-        <Input
-          accessibilityLabel={t('targetInput')}
-          keyboardType="number-pad"
-          selectTextOnFocus
-          maxLength={4}
-          value={state().prefs.streakTarget || '7'}
-          onChange={({ value }) => {
-            if (/^[1-9]\d{0,3}$/.test(value)) save('streakTarget', value);
-          }}
-          style={{
-            color: c().text,
-            minHeight: 48,
-            padding: 10,
-            backgroundColor: c().subtle,
-            borderRadius: 12,
-          }}
-        />
+        <Label value={local('Streak interval in days', 'Интервал в днях')} />
+        <View style={{ ...row, gap: 6 }}>
+          <Each of={['3', '7', '14', '30']} key={(id) => id}>
+            {(id) => (
+              <View
+                role="button"
+                accessibilityLabel={id()}
+                onPress={() => {
+                  change({ streakDraft: undefined });
+                  save('streakTarget', id());
+                }}
+                style={{
+                  flex: 1,
+                  minHeight: 48,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderRadius: 12,
+                  backgroundColor: (state().prefs.streakTarget || '7') === id() ? c().accent : c().subtle,
+                }}
+              >
+                <Text
+                  style={{
+                    fontWeight: '600',
+                    color: (state().prefs.streakTarget || '7') === id() ? c().onAccent : c().accent,
+                  }}
+                >
+                  {id()}
+                </Text>
+              </View>
+            )}
+          </Each>
+          <Input
+            accessibilityLabel={t('targetInput')}
+            keyboardType="number-pad"
+            selectTextOnFocus
+            maxLength={4}
+            placeholder={local('Custom', 'Своё')}
+            value={
+              state().streakDraft ??
+              (['3', '7', '14', '30'].includes(state().prefs.streakTarget || '7')
+                ? ''
+                : state().prefs.streakTarget || '')
+            }
+            onBlur={() => change({ streakDraft: undefined })}
+            onChange={({ value }) => {
+              change({ streakDraft: value });
+              if (/^[1-9]\d{0,3}$/.test(value)) save('streakTarget', value);
+            }}
+            style={{
+              color: c().text,
+              width: 78,
+              textAlign: 'center',
+              borderWidth: 1,
+              borderColor: c().line,
+              minHeight: 48,
+              padding: 10,
+              backgroundColor: c().subtle,
+              borderRadius: 12,
+            }}
+          />
+        </View>
       </If>
       <Card title={local('When you reach it', 'При достижении цели')}>
         <Each of={['notifications', 'animate']} key={(id) => id}>
@@ -379,10 +508,35 @@ function Updates() {
           <Label value={state().status} />
         </If>
       </Card>
+      <View style={{ ...row, minHeight: 52 }}>
+        <Text style={{ flex: 1, color: c().text }}>
+          {local('Auto-download on unmetered networks', 'Автозагрузка в безлимитных сетях')}
+        </Text>
+        <Switch
+          accessibilityLabel={local('Auto-download updates', 'Автозагрузка обновлений')}
+          checked={state().prefs.autoDownload !== 'off'}
+          onChange={({ checked }) => save('autoDownload', checked ? 'on' : 'off')}
+          trackStyle={{
+            width: 44,
+            height: 26,
+            borderRadius: 13,
+            backgroundColor: state().prefs.autoDownload !== 'off' ? c().accent : c().line,
+          }}
+          thumbStyle={{
+            width: 20,
+            height: 20,
+            left: 3,
+            top: 3,
+            borderRadius: 10,
+            backgroundColor: c().surface,
+          }}
+          thumbClass="absolute checked:translate-x-[18px]"
+        />
+      </View>
       <Label
         value={local(
-          'Beta checks for a new APK first, then a signed interface update. Checks run at launch and every five minutes while the app is open.',
-          'Сначала проверяется новая бета-версия APK, затем подписанное обновление интерфейса. Проверки идут при запуске и каждые пять минут, пока приложение открыто.',
+          'Beta checks for a new APK first, then a signed interface update. Android asks before installing an APK. Interface updates apply on the next launch.',
+          'Сначала проверяется новая бета-версия APK, затем подписанное обновление интерфейса. Android запросит подтверждение установки APK. Обновление интерфейса применится при следующем запуске.',
         )}
       />
     </View>
@@ -419,23 +573,10 @@ export function Settings() {
     <View>
       <If when={state().page === 'settings'}>
         <Overview />
+        <PreferenceSheet />
       </If>
       <If when={state().page === 'goals'}>
         <GoalEditor />
-      </If>
-      <If when={state().page === 'appearance'}>
-        <Choices
-          values={['system', 'light', 'dark']}
-          selected={state().prefs.appearance || 'system'}
-          select={(id) => save('appearance', id)}
-        />
-      </If>
-      <If when={state().page === 'language'}>
-        <Choices
-          values={['system', 'en', 'ru']}
-          selected={state().prefs.language || 'system'}
-          select={(id) => save('language', id)}
-        />
       </If>
       <If when={state().page === 'excludedDueDecks'}>
         <Decks />

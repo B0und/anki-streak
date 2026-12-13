@@ -13,6 +13,71 @@ class StreakTest {
     assertNull(releaseOrder("1.7.0-beta.0"))
   }
 
+  @Test fun completedHistoryIsBoundedAndRefreshable() {
+    val cache = HistoryCache()
+    val key = HistoryKey(50, "UTC", 0, 0)
+    var calls = 0
+    fun count(day: Int): Int { calls++; return if (day <= 130) 2 else 0 }
+    val complete = cache.read(key, false, ::count)
+    assertEquals(130, complete.streak)
+    assertEquals(118, complete.counts.size)
+    assertEquals(131, calls)
+    assertSame(complete, cache.read(key, false, ::count))
+    assertEquals(131, calls)
+    assertEquals(0, cache.read(key, true) { 0 }.streak)
+    assertEquals(130, cache.read(key.copy(hour = 51), false, ::count).streak)
+    assertEquals(0, cache.read(key.copy(hour = 51, changes = 1), false) { 0 }.streak)
+    cache.clear()
+    assertEquals(130, cache.read(key.copy(hour = 51, changes = 1), false, ::count).streak)
+  }
+
+  @Test fun coldStartRestoresOnlyCompletedDaysWithinTheHour() {
+    val hour = 3600000L
+    val zone = java.util.TimeZone.getTimeZone("UTC")
+    val saved = sample(3, 131).put("completedStreak", 130)
+      .put("history", JSONObject().put("counts", org.json.JSONArray((1..119).toList())))
+    val key = HistoryKey(3, "UTC", 0, 0)
+    val clock = saved.getJSONObject("clock").put("zone", "UTC")
+    val cache = HistoryCache()
+    cache.restore(saved, 4 * hour - 1, zone)
+    val days = cache.read(key, false) { error("unexpected provider read") }
+    assertEquals(130, days.streak)
+    assertEquals(118, days.counts.first())
+    assertEquals(1, days.counts.last())
+    assertFalse(sameHour(clock, 4 * hour, zone))
+    assertFalse(sameHour(clock, 3 * hour - 1, zone))
+    assertFalse(sameHour(clock, 3 * hour, java.util.TimeZone.getTimeZone("GMT")))
+    assertEquals(0, cache.read(key.copy(hour = 4), false) { 0 }.streak)
+  }
+
+  @Test fun onlyIncludedReviewsCanClearAFilteredQueue() {
+    val excluded = setOf("7")
+    assertFalse(includedDeck("7","0",excluded))
+    assertFalse(includedDeck("42","7",excluded))
+    assertTrue(includedDeck("8","0",excluded))
+    assertFalse(queueCleared(1, 0, true) { false })
+    assertTrue(queueCleared(1, 0, true) { true })
+    assertTrue(queueCleared(1, 0, false) { error("unnecessary query") })
+    assertFalse(queueCleared(0, 0, true) { true })
+    assertFalse(queueCleared(3, 1, true) { true })
+  }
+
+  @Test fun channelPolicyAlsoBoundsTheApkCache() {
+    val installed = "1.7.0-beta.10"
+    assertTrue(canOffer("1.7.0", installed))
+    assertTrue(canOffer("1.8.0-beta.1", installed))
+    assertFalse(canOffer("1.7.0-beta.9", installed))
+    assertFalse(canOffer("1.6.0", installed))
+    val dir = kotlin.io.path.createTempDirectory().toFile()
+    try {
+      val keep = listOf("v1.7.0.apk","v1.8.0-beta.1.apk","notes.txt")
+      (keep + listOf("v1.7.0-beta.10.apk","v1.7.0-beta.11.apk","v1.6.0.apk","update-1.apk"))
+        .forEach { dir.resolve(it).createNewFile() }
+      repeat(2) { pruneUpdates(dir, installed) }
+      assertEquals(keep.toSet(), dir.list()!!.toSet())
+    } finally { dir.deleteRecursively() }
+  }
+
   @Test fun discardOldRender() {
     val publication = Publication()
     val old = publication.begin()

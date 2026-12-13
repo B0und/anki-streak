@@ -32,6 +32,30 @@ internal fun compareRelease(left: String, right: String): Int {
   return 0
 }
 
+internal fun canOffer(candidate: String, installed: String): Boolean {
+  if (releaseOrder(candidate) == null || releaseOrder(installed) == null) return false
+  if (candidate.contains("-beta.")) return compareRelease(candidate, installed) > 0
+  val order = compareRelease(candidate, installed.substringBefore('-'))
+  return order > 0 || (order == 0 && installed.contains("-beta."))
+}
+
+internal fun pruneUpdates(dir: File, installed: String) {
+  val candidates = dir.listFiles().orEmpty().filter { file ->
+    val tag = file.name.removeSuffix(".apk")
+    if (!file.isFile || file.extension != "apk") return@filter false
+    if (tag.startsWith("update-")) {
+      file.delete()
+      return@filter false
+    }
+    releaseTag.matches(tag) && releaseOrder(tag.drop(1)) != null
+  }
+  for (channel in candidates.groupBy { it.name.contains("-beta.") }.values) {
+    val latest = channel.filter { canOffer(it.nameWithoutExtension.drop(1), installed) }
+      .maxWithOrNull { a, b -> compareRelease(a.nameWithoutExtension.drop(1), b.nameWithoutExtension.drop(1)) }
+    channel.filter { it != latest }.forEach { it.delete() }
+  }
+}
+
 class Updates(private val context: Context) {
   private val preferences get() = context.getSharedPreferences("app-updates", Context.MODE_PRIVATE)
   val automatic get() = preferences.getBoolean("unmetered", true)
@@ -58,6 +82,10 @@ class Updates(private val context: Context) {
     }
   }
 
+  fun cleanCache() = synchronized(Updates::class.java) {
+    pruneUpdates(File(context.cacheDir, "app-update"), installedPackage().versionName.orEmpty())
+  }
+
   fun prepareInstalledChannel() {
     if (!allowDownload()) return
     val stable = !installedPackage().versionName.orEmpty().contains("-beta.")
@@ -75,25 +103,19 @@ class Updates(private val context: Context) {
     request.connectTimeout = 15000
     request.readTimeout = 15000
     val body = try { request.inputStream.bufferedReader().use { it.readText() } } finally { request.disconnect() }
-    val release = if (stable) org.json.JSONObject(body) else {
+    val current = installed.versionName.orEmpty()
+    val releases = if (stable) listOf(org.json.JSONObject(body)) else {
       val list = org.json.JSONArray(body)
-      val current = installed.versionName.orEmpty()
-      (0 until list.length()).map { list.getJSONObject(it) }.filter {
-        val tag = it.optString("tag_name")
-        val version = tag.removePrefix("v")
-        tag.startsWith("v") && version.contains("-beta.") && releaseOrder(version) != null &&
-          it.optBoolean("prerelease") && !it.optBoolean("draft") && compareRelease(version, current) > 0
-      }.maxWithOrNull { a, b ->
-        compareRelease(a.getString("tag_name").drop(1), b.getString("tag_name").drop(1))
-      } ?: error("current")
+      (0 until list.length()).map { list.getJSONObject(it) }
     }
+    val release = releases.filter {
+      val tag = it.optString("tag_name")
+      tag.startsWith("v") && tag.contains("-beta.") != stable &&
+        it.optBoolean("prerelease") != stable && !it.optBoolean("draft") && canOffer(tag.drop(1), current)
+    }.maxWithOrNull { a, b ->
+      compareRelease(a.getString("tag_name").drop(1), b.getString("tag_name").drop(1))
+    } ?: error("current")
     val tag = release.getString("tag_name")
-    require(releaseTag.matches(tag) && tag.contains("-beta.") != stable)
-    if (stable) {
-      val current = installed.versionName.orEmpty()
-      val order = compareRelease(tag.drop(1), current.substringBefore('-'))
-      if (order < 0 || (order == 0 && !current.contains("-beta."))) error("current")
-    }
     val assets = release.getJSONArray("assets")
     val asset = (0 until assets.length()).map { assets.getJSONObject(it) }.single { it.getString("name") == "Anki-Streak.apk" }
     require(asset.getString("state")=="uploaded" && asset.getString("browser_download_url")=="https://github.com/B0und/anki-streak/releases/download/$tag/Anki-Streak.apk")
@@ -128,7 +150,7 @@ class Updates(private val context: Context) {
     require(installed.signerDigests() == setOf(RELEASE_CERTIFICATE))
     val apk = file(tag)
     val dir = requireNotNull(apk.parentFile).apply { mkdirs() }
-    dir.listFiles()?.filter { it.name.startsWith("update-") || it.name == "v"+installed.versionName+".apk" }?.forEach { it.delete() }
+    pruneUpdates(dir, installed.versionName.orEmpty())
     if (apk.isFile && apk.length() == size) {
       val hash = MessageDigest.getInstance("SHA-256")
       apk.inputStream().use { stream ->
@@ -153,6 +175,8 @@ class Updates(private val context: Context) {
       }
       validateUpdate(pending, installed, tag)
       check(pending.renameTo(apk))
+      pruneUpdates(dir, installed.versionName.orEmpty())
+      check(apk.isFile)
       return apk
     } finally { pending.delete() }
   }
@@ -178,15 +202,8 @@ class Updates(private val context: Context) {
     val candidateVersion = apk.versionName.orEmpty()
     val installedVersion = installed.versionName.orEmpty()
     val sameSeries = candidateVersion.substringBefore('-') == installedVersion.substringBefore('-')
-    require(candidateVersion != installedVersion)
-    if (candidateCode == installedCode) {
-      require(sameSeries)
-      val previousBeta = installedVersion.substringAfter("-beta.", "").toLongOrNull()
-      val nextBeta = candidateVersion.substringAfter("-beta.", "").toLongOrNull()
-      require(previousBeta == null || nextBeta == null || nextBeta > previousBeta)
-    } else {
-      require(candidateCode > installedCode)
-    }
+    require(canOffer(candidateVersion, installedVersion))
+    require(candidateCode > installedCode || (sameSeries && candidateCode == installedCode))
     require(apk.signerDigests() == installed.signerDigests())
   }
 

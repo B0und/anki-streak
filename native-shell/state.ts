@@ -5,6 +5,8 @@ export type Activity = {
   today?: number;
   newToday?: number;
   dueReviews?: number;
+  queueCleared?: boolean;
+  activeExclusions?: string[];
   dailyReviewed?: number;
   dailyLearned?: number;
   history?: { counts: number[]; todayRow: number };

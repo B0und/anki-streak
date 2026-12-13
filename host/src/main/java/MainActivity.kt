@@ -18,17 +18,18 @@ class MainActivity : ComponentActivity() {
   private lateinit var shell: NshView
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
   private var connected = false
-  private var activity = JSONObject()
   private var invite: String? = null
   private var awaitingInstallPermission = false
   private val updates by lazy { Updates(applicationContext) }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    activity = cached ?: JSONObject().put("kind","loading")
     invite = inviteFrom(intent)
     schedule(this)
     updates.schedule()
+    scope.launch(Dispatchers.IO) {
+      runCatching { updates.cleanCache() }.onFailure { Reporting.failure("updates.cleanup", it) }
+    }
     shell = NshView(this)
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {
@@ -49,6 +50,7 @@ class MainActivity : ComponentActivity() {
     shell.handle("connect") { _, reply ->
       connected = true
       reply.resolve(snapshot())
+      deliverCelebration()
       invite = null
     }
     shell.handle("action") { data, reply ->
@@ -130,7 +132,7 @@ class MainActivity : ComponentActivity() {
     p.put("theme",WidgetTheme.selected(this).id).put("transparency",widgetPrefs.getInt("backgroundTransparency",0).toString())
     p.put("autoDownload", if (updates.automatic) "on" else "off")
     p.put("excluded",org.json.JSONArray(widgetPrefs.getStringSet("dueReviewExcludedDecks",emptySet())!!.toList()))
-    return JSONObject().put("prefs",p).put("sizes",pinnedSizes()).put("activity",activity).put("invite",invite)
+    return JSONObject().put("prefs",p).put("sizes",pinnedSizes()).put("activity",Study.current()).put("invite",invite)
       .put("onboard",Rewards(this).shouldOnboard()).put("ru",ru())
       .put("dark",resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
       .put("notificationsAllowed",Rewards(this).canPostMilestone())
@@ -138,18 +140,22 @@ class MainActivity : ComponentActivity() {
       .put("signedIn",Friends(this).signedIn)
   }
 
+  private fun deliverCelebration() {
+    if (!connected || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+    if (settings.getString("animate", null) != "off" &&
+      settings.getString("pendingCelebration", null) == celebrationDay()) {
+      shell.send("celebrate", true)
+      settings.edit().remove("pendingCelebration").apply()
+    }
+  }
+
   private fun refresh(manual: Boolean = false) {
-    Study.refresh(this) { result,success ->
+    Study.refresh(this, manual) { result,success ->
       runOnUiThread {
         if (isDestroyed) return@runOnUiThread
-        activity = result
         if (connected && manual) shell.send("sync",if (success && result.optString("kind")=="ready") "refreshSuccess" else "refreshError")
         if (connected) shell.send("snapshot",snapshot())
-        val day = celebrationDay()
-        if (connected && settings.getString("animate",null)!="off" && settings.getString("pendingCelebration",null) == day) {
-          shell.send("celebrate",true)
-          settings.edit().remove("pendingCelebration").apply()
-        }
+        deliverCelebration()
         if (result.optString("kind") == "ready" && !result.optBoolean("streakPending") && Friends(this).signedIn)
           scope.launch { runCatching { Friends(this@MainActivity).report(result) } }
       }
@@ -166,6 +172,10 @@ class MainActivity : ComponentActivity() {
     val key = data["id"] as String
     val value = data["value"]
     when (key) {
+      "studyTick" -> {
+        if (connected) shell.send("snapshot", snapshot())
+        if (Study.current().optString("kind") == "unavailable") refresh()
+      }
       "autoDownload" -> updates.setAutomatic(value == "on")
       "permission" -> requestPermissions(arrayOf(ANKI_PERMISSION),1)
       "open" -> startActivity(requireNotNull(packageManager.getLaunchIntentForPackage("com.ichi2.anki")))
@@ -222,8 +232,15 @@ class MainActivity : ComponentActivity() {
       awaitingInstallPermission = false
       if (connected && packageManager.canRequestPackageInstalls()) shell.send("installAllowed", true)
     }
-    if (connected) shell.send("active", true)
+    if (connected) {
+      shell.send("snapshot", snapshot())
+      shell.send("active", true)
+    }
     refresh()
+  }
+  override fun onPostResume() {
+    super.onPostResume()
+    deliverCelebration()
   }
   override fun onPause() { if(connected) shell.send("active",false); super.onPause() }
   override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {

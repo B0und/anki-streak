@@ -62,4 +62,10 @@ live.change({ prefs: { ...current.prefs, 'layout-compact': 'dailyQuests', review
 const previous = render();
 live.change({ prefs: { ...current.prefs, reviewTarget: '90', newTarget: '6' } });
 assert.deepEqual(render(), { ...previous, reviewTarget: '90', newTarget: '6' });
+live.change({ activity: { kind: 'ready', today: 1, queueCleared: false, dueReviews: 0 } });
+assert.equal(render().activity.queueCleared, false);
+live.change({ activity: { kind: 'unavailable' } });
+assert.deepEqual(render().activity, { kind: 'unavailable' });
+live.change({ activity: { kind: 'ready', today: 0, streak: 7 } });
+assert.equal(render().happy, false);
 live.stop();

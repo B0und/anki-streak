@@ -1,6 +1,6 @@
 import { View, Text, computed, signal, cleanup, effect, reduceMotion, windowSize } from 'nsh';
 import { Laurels, ReviewStamp } from './art';
-import { colors as c, local, t, state, character, post, change } from './store';
+import { colors as c, local, t, state, character, post, change, excludedCount } from './store';
 import { Card, Button, Label, Portrait, row, display } from './ui';
 
 function History() {
@@ -52,6 +52,8 @@ function History() {
   );
 }
 
+const openLabel = () => local('Open AnkiDroid', 'Открыть AnkiDroid');
+
 export function Today() {
   const activity = computed(() => state().activity);
   const animate = computed(() => state().celebrate && !state().award && !state().step);
@@ -80,6 +82,7 @@ export function Today() {
   }
   const permission = () => activity().kind === 'permission';
   const due = () => (activity().dueReviews ?? 0) > 0;
+  const learn = () => (activity().newToday ?? 0) < Number(state().prefs.newTarget || 5);
   const hero = () => character()[activity().today ? 'happy' : 'waiting'];
   return (
     <View style={{ gap: 14 }}>
@@ -117,35 +120,28 @@ export function Today() {
         </View>
       </View>
       <If
-        when={activity().today && !due() && !state().excluded.length}
+        when={activity().kind === 'ready' && activity().today && !due() && !excludedCount() && !learn()}
         else={
           <Button
-            primary={permission() || due()}
+            primary={permission() || due() || (activity().kind === 'ready' && learn())}
             icon="arrow-up-right"
-            disabled={!permission() && !due() && (!state().excluded.length || activity().kind !== 'ready')}
+            disabled={!permission() && !['ready', 'unavailable'].includes(activity().kind)}
             label={
-              activity().kind === 'ready' && !due() && state().excluded.length
-                ? local(
-                    'No reviews due in included decks · Open AnkiDroid',
-                    'В выбранных колодах нет повторов · Открыть AnkiDroid',
-                  )
-                : t(
-                    permission()
-                      ? 'connect'
-                      : activity().kind !== 'ready'
-                        ? 'reviewsUnavailable'
-                        : due()
-                          ? 'startReviews'
-                          : activity().today
-                            ? 'reviewsComplete'
-                            : 'noReviewsDue',
-                  )
+              permission() ? t('connect')
+                : activity().kind === 'unavailable' ? openLabel()
+                : activity().kind !== 'ready' ? t('reviewsUnavailable')
+                : due() ? t('startReviews')
+                : learn() ? local('Learn new cards', 'Учить новые карты')
+                : openLabel()
             }
             tap={() => post(permission() ? 'permission' : 'open')}
           />
         }
       >
         <View
+          role="button"
+          accessibilityLabel={openLabel()}
+          onPress={() => post('open')}
           style={{
             ...row,
             minHeight: 60,
@@ -154,7 +150,10 @@ export function Today() {
             backgroundColor: c().subtle,
           }}
         >
-          <Text style={{ color: c().text, fontWeight: '700', flex: 1 }}>{t('reviewsComplete')}</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: c().text, fontWeight: '700' }}>{t('reviewsComplete')}</Text>
+            <Text style={{ color: c().accent }}>{openLabel()}</Text>
+          </View>
           <ReviewStamp
             ink={
               state().prefs.appearance === 'dark' || (state().prefs.appearance !== 'light' && state().dark)

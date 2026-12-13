@@ -62,7 +62,7 @@ export function start(initial: State, render: (state: State) => void) {
   };
 }
 
-export function watchReleases(check: () => void) {
+export function watchReleases(check: () => void, refresh: () => void) {
   const machine = setup({
     schemas: { events: { foreground: types<void>(), background: types<void>() } },
   }).createMachine({
@@ -71,7 +71,12 @@ export function watchReleases(check: () => void) {
       paused: { on: { foreground: { target: 'active' } } },
       active: {
         entry: check,
-        after: { 300_000: { target: 'active', reenter: true } },
+        after: {
+          300_000: (_, enq) => {
+            enq(refresh);
+            return { target: 'active', reenter: true };
+          },
+        },
         on: { background: { target: 'paused' } },
       },
     },

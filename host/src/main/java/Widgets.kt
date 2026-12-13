@@ -33,23 +33,39 @@ internal fun celebrationDay(): String {
 internal object Study {
   private val publication = Publication()
   private val worker = Executors.newSingleThreadExecutor()
-  private var last: JSONObject? = null
+  private val history = HistoryCache()
+  private var rebuild = false
+  @Volatile private var last: JSONObject? = null
+  fun current(): JSONObject {
+    val data = last ?: return JSONObject().put("kind","loading")
+    if (data.optString("kind") != "ready") return data
+    return if (sameHour(data.getJSONObject("clock"), System.currentTimeMillis(), java.util.TimeZone.getDefault())) data
+    else JSONObject().put("kind","unavailable")
+  }
   private val callbacks = mutableListOf<(JSONObject,Boolean) -> Unit>()
 
-  @Synchronized fun refresh(context: Context, done: (JSONObject,Boolean) -> Unit) {
+  @Synchronized fun refresh(context: Context, force: Boolean = false, done: (JSONObject,Boolean) -> Unit) {
+    rebuild = rebuild || force
     callbacks.add(done)
     if (callbacks.size > 1) return
     val app = context.applicationContext
     worker.execute {
       // Requests arriving after this point may carry new Anki permission or deck choices.
-      val listeners = synchronized(this) { callbacks.toList().also { callbacks.clear() } }
-      val fresh = runCatching { JSONObject(StudyReader(app).readActivity(app)) }
-        .onFailure { Reporting.failure("ankidroid.read",it) }.getOrNull()
-      val data = fresh ?: last ?: app.cached ?: JSONObject().put("kind","unavailable")
+      val (listeners, full) = synchronized(this) {
+        (callbacks.toList() to rebuild).also { callbacks.clear(); rebuild = false }
+      }
+      val fresh = runCatching {
+        val saved = app.cached
+        if (last == null && !full) history.restore(saved, System.currentTimeMillis(), java.util.TimeZone.getDefault())
+        val result = JSONObject(StudyReader(app).readActivity(app, history, full))
+        if (result.optString("kind") == "ready") reconcileStreak(saved, result)
+        result
+      }.onFailure { Reporting.failure("ankidroid.read",it) }.getOrNull()
+      val data = fresh ?: JSONObject().put("kind","unavailable")
+      if (data.optString("kind") != "ready" && data.optString("kind") != "loading") history.clear()
       last = data
-      if (fresh != null && data.optString("kind") == "ready") {
+      if (data.optString("kind") == "ready") {
         runCatching {
-          reconcileStreak(app.cached, data)
           app.settings.edit().putString("last-review-activity", data.toString())
             .putLong("lastCheck",System.currentTimeMillis()).apply()
           reward(app, data)
@@ -69,7 +85,7 @@ internal object Study {
     val hit = when (milestone) {
       "reviewTarget" -> today >= (target ?: 20)
       "newTarget" -> data.optInt("newToday") >= (target ?: 5)
-      "finishDue" -> data.optInt("dueReviews") == 0
+      "finishDue" -> data.optBoolean("queueCleared")
       "streakTarget" -> !data.optBoolean("streakPending") && streak > 0 && streak % (target ?: 7) == 0
       else -> true
     }
@@ -81,7 +97,7 @@ internal object Study {
   fun redraw(context: Context, change: () -> Unit = {}, done: (Boolean) -> Unit = {}) {
     publication.invalidate(change)
     val app = context.applicationContext
-    worker.execute { done(runCatching { publish(app, last ?: app.cached ?: JSONObject()) }.getOrDefault(false)) }
+    worker.execute { done(runCatching { publish(app, current()) }.getOrDefault(false)) }
   }
 
   private fun publish(app: Context, data: JSONObject): Boolean {
@@ -105,7 +121,6 @@ class AnkiStreakProvider: AppWidgetProvider() {
   }
   override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
     schedule(context)
-    Study.redraw(context)
     val pending = goAsync()
     Study.refresh(context) { _,_ -> pending.finish() }
   }

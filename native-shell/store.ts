@@ -33,6 +33,13 @@ export function save(id: string, value: string) {
   change({ prefs: { ...state().prefs, [id]: value } });
   post(id, id === 'transparency' ? Number(value) : value);
 }
+export function excludedCount() {
+  const { decks, excluded, activity, deckStatus } = state();
+  if (deckStatus === '' || deckStatus === 'emptyDueDecks') {
+    return decks.filter((deck) => excluded.includes(deck.id)).length;
+  }
+  return activity.activeExclusions?.length ?? excluded.length;
+}
 export const defaults = { reviewTarget: '20', newTarget: '5' };
 export function targets(): Goals {
   const { reviewTarget, newTarget } = state().prefs;
@@ -117,6 +124,7 @@ function snapshot(data: Snapshot, first: boolean) {
     (first && sizes.length && !sizes.some((item) => item.size === 'compact') ? 'tall' : state().size);
   change({
     prefs: settings,
+    deckStatus: state().page === 'excludedDueDecks' ? state().deckStatus : undefined,
     activity,
     dark,
     ru,
@@ -139,7 +147,7 @@ function snapshot(data: Snapshot, first: boolean) {
     }
     const hits = [
       longest > 0,
-      !!activity.today && !activity.dueReviews,
+      !!activity.queueCleared,
       !activity.streakPending && longest >= 7,
       !activity.streakPending && longest >= 30,
     ];
@@ -156,7 +164,7 @@ function invite(code: string) {
   if (state().signedIn) void friends('load');
 }
 export function connect() {
-  const watcher = watchReleases(() => void checkRelease(false));
+  const watcher = watchReleases(() => void checkRelease(false), () => post('studyTick'));
   watcher.active(true);
   host.on<boolean>('active', watcher.active);
   host.on('installAllowed', () => {
@@ -257,8 +265,8 @@ let lastCheck = 0;
 let sequence = 0;
 
 export async function checkRelease(manual = true) {
-  const { channel, updating, checking, ready } = state();
-  if (updating || checking || ready) return;
+  const { channel, updating, checking, ready, update: previous, apkStatus } = state();
+  if (updating || checking) return;
   if (!manual && (channel !== 'beta' || Date.now() - lastCheck < 300_000)) return;
   if (channel === 'beta') lastCheck = Date.now();
   const ticket = ++sequence;
@@ -270,7 +278,7 @@ export async function checkRelease(manual = true) {
       return null;
     });
     if (ticket !== sequence) return;
-    if (!update && channel === 'beta') {
+    if (!update && channel === 'beta' && (!ready || previous?.build)) {
       const pkg = await checkForPackage();
       if (ticket !== sequence) return;
       if (pkg) {
@@ -278,7 +286,10 @@ export async function checkRelease(manual = true) {
       }
     }
     if (!update && apkFailed) throw new Error('Release check failed');
-    const previous = state().update;
+    if (!update && ready) {
+      change({ apkStatus });
+      return;
+    }
     const auto =
       !!update &&
       channel === 'beta' &&
@@ -286,11 +297,16 @@ export async function checkRelease(manual = true) {
       (await host.call<boolean>('canPrefetch', null).catch(() => false));
     if (ticket !== sequence) return;
     const same = previous && update?.version === previous.version && update?.build === previous.build;
+    if (same && ready) {
+      change({ apkStatus });
+      return;
+    }
     if (!manual && same && !auto) {
       return;
     }
     change({
       update: update ?? undefined,
+      ready: false,
       prompt: !!update && channel === 'beta' && (!same || state().prompt),
       retry: false,
       apkStatus: update ? '' : manual ? t('upToDate').replace('{version}', version) : '',

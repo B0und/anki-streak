@@ -133,6 +133,7 @@ runTest('connected study dashboard and new progress counts', async () => {
             today: 21,
             newToday: 2,
             dueReviews: 0,
+            queueCleared: true,
             dailyLearned: 3,
             dailyReviewed: 20,
             streak: 8,
@@ -274,4 +275,69 @@ runTest('preparing a new beta never launches the installer without a press', asy
   expect(JSON.stringify(calls)).toBe('[true]');
   await app.press('Install update');
   expect(JSON.stringify(calls)).toBe('[true,false]');
+});
+
+runTest('a carried streak starts a new interval and an empty queue still opens AnkiDroid', async () => {
+  const carried = {
+    ...snapshot,
+    prefs: { theme: 'miku', milestone: 'streakTarget', 'earned-achievements': 'firstReview,weekStreak' },
+    activity: { kind: 'ready', today: 0, streak: 7, dueReviews: 0, newToday: 0 },
+  };
+  const app = await open('./App.tsx', {
+    host: { handlers: { connect: () => carried, check: () => null, action: () => null } },
+  });
+  await app.press('Learn new cards');
+  expect(JSON.stringify(app.host.posts())).toContain('"id":"open"');
+  await app.press('Progress');
+  expect(app.shows('7 days to the next celebration')).toBe(true);
+  await app.host.send('snapshot', {
+    ...carried,
+    activity: { ...carried.activity, today: 1, queueCleared: false },
+  });
+  expect(app.shows('Streak milestone reached')).toBe(true);
+  expect(app.shows('1 of 4 done')).toBe(true);
+  await app.host.send('snapshot', { ...carried, activity: { kind: 'unavailable' } });
+  expect(app.shows('Streak milestone reached')).toBe(false);
+  await app.press('Settings');
+  expect(app.shows('Connected')).toBe(false);
+});
+
+runTest('stale deck IDs stay saved but are absent from the count', async () => {
+  const saved = {
+    ...snapshot,
+    prefs: { theme: 'miku', excluded: ['7'] },
+    activity: { kind: 'ready', activeExclusions: [], today: 0, streak: 0 },
+  };
+  const app = await open('./App.tsx', {
+    host: { handlers: { connect: () => saved, check: () => null, action: () => null } },
+  });
+  await app.press('Settings');
+  expect(app.shows('All decks')).toBe(true);
+  await app.press('Review queue');
+  await app.host.send('decks', [{ id: '7', name: 'Restored' }]);
+  expect(app.shows('0 of 1 included')).toBe(true);
+});
+
+runTest('a newer APK supersedes a prepared beta without opening the installer', async () => {
+  let checks = 0;
+  const installs: unknown[] = [];
+  const app = await open('./App.tsx', {
+    host: {
+      handlers: {
+        connect: () => snapshot,
+        check: () => ({ version: '1.8.0-beta.' + ++checks, size: 31_000_000 }),
+        canPrefetch: () => true,
+        install: (request: unknown) => {
+          installs.push(request);
+          return 'prepared';
+        },
+      },
+    },
+  });
+  await app.press('Settings');
+  await app.press('App updates');
+  await app.press('Check for updates');
+  expect(installs.length).toBe(2);
+  expect(JSON.stringify(installs[1])).toContain('1.8.0-beta.2');
+  expect(JSON.stringify(installs[1])).toContain('"prepare":true');
 });

@@ -17,6 +17,7 @@ import {
   checkRelease,
   releaseDetail,
   targets,
+  excludedCount,
 } from './store';
 import { Button, Card, Choices, Label, row } from './ui';
 import { Icon } from './art';
@@ -33,9 +34,9 @@ const milestone = () => state().prefs.milestone || 'firstReview';
 const checked = (id: string) =>
   id === 'animate' ? state().prefs.animate !== 'off' : state().prefs.notifications === 'on';
 const count = () =>
-  !state().excluded.length
+  !excludedCount()
     ? local('All decks', 'Все колоды')
-    : local(state().excluded.length + ' excluded', 'Исключено · ' + state().excluded.length);
+    : local(excludedCount() + ' excluded', 'Исключено · ' + excludedCount());
 function trigger(id: string) {
   if (id === 'reviewTarget') return local('Review goal', 'Повторения') + ' · ' + targets().reviewTarget;
   if (id === 'newTarget') return local('New card goal', 'Новые карты') + ' · ' + targets().newTarget;
@@ -282,7 +283,7 @@ function Decks() {
         </Text>
         <Button
           label={local('Include all', 'Включить все')}
-          disabled={!state().excluded.length}
+          disabled={!excludedCount()}
           tap={() => exclude([])}
         />
       </View>
@@ -498,6 +499,9 @@ function Updates() {
             <Label value={state().update?.notes || ''} />
           </If>
           <UpdateAction />
+          <If when={state().ready}>
+            <Button label={t('check')} disabled={state().checking} tap={() => void checkRelease()} />
+          </If>
         </If>
         <If when={state().apkStatus && !state().updating}>
           <Text accessibilityLiveRegion="polite" style={{ color: c().muted }}>

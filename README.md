@@ -20,7 +20,9 @@ Tap the widget to open Anki Streak. In **Widget → Character**, choose Miku, 2B
 
 In **Settings → Daily quests**, edit both targets together.
 
-Open **Settings → Review queue** to choose which decks count toward due reviews. All decks, including new decks and subdecks, are included by default. Unchecking a deck saves its ID until you check it again or tap **Include all**. Search only filters the list. Queue choices affect Today and the clear-queue quest, achievement and celebration. All cards still count toward streaks and daily totals.
+Open **Settings → Review queue** to choose which decks count toward due reviews. All decks, including new decks and subdecks, are included by default. Unchecking a deck saves its ID until you check it again or tap **Include all**. Search only filters the list. Queue choices affect Today and the clear-queue quest, achievement and celebration. Clearing the queue requires at least one review in an included deck that day and no remaining due cards in included decks. All cards still count toward streaks and daily totals.
+
+Each refresh reads today’s counts and queue from AnkiDroid. The app can reuse completed days within the same local hour. After importing or syncing older reviews, tap **Settings → AnkiDroid sync → Refresh** to rebuild the history immediately. A failed read shows unavailable data until the next successful refresh.
 
 In **AnkiDroid sync**, see how AnkiDroid sync works and the time of the last successful check. Follow Android's appearance and language or choose a light or dark appearance and English or Russian. You can also choose a celebration for the first review, clearing due reviews, a daily review target, a daily new-card target, or every set number of streak days. Set the target and turn notifications and the count-up animation on or off independently. The app celebrates once per day, using a 4 a.m. local reset for the reward. Android schedules background checks, so notifications can arrive after you finish studying.
 
@@ -36,7 +38,7 @@ This branch builds the standalone Android NSH beta for arm64 phones running Andr
 
 Anki Streak checks the installed channel at launch and every five minutes while active. By default, Android also schedules a background check about every six hours on unmetered networks. Turn off **Auto-download on unmetered networks** in **Settings → App updates** for manual downloads. Checks for a different channel always require an explicit download. A verified APK can be reused after a restart. Tap **Install update** to confirm in Android. If Android asks for permission, allow installs from Anki Streak and return to the app.
 
-Tap **Update** above the tabs, or use **Settings → App updates → Check for updates**. Anki Streak checks for a newer APK first, then for a signed NSH interface package. You can keep using the app during the download. Tap **Restart to update** to apply an interface package. The first update changes build 44000 to **OTA · 44001**. NSH can roll back a failed launch. Android host, widget renderer, permission and runtime changes require an APK and Android’s install confirmation.
+Tap **Update** above the tabs, or use **Settings → App updates → Check for updates**. Anki Streak checks for a newer APK first, then for a signed NSH interface package. You can keep using the app during the download. Tap **Restart to update** to apply an interface package. The first update changes build 44002 to **OTA · 44003**. NSH can roll back a failed launch. Android host, widget renderer, permission and runtime changes require an APK and Android’s install confirmation.
 
 The launcher and the in-app preview share the same AndroidX Glance layout. The Android tests compare the layout with 67 reference cases from stable v1.5.0 and cover fractional launcher bounds. On Android 16 at 2× density, the Emilia Study Pulse (572 × 255 px) and Daily Focus (572 × 534 px) launcher crops matched stable pixel for pixel at 44% transparency. Beta checks include newer release series. A signed interface update can take effect on the next launch without interrupting study.
 
@@ -56,7 +58,7 @@ This checks the pinned NSH 0.9.0 downloads, bundles the XState actor and transla
 For each beta, increment the suffix in host/build.gradle and native-shell/nsh.json. Match versionCode to the latest stable APK, advance the NSH build beyond all previous OTA packages and set the updater URL to the new tag. The build generates the NSH version label from the configuration. Publish only from beta/nsh. The corresponding stable release must already exist.
 
 ```sh
-tag=v1.7.0-beta.9
+tag=v1.7.0-beta.10
 out=dist/$tag
 keys=$HOME/.config/anki-streak/signing
 tools=$ANDROID_HOME/build-tools/37.0.0
@@ -76,11 +78,11 @@ cli=.nsh-build/0.9.0/nsh/bin/nsh
 trust=$keys/nsh
 base=https://github.com/B0und/anki-streak/releases/download/$tag
 "$cli" publish native-shell --key "$trust/release.secret" --cert "$trust/release.cert" \
-  --build 44001 --source-map none -o "$out/interface.nshpkg"
+  --build 44003 --source-map none -o "$out/interface.nshpkg"
 "$cli" verify "$out/interface.nshpkg" --root "$trust/root.pub"
 "$cli" update-manifest --entry native-shell --key "$trust/update.secret" \
   --package "$out/interface.nshpkg" --base-url "$base" -o "$out"
 scripts/publish-release.sh "$tag" "$out/notes.md"
 ```
 
-For later interface releases, run the checks again and use a strictly increasing build and a fresh package filename such as interface-44002.nshpkg. Upload that package to the same prerelease first. Then replace latest.json and latest.json.sig together using `gh release upload "$tag" "$out/latest.json" "$out/latest.json.sig" --clobber`. Keep earlier packages available for clients with a cached manifest. Verify the public files and check the new build on the phone.
+For later interface releases, run the checks again and use a strictly increasing build and a fresh package filename such as interface-44004.nshpkg. Upload that package to the same prerelease first. Then replace latest.json and latest.json.sig together using `gh release upload "$tag" "$out/latest.json" "$out/latest.json.sig" --clobber`. Keep earlier packages available for clients with a cached manifest. Verify the public files and check the new build on the phone.

@@ -16,6 +16,11 @@ ChangeReviews ==
     /\ current' = [current EXCEPT !.reviews = "later"]
     /\ UNCHANGED <<queued, submitted, expectedAtHandoff>>
 
+ReadFailed ==
+    /\ current.reviews \in {"earlier", "later"}
+    /\ current' = [current EXCEPT !.reviews = "unavailable"]
+    /\ UNCHANGED <<queued, submitted, expectedAtHandoff>>
+
 ChangeTheme ==
     /\ current.theme = "miku"
     /\ current' = [current EXCEPT !.theme = "emilia"]
@@ -49,7 +54,7 @@ SubmitSnapshot ==
     /\ queued' = NoSnapshot
     /\ UNCHANGED current
 
-Next == ChangeReviews \/ ChangeStreak \/ ChangeTheme \/ ChangeLanguage \/ ChangeQuestTarget \/ QueuePublication \/ SubmitSnapshot
+Next == ReadFailed \/ ChangeReviews \/ ChangeStreak \/ ChangeTheme \/ ChangeLanguage \/ ChangeQuestTarget \/ QueuePublication \/ SubmitSnapshot
 
 NoStalePublication == submitted = expectedAtHandoff
 

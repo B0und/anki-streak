@@ -44,7 +44,7 @@ const awardIcon = {
   monthStreak: 'trophy',
 } as const;
 const quests = computed(() => {
-  const { today, newToday, dueReviews } = activity();
+  const { today, newToday, queueCleared } = activity();
   return [
     { title: 'firstReview', icon: 'book-open', value: today ? 1 : 0, target: 1 },
     {
@@ -54,12 +54,15 @@ const quests = computed(() => {
       target: Number(state().prefs.reviewTarget || 20),
     },
     { title: 'questNew', icon: 'layers', value: newToday ?? 0, target: Number(state().prefs.newTarget || 5) },
-    { title: 'questDue', icon: 'check', value: today && dueReviews === 0 ? 1 : 0, target: 1 },
+    { title: 'questDue', icon: 'check', value: queueCleared ? 1 : 0, target: 1 },
   ] as const;
 });
 const days = () => state().activity.streak || 0;
 const interval = () => Number(state().prefs.streakTarget) || 7;
-const left = () => (days() ? (interval() - (days() % interval())) % interval() : interval());
+const left = () => {
+  const remaining = interval() - (days() % interval());
+  return remaining === interval() && days() > 0 && activity().today ? 0 : remaining;
+};
 function StreakCard() {
   return (
     <View

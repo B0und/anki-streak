@@ -57,7 +57,12 @@ internal fun WidgetCard.content(portrait: Int, preview: Boolean) {
         if (!ready) {
           Row(base.width(min(260f,w-16).dp), verticalAlignment = Alignment.CenterVertically) {
             Image(image, null, base.size((if (narrow) 49 else 65).dp,48.dp), contentScale = ContentScale.Fit)
-            metric(label("connectWidget"), ivory, 13f, base.padding(start=8.dp), lines=3)
+            val status = when (data.optString("kind")) {
+              "loading" -> "refreshing"
+              "unavailable" -> "reviewsUnavailable"
+              else -> "connectWidget"
+            }
+            metric(label(status), ivory, 13f, base.padding(start=8.dp), lines=3)
           }
         } else Column {
           Box(base.size(w.frameDp,available.frameDp)) {

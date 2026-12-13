@@ -41,7 +41,7 @@ internal data class WidgetCard(
   val pending = data.optBoolean("streakPending")
   val learned = data.optInt("newToday")
   val completed = listOf(today > 0, today >= reviewGoal, learned >= newGoal,
-    today > 0 && data.optInt("dueReviews") == 0).count { it }
+    data.optBoolean("queueCleared")).count { it }
   val value = when {
     quests -> "$completed/4"
     layout == "first" -> streak.toString()

@@ -539,8 +539,8 @@ function Updates() {
       </View>
       <Label
         value={local(
-          'Beta checks for a new APK first, then a signed interface update. Android asks before installing an APK. Interface updates apply on the next launch.',
-          'Сначала проверяется новая бета-версия APK, затем подписанное обновление интерфейса. Android запросит подтверждение установки APK. Обновление интерфейса применится при следующем запуске.',
+          'Interface updates download quietly on unmetered networks when auto-download is on. They apply the next time the app starts. Android asks before installing an APK.',
+          'При включённой автозагрузке обновления интерфейса загружаются в фоне по безлимитной сети и применяются при следующем запуске. Установку APK нужно подтвердить в Android.',
         )}
       />
     </View>

@@ -8,6 +8,7 @@ const checks: Check[] = [
   ['Portrait assets', ['bun', 'scripts/check-apk-size.ts']],
   ['Character palettes', ['bun', 'scripts/generate-character-palettes.ts', '--check']],
   ['Translations', ['bun', 'scripts/check-locales.ts']],
+  ['Silent interface updates', ['bun', 'test', 'scripts/silent-ota.test.ts']],
   ['Widget model', ['bun', 'scripts/check-widget-model.ts']],
   ['Friends leaderboard', ['bun', 'scripts/check-friends.ts']],
   ['Effect error reporting', ['bun', 'scripts/check-effect-reporting.ts']],

@@ -36,8 +36,9 @@ export type State = {
   search?: string;
   sheet?: string;
   streakDraft?: string;
-  update?: { version: string; size: number; notes?: string; build?: number };
+  update?: { version: string; size: number; notes?: string };
   prompt?: boolean;
+  stagedBuild?: number;
   apkStatus?: string;
   checking?: boolean;
   updating?: boolean;

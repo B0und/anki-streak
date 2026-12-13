@@ -19,7 +19,7 @@ export const russian = computed(
   () => state().prefs.language === 'ru' || (state().prefs.language !== 'en' && state().ru),
 );
 export function t(id: string) {
-  return labels[russian() ? 'ru' : 'en'][id] ?? id;
+  return labels[russian() ? 'ru' : 'en']?.[id] ?? id;
 }
 export function local(en: string, ru: string) {
   return russian() ? ru : en;
@@ -168,7 +168,7 @@ export function connect() {
   watcher.active(true);
   host.on<boolean>('active', watcher.active);
   host.on('installAllowed', () => {
-    if (state().ready && !state().update?.build) void install();
+    if (state().ready) void install();
   });
   cleanup(() => watcher.stop());
   host.on<{ received: number; size: number; speed: number }>('progress', (p) =>
@@ -258,11 +258,22 @@ export async function friends(id: string, value = '') {
     change({ busy: false });
   }
 }
-export const build = () =>
-  runningPackage() ? 'OTA · ' + runningPackage()?.build : String(shellInfo().build ?? bundledBuild);
+export const build = () => runningPackage()?.build ?? shellInfo().build ?? bundledBuild;
 const mb = (bytes: number) => (bytes / 1_000_000).toFixed(1).replace('.', russian() ? ',' : '.');
 let lastCheck = 0;
 let sequence = 0;
+
+const canPrefetch = () => host.call<boolean>('canPrefetch', null).catch(() => false);
+
+async function stageInterface(ticket: number) {
+  if (state().prefs.autoDownload === 'off') return;
+  if (!(await canPrefetch()) || ticket !== sequence) return;
+  const pkg = await checkForPackage();
+  if (!pkg || pkg.build <= Math.max(bundledBuild, build(), state().stagedBuild ?? 0) || ticket !== sequence) return;
+  if (!(await canPrefetch()) || ticket !== sequence || state().prefs.autoDownload === 'off') return;
+  await downloadPackage();
+  change({ stagedBuild: pkg.build });
+}
 
 export async function checkRelease(manual = true) {
   const { channel, updating, checking, ready, update: previous, apkStatus } = state();
@@ -273,17 +284,16 @@ export async function checkRelease(manual = true) {
   change({ checking: true, apkStatus: manual ? t('checking') : state().apkStatus });
   try {
     let apkFailed = false;
-    let update = await host.call<State['update'] | null>('check', channel, { timeout: 35_000 }).catch(() => {
+    const update = await host.call<State['update'] | null>('check', channel, { timeout: 35_000 }).catch(() => {
       apkFailed = true;
       return null;
     });
     if (ticket !== sequence) return;
-    if (!update && channel === 'beta' && (!ready || previous?.build)) {
-      const pkg = await checkForPackage();
+    if (!update && channel === 'beta' && !ready) {
+      // The signed package loader activates a staged interface at the next launch.
+      // A failed interface check must not turn a successful APK check into an error.
+      await stageInterface(ticket).catch(() => undefined);
       if (ticket !== sequence) return;
-      if (pkg) {
-        update = { version: pkg.version, size: pkg.size ?? 0, build: pkg.build, notes: pkg.notes ?? '' };
-      }
     }
     if (!update && apkFailed) throw new Error('Release check failed');
     if (!update && ready) {
@@ -294,9 +304,9 @@ export async function checkRelease(manual = true) {
       !!update &&
       channel === 'beta' &&
       state().prefs.autoDownload !== 'off' &&
-      (await host.call<boolean>('canPrefetch', null).catch(() => false));
+      (await canPrefetch());
     if (ticket !== sequence) return;
-    const same = previous && update?.version === previous.version && update?.build === previous.build;
+    const same = previous && update?.version === previous.version;
     if (same && ready) {
       change({ apkStatus });
       return;
@@ -334,14 +344,11 @@ export function selectChannel(id: string) {
 export function releaseDetail() {
   const item = state().update;
   if (!item) return '';
-  const name = item.build ? local('Interface update', 'Обновление интерфейса') : item.version;
-  return name + (item.size ? ' · ' + mb(item.size) + local(' MB', ' МБ') : '');
+  return item.version + (item.size ? ' · ' + mb(item.size) + local(' MB', ' МБ') : '');
 }
 export function updateLabel() {
   if (state().updating) return state().apkStatus || t('downloading');
-  if (state().ready) {
-    return state().update?.build ? local('Restart to update', 'Перезапустить') : t('installUpdate');
-  }
+  if (state().ready) return t('installUpdate');
   if (state().retry) return local('Try again', 'Повторить');
   if (state().channel === 'stable') return local('Switch to Stable', 'Перейти на стабильную версию');
   return local('Update', 'Обновить');
@@ -349,10 +356,6 @@ export function updateLabel() {
 export async function install(prepare = false) {
   const { update, updating, ready, channel } = state();
   if (!update || updating) return;
-  if (ready && update.build) {
-    post('restart');
-    return;
-  }
   sequence++;
   change({
     updating: true,
@@ -362,14 +365,6 @@ export async function install(prepare = false) {
     apkStatus: ready ? t('verifyingUpdate') : t('downloading'),
   });
   try {
-    if (update.build) {
-      await downloadPackage(({ received, total }) => {
-        const size = total || update.size;
-        if (size) change({ progress: Math.min(100, Math.floor((100 * received) / size)) });
-      });
-      change({ ready: true, apkStatus: local('Ready to restart', 'Готово к перезапуску') });
-      return;
-    }
     const result = await host.call<string>(
       'install',
       { channel, version: update.version, prepare },

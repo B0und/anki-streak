@@ -181,7 +181,6 @@ class MainActivity : ComponentActivity() {
       "open" -> startActivity(requireNotNull(packageManager.getLaunchIntentForPackage("com.ichi2.anki")))
       "refresh" -> refresh(true)
       "exit" -> moveTaskToBack(true)
-      "restart" -> recreate()
       "pin" -> if (!manager.isRequestPinAppWidgetSupported || !manager.requestPinAppWidget(provider,null,null))
         android.widget.Toast.makeText(this,widgetLabels().getString("pinFallback"),android.widget.Toast.LENGTH_LONG).show()
       "notificationSettings" -> Rewards(this).openSettings()

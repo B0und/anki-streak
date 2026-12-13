@@ -4,6 +4,11 @@ import { colors as c, local, t, state, character, post, change, excludedCount } 
 import { Card, Button, Label, Portrait, row, display } from './ui';
 
 function History() {
+  // Page insets, card padding and border, weekday labels, then the 17 gaps.
+  const side = computed(() => {
+    const width = Math.min(windowSize().width, 640) - 40 - 32 - 26 - 17 * 3;
+    return Math.max(1, Math.floor(width / 17));
+  });
   const history = computed(() => state().activity.history);
   const today = computed(() => 112 + (history()?.todayRow ?? 6));
   const cells = computed(() => {
@@ -25,8 +30,8 @@ function History() {
                 {(x) => (
                   <View
                     style={{
-                      flex: 1,
-                      height: Math.max(6, (Math.min(windowSize().width, 640) - 155) / 19),
+                      width: side(),
+                      height: side(),
                       borderRadius: 3,
                       backgroundColor:
                         x() * 7 + y() > today() ? 'transparent' : c().heat[cells()[x() * 7 + y()]],

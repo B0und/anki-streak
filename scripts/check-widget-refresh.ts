@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { initialState, type Bounds, type State } from '../native-shell/state';
 import { start } from '../src/shellState';
+import { calculateStudy } from '../native-shell/study';
 import { widgetSnapshot } from '../native-shell/widgetSnapshot';
 
 const initial = initialState('stable');
@@ -45,7 +46,11 @@ live.change({ refreshing: true });
 assert.deepEqual(render(), cached);
 const queued = render();
 live.change({ prefs: { theme: 'emilia', 'layout-compact': 'current', language: 'ru', transparency: '35' } });
-live.change({ activity: { kind: 'ready', today: 37, streak: 9 }, refreshing: false });
+const metrics = calculateStudy({
+  days: [...Array<number>(8).fill(15), 0], today: 37, newToday: 2, averageDays: 30,
+  introduced: 60, dueReviews: 0, includedReview: true, milestone: 'streakTarget', target: 9,
+});
+live.change({ activity: { kind: 'ready', today: 37, ...metrics }, refreshing: false });
 const submitted = process.argv.includes('--mutate-freshness') ? queued : render();
 assert.deepEqual(
   submitted,
@@ -55,7 +60,10 @@ assert.deepEqual(
     theme: 'emilia',
     language: 'ru',
     opacity: '35',
-    activity: { kind: 'ready', today: 37, streak: 9 },
+    activity: {
+      kind: 'ready', today: 37, streak: 9, dailyReviewed: 4, dailyLearned: 2,
+      queueCleared: true, celebrate: true,
+    },
   },
   'stale widget snapshot',
 );

@@ -791,3 +791,20 @@ runTest('update results follow the selected language without checking again', as
   expect(app.texts().some((text) => text.startsWith('Установлена актуальная версия'))).toBe(true);
   expect(app.host.calls().filter((call) => call.name === 'check').length).toBe(2);
 });
+
+runTest('a study worker posts one result without opening Home or checking for updates', async () => {
+  const study = {
+    days: Array.from({ length: 370 }, () => 1), today: 150, newToday: 17,
+    averageDays: 30, introduced: 240, dueReviews: 0, includedReview: true,
+    milestone: 'streakTarget', target: null,
+  };
+  const app = await open('./App.tsx', {
+    host: { params: { study }, handlers: { studyResult: null, connect: connected, check: null } },
+  });
+  expect(app.host.calls()).toEqual([]);
+  expect(app.host.posts()).toEqual([{
+    name: 'studyResult',
+    data: { streak: 371, dailyReviewed: 1, dailyLearned: 8, queueCleared: true, celebrate: true },
+  }]);
+  app.dispose();
+});

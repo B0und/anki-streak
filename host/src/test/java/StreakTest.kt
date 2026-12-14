@@ -19,47 +19,57 @@ class StreakTest {
     var calls = 0
     fun count(day: Int): Int { calls++; return if (day <= 130) 2 else 0 }
     val complete = cache.read(key, false, ::count)
-    assertEquals(130, complete.streak)
-    assertEquals(118, complete.counts.size)
+    assertEquals(131, complete.size)
+    assertEquals(0, complete.last())
     assertEquals(131, calls)
     assertSame(complete, cache.read(key, false, ::count))
     assertEquals(131, calls)
-    assertEquals(0, cache.read(key, true) { 0 }.streak)
-    assertEquals(130, cache.read(key.copy(hour = 51), false, ::count).streak)
-    assertEquals(0, cache.read(key.copy(hour = 51, changes = 1), false) { 0 }.streak)
+    assertEquals(0, cache.read(key, true) { 0 }.indexOf(0))
+    assertEquals(130, cache.read(key.copy(hour = 51), false, ::count).indexOf(0))
+    assertEquals(0, cache.read(key.copy(hour = 51, changes = 1), false) { 0 }.indexOf(0))
     cache.clear()
-    assertEquals(130, cache.read(key.copy(hour = 51, changes = 1), false, ::count).streak)
+    assertEquals(130, cache.read(key.copy(hour = 51, changes = 1), false, ::count).indexOf(0))
   }
 
   @Test fun coldStartRestoresOnlyCompletedDaysWithinTheHour() {
     val hour = 3600000L
     val zone = java.util.TimeZone.getTimeZone("UTC")
-    val saved = sample(3, 131).put("completedStreak", 130)
-      .put("history", JSONObject().put("counts", org.json.JSONArray((1..119).toList())))
+    val saved = sample(3, 131)
+      .put("history", JSONObject().put("counts", org.json.JSONArray((0..118).toList())))
     val key = HistoryKey(3, "UTC", 0, 0)
     val clock = saved.getJSONObject("clock").put("zone", "UTC")
     val cache = HistoryCache()
     cache.restore(saved, 4 * hour - 1, zone)
     val days = cache.read(key, false) { error("unexpected provider read") }
-    assertEquals(130, days.streak)
-    assertEquals(118, days.counts.first())
-    assertEquals(1, days.counts.last())
+    assertEquals(117, days.indexOf(0))
+    assertEquals(117, days.first())
+    assertEquals(0, days.last())
     assertFalse(sameHour(clock, 4 * hour, zone))
     assertFalse(sameHour(clock, 3 * hour - 1, zone))
     assertFalse(sameHour(clock, 3 * hour, java.util.TimeZone.getTimeZone("GMT")))
-    assertEquals(0, cache.read(key.copy(hour = 4), false) { 0 }.streak)
+    assertEquals(0, cache.read(key.copy(hour = 4), false) { 0 }.indexOf(0))
   }
 
-  @Test fun onlyIncludedReviewsCanClearAFilteredQueue() {
+  @Test fun restoreLongStreakInputsWithoutReusingAnOldCalculatedValue() {
+    val cache = HistoryCache()
+    val key = HistoryKey(3, "UTC", 0, 0)
+    val raw = cache.read(key, false) { if (it <= 365) 2 else 0 }
+    val data = sample(3, 10).put("history", JSONObject().put("counts", org.json.JSONArray(List(119) { 2 })))
+    data.getJSONObject("clock").put("zone", "UTC")
+    val saved = JSONObject(cache.snapshot(data))
+    cache.clear()
+    cache.restore(saved, 3 * 3600000L, java.util.TimeZone.getTimeZone("UTC"))
+    assertEquals(raw, cache.read(key, false) { error("unexpected provider read") })
+    cache.clear()
+    cache.restore(data, 3 * 3600000L, java.util.TimeZone.getTimeZone("UTC"))
+    assertEquals(0, cache.read(key, false) { 0 }.first())
+  }
+
+  @Test fun bothDeckIdsApplyToFilteredReviews() {
     val excluded = setOf("7")
     assertFalse(includedDeck("7","0",excluded))
     assertFalse(includedDeck("42","7",excluded))
     assertTrue(includedDeck("8","0",excluded))
-    assertFalse(queueCleared(1, 0, true) { false })
-    assertTrue(queueCleared(1, 0, true) { true })
-    assertTrue(queueCleared(1, 0, false) { error("unnecessary query") })
-    assertFalse(queueCleared(0, 0, true) { true })
-    assertFalse(queueCleared(3, 1, true) { true })
   }
 
   @Test fun channelPolicyAlsoBoundsTheApkCache() {
@@ -127,20 +137,26 @@ class StreakTest {
       }
       if (day == 4) cache = HistoryCache()
       val days = cache.read(key, false) { if (it <= 6 + day) 1 else 0 }
-      assertEquals(6 + day, studyStreak(days.streak, 0))
-      assertEquals(7 + day, studyStreak(days.streak, 150))
+      assertEquals(6 + day, days.indexOf(0))
     }
-    val gap = cache.read(HistoryKey(9000, "UTC", 0, 2), false) { if (it == 1) 0 else 5 }
-    assertEquals(0, studyStreak(gap.streak, 0))
-    assertEquals(1, studyStreak(gap.streak, 1))
   }
 
-  @Test fun failedReadKeepsOnlyTheLastHistoryBasedCount() {
-    val old = sample(10, 7).put("completedStreak", 14).put("streakPending", true)
+  @Test fun failedReadKeepsOnlyTheLastAcceptedCount() {
+    val old = sample(10, 7)
     val failed = unavailableActivity(old)
     assertEquals("unavailable", failed.getString("kind"))
-    assertEquals(15, failed.getInt("streak"))
+    assertEquals(7, failed.getInt("streak"))
     assertEquals(2, failed.length())
+    assertFalse(unavailableActivity(old.put("streakPending", true)).has("streak"))
     assertFalse(unavailableActivity(null).has("streak"))
+  }
+
+  @Test fun invalidWorkerResultsAreRejected() {
+    val valid = mapOf("streak" to 7.0, "dailyReviewed" to 14, "dailyLearned" to 0,
+      "queueCleared" to true, "celebrate" to false)
+    assertEquals(7, studyMetrics(valid).streak)
+    for (bad in listOf(-1, 0.1, "7", null, Double.NaN)) {
+      assertTrue(runCatching { studyMetrics(valid + ("streak" to bad)) }.isFailure)
+    }
   }
 }

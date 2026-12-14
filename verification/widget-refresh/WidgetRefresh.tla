@@ -3,10 +3,10 @@ CONSTANT SkipFreshnessCheck
 
 VARIABLES current, queued, submitted, expectedAtHandoff
 
-NoSnapshot == [reviews |-> "none", streak |-> "none", theme |-> "none", language |-> "none", questTarget |-> "none", size |-> "none"]
+NoSnapshot == [reviews |-> "none", metrics |-> "none", theme |-> "none", language |-> "none", questTarget |-> "none", size |-> "none"]
 
 Init ==
-    /\ current \in [reviews: {"none", "earlier"}, streak: {"confirmed"}, theme: {"miku"}, language: {"en"}, questTarget: {"initial"}, size: {"compact"}]
+    /\ current \in [reviews: {"none", "earlier"}, metrics: {"bundled"}, theme: {"miku"}, language: {"en"}, questTarget: {"initial"}, size: {"compact"}]
     /\ queued = NoSnapshot
     /\ submitted = NoSnapshot
     /\ expectedAtHandoff = NoSnapshot
@@ -26,9 +26,9 @@ ChangeTheme ==
     /\ current' = [current EXCEPT !.theme = "emilia"]
     /\ UNCHANGED <<queued, submitted, expectedAtHandoff>>
 
-ChangeStreak ==
-    /\ current.streak # "updated"
-    /\ current' = [current EXCEPT !.streak = "updated"]
+RecalculateMetrics ==
+    /\ current.metrics # "accepted"
+    /\ current' = [current EXCEPT !.metrics = "accepted"]
     /\ UNCHANGED <<queued, submitted, expectedAtHandoff>>
 
 ChangeLanguage ==
@@ -65,7 +65,7 @@ SubmitSnapshot ==
     /\ queued' = NoSnapshot
     /\ UNCHANGED current
 
-Next == ReadFailed \/ ChangeReviews \/ ChangeStreak \/ ChangeTheme \/ ChangeLanguage \/ ChangeQuestTarget \/ Resize \/ ChangeQueue \/ QueuePublication \/ SubmitSnapshot
+Next == ReadFailed \/ ChangeReviews \/ RecalculateMetrics \/ ChangeTheme \/ ChangeLanguage \/ ChangeQuestTarget \/ Resize \/ ChangeQueue \/ QueuePublication \/ SubmitSnapshot
 
 NoStalePublication == submitted = expectedAtHandoff /\ (submitted = NoSnapshot \/ submitted.reviews # "none")
 

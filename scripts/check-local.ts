@@ -3,6 +3,7 @@ type Check = [name: string, command: string[]];
 
 const android: Check = ['Android', ['bash', 'scripts/check-android.sh']];
 const checks: Check[] = [
+  ['Study rules', ['bun', 'test', 'scripts/study.test.ts']],
   ['TypeScript lint', ['bun', 'run', 'lint']],
   ['TypeScript', ['bun', 'run', 'typecheck']],
   ['Portrait assets', ['bun', 'scripts/check-apk-size.ts']],

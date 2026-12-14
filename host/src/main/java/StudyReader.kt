@@ -5,7 +5,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import java.util.Calendar
 import org.json.JSONObject
-import kotlin.math.roundToInt
 
 internal const val ANKI_PERMISSION = "com.ichi2.anki.permission.READ_WRITE_DATABASE"
 private const val PROVIDER = "com.ichi2.anki.flashcards"
@@ -19,7 +18,6 @@ internal const val HISTORY_ROWS = 7
 internal const val HISTORY_DAYS = HISTORY_COLUMNS * HISTORY_ROWS
 
 internal data class HistoryKey(val hour: Long, val zone: String, val offset: Int, val changes: Long)
-internal data class CompletedDays(val counts: List<Int>, val streak: Int)
 
 internal fun sameHour(clock: JSONObject, now: Long, zone: java.util.TimeZone): Boolean {
   val at = clock.getLong("at")
@@ -29,35 +27,46 @@ internal fun sameHour(clock: JSONObject, now: Long, zone: java.util.TimeZone): B
 }
 
 internal class HistoryCache {
-  private var previous: Pair<HistoryKey, CompletedDays>? = null
+  private var previous: Pair<HistoryKey, List<Int>>? = null
 
   fun clear() { previous = null }
 
+  fun snapshot(data: JSONObject): String {
+    val older = previous?.second?.drop(HISTORY_DAYS - 1)
+    if (older.isNullOrEmpty()) return data.toString()
+    return JSONObject(data.toString()).put("olderDays", org.json.JSONArray(older)).toString()
+  }
+
   // Restore only completed days. Today's counters and queue always come from a live read.
   fun restore(saved: JSONObject?, now: Long, zone: java.util.TimeZone) {
-    if (saved == null || !saved.has("completedStreak")) return
+    if (saved == null) return
     runCatching {
       val clock = saved.getJSONObject("clock")
       if (!sameHour(clock, now, zone)) return
       val key = HistoryKey((now + zone.getOffset(now)) / HOUR_MS, zone.id, zone.getOffset(now), clock.getLong("changes"))
       val counts = saved.getJSONObject("history").getJSONArray("counts")
       if (counts.length() != HISTORY_DAYS) return
-      val days = (HISTORY_DAYS - 2 downTo 0).map { counts.getInt(it) }
-      previous = key to CompletedDays(days, saved.getInt("completedStreak"))
+      val days = (HISTORY_DAYS - 2 downTo 0).mapTo(mutableListOf()) { counts.getInt(it) }
+      saved.optJSONArray("olderDays")?.let { older ->
+        for (i in 0 until older.length()) days.add(older.getInt(i))
+      }
+      // A full heatmap can hide older days. Re-read instead of truncating the run.
+      if (0 in days) previous = key to days
     }
   }
 
-  fun read(key: HistoryKey, force: Boolean, count: (Int) -> Int): CompletedDays {
+  fun read(key: HistoryKey, force: Boolean, count: (Int) -> Int): List<Int> {
     if (!force) previous?.takeIf { it.first == key }?.let { return it.second }
-    val counts = (1 until HISTORY_DAYS).map(count)
-    var streak = counts.takeWhile { it > 0 }.size
-    if (streak == counts.size) while (count(streak + 1) > 0) streak++
-    return CompletedDays(counts, streak).also { previous = key to it }
+    val days = (1 until HISTORY_DAYS).mapTo(mutableListOf(), count)
+    if (0 !in days) {
+      do {
+        days.add(count(days.size + 1))
+      } while (days.last() > 0)
+    }
+    previous = key to days
+    return days
   }
 }
-
-internal inline fun queueCleared(today: Int, due: Int, filtered: Boolean, hasIncludedReview: () -> Boolean) =
-  today > 0 && due == 0 && (!filtered || hasIncludedReview())
 
 internal fun includedDeck(deck: String?, original: String?, excluded: Set<String>) =
   deck !in excluded && original !in excluded
@@ -92,15 +101,22 @@ class StudyReader(private val context: Context) {
       val key = HistoryKey((observedAt + offset) / HOUR_MS, zone.id, offset, changes)
       val history = cache.read(key, force) { reviewedCards(context, it) }
       val today = reviewedCards(context, 0)
-      val dailyReviewed = history.counts.take(AVERAGE_DAYS).average().roundToInt()
       val introduced = countCards(context, "introduced:${AVERAGE_DAYS + 1} -introduced:1")
-      val dailyLearned = (introduced.toDouble() / AVERAGE_DAYS).roundToInt()
       val newToday = countCards(context, "introduced:1")
       val dueReviews = countIncluded(context, DUE_REVIEWS, active)
-      val cleared = queueCleared(today, dueReviews, active.isNotEmpty()) {
-        countIncluded(context, "prop:rated=0", active) > 0
-      }
-      if (excludedDeckIds() != excluded) return mapOf("kind" to "loading")
+      val included = active.isEmpty() || (today > 0 && dueReviews == 0 &&
+        countIncluded(context, "prop:rated=0", active) > 0)
+      val settings = context.settings
+      val milestone = settings.getString("milestone","firstReview")!!
+      val target = settings.getString(milestone, null)
+      val metrics = calculateStudy(context, JSONObject(mapOf(
+        "days" to history, "today" to today, "newToday" to newToday,
+        "introduced" to introduced, "averageDays" to AVERAGE_DAYS,
+        "dueReviews" to dueReviews, "includedReview" to included,
+        "milestone" to milestone, "target" to target?.toIntOrNull()?.coerceAtLeast(1)
+      )))
+      if (excludedDeckIds() != excluded || settings.getString("milestone", "firstReview") != milestone ||
+        settings.getString(milestone, null) != target) return mapOf("kind" to "loading")
       val finished = Calendar.getInstance()
       val finishedOffset = finished.timeZone.getOffset(finished.timeInMillis)
       check(finished.timeZone.id == zone.id && finishedOffset == offset &&
@@ -113,19 +129,19 @@ class StudyReader(private val context: Context) {
       mapOf(
         "kind" to "ready",
         "today" to today,
-        "queueCleared" to cleared,
+        "queueCleared" to metrics.queueCleared,
+        "celebrate" to metrics.celebrate,
         "activeExclusions" to active.toList(),
         "newToday" to newToday,
         "dueReviews" to dueReviews,
-        "completedStreak" to history.streak,
-        "streak" to studyStreak(history.streak, today),
+        "streak" to metrics.streak,
         "clock" to mapOf(
           "at" to observedAt, "zone" to zone.id, "offset" to offset,
           "changes" to changes
         ),
-        "history" to mapOf("counts" to (history.counts.asReversed() + today), "todayRow" to todayRow),
-        "dailyReviewed" to dailyReviewed,
-        "dailyLearned" to dailyLearned
+        "history" to mapOf("counts" to (history.take(HISTORY_DAYS - 1).asReversed() + today), "todayRow" to todayRow),
+        "dailyReviewed" to metrics.dailyReviewed,
+        "dailyLearned" to metrics.dailyLearned
       )
     } catch (_: SecurityException) {
       mapOf("kind" to "permission")
@@ -174,12 +190,10 @@ class StudyReader(private val context: Context) {
   }
 }
 
-internal fun studyStreak(completed: Int, today: Int) = completed + if (today > 0) 1 else 0
-
 internal fun unavailableActivity(saved: JSONObject?): JSONObject {
   val data = JSONObject().put("kind", "unavailable")
-  if (saved != null && saved.has("completedStreak") && saved.has("today")) {
-    data.put("streak", studyStreak(saved.optInt("completedStreak"), saved.optInt("today")))
+  if (saved != null && !saved.has("streakPending") && saved.has("streak")) {
+    data.put("streak", saved.optInt("streak"))
   }
   return data
 }

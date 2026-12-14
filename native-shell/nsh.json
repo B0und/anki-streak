@@ -1,12 +1,12 @@
 {
   "name": "Anki Streak",
   "id": "com.ankistreak.anime",
-  "version": "1.9.0",
-  "build": 47000,
+  "version": "1.10.0",
+  "build": 48000,
   "updater": {
-    "url": "https://github.com/B0und/anki-streak/releases/download/v1.9.0/latest.json",
+    "url": "https://github.com/B0und/anki-streak/releases/download/v1.10.0/latest.json",
     "publicKey": "XEphrRam6OLDQG0ZbTWBkWx8SxBI+1974PbSNOeEZj4=",
     "packages": { "roots": ["Xe64p9M9disQY5G5QasPc6ahYBlC46uLSRwSLBUBB98="] }
   },
-  "capabilities": { "host": ["connect", "action", "friends", "install", "check", "canPrefetch"] }
+  "capabilities": { "host": ["connect", "action", "friends", "install", "check", "canPrefetch", "studyResult"] }
 }

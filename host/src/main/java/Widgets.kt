@@ -64,7 +64,7 @@ internal object Study {
       }.onFailure { Reporting.failure("ankidroid.read",it) }.getOrNull()
       val data = fresh ?: unavailableActivity(app.cached)
       if (data.optString("kind") == "loading") {
-        // Deck selection changed during this read. Finish all requests with the new queue.
+        // Deck or reward settings changed while the study rules were running.
         refresh(app, full) { latest, success ->
           listeners.forEach { runCatching { it(latest, success) } }
         }
@@ -74,7 +74,7 @@ internal object Study {
       last = data
       if (data.optString("kind") == "ready") {
         runCatching {
-          app.settings.edit().putString("last-review-activity", data.toString())
+          app.settings.edit().putString("last-review-activity", history.snapshot(data))
             .putLong("lastCheck",System.currentTimeMillis()).apply()
           reward(app, data)
         }.onFailure { Reporting.failure("ankidroid.save",it) }
@@ -85,19 +85,7 @@ internal object Study {
   }
   private fun reward(app: Context, data: JSONObject) {
     val p = app.settings
-    val milestone = p.getString("milestone","firstReview")!!
-    val today = data.optInt("today")
-    val streak = data.optInt("streak")
-    if (today == 0) return
-    val target = p.getString(milestone,null)?.toIntOrNull()?.coerceAtLeast(1)
-    val hit = when (milestone) {
-      "reviewTarget" -> today >= (target ?: 20)
-      "newTarget" -> data.optInt("newToday") >= (target ?: 5)
-      "finishDue" -> data.optBoolean("queueCleared")
-      "streakTarget" -> streak > 0 && streak % (target ?: 7) == 0
-      else -> true
-    }
-    if (hit) Rewards(app).record(celebrationDay(),
+    if (data.getBoolean("celebrate")) Rewards(app).record(celebrationDay(),
       p.getString("animate",null) != "off", p.getString("notifications",null) == "on",
       app.widgetLabels().getString("rewardToast"), app.widgetLabels().getString("cheers"), app.widgetLabels().getString("rewards"))
   }

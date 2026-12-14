@@ -12,6 +12,8 @@ Answering the same card multiple times counts as one card for that study day. Th
 
 The app and widgets count consecutive study days from AnkiDroid’s review history. After a clock or time-zone change, the count follows AnkiDroid’s current grouping of reviews into days. If a read fails, the last known streak is shown with a sync warning until the next successful read.
 
+Home and background refreshes use the same TypeScript rules for streaks, averages, queue completion and celebrations. Android schedules refreshes and reads AnkiDroid. Only opening the app can start a signed update’s trial. Until NSH accepts the update, refreshes use the previous rules. The next refresh after acceptance uses the new rules. If the accepted package cannot run the calculation, the app retries with the rules bundled in the APK.
+
 Tap the widget to open Anki Streak. In **Widget → Character**, choose Miku, 2B, Emilia, Astolfo from Fate/Apocrypha, or one of five Mushoku Tensei characters (Rudeus, Roxy, Sylphiette, Eris, and Ruijerd). Your choice changes the artwork, palette, and launcher icon. Use **Background transparency** to fade the themed panel behind the artwork and stats. Long-press the widget and drag the horizontal or vertical handles to resize it. The theme and background setting apply to every Anki Streak widget on your phone.
 
 ## Home, Progress and widget layouts

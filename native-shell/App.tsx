@@ -1,5 +1,6 @@
+import { calculateStudy, isStudyInput } from './study';
 import { UpdateBar } from './Update';
-import { mount, View, Scroll, Text, computed, effect, safeAreaInsets, setColorScheme, windowSize } from 'nsh';
+import { host, mount, View, Scroll, Text, computed, effect, safeAreaInsets, setColorScheme, windowSize } from 'nsh';
 import { Icon } from './art';
 import { Medal } from './medal';
 import { Home } from './Home';
@@ -389,4 +390,9 @@ function App() {
     </If>
   );
 }
-mount(App);
+if (host.params.study !== undefined) {
+  if (!isStudyInput(host.params.study)) throw new Error('Invalid study input');
+  host.post('studyResult', calculateStudy(host.params.study));
+} else {
+  mount(App);
+}

@@ -81,7 +81,6 @@ class StudyReader(private val context: Context) {
       val offset = zone.getOffset(observedAt)
       val zonePrefs = studyZonePreferences(context)
       val changes = zonePrefs.getLong("changes", 0)
-      val changedAt = zonePrefs.getLong("changedAt", 0)
       if (studyDate.get(Calendar.HOUR_OF_DAY) < DEFAULT_DAY_ROLLOVER_HOUR) {
         studyDate.add(Calendar.DAY_OF_MONTH, -1)
       }
@@ -119,10 +118,10 @@ class StudyReader(private val context: Context) {
         "newToday" to newToday,
         "dueReviews" to dueReviews,
         "completedStreak" to history.streak,
-        "streak" to history.streak + (if (today > 0) 1 else 0),
+        "streak" to studyStreak(history.streak, today),
         "clock" to mapOf(
           "at" to observedAt, "zone" to zone.id, "offset" to offset,
-          "changes" to changes, "changedAt" to changedAt
+          "changes" to changes
         ),
         "history" to mapOf("counts" to (history.counts.asReversed() + today), "todayRow" to todayRow),
         "dailyReviewed" to dailyReviewed,
@@ -173,4 +172,14 @@ class StudyReader(private val context: Context) {
       ?.use { it.count }
       ?: error("AnkiDroid did not return a card cursor")
   }
+}
+
+internal fun studyStreak(completed: Int, today: Int) = completed + if (today > 0) 1 else 0
+
+internal fun unavailableActivity(saved: JSONObject?): JSONObject {
+  val data = JSONObject().put("kind", "unavailable")
+  if (saved != null && saved.has("completedStreak") && saved.has("today")) {
+    data.put("streak", studyStreak(saved.optInt("completedStreak"), saved.optInt("today")))
+  }
+  return data
 }

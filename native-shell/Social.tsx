@@ -234,7 +234,7 @@ function Rankings() {
           </View>
         )}
       </Each>
-      <If when={!board()?.me?.report && state().activity.kind === 'ready' && !state().activity.streakPending}>
+      <If when={!board()?.me?.report && state().activity.kind === 'ready'}>
         <View style={{ ...row, minHeight: 58 }}>
           <Text style={{ flex: 1, color: c().text, fontWeight: '700' }}>{t('yourStreak')}</Text>
           <Text style={{ color: c().accent, fontWeight: '700' }}>{days(state().activity.streak ?? 0)}</Text>

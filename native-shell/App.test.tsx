@@ -488,9 +488,15 @@ runTest('Progress starts with quests and Home keeps daily labels and streak inte
     expect(app.accessibility(home)?.selected).toBe(true);
     expect(app.shows(reached)).toBe(true);
     const history = app.layout(text.activity);
-    await app.host.send('snapshot', { ...ready, activity: { ...ready.activity, streakPending: true } });
+    await app.host.send('snapshot', { ...ready, activity: { ...ready.activity, queueCleared: false, dueReviews: 3 } });
+    expect(app.shows(lang === 'ru' ? 'Продолжить повторение' : 'Continue reviewing')).toBe(true);
+    expect(app.shows(text.streak)).toBe(true);
+    await app.host.send('snapshot', { ...ready, activity: { ...ready.activity, today: 0, queueCleared: false, dueReviews: 3 } });
+    expect(app.shows(text.startReviews)).toBe(true);
     expect(app.shows(reached)).toBe(false);
-    expect(app.shows(text.streakPending)).toBe(true);
+    await app.host.send('snapshot', { ...ready, activity: { kind: 'unavailable', streak: 7 } });
+    expect(app.shows(lang === 'ru' ? 'Последняя серия' : 'Last known streak')).toBe(true);
+    expect(app.shows(text.unavailable)).toBe(true);
     expect(app.layout(text.activity)).toEqual(history);
     await app.host.send('snapshot', { ...ready, prefs: { ...ready.prefs, animate: 'off' } });
     expect(app.shows(reached)).toBe(false);

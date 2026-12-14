@@ -60,11 +60,9 @@ internal object Study {
       val fresh = runCatching {
         val saved = app.cached
         if (last == null && !full) history.restore(saved, System.currentTimeMillis(), java.util.TimeZone.getDefault())
-        val result = JSONObject(StudyReader(app).readActivity(app, history, full))
-        if (result.optString("kind") == "ready") reconcileStreak(saved, result)
-        result
+        JSONObject(StudyReader(app).readActivity(app, history, full))
       }.onFailure { Reporting.failure("ankidroid.read",it) }.getOrNull()
-      val data = fresh ?: JSONObject().put("kind","unavailable")
+      val data = fresh ?: unavailableActivity(app.cached)
       if (data.optString("kind") == "loading") {
         // Deck selection changed during this read. Finish all requests with the new queue.
         refresh(app, full) { latest, success ->
@@ -96,7 +94,7 @@ internal object Study {
       "reviewTarget" -> today >= (target ?: 20)
       "newTarget" -> data.optInt("newToday") >= (target ?: 5)
       "finishDue" -> data.optBoolean("queueCleared")
-      "streakTarget" -> !data.optBoolean("streakPending") && streak > 0 && streak % (target ?: 7) == 0
+      "streakTarget" -> streak > 0 && streak % (target ?: 7) == 0
       else -> true
     }
     if (hit) Rewards(app).record(celebrationDay(),

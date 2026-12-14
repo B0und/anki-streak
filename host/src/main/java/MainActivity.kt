@@ -162,7 +162,7 @@ class MainActivity : ComponentActivity() {
         if (connected) shell.send("snapshot",snapshot())
         deliverCelebration()
         val friends = Friends(this)
-        if (result.optString("kind") == "ready" && !result.optBoolean("streakPending") && friends.signedIn) {
+        if (result.optString("kind") == "ready" && friends.signedIn) {
           scope.launch {
             runCatching { friends.report(result) }.onFailure {
               if (!isDestroyed && connected && !friends.signedIn) shell.send("sessionExpired", null)

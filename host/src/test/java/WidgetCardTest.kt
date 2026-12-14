@@ -15,7 +15,7 @@ class WidgetCardTest {
     assertEquals(64f, cell.frameDp.value, 0f)
   }
 
-  // Captured by evaluating v1.5.0's widgetProps and AnkiStreak JSX at the same bounds.
+  // Updated streak labels for the layout cases captured by evaluating v1.5.0's widgetProps and AnkiStreak JSX at the same bounds.
   @Test fun stableLayoutCases() {
     val catalog = JSONObject(File("../.nsh-build/assets/widgets.json").readText())
     val cases = JSONArray(checkNotNull(javaClass.getResource("/stable.json")).readText())
@@ -25,7 +25,7 @@ class WidgetCardTest {
       val happy = item.getBoolean("happy")
       val data = JSONObject().put("kind","ready").put("today",if(happy) 21 else 0)
         .put("newToday",3).put("dueReviews",3).put("streak",14).put("dailyReviewed",112)
-        .put("dailyLearned",12).put("streakPending",item.getBoolean("pending"))
+        .put("dailyLearned",12)
         .put("history",JSONObject("""{"counts":[1,0,1,1,0],"todayRow":4}"""))
       val theme = catalog.getJSONObject("themes").getJSONObject(item.getString("themeId"))
       val card = WidgetCard(item.getDouble("width").toFloat(),item.getDouble("height").toFloat(),

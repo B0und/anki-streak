@@ -10,7 +10,6 @@ class StudyZoneReceiver : BroadcastReceiver() {
     val preferences = studyZonePreferences(context)
     preferences.edit()
       .putLong("changes", preferences.getLong("changes", 0) + 1)
-      .putLong("changedAt", System.currentTimeMillis())
       .apply()
   }
 }

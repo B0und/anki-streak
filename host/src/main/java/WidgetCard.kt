@@ -38,7 +38,6 @@ internal data class WidgetCard(
   val textWidth = max(1f, w - (if (stacked) margin else imageLimit) - margin)
   val today = data.optInt("today")
   val streak = data.optInt("streak")
-  val pending = data.optBoolean("streakPending")
   val learned = data.optInt("newToday")
   val completed = listOf(today > 0, today >= reviewGoal, learned >= newGoal,
     data.optBoolean("queueCleared")).count { it }
@@ -51,14 +50,12 @@ internal data class WidgetCard(
     quests -> "widgetDailyQuests"
     pulse -> "pulseToday"
     week -> "widgetReviewed"
-    layout == "first" && pending -> "streakPending"
     layout == "first" -> if (narrow && short) "shortStreak" else "streak"
     narrow && short -> "shortReviews"
     else -> "reviewed"
   })
   val secondary = label(when {
     layout == "first" -> "widgetReviewCount"
-    pending -> "widgetStreakPending"
     narrow && short -> "widgetStreakCount"
     else -> "widgetStreak"
   }).replace("{count}", (if (layout == "first") today else streak).toString())

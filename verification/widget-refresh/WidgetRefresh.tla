@@ -28,7 +28,7 @@ ChangeTheme ==
 
 ChangeStreak ==
     /\ current.streak # "updated"
-    /\ current' = [current EXCEPT !.streak = IF current.streak = "confirmed" THEN "pending" ELSE "updated"]
+    /\ current' = [current EXCEPT !.streak = "updated"]
     /\ UNCHANGED <<queued, submitted, expectedAtHandoff>>
 
 ChangeLanguage ==

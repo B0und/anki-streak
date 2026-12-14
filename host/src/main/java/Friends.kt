@@ -90,7 +90,7 @@ class Friends(private val activity: Activity) {
       else -> error("Unknown operation")
     }
     if (data["id"] in listOf("signin","profile")) {
-      Study.current().takeIf { it.has("clock") && !it.optBoolean("streakPending") }?.let { runCatching { report(it) } }
+      Study.current().takeIf { it.has("clock") }?.let { runCatching { report(it) } }
     }
     val board = request("GET","leaderboard")
     if (board.has("failure")) board.put("signedIn", signedIn)

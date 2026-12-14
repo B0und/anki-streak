@@ -65,8 +65,8 @@ live.change({ prefs: { ...current.prefs, reviewTarget: '90', newTarget: '6' } })
 assert.deepEqual(render(), { ...previous, reviewTarget: '90', newTarget: '6' });
 live.change({ activity: { kind: 'ready', today: 1, queueCleared: false, dueReviews: 0 } });
 assert.equal(render().activity.queueCleared, false);
-live.change({ activity: { kind: 'unavailable' } });
-assert.deepEqual(render().activity, { kind: 'unavailable' });
+live.change({ activity: { kind: 'unavailable', streak: 9 } });
+assert.deepEqual(render().activity, { kind: 'unavailable', streak: 9 });
 live.change({ activity: { kind: 'ready', today: 0, streak: 7 } });
 assert.equal(render().happy, false);
 const resized = { width: 286, height: 267, size: 'tall', id: 1 } as const;

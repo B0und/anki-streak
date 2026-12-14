@@ -116,21 +116,31 @@ class StreakTest {
     .put("clock", JSONObject().put("at", hour * 3600000L).put("offset", offset * 3600000L)
       .put("changes",0).put("changedAt",0))
 
-  @Test fun normalDay() {
-    val now = sample(124, 9)
-    reconcileStreak(sample(100, 8), now)
-    assertEquals(9, now.getInt("streak"))
-    assertFalse(now.has("travel"))
+  @Test fun consecutiveStudyDaysSurviveClockChangesAndRestart() {
+    var cache = HistoryCache()
+    for (day in 0..365) {
+      val key = when (day) {
+        0 -> HistoryKey(100, "Europe/Berlin", 3600000, 0)
+        1 -> HistoryKey(125, "Europe/Berlin", 7200000, 0)
+        2 -> HistoryKey(156, "Asia/Tokyo", 32400000, 1)
+        else -> HistoryKey(150L + (day - 3) * 24, "Asia/Tokyo", 32400000, 1)
+      }
+      if (day == 4) cache = HistoryCache()
+      val days = cache.read(key, false) { if (it <= 6 + day) 1 else 0 }
+      assertEquals(6 + day, studyStreak(days.streak, 0))
+      assertEquals(7 + day, studyStreak(days.streak, 150))
+    }
+    val gap = cache.read(HistoryKey(9000, "UTC", 0, 2), false) { if (it == 1) 0 else 5 }
+    assertEquals(0, studyStreak(gap.streak, 0))
+    assertEquals(1, studyStreak(gap.streak, 1))
   }
 
-  @Test fun uncertainTravelPreservesCreditUntilGap() {
-    val now = sample(104, 1, 5)
-    reconcileStreak(sample(100, 8), now)
-    assertEquals(8, now.getInt("streak"))
-    assertTrue(now.getBoolean("streakPending"))
-    val later = sample(200, 1, 5)
-    reconcileStreak(now, later)
-    assertFalse(later.has("streakPending"))
-    assertEquals(1, later.getInt("streak"))
+  @Test fun failedReadKeepsOnlyTheLastHistoryBasedCount() {
+    val old = sample(10, 7).put("completedStreak", 14).put("streakPending", true)
+    val failed = unavailableActivity(old)
+    assertEquals("unavailable", failed.getString("kind"))
+    assertEquals(15, failed.getInt("streak"))
+    assertEquals(2, failed.length())
+    assertFalse(unavailableActivity(null).has("streak"))
   }
 }

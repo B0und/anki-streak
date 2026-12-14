@@ -62,7 +62,8 @@ internal fun WidgetCard.content(portrait: Int, preview: Boolean) {
               "unavailable" -> "reviewsUnavailable"
               else -> "connectWidget"
             }
-            metric(label(status), ivory, 13f, base.padding(start=8.dp), lines=3)
+            val message = if (data.has("streak")) label("widgetStreak").replace("{count}", streak.toString()) + "\n" + label(status) else label(status)
+            metric(message, ivory, 13f, base.padding(start=8.dp), lines=3)
           }
         } else Column {
           Box(base.size(w.frameDp,available.frameDp)) {
@@ -185,7 +186,7 @@ private fun WidgetCard.pulseCard(root: GlanceModifier, image: ImageProvider) {
   val detail = color(colors.getString("value"))
   val labelColor = color(colors.getString("label"))
   val metrics = listOf(
-    Triple(label(if(pending) "streakPendingShort" else "pulseStreak"), streak.toString(), R.drawable.widget_pulse_streak),
+    Triple(label("pulseStreak"), streak.toString(), R.drawable.widget_pulse_streak),
     Triple(label("pulseReviews"), reviews, R.drawable.widget_pulse_reviews),
     Triple(label("pulseNew"), newCards, R.drawable.widget_pulse_new))
   val inset = pulseInset

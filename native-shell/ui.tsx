@@ -38,6 +38,7 @@ export function Button(p: {
   minHeight?: number;
   singleLine?: boolean;
   icon?: keyof typeof iconPaths;
+  trailingIcon?: keyof typeof iconPaths;
   detail?: string;
 }) {
   const tint = () => (p.primary ? c().onAccent : c().accent);
@@ -69,6 +70,7 @@ export function Button(p: {
       >
         {p.busyLabel || p.label}
       </Text>
+      <If when={p.trailingIcon}>{(name) => <Icon name={name()} size={20} color={tint()} />}</If>
       <If when={p.detail}>
         <Text style={{ color: tint(), fontSize: 13 }}>{p.detail}</Text>
       </If>

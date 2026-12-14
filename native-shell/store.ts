@@ -160,8 +160,8 @@ function snapshot(data: Snapshot, first: boolean) {
     const hits = [
       longest > 0,
       !!activity.queueCleared,
-      !activity.streakPending && longest >= 7,
-      !activity.streakPending && longest >= 30,
+      longest >= 7,
+      longest >= 30,
     ];
     const fresh = awards.filter((id, i) => hits[i] && !earned.has(id));
     if (fresh.length) {

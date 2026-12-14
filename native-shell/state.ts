@@ -1,7 +1,6 @@
 export type Activity = {
   kind: string;
   streak?: number;
-  streakPending?: boolean;
   today?: number;
   newToday?: number;
   dueReviews?: number;

@@ -21,12 +21,6 @@ msgstr "{count, plural, one {# week} other {# weeks}}"
 msgid "every"
 msgstr "{count, plural, one {Every day} other {Every # days}}"
 
-#. Short widget streak count while a travel day is unconfirmed.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetStreakPending"
-msgstr "{count} · pending"
-
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "questsComplete"
@@ -783,12 +777,6 @@ msgstr "Open your collection in AnkiDroid, then refresh."
 msgid "installer"
 msgstr "Opening Android installer…"
 
-#. Short status under the widget’s last confirmed streak number.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "streakPendingShort"
-msgstr "pending"
-
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "previewUnavailable"
@@ -1032,12 +1020,6 @@ msgstr "Streak First"
 #: src/messages.ts
 msgid "streakTarget"
 msgstr "Streak milestones"
-
-#. Streak status after a time-zone change while a study day is unconfirmed.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "streakPending"
-msgstr "Streak pending"
 
 #. js-lingui-explicit-id
 #: src/messages.ts

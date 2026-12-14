@@ -1,6 +1,6 @@
 import { calculateStudy, isStudyInput } from './study';
 import { UpdateBar } from './Update';
-import { host, mount, View, Scroll, Text, computed, effect, safeAreaInsets, setColorScheme, windowSize } from 'nsh';
+import { createMotion, host, mount, View, Scroll, Text, computed, effect, safeAreaInsets, setColorScheme, windowSize } from 'nsh';
 import { Icon } from './art';
 import { Medal } from './medal';
 import { Home } from './Home';
@@ -218,6 +218,20 @@ function Intro() {
     </Scroll>
   );
 }
+function StudyRefresh() {
+  const spin = createMotion({ enter: 'spin' });
+  return (
+    <View style={{ ...row, gap: 5, maxWidth: '30%' }}>
+      <View style={spin.style}>
+        <Icon name="refresh-ccw" size={16} color={c().accent} />
+      </View>
+      <Text adjustsFontSizeToFit style={{ color: c().muted, fontSize: 13, numberOfLines: 1, flexShrink: 1 }}>
+        {t('refreshing')}
+      </Text>
+    </View>
+  );
+}
+
 function Screen() {
   const page = computed(() => state().page);
   const sub = () => !tabs.some((tab) => tab === page());
@@ -248,6 +262,9 @@ function Screen() {
             ? 'Anki Streak'
             : settingsTitle(page() === 'layouts' ? 'widgetLayouts' : page())}
         </Text>
+        <If when={page() === 'home' && state().savedHome && (state().checkingStudy || state().refreshing)}>
+          <StudyRefresh />
+        </If>
       </View>
       <Each of={[page()]} key={(id) => id}>
         {(id) => (

@@ -12,6 +12,7 @@ await mock.module('nsh', () => ({
   },
   computed: <T>(fn: () => T) => fn,
   cleanup() {},
+  Storage: { getItem: async () => null },
   host: {
     call(id: string) {
       signals.push(id);

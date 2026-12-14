@@ -4,6 +4,7 @@ import { start, watchReleases } from './generated/actor';
 import { characters, labels, palettes, themeIds, version, bundledBuild, installedChannel } from './generated/data';
 import type { State, Snapshot, Board, Goals, DownloadSample } from './state';
 
+import { readHome, rememberHome } from './homeCache';
 import { initialState } from './state';
 const initial = initialState(installedChannel);
 export const state = signal(initial);
@@ -26,6 +27,7 @@ export function local(en: string, ru: string) {
   return russian() ? ru : en;
 }
 export function post(id: string, value?: unknown) {
+  if (id === 'studyTick') change({ checkingStudy: true });
   if (id === 'decks') change({ deckStatus: 'loadingDueDecks' });
   if (id === 'refresh') change({ refreshing: true, syncStatus: 'refreshing', status: '' });
   host.post('action', { id, value });
@@ -124,7 +126,7 @@ export function onboard(step: number) {
 }
 export const awards = ['firstReview', 'clearQueue', 'weekStreak', 'monthStreak'] as const;
 export type Award = (typeof awards)[number];
-function snapshot(data: Snapshot, first: boolean) {
+function snapshot(data: Snapshot, first: boolean, previous = state().savedHome) {
   const { activity, prefs, dark, ru, signedIn } = data;
   const { excluded, ...settings } = prefs;
   const step = first && data.onboard ? 1 : state().step;
@@ -136,6 +138,8 @@ function snapshot(data: Snapshot, first: boolean) {
   if (!signedIn && state().signedIn) signOut('unauthorized');
   change({
     connected: true,
+    savedHome: rememberHome(activity, previous),
+    checkingStudy: activity.kind === 'loading',
     prefs: settings,
     deckStatus: state().page === 'excludedDueDecks' ? state().deckStatus : undefined,
     activity,
@@ -181,14 +185,19 @@ function invite(code: string) {
 }
 export function readSnapshot() {
   change({ status: '' });
-  void host.call<Snapshot>('connect')
-    .then((s) => snapshot(s, true))
+  void readHome().then(async (saved) => {
+    const data = await host.call<Snapshot>('connect');
+    snapshot(data, true, saved);
+  })
     .catch(() => change({ status: 'Offline' }));
 }
 export function connect() {
   const watcher = watchReleases(() => void checkRelease(false), () => post('studyTick'));
   watcher.active(true);
-  host.on<boolean>('active', watcher.active);
+  host.on<boolean>('active', (active) => {
+    watcher.active(active);
+    if (active) change({ checkingStudy: true });
+  });
   host.on<boolean>('installAllowed', (allowed) => {
     if (!state().ready || state().apkStatus !== 'permission') return;
     if (allowed) void install();

@@ -56,6 +56,8 @@ export type State = {
   notificationsAllowed?: boolean;
   lastCheck?: string;
   refreshing?: boolean;
+  savedHome?: Activity;
+  checkingStudy?: boolean;
   syncStatus?: string;
   deckStatus?: string;
   link?: string;

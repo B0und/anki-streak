@@ -808,3 +808,45 @@ runTest('a study worker posts one result without opening Home or checking for up
   }]);
   app.dispose();
 });
+
+runTest('Home keeps the last read and review action visible while the next read is pending', async () => {
+  for (const ru of [false, true]) {
+    const labelsForApp = labels[ru ? 'ru' : 'en'];
+    const ready = { ...connected, ru, activity: {
+      ...connected.activity, history: { counts: Array.from({ length: 119 }, (_, i) => i >= 112 ? 21 : 0), todayRow: 3 },
+      queueCleared: false, dueReviews: 1,
+    } };
+    const app = await open('./App.tsx', {
+      width: 320, height: 900,
+      host: { handlers: { connect: () => ready, check: () => null, action: () => null } },
+    });
+    const storage = app.storage();
+    app.dispose();
+    const cold = await open('./App.tsx', {
+      width: 320, height: 900, storage,
+      host: { handlers: { connect: () => ({ ...warmingUp, ru, prefs: { theme: 'emilia' } }), check: () => null, action: () => null } },
+    });
+    expect(cold.shows('21')).toBe(true);
+    expect(cold.shows(labelsForApp.refreshing)).toBe(true);
+    expect(cold.shows(labelsForApp.weekStreakAward)).toBe(false);
+    await cold.host.send('snapshot', ready);
+    expect(cold.shows(labelsForApp.refreshing)).toBe(false);
+    const button = ru ? 'Продолжить повторение' : 'Continue reviewing';
+    const history = cold.layout(labelsForApp.activity);
+    await cold.host.send('snapshot', { ...warmingUp, ru });
+    expect(cold.shows('21')).toBe(true);
+    expect(cold.shows(button)).toBe(true);
+    expect(cold.shows(labelsForApp.refreshing)).toBe(true);
+    expect(cold.layout(labelsForApp.activity)).toEqual(history);
+    await cold.host.send('snapshot', { ...ready, activity: { ...ready.activity, today: 45 } });
+    expect(cold.shows('45')).toBe(true);
+    expect(cold.shows(labelsForApp.refreshing)).toBe(false);
+    await cold.host.send('snapshot', { ...ready, activity: { kind: 'unavailable' } });
+    expect(cold.shows('45')).toBe(true);
+    expect(cold.shows(labelsForApp.unavailable)).toBe(true);
+    await cold.host.send('snapshot', { ...ready, activity: { kind: 'permission' } });
+    expect(cold.shows('45')).toBe(false);
+    expect(cold.shows(labelsForApp.connect)).toBe(true);
+    cold.dispose();
+  }
+});

@@ -3,13 +3,21 @@ import { Laurels, ReviewStamp } from './art';
 import { colors as c, local, t, state, character, post, change, excludedCount } from './store';
 import { Button, Label, Portrait, row, display } from './ui';
 
+// Only Home can display a saved read. Other consumers still see the host's live status.
+const activity = computed(() => {
+  const { activity: live, savedHome } = state();
+  if (savedHome && live.kind === 'loading') return savedHome;
+  if (savedHome && live.kind === 'unavailable') return { ...savedHome, ...live };
+  return live;
+});
+
 function History() {
   // Page insets, weekday labels and 17 gaps.
   const side = computed(() => {
     const width = Math.min(windowSize().width, 640) - 40 - 26 - 17 * 3;
     return Math.max(1, Math.floor(width / 17));
   });
-  const history = computed(() => state().activity.history);
+  const history = computed(() => activity().history);
   const today = computed(() => 112 + (history()?.todayRow ?? 6));
   const cells = computed(() => {
     const values = history()?.counts.slice(-today() - 1) ?? [];
@@ -72,7 +80,7 @@ function StreakMilestone() {
       (prefs.animate !== 'off' || (prefs.notifications === 'on' && notificationsAllowed !== false));
   });
   const remaining = computed(() => {
-    const { streak = 0, today } = state().activity;
+    const { streak = 0, today } = activity();
     const progress = streak % streakTarget();
     // At a multiple carried over from yesterday, today's review begins a new interval.
     return progress === 0 && streak > 0 && today ? 0 : streakTarget() - progress;
@@ -80,7 +88,7 @@ function StreakMilestone() {
   return (
     <If when={enabled()}>
       <View style={{ minHeight: 64, width: '84%', gap: 7 }}>
-        <If when={state().activity.kind === 'ready'}>
+        <If when={activity().kind === 'ready'}>
           <View style={{ height: 5, backgroundColor: c().line, borderRadius: 3 }}>
             <View style={{
               height: 5, borderRadius: 3, backgroundColor: c().accent,
@@ -102,7 +110,6 @@ function StreakMilestone() {
 }
 
 export function Home() {
-  const activity = computed(() => state().activity);
   const animate = computed(() => state().celebrate && !state().award && !state().step);
   const elapsed = signal(1200);
   effect(() => {

@@ -45,6 +45,9 @@ export type State = {
   update?: { version: string; size: number; notes?: string };
   prompt?: boolean;
   stagedBuild?: number;
+  restartPrompt?: boolean;
+  downloadingBuild?: number;
+  otaFailure?: 'check' | 'download';
   apkStatus?: ApkStatus;
   checking?: boolean;
   updating?: boolean;

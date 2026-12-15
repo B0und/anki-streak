@@ -293,14 +293,21 @@ let sequence = 0;
 
 const canPrefetch = () => host.call<boolean>('canPrefetch', null).catch(() => false);
 
-async function stageInterface(ticket: number) {
-  if (state().prefs.autoDownload === 'off') return;
-  if (!(await canPrefetch()) || ticket !== sequence) return;
+async function stageInterface(ticket: number, manual: boolean) {
+  const permitted = async () => manual || (state().prefs.autoDownload !== 'off' && await canPrefetch());
+  if (!(await permitted()) || ticket !== sequence) return;
   const pkg = await checkForPackage();
   if (!pkg || pkg.build <= Math.max(bundledBuild, build(), state().stagedBuild ?? 0) || ticket !== sequence) return;
-  if (!(await canPrefetch()) || ticket !== sequence || state().prefs.autoDownload === 'off') return;
-  await downloadPackage();
-  change({ stagedBuild: pkg.build });
+  if (!(await permitted()) || ticket !== sequence) return;
+  change({ downloadingBuild: pkg.build });
+  try {
+    await downloadPackage();
+    change({ stagedBuild: pkg.build, restartPrompt: true, otaFailure: undefined });
+  } catch {
+    if (manual && ticket === sequence) change({ otaFailure: 'download' });
+  } finally {
+    change({ downloadingBuild: undefined });
+  }
 }
 
 export async function checkRelease(manual = true) {
@@ -309,7 +316,7 @@ export async function checkRelease(manual = true) {
   if (!manual && (channel !== installedChannel || Date.now() - lastCheck < 300_000)) return;
   if (channel === installedChannel) lastCheck = Date.now();
   const ticket = ++sequence;
-  change({ checking: true, apkStatus: manual ? 'checking' : state().apkStatus });
+  change({ checking: true, otaFailure: undefined, apkStatus: manual ? 'checking' : state().apkStatus });
   try {
     let apkFailed = false;
     const update = await host.call<State['update'] | null>('check', channel, { timeout: 35_000 }).catch(() => {
@@ -318,9 +325,9 @@ export async function checkRelease(manual = true) {
     });
     if (ticket !== sequence) return;
     if (!update && channel === installedChannel && !ready) {
-      // The signed package loader activates a staged interface at the next launch.
-      // A failed interface check must not turn a successful APK check into an error.
-      await stageInterface(ticket).catch(() => undefined);
+      await stageInterface(ticket, manual).catch(() => {
+        if (manual && ticket === sequence) change({ otaFailure: 'check' });
+      });
       if (ticket !== sequence) return;
     }
     if (!update && apkFailed) throw new Error('Release check failed');
@@ -347,7 +354,7 @@ export async function checkRelease(manual = true) {
       ready: false,
       prompt: !!update && channel === installedChannel && (!same || state().prompt),
       retry: false,
-      apkStatus: update || !manual ? undefined
+      apkStatus: update || !manual || state().otaFailure || (channel === installedChannel && state().stagedBuild) ? undefined
         : channel === installedChannel ? 'upToDate'
         : channel === 'beta' ? 'noBeta' : 'noStable',
     });
@@ -359,7 +366,7 @@ export async function checkRelease(manual = true) {
   }
 }
 export function selectChannel(id: string) {
-  if (state().updating || state().channel === id) return;
+  if (state().updating || state().downloadingBuild || state().channel === id) return;
   if (id !== installedChannel) lastCheck = 0;
   change({
     channel: id === 'beta' ? 'beta' : 'stable',

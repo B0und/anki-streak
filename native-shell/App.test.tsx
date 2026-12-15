@@ -850,3 +850,53 @@ runTest('Home keeps the last read and review action visible while the next read 
     cold.dispose();
   }
 });
+
+runTest('manual OTA prompts for restart only after download and keeps instructions in Settings', async () => {
+  let attempts = 0;
+  const app = await open('./App.tsx', {
+    width: 320, height: 800,
+    host: { handlers: {
+      connect: () => ({ ...snapshot, prefs: { ...snapshot.prefs, autoDownload: 'off' } }),
+      check: () => null, canPrefetch: () => false, action: () => null,
+    } },
+    modules: { 'nsh/updater': {
+      checkForPackage: () => ({ build: 999_999, version: 'test', size: 100 }),
+      downloadPackage: () => { if (++attempts === 1) throw new Error('offline'); },
+    } },
+  });
+  const title = 'Restart to apply OTA 999999';
+  await app.press('Settings');
+  await app.press('App updates');
+  await app.press('Check for updates');
+  expect(app.shows('OTA download failed.')).toBe(true);
+  expect(app.shows(title)).toBe(false);
+  await app.press('Try again');
+  expect(app.shows(title)).toBe(true);
+  expect(app.texts().some((text) => text.endsWith('is up to date.'))).toBe(false);
+  await app.press('label:' + labels.en.updateLater);
+  expect(app.shows(title)).toBe(true);
+  await app.press('Home');
+  expect(app.shows(title)).toBe(false);
+  expect(attempts).toBe(2);
+  app.dispose();
+});
+
+runTest('automatic OTA shows a dismissible prompt once per downloaded build', async () => {
+  const app = await open('./App.tsx', {
+    host: { handlers: { connect: () => snapshot, check: () => null, canPrefetch: () => true, action: () => null } },
+    modules: { 'nsh/updater': {
+      checkForPackage: () => ({ build: 999_999, version: 'test', size: 100 }),
+      downloadPackage: () => null,
+    } },
+  });
+  const title = 'Restart to apply OTA 999999';
+  expect(app.shows(title)).toBe(true);
+  await app.press('label:' + labels.en.updateLater);
+  expect(app.shows(title)).toBe(false);
+  await app.press('Settings');
+  await app.press('App updates');
+  await app.press('Check for updates');
+  expect(app.shows(title)).toBe(true);
+  expect(app.shows(labels.en.updateLater)).toBe(false);
+  app.dispose();
+});

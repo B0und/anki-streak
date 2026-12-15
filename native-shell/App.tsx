@@ -1,5 +1,5 @@
 import { calculateStudy, isStudyInput } from './study';
-import { UpdateBar } from './Update';
+import { RestartNotice, UpdateBar } from './Update';
 import { createMotion, host, mount, View, Scroll, Text, computed, effect, safeAreaInsets, setColorScheme, windowSize } from 'nsh';
 import { Icon } from './art';
 import { Medal } from './medal';
@@ -299,6 +299,9 @@ function Screen() {
       </If>
       <If when={state().undo && ['settings', 'rewards'].includes(page())}>
         <GoalNotice />
+      </If>
+      <If when={state().restartPrompt && state().stagedBuild && !state().update}>
+        <RestartNotice />
       </If>
       <If when={selected() !== 'settings' && state().prompt && state().update}>
         <UpdateBar />

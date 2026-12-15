@@ -1,4 +1,4 @@
-import { UpdateAction } from './Update';
+import { RestartNotice, UpdateAction } from './Update';
 import { version, installedChannel } from './generated/data';
 import { View, Text, computed, safeAreaInsets, windowSize } from 'nsh';
 import { Input, Switch, Sheet } from 'nsh/base';
@@ -486,6 +486,9 @@ function Rewards() {
 function Updates() {
   return (
     <View style={{ gap: 14 }}>
+      <If when={state().stagedBuild && !state().restartPrompt && !state().update}>
+        <RestartNotice />
+      </If>
       <Card title={t('releaseChannel')}>
         <Label value={version + ' · NSH ' + build()} />
         <Choices values={['stable', 'beta']} selected={state().channel} select={selectChannel} />
@@ -520,8 +523,10 @@ function Updates() {
             <Button
               icon="download"
               primary
-              label={t('check')}
-              busyLabel={state().checking ? t('checking') : undefined}
+              label={state().otaFailure ? local('Try again', 'Повторить') : t('check')}
+              busyLabel={state().downloadingBuild
+                ? local(`Downloading OTA ${state().downloadingBuild}…`, `Загрузка OTA ${state().downloadingBuild}…`)
+                : state().checking ? t('checking') : undefined}
               tap={() => void checkRelease()}
             />
           }
@@ -537,14 +542,16 @@ function Updates() {
         </If>
         <View style={{ minHeight: 20 }}>
           <Text accessibilityLiveRegion="polite" style={{ color: c().muted, fontSize: 14, lineHeight: 20 }}>
-            {state().status || (!state().updating && (!state().checking || state().update) && apkMessage()) || ''}
+            {state().otaFailure === 'download' ? local('OTA download failed.', 'Не удалось загрузить OTA.')
+              : state().otaFailure === 'check' ? local('Could not check for OTA updates.', 'Не удалось проверить обновления OTA.')
+              : state().status || (!state().updating && (!state().checking || state().update) && apkMessage()) || ''}
           </Text>
         </View>
       </Card>
       <Label
         value={local(
-          'Interface updates download quietly on unmetered networks when auto-download is on. They apply the next time the app starts. Android asks before installing an APK.',
-          'При включённой автозагрузке обновления интерфейса загружаются в фоне по безлимитной сети и применяются при следующем запуске. Установку APK нужно подтвердить в Android.',
+          'Manual checks download interface updates even on mobile data. Automatic downloads use unmetered networks. Android asks before installing an APK.',
+          'При ручной проверке обновления интерфейса скачиваются и по мобильной сети. Автозагрузка работает только в безлимитных сетях. Установку APK нужно подтвердить в Android.',
         )}
       />
     </View>

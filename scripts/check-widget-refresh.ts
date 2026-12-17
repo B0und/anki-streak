@@ -4,6 +4,10 @@ import { start } from '../src/shellState';
 import { calculateStudy } from '../native-shell/study';
 import { widgetSnapshot } from '../native-shell/widgetSnapshot';
 
+const widgetInfo = await Bun.file(new URL('../host/src/main/res/xml/widget.xml', import.meta.url)).text();
+const updatePeriod = Number(widgetInfo.match(/android:updatePeriodMillis="(\d+)"/)?.[1]);
+assert.ok(updatePeriod >= 1_800_000, 'widget must schedule system background refreshes');
+
 const initial = initialState('stable');
 const frames: State[] = [];
 const actor = start(initial, (state) => frames.push(state));

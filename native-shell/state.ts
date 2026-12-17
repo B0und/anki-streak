@@ -15,6 +15,7 @@ export type Bounds = { width: number; height: number; size: 'compact' | 'tall'; 
 export type Snapshot = {
   sizes?: Bounds[];
   notificationsAllowed?: boolean;
+  accessibilityEnabled?: boolean;
   lastCheck?: string;
   prefs: Omit<Preferences, 'excluded'> & { excluded?: string[] };
   activity: Activity;
@@ -57,6 +58,7 @@ export type State = {
   sizes: Bounds[];
   widgetId?: number;
   notificationsAllowed?: boolean;
+  accessibilityEnabled?: boolean;
   lastCheck?: string;
   refreshing?: boolean;
   savedHome?: Activity;

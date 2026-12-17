@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
           val reason=when(key) {
             "share" -> "inviteShareFailed"; "theme" -> "themeError"; "transparency" -> "transparencyError"
             "permission" -> "permissionError"; "open" -> "openError"; "pin" -> "pinFallback"
+            "accessibility" -> "accessibilityError"
             else -> "settingsError"
           }
           shell.send("actionError",reason)
@@ -141,6 +142,7 @@ class MainActivity : ComponentActivity() {
       .put("onboard",Rewards(this).shouldOnboard()).put("ru",resources.configuration.locales[0].language == "ru")
       .put("dark",resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
       .put("notificationsAllowed",Rewards(this).canPostMilestone())
+      .put("accessibilityEnabled",accessibilityServiceEnabled())
       .put("lastCheck",settings.getLong("lastCheck",0).takeIf { it>0 }?.let { android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(it)) })
       .put("signedIn",Friends(this).signedIn)
   }
@@ -192,6 +194,7 @@ class MainActivity : ComponentActivity() {
       "pin" -> if (!manager.isRequestPinAppWidgetSupported || !manager.requestPinAppWidget(provider,null,null))
         android.widget.Toast.makeText(this,widgetLabels().getString("pinFallback"),android.widget.Toast.LENGTH_LONG).show()
       "notificationSettings" -> Rewards(this).openSettings()
+      "accessibility" -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
       "copy" -> getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Anki Streak",value as String))
       "settings" -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))
       "share" -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,value as String),null))

@@ -45,42 +45,80 @@ internal object Study {
     else JSONObject().put("kind","loading")
   }
   private val callbacks = mutableListOf<(JSONObject,Boolean) -> Unit>()
+  private const val EVENT_COALESCE_MS = 1_000L
+  @Volatile private var lastReadAt = 0L
+  private var pendingEventOnly = false
 
-  @Synchronized fun refresh(context: Context, force: Boolean = false, done: (JSONObject,Boolean) -> Unit) {
-    rebuild = rebuild || force
-    callbacks.add(done)
-    if (callbacks.size > 1) return
+  fun refresh(context: Context, force: Boolean = false, event: Boolean = false, done: (JSONObject,Boolean) -> Unit) {
+    if (event) {
+      val snapshot = synchronized(this) {
+        val elapsed = System.currentTimeMillis() - lastReadAt
+        if (elapsed in 0 until EVENT_COALESCE_MS) current() else null
+      }
+      if (snapshot != null) {
+        done(snapshot, snapshot.optString("kind") == "ready")
+        return
+      }
+    }
+    refreshInternal(context, force, event, done)
+  }
+
+  private fun refreshInternal(context: Context, force: Boolean, event: Boolean, done: (JSONObject,Boolean) -> Unit) {
+    synchronized(this) {
+      rebuild = rebuild || force
+      callbacks.add(done)
+      if (callbacks.size > 1) {
+        pendingEventOnly = pendingEventOnly && event
+        return
+      }
+      pendingEventOnly = event
+      lastReadAt = System.currentTimeMillis()
+    }
     val app = context.applicationContext
     worker.execute {
-      // Requests arriving after this point may carry new Anki permission or deck choices.
-      val (listeners, full) = synchronized(this) {
-        (callbacks.toList() to rebuild).also { callbacks.clear(); rebuild = false }
-      }
-      val ticket = publication.begin()
-      val fresh = runCatching {
-        val saved = app.cached
-        if (last == null && !full) history.restore(saved, System.currentTimeMillis(), java.util.TimeZone.getDefault())
-        JSONObject(StudyReader(app).readActivity(app, history, full))
-      }.onFailure { Reporting.failure("ankidroid.read",it) }.getOrNull()
-      val data = fresh ?: unavailableActivity(app.cached)
-      if (data.optString("kind") == "loading") {
-        // Deck or reward settings changed while the study rules were running.
-        refresh(app, full) { latest, success ->
-          listeners.forEach { runCatching { it(latest, success) } }
+      try {
+        // Requests arriving after this point may carry new Anki permission or deck choices.
+        val (listeners, full, eventOnly) = synchronized(this) {
+          Triple(callbacks.toList(), rebuild, pendingEventOnly).also {
+            callbacks.clear(); rebuild = false; pendingEventOnly = false
+          }
         }
-        return@execute
+        val ticket = publication.begin()
+        val fresh = runCatching {
+          val saved = app.cached
+          if (last == null && !full) history.restore(saved, System.currentTimeMillis(), java.util.TimeZone.getDefault())
+          JSONObject(StudyReader(app).readActivity(app, history, full))
+        }.onFailure { Reporting.failure("ankidroid.read",it) }.getOrNull()
+        if (fresh == null && eventOnly) {
+          val ready = (last ?: app.cached)?.takeIf { it.optString("kind") == "ready" }
+          if (ready != null) {
+            last = ready
+            listeners.forEach { runCatching { it(ready, false) } }
+            return@execute
+          }
+        }
+        val data = fresh ?: unavailableActivity(app.cached)
+        if (data.optString("kind") == "loading") {
+          // Deck or reward settings changed while the study rules were running.
+          refreshInternal(app, full, eventOnly) { latest, success ->
+            listeners.forEach { runCatching { it(latest, success) } }
+          }
+          return@execute
+        }
+        if (data.optString("kind") != "ready") history.clear()
+        last = data
+        if (data.optString("kind") == "ready") {
+          runCatching {
+            app.settings.edit().putString("last-review-activity", history.snapshot(data))
+              .putLong("lastCheck",System.currentTimeMillis()).apply()
+            reward(app, data)
+          }.onFailure { Reporting.failure("ankidroid.save",it) }
+        }
+        val success = runCatching { publish(app, data, ticket) }.getOrDefault(false) && fresh != null
+        listeners.forEach { runCatching { it(data,success) } }
+      } finally {
+        lastReadAt = System.currentTimeMillis()
       }
-      if (data.optString("kind") != "ready") history.clear()
-      last = data
-      if (data.optString("kind") == "ready") {
-        runCatching {
-          app.settings.edit().putString("last-review-activity", history.snapshot(data))
-            .putLong("lastCheck",System.currentTimeMillis()).apply()
-          reward(app, data)
-        }.onFailure { Reporting.failure("ankidroid.save",it) }
-      }
-      val success = runCatching { publish(app, data, ticket) }.getOrDefault(false) && fresh != null
-      listeners.forEach { runCatching { it(data,success) } }
     }
   }
   private fun reward(app: Context, data: JSONObject) {

@@ -2,8 +2,8 @@
 
 ## Effect boundaries
 
-- Decode provider, network, and native responses with Effect Schema at their boundary. Derive domain types from the schemas and pass those types through callers. [AnkiDroid activity](../src/activity.ts) · [Release decoding](../src/appUpdateRelease.ts)
-- Run Effect at actor or native entry points and pass through the caller's cancellation signal. Use scoped acquisition for resources that need cleanup. Keep frame callbacks and Android background jobs in their platform lifecycle. [Widget refresh](../src/widgetRefresh.ts)
+- Decode provider, network, and native responses with Effect Schema at their boundary. Derive domain types from the schemas and pass those types through callers. [Friends protocol](../src/friendsProtocol.ts) · [Android study reader](../host/src/main/java/StudyReader.kt)
+- Run Effect at actor or native entry points and pass through the caller's cancellation signal. Use scoped acquisition for resources that need cleanup. Keep frame callbacks and Android background jobs in their platform lifecycle. [Widget refresh](../host/src/main/java/Widgets.kt)
 - Test through the normal entry point and substitute platform services at their boundary. Use a test clock for timing. For retryable writes, exercise a partial failure followed by a retry.
 
 ## Lint changes

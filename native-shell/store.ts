@@ -151,6 +151,7 @@ function snapshot(data: Snapshot, first: boolean, previous = state().savedHome) 
     sizes,
     size,
     notificationsAllowed: data.notificationsAllowed,
+    accessibilityEnabled: data.accessibilityEnabled,
     lastCheck: data.lastCheck,
   });
   if (activity.kind === 'ready') {

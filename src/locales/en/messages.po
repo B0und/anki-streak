@@ -66,6 +66,12 @@ msgstr "{speed} kB/s"
 msgid "downloadSpeedMb"
 msgstr "{speed} MB/s"
 
+#. Button that opens Android Accessibility settings for the Anki Streak refresh service.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "accessibilitySettings"
+msgstr "Accessibility settings"
+
 #. Heading for sign-out and account deletion.
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
@@ -175,6 +181,12 @@ msgstr "AnkiDroid connected"
 msgid "sync"
 msgstr "AnkiDroid sync"
 
+#. Button that opens Android's app info screen for Anki Streak.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "appInfo"
+msgstr "App info"
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "updates"
@@ -184,6 +196,12 @@ msgstr "App updates"
 #: src/messages.ts
 msgid "appearance"
 msgstr "Appearance"
+
+#. Title of the setting that refreshes the widget when AnkiDroid opens or closes.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "automaticRefresh"
+msgstr "Automatic refresh"
 
 #. Compact widget label for average new cards answered per day. Keep it short.
 #. js-lingui-explicit-id
@@ -338,6 +356,12 @@ msgstr "Couldn’t check for updates. Try again."
 #: src/messages.ts
 msgid "unavailableDueDecks"
 msgstr "Couldn’t load decks. Open AnkiDroid and check its access permissions."
+
+#. Error when Android Accessibility settings cannot be opened.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "accessibilityError"
+msgstr "Couldn’t open Accessibility settings."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -741,11 +765,29 @@ msgstr "No friends yet."
 msgid "noReviewsDue"
 msgstr "No reviews due today"
 
+#. Automatic refresh status when the Android accessibility service is disabled.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "automaticRefreshOff"
+msgstr "Off"
+
 #. Section for reports too old to rank.
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts
 msgid "socialStaleScores"
 msgstr "Older streaks"
+
+#. Automatic refresh status when the Android accessibility service is enabled.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "automaticRefreshOn"
+msgstr "On"
+
+#. Instructions for allowing restricted settings on sideloaded Android 13+ apps.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "automaticRefreshRestricted"
+msgstr "On Android 13+, if access is restricted: App info → ⋮ → Allow restricted settings, then enable the Anki Streak automatic refresh service."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -809,6 +851,12 @@ msgstr "Ready when you are."
 msgid "refresh"
 msgstr "Refresh"
 
+#. Explains what the Android accessibility service does and does not observe.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "automaticRefreshDetail"
+msgstr "Refreshes the widget when AnkiDroid opens or closes. Only window changes are observed; screen content is not read."
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "refreshing"
@@ -861,7 +909,7 @@ msgstr "Review celebrations"
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "syncDetail"
-msgstr "Review data is read from AnkiDroid when you open or return to Anki Streak, when you tap Refresh, and in the background. Android schedules background checks at least 15 minutes apart. AnkiDroid events aren’t used."
+msgstr "Review data is read from AnkiDroid when you open or return to Anki Streak, when you tap Refresh, and in the background. Android schedules background checks at least 15 minutes apart. With automatic refresh enabled, the widget also updates when AnkiDroid opens or closes."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -1142,6 +1190,12 @@ msgstr "tue"
 #: src/messages.ts
 msgid "tuesday"
 msgstr "Tue"
+
+#. Shown when the Android host is too old to report automatic refresh status.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "automaticRefreshUpdate"
+msgstr "Update Anki Streak to enable automatic refresh."
 
 #. js-lingui-explicit-id
 #: src/messages.ts

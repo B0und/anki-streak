@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="accessibility_service_label">Anki Streak automatic refresh</string>
+  <string name="accessibility_service_description">Refreshes your Anki Streak widget when AnkiDroid opens or closes. Only window changes are observed; screen content is never read.</string>
+</resources>

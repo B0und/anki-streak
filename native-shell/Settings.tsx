@@ -578,6 +578,23 @@ function Sync() {
             ? t(state().activity.kind) : t(state().syncStatus || ''))}
         </Text>
       </View>
+      <Card title={t('automaticRefresh')}>
+        <Label
+          value={
+            state().accessibilityEnabled === undefined
+              ? t('automaticRefreshUpdate')
+              : t(state().accessibilityEnabled ? 'automaticRefreshOn' : 'automaticRefreshOff')
+          }
+        />
+        <If when={state().accessibilityEnabled !== undefined}>
+          <View style={{ gap: 12 }}>
+            <Button label={t('accessibilitySettings')} tap={() => post('accessibility')} />
+            <Button label={t('appInfo')} tap={() => post('settings')} />
+            <Label value={t('automaticRefreshDetail')} />
+            <Label value={t('automaticRefreshRestricted')} />
+          </View>
+        </If>
+      </Card>
       <Label value={t('syncDetail')} />
     </View>
   );

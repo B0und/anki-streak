@@ -4,6 +4,9 @@ type Check = [name: string, command: string[]];
 const android: Check = ['Android', ['bash', 'scripts/check-android.sh']];
 const checks: Check[] = [
   ['Study rules', ['bun', 'test', 'scripts/study.test.ts']],
+  ['Release metadata', ['bun', 'scripts/check-release.ts']],
+  ['Release versioning', ['bun', 'test', 'scripts/release.test.ts', 'scripts/release-tracks.test.ts']],
+  ['Lint rules', ['node', '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', 'scripts/lint-rules.test.ts']],
   ['TypeScript lint', ['bun', 'run', 'lint']],
   ['TypeScript', ['bun', 'run', 'typecheck']],
   ['Portrait assets', ['bun', 'scripts/check-apk-size.ts']],

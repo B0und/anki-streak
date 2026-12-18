@@ -1,0 +1,22 @@
+{
+  "defaultTrack": "anki-streak",
+  "tracks": {
+    "anki-streak": {
+      "applicationId": "com.ankistreak.anime",
+      "title": "Anki Streak",
+      "apk": "Anki-Streak.apk",
+      "tagPrefix": "v",
+      "metadata": "native-shell/nsh.json",
+      "certificateSha256": "15ccfdb1ab164994b925cbe9667218be7073815cf7892af5c43300fed06e9a13",
+      "githubLatest": true,
+      "updater": "nsh",
+      "checkCommand": ["bun", "run", "check"],
+      "buildCommands": [
+        ["bun", "scripts/build-nsh.ts"],
+        ["host/gradlew", "-p", "host", "assembleRelease"]
+      ],
+      "unsignedApk": "host/build/outputs/apk/release/AnkiStreak-release-unsigned.apk",
+      "apkSizeCheck": "scripts/check-apk-size.ts"
+    }
+  }
+}

@@ -7,6 +7,7 @@
     "lint": "effect-tsgo --tsrs-lint oxlint",
     "typecheck": "effect-tsgo tsrs --noEmit && tsrs --noEmit -p scripts/tsconfig.json && effect-tsgo tsrs --noEmit -p server/tsconfig.json",
     "check": "bun scripts/check-local.ts",
+    "release": "bun scripts/release.ts",
     "palettes:generate": "bun scripts/generate-character-palettes.ts",
     "lsp:effect": "effect-tsgo tsrs --lsp --stdio",
     "lsp:lint": "effect-tsgo --tsrs-lint oxlint --lsp",

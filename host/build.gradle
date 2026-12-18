@@ -12,6 +12,20 @@ buildscript {
 }
 apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+def nshConfig = new groovy.json.JsonSlurper().parse(file('../native-shell/nsh.json'))
+def nshVersion = nshConfig.version as String
+// Keep this versionCode formula aligned with scripts/release-meta.ts.
+if (!(nshVersion ==~ /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.[1-9][0-9]*)?$/)) {
+  throw new GradleException("Unsupported release version ${nshVersion}.")
+}
+def releaseParts = nshVersion.tokenize('-')[0].tokenize('.').collect { it as int }
+if (releaseParts[1] >= 100 || releaseParts[2] >= 100) {
+  throw new GradleException("Unsupported release version ${nshVersion}: minor and patch must be below 100.")
+}
+def nshVersionCode = releaseParts[0] * 10000 + releaseParts[1] * 100 + releaseParts[2]
+if (nshVersionCode < 1 || nshVersionCode > 2100000000) {
+  throw new GradleException("Unsupported release version ${nshVersion}: Android versionCode is out of range.")
+}
 android {
   buildFeatures { compose = true; buildConfig = true }
   namespace 'com.ankistreak.anime'
@@ -23,8 +37,8 @@ android {
     buildConfigField 'String', 'SENTRY_DSN', groovy.json.JsonOutput.toJson(dsn)
     minSdk 26
     targetSdk 37
-    versionCode 52
-    versionName new groovy.json.JsonSlurper().parse(file('../native-shell/nsh.json')).version
+    versionCode nshVersionCode
+    versionName nshVersion
     ndk { abiFilters (project.findProperty('nshAbi') ?: 'arm64-v8a') }
   }
   sourceSets.main {

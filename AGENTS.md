@@ -1,3 +1,7 @@
+# Start from latest
+
+Before inspecting the codebase or implementing a change, pull the latest `origin/main` (preserving any uncommitted work) unless the user says otherwise.
+
 # Releases
 
 Use OTA whenever it can deliver the change. If only NSH interface code, translations, or assets changed and the package runs on the already released runtime and host capabilities, publish a signed interface OTA on the current stable release: bump only the NSH build in `native-shell/nsh.json`, keep the app version, `versionCode`, update tag/URL, and `host/build.gradle` unchanged, upload a fresh `interface-<build>.nshpkg` to that release, then replace `latest.json` and `latest.json.sig`. Do not create a newer stable APK release for an OTA-eligible change; the app checks APK releases before OTA packages and would bypass the OTA. Follow the [OTA publishing steps](README.md#publish-signed-nsh-updates).
@@ -22,6 +26,6 @@ When implementing from a screenshot, follow the [Android screenshot workflow](do
 
 Write helper scripts in TypeScript and run them with Bun. Use Bash for short shell orchestration.
 
-Before writing Effect code, read `node_modules/effect/AGENTS.md` completely and follow the relevant examples. Check `node_modules/effect/src` for the installed API. For Effect boundaries, lifecycle, lint changes, or upstream examples, read the [engineering guide](docs/engineering.md).
+Before writing Effect code, read `node_modules/effect/AGENTS.md` completely and follow the relevant examples. Check `node_modules/effect/src` for the installed API. For Effect boundaries, lifecycle, lint changes, or upstream examples, read the [engineering guide](docs/engineering.md). Decode JSON with Effect Schema (`Schema.fromJsonString`) and compare or sort release versions with `Bun.semver.order`; the repo-policy Oxlint rules in `tools/oxlint` reject hand-written JSON and semver helpers.
 
 Before handing off code changes, run `bun run check` locally. GitHub Actions is reserved for publishing the signed APK. For behavior changes, also exercise the changed entry point. Give each suppression the exact rule, the smallest scope, and the reason next to the code.

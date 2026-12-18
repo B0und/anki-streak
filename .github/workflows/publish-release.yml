@@ -3,7 +3,7 @@ name: Publish signed APK
 on:
   push:
     branches:
-      - 'release-assets/v*'
+      - 'release-assets/**'
 
 permissions:
   contents: write
@@ -28,73 +28,94 @@ jobs:
         run: |
           set -eEuo pipefail
           trap 'echo "::error::Release command failed at line $LINENO: $BASH_COMMAND"' ERR
+          [[ "$RELEASE_BRANCH" == release-assets/* ]]
           tag=${RELEASE_BRANCH#release-assets/}
-          if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]]; then
-            release_flags=(--prerelease)
-            latest=false
-          else
-            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-            release_flags=()
-            latest=true
-          fi
-          ota=(latest.json latest.json.sig interface.nshpkg)
-          mkdir release
-          cd release
-          gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.ref' | grep -Fx "refs/tags/$tag"
-          for file in Anki-Streak.apk SHA256SUMS.txt release-notes.md "${ota[@]}"; do
-            curl --fail --silent --show-error --location --retry 2 \
-              "https://raw.githubusercontent.com/$GH_REPO/$STAGING_COMMIT/.release/$file" --output "$file"
-          done
-          [[ "$(cat SHA256SUMS.txt)" =~ ^[0-9a-f]{64}\ \ Anki-Streak\.apk$ ]]
-          sha256sum -c SHA256SUMS.txt
-
-          tools_dir=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          signer=$("$tools_dir/apksigner" verify --print-certs Anki-Streak.apk)
-          fingerprint=$(sed -nE 's/^.*[Ss]igner[^:]*:? certificate SHA-256 digest: ([a-f0-9]{64})$/\1/p' <<< "$signer" | sort -u)
-          if [[ "$fingerprint" != 15ccfdb1ab164994b925cbe9667218be7073815cf7892af5c43300fed06e9a13 ]]; then
-            echo "::error::APK certificate does not match Anki Streak's release key"
-            exit 1
-          fi
-          echo "Release certificate verified"
-          badging=$("$tools_dir/aapt2" dump badging Anki-Streak.apk)
-          package=${badging%%$'\n'*}
-          [[ "$package" == "package: name='com.ankistreak.anime' "* ]]
-          [[ "$package" == *" versionName='${tag#v}' "* ]]
 
           mkdir source
           gh api "repos/$GH_REPO/tarball/$tag" |
-            tar -xz -C source --strip-components=1 --wildcards '*/scripts/check-apk-size.ts' '*/scripts/check-ota.ts' '*/native-shell/nsh.json' '*/modules/anki-activity/android/src/main/res/drawable-nodpi'
-          bun source/scripts/check-apk-size.ts Anki-Streak.apk
-          bun source/scripts/check-ota.ts .
+            tar -xz -C source --strip-components=1
+          info=$(bun source/scripts/release-info.ts --tag "$tag")
+          track_id=$(jq -r '.track.id' <<<"$info")
+          track_title=$(jq -r '.track.title' <<<"$info")
+          apk_name=$(jq -r '.track.apk' <<<"$info")
+          application_id=$(jq -r '.track.applicationId' <<<"$info")
+          certificate=$(jq -r '.track.certificateSha256' <<<"$info")
+          tag_prefix=$(jq -r '.track.tagPrefix' <<<"$info")
+          updater=$(jq -r '.track.updater' <<<"$info")
+          size_check=$(jq -r '.track.apkSizeCheck // empty' <<<"$info")
+          version=$(jq -r '.version' <<<"$info")
+          version_code=$(jq -r '.versionCode' <<<"$info")
+          prerelease=$(jq -r '.prerelease' <<<"$info")
+          publish_latest=$(jq -r '.publishLatest' <<<"$info")
 
-          apk_version_code() {
-            local metadata
-            metadata=$("$tools_dir/aapt2" dump badging "$1")
-            sed -nE "1s/^package: .*versionCode='([0-9]+)'.*$/\1/p" <<< "$metadata"
-          }
-          version_code=$(apk_version_code Anki-Streak.apk)
-          [[ "$version_code" =~ ^[1-9][0-9]*$ ]]
+          existing_tags=$(mktemp)
+          gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/$tag_prefix" --jq '.[].ref' |
+            sed -E 's#^refs/tags/##' | grep -Fvx -- "$tag" > "$existing_tags" || true
+          bun source/scripts/check-release-tags.ts --tag "$tag" < "$existing_tags"
+          rm -f "$existing_tags"
+
+          mkdir release
+          for file in release-notes.md SHA256SUMS.txt "$apk_name"; do
+            curl --fail --silent --show-error --location --retry 2 \
+              "https://raw.githubusercontent.com/$GH_REPO/$STAGING_COMMIT/.release/$file" --output "release/$file"
+          done
+          if [[ "$updater" == nsh ]]; then
+            for file in interface.nshpkg latest.json latest.json.sig; do
+              curl --fail --silent --show-error --location --retry 2 \
+                "https://raw.githubusercontent.com/$GH_REPO/$STAGING_COMMIT/.release/$file" --output "release/$file"
+            done
+          fi
+          [[ "$(wc -l < release/SHA256SUMS.txt)" -eq 1 ]]
+          [[ "$(awk '{print $2}' release/SHA256SUMS.txt)" == "$apk_name" ]]
+          (cd release && sha256sum -c SHA256SUMS.txt)
+
+          tools_dir=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          signer=$("$tools_dir/apksigner" verify --print-certs "release/$apk_name")
+          fingerprint=$(sed -nE 's/^.*[Ss]igner[^:]*:? certificate SHA-256 digest: ([a-f0-9]{64})$/\1/p' <<< "$signer" | sort -u)
+          if [[ "$fingerprint" != "$certificate" ]]; then
+            echo "::error::APK certificate does not match the $track_id release key"
+            exit 1
+          fi
+          echo "Release certificate verified"
+
+          badging=$("$tools_dir/aapt2" dump badging "release/$apk_name")
+          package=${badging%%$'\n'*}
+          [[ "$package" == "package: name='$application_id' "* ]]
+          [[ "$package" == *" versionCode='$version_code' "* ]]
+          [[ "$package" == *" versionName='$version' "* ]]
+
+          bun source/scripts/check-release.ts --tag "$tag"
+          if [[ -n "$size_check" ]]; then
+            bun "source/$size_check" "release/$apk_name"
+          fi
+          if [[ "$updater" == nsh ]]; then
+            bun source/scripts/check-ota.ts --track "$track_id" "$PWD/release"
+          fi
 
           if gh release view "$tag" --json isDraft --jq .isDraft | grep -qx false; then
-            gh release download "$tag" --pattern Anki-Streak.apk --output published.apk
-            cmp Anki-Streak.apk published.apk
+            gh release download "$tag" --pattern "$apk_name" --output published.apk
+            cmp "release/$apk_name" published.apk
           else
-            previous_tag=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
-            gh release download "$previous_tag" --pattern Anki-Streak.apk --output previous.apk
-            previous_code=$(apk_version_code previous.apk)
-            [[ "$previous_code" =~ ^[1-9][0-9]*$ ]]
-            if [[ "$latest" == false ]]; then
-              if [[ "${tag%-beta.*}" != "$previous_tag" ]] || (( version_code != previous_code )); then
-                echo "::error::A switchable beta must match the latest stable release series and versionCode ($previous_tag, $previous_code)"
-                exit 1
-              fi
-            elif (( version_code <= previous_code )); then
-              echo "::error::APK versionCode $version_code must exceed $previous_tag versionCode $previous_code"
-              exit 1
+            release_flags=()
+            if [[ "$prerelease" == true ]]; then
+              release_flags+=(--prerelease)
             fi
             if ! gh release view "$tag" >/dev/null 2>&1; then
-              gh release create "$tag" --verify-tag --draft "${release_flags[@]}" --title "Anki Streak $tag" --notes-file release-notes.md
+              gh release create "$tag" --verify-tag --draft "${release_flags[@]}" \
+                --latest="$publish_latest" --title "$track_title $tag" --notes-file release/release-notes.md
             fi
-            gh release upload "$tag" Anki-Streak.apk SHA256SUMS.txt "${ota[@]}" --clobber
-            gh release edit "$tag" --draft=false --latest="$latest"
+            gh release edit "$tag" --title "$track_title $tag" --notes-file release/release-notes.md \
+              --prerelease="$prerelease" --latest="$publish_latest"
+            assets=("release/$apk_name" release/SHA256SUMS.txt)
+            if [[ "$updater" == nsh ]]; then
+              assets+=(
+                release/interface.nshpkg
+                release/latest.json
+                release/latest.json.sig
+              )
+            fi
+            gh release upload "$tag" "${assets[@]}" --clobber
+            gh release edit "$tag" --draft=false --prerelease="$prerelease" --latest="$publish_latest"
           fi
+
+          gh api --method DELETE "repos/$GH_REPO/git/refs/heads/$RELEASE_BRANCH" >/dev/null 2>&1 || true

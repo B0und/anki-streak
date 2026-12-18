@@ -27,6 +27,7 @@ function valid(value: unknown): value is Activity {
 export async function readHome(): Promise<Activity | undefined> {
   try {
     const raw = await Storage.getItem(key);
+    // oxlint-disable-next-line repo-policy/prefer-schema-json -- NSH's lightweight runtime has no Effect Schema.
     const value: unknown = raw && JSON.parse(raw);
     return valid(value) ? value : undefined;
   } catch {

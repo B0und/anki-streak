@@ -63,42 +63,60 @@ bun run check
 
 This checks the pinned NSH 0.9.0 downloads, bundles the XState actor and translations, tests the NSH UI, checks the widget model and Android code, and generates the unsigned release APK. Use `bun run android` for a build without the full test suite. The Android host owns AnkiDroid access, widgets, credentials, notifications and the APK installer.
 
-For a stable release on `main` that cannot ship as an OTA interface update (see [Publish signed NSH updates](#publish-signed-nsh-updates)), increase `versionCode` in `host/build.gradle`. Set `version` in `native-shell/nsh.json` to `MAJOR.MINOR.PATCH`. Gradle and the app read that same version. Advance the NSH build beyond all earlier packages and point the updater URL to the matching release tag. Sign with the existing release key and keep the name `Anki-Streak.apk`.
-
-For a beta on `beta/nsh`, start from the latest stable source and keep its Android version code. Append `-beta.N` to the version, incrementing N for each beta in the series. Use a new NSH build and updater URL. Publish the corresponding stable release first.
+For a stable release on `main` that cannot ship as an OTA interface update (see [Publish signed NSH updates](#publish-signed-nsh-updates)), commit or stash tracked changes and use the release command:
 
 ```sh
-tag=v1.8.1
-out=dist/$tag
-keys=$HOME/.config/anki-streak/signing
-tools=$ANDROID_HOME/build-tools/37.0.0
-mkdir -p "$out"
-"$tools/apksigner" sign --ks "$keys/release.p12" --ks-pass "file:$keys/keystore-password" \
-  --out "$out/Anki-Streak.apk" host/build/outputs/apk/release/AnkiStreak-release-unsigned.apk
-"$tools/apksigner" verify --print-certs "$out/Anki-Streak.apk"
-bun scripts/check-apk-size.ts "$out/Anki-Streak.apk"
+bun run release -- patch --dry-run
+bun run release -- v1.13.0 --notes /tmp/notes.md --publish
 ```
+
+Targets are `patch`, `minor`, `major`, an explicit `vX.Y.Z`, `beta`, or an explicit `vX.Y.Z-beta.N`. `--track ID` selects a track from `release-tracks.json`; `--dry-run` prints the derived version without changing files; `--skip-checks` skips the track check command for a local build. `--notes FILE` is required with `--publish`.
+
+The command derives the next version from the latest stable tag for the track, checks the version ordering, then runs the track check and build commands. It updates the track's metadata file, signs and verifies the APK with the release certificate, builds and manifests the signed NSH package when `updater` is `nsh`, commits the metadata change on `main` and tags it. `--publish` also runs `scripts/publish-release.sh` to push the commit/tag and stage the artifacts for GitHub Actions. A beta builds from a temporary tagged commit on `main`; there is no beta branch, and beta releases keep the stable series Android `versionCode` and NSH build range below the next stable version.
+
+Version rules are enforced by `scripts/release-meta.ts` and `host/build.gradle`:
+
+- Android `versionCode` is `major * 10000 + minor * 100 + patch`, with minor and patch below 100. A beta shares its base stable `versionCode`.
+- NSH `build` is `versionCode * 10000 + slot`. Stable slots are `0..499` for interface-only revisions; beta slots are `500 + beta * 10 + 0..9`. This keeps every generated build strictly increasing across stable, beta and interface-only releases.
+- Stable tags must advance past the latest stable tag. Betas must target the latest stable version and increment the beta number. An existing tag is rejected.
+
+`release-tracks.json` defines coexisting apps. Every track has its own application ID, title, APK filename, tag prefix, metadata file, signing certificate digest, updater (`nsh` or `none`), check/build commands and unsigned APK path. Only one track may set `githubLatest` to `true`; that track owns GitHub's latest release. A rewrite app uses a distinct `applicationId`, tag prefix, APK filename and metadata file, sets `githubLatest` to `false` and can use `updater: "none"`, so its APK installs beside the existing app and its releases never replace the existing app's latest update. Signing keys default to `release.p12` and `keystore-password` under `~/.config/anki-streak/signing`; a track may override the filenames. Keep secrets offline and only put public configuration in Git.
+
+Verify the public release page, APK, checksums and, for NSH tracks, the update package and both manifest files are downloadable after the workflow completes. Do not create a newer stable APK release for an OTA-eligible change, because the app checks APK releases before interface OTA packages and would bypass the OTA.
 
 ## Publish signed NSH updates
 
-Keep the root secret offline. Use a valid release certificate for this app ID and the update signing key corresponding to the public key in native-shell/nsh.json. Only the public trust configuration goes in Git. For the initial release run the commands below after building the APK. Write release notes to `$out/notes.md`. Tag the checked commit with `git tag "$tag"` before publishing.
+Keep the root secret offline. Use a valid release certificate for the track's app ID and the update signing key corresponding to `updater.publicKey` in the track's metadata file. Only the public trust configuration goes in Git. `bun run release -- <target> --notes FILE --publish` performs the signed NSH steps for a track with `updater: "nsh"`:
+
+- signs and verifies the APK certificate, application ID, `versionName` and `versionCode`
+- publishes `native-shell` to `dist/<tag>/interface.nshpkg`, verifies it with `root.pub`, and writes `latest.json` and `latest.json.sig`
+- verifies the embedded updater configuration, manifest signature, package digest and matching build with `scripts/check-ota.ts`
+- commits the metadata change, tags the release and stages the artifacts
+
+The signing key files are `release.p12`, `keystore-password`, and `nsh/release.secret`, `nsh/release.cert`, `nsh/root.pub` and `nsh/update.secret` under `~/.config/anki-streak/signing`.
+
+`scripts/publish-release.sh` pushes `main` and the tag for a stable release, or only the temporary tag for a beta, plus a temporary `release-assets/<tag>` staging branch. GitHub Actions validates the release tag history, certificate, application ID, version metadata, APK size and NSH OTA files, then publishes the GitHub release. The release is marked latest only for the track with `githubLatest: true` on a stable release. The workflow deletes the staging branch after publishing. Verify that the public release page, APK, checksums, package and both manifest files are downloadable.
+
+Publish the initial manifest with the same build as the APK. The release check rejects a different build to avoid offering a redundant download.
+
+Use an OTA interface update when the change can ship that way: only NSH interface code, translations, or assets changed, and the package runs on the released runtime and host capabilities. Keep the app version, Android `versionCode`, updater URL, and current stable release/tag unchanged. Bump only `build` in the track's metadata file to the next free slot for that version (`versionCode * 10000 + 0..499` for stable, or `versionCode * 10000 + 500 + beta * 10 + 0..9` for beta), then sign and verify the fresh package and manifests:
 
 ```sh
+tag=v1.13.0
+build=113000001
+out=dist/ota-$tag-$build
 cli=.nsh-build/0.9.0/nsh/bin/nsh
-trust=$keys/nsh
-base=https://github.com/B0und/anki-streak/releases/download/$tag
+trust=$HOME/.config/anki-streak/signing/nsh
+mkdir -p "$out"
 "$cli" publish native-shell --key "$trust/release.secret" --cert "$trust/release.cert" \
   --source-map none -o "$out/interface.nshpkg"
 "$cli" verify "$out/interface.nshpkg" --root "$trust/root.pub"
 "$cli" update-manifest --entry native-shell --key "$trust/update.secret" \
-  --package "$out/interface.nshpkg" --base-url "$base" -o "$out"
-scripts/publish-release.sh "$tag" "$out/notes.md"
+  --package "$out/interface.nshpkg" \
+  --base-url "https://github.com/B0und/anki-streak/releases/download/$tag" -o "$out"
+bun scripts/check-ota.ts --track anki-streak --metadata native-shell/nsh.json --ota-only "$out"
 ```
 
-The publishing script pushes the release branch, tag and a temporary staging branch. GitHub Actions verifies the signed APK and update assets and publishes the release. Verify that the public release page, APK, checksums, package and both manifest files are downloadable, then delete the staging branch with `git push origin --delete "release-assets/$tag"`.
-
-Publish the initial manifest with the same build as the APK. The release check rejects a different build to avoid offering a redundant download.
-
-Use an OTA interface update when the change can ship that way: only NSH interface code, translations, or assets changed, and the package runs on the released runtime and host capabilities. Keep the app version, Android `versionCode`, updater URL, and current stable release/tag unchanged. Bump only `build` in `native-shell/nsh.json` to a strictly increasing number, run the checks, and publish a fresh signed package such as `interface-51001.nshpkg`. Upload that package to the current stable GitHub release first, then replace `latest.json` and `latest.json.sig` together using `gh release upload "$tag" "$out/latest.json" "$out/latest.json.sig" --clobber`. Keep earlier packages available for clients with a cached manifest. Verify the public files and check the new build on the phone. Do not publish a newer stable APK release for an OTA-eligible change, because the app checks APK releases before interface OTA packages and would bypass the OTA.
+Upload that package to the current stable GitHub release first, then replace `latest.json` and `latest.json.sig` together using `gh release upload "$tag" "$out/interface.nshpkg" --clobber` and `gh release upload "$tag" "$out/latest.json" "$out/latest.json.sig" --clobber`. Keep earlier packages available for clients with a cached manifest. Verify the public files and check the new build on the phone. Do not publish a newer stable APK release for an OTA-eligible change, because the app checks APK releases before interface OTA packages and would bypass the OTA.
 
 When OTA cannot deliver the change — native Android, runtime, host capability, permission, or widget-renderer changes, or a package that cannot run on the released runtime — publish a new stable APK release with a new tag.

@@ -22,6 +22,9 @@ export default defineConfig({
       { 'ts-expect-error': 'allow-with-description', 'ts-ignore': true, 'ts-nocheck': true, minimumDescriptionLength: 12 },
     ],
     'xstate-effect/no-inline-effect': 'error',
+    'repo-policy/no-hand-rolled-json': 'error',
+    'repo-policy/prefer-bun-semver': 'error',
+    'repo-policy/prefer-schema-json': 'error',
     'no-restricted-imports': [
       'error',
       { name: 'react', importNames: ['useState', 'useEffect'], message: 'Use an XState actor for app state and lifecycle.' },
@@ -50,6 +53,11 @@ export default defineConfig({
       // NSH's compiler supplies If and Each to TSX without imports.
       rules: { 'react/jsx-no-undef': 'off' },
     },
+    {
+      files: ['**/*.test.ts', '**/*.test.tsx'],
+      // Tests inspect raw emitted JSON directly.
+      rules: { 'repo-policy/prefer-schema-json': 'off' },
+    },
   ],
   ignorePatterns: [
     ...cloudflare.ignorePatterns ?? [],
@@ -70,5 +78,6 @@ export default defineConfig({
   jsPlugins: [
     ...cloudflare.jsPlugins ?? [],
     { name: 'xstate-effect', specifier: '@xstate/effect/oxlint' },
+    { name: 'repo-policy', specifier: './tools/oxlint/index.mts' },
   ],
 });

@@ -1,6 +1,7 @@
 import { expect, open, test } from 'nsh/test';
-import { installedChannel, labels } from './generated/data';
+import { bundledBuild, installedChannel, labels } from './generated/data';
 const runTest: (name: string, body: () => Promise<void>) => void = test;
+const otaBuild = bundledBuild + 1;
 const snapshot = {
   prefs: { theme: 'miku' },
   dark: false,
@@ -900,11 +901,11 @@ runTest('manual OTA prompts for restart only after download and keeps instructio
       check: () => null, canPrefetch: () => false, action: () => null,
     } },
     modules: { 'nsh/updater': {
-      checkForPackage: () => ({ build: 999_999, version: 'test', size: 100 }),
+      checkForPackage: () => ({ build: otaBuild, version: 'test', size: 100 }),
       downloadPackage: () => { if (++attempts === 1) throw new Error('offline'); },
     } },
   });
-  const title = 'Restart to apply OTA 999999';
+  const title = `Restart to apply OTA ${otaBuild}`;
   await app.press('Settings');
   await app.press('App updates');
   await app.press('Check for updates');
@@ -925,11 +926,11 @@ runTest('automatic OTA shows a dismissible prompt once per downloaded build', as
   const app = await open('./App.tsx', {
     host: { handlers: { connect: () => snapshot, check: () => null, canPrefetch: () => true, action: () => null } },
     modules: { 'nsh/updater': {
-      checkForPackage: () => ({ build: 999_999, version: 'test', size: 100 }),
+      checkForPackage: () => ({ build: otaBuild, version: 'test', size: 100 }),
       downloadPackage: () => null,
     } },
   });
-  const title = 'Restart to apply OTA 999999';
+  const title = `Restart to apply OTA ${otaBuild}`;
   expect(app.shows(title)).toBe(true);
   await app.press('label:' + labels.en.updateLater);
   expect(app.shows(title)).toBe(false);

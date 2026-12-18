@@ -23,7 +23,7 @@ android {
     buildConfigField 'String', 'SENTRY_DSN', groovy.json.JsonOutput.toJson(dsn)
     minSdk 26
     targetSdk 37
-    versionCode 51
+    versionCode 52
     versionName new groovy.json.JsonSlurper().parse(file('../native-shell/nsh.json')).version
     ndk { abiFilters (project.findProperty('nshAbi') ?: 'arm64-v8a') }
   }

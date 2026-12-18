@@ -59,6 +59,8 @@ export type State = {
   widgetId?: number;
   notificationsAllowed?: boolean;
   accessibilityEnabled?: boolean;
+  accessibilityPrompt?: boolean;
+  accessibilityPrompted?: boolean;
   lastCheck?: string;
   refreshing?: boolean;
   savedHome?: Activity;

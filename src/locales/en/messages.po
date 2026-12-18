@@ -161,6 +161,12 @@ msgstr "Allow notifications for Anki Streak in Android settings."
 msgid "permissions"
 msgstr "Android permissions"
 
+#. Explains why Android Accessibility is needed for automatic widget refresh and what it observes.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "accessibilityPromptDetail"
+msgstr "Android uses Accessibility to tell Anki Streak when AnkiDroid opens or closes, so your widget can refresh right away. It only watches window changes and never reads your screen."
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "animate"
@@ -499,6 +505,12 @@ msgstr "Downloading update…"
 msgid "socialInviteDetail"
 msgstr "Each invite link works once and expires in 24 hours."
 
+#. Title of the launch prompt explaining why Anki Streak needs Android Accessibility access.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "accessibilityPromptTitle"
+msgstr "Enable automatic refresh?"
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "excludedDueDecks"
@@ -764,6 +776,12 @@ msgstr "No friends yet."
 #: src/messages.ts
 msgid "noReviewsDue"
 msgstr "No reviews due today"
+
+#. Button that dismisses the automatic refresh permission prompt for this launch.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "notNow"
+msgstr "Not now"
 
 #. Automatic refresh status when the Android accessibility service is disabled.
 #. js-lingui-explicit-id

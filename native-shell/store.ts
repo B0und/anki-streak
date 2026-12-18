@@ -123,6 +123,19 @@ export function back() {
 export function onboard(step: number) {
   save('onboarding', step ? 'started' : 'complete');
   change({ step });
+  if (!step) askAccessibility();
+}
+function askAccessibility() {
+  if (state().accessibilityEnabled === false && !state().accessibilityPrompted) {
+    change({ accessibilityPrompt: true, accessibilityPrompted: true });
+  }
+}
+export function dismissAccessibilityPrompt() {
+  change({ accessibilityPrompt: false });
+}
+export function openAccessibilitySettings() {
+  dismissAccessibilityPrompt();
+  post('accessibility');
 }
 export const awards = ['firstReview', 'clearQueue', 'weekStreak', 'monthStreak'] as const;
 export type Award = (typeof awards)[number];
@@ -152,8 +165,10 @@ function snapshot(data: Snapshot, first: boolean, previous = state().savedHome) 
     size,
     notificationsAllowed: data.notificationsAllowed,
     accessibilityEnabled: data.accessibilityEnabled,
+    accessibilityPrompt: data.accessibilityEnabled === true ? false : state().accessibilityPrompt,
     lastCheck: data.lastCheck,
   });
+  if (first && data.accessibilityEnabled === false && step === 0) askAccessibility();
   if (activity.kind === 'ready') {
     const earned = new Set((prefs['earned-achievements'] || '').split(',').filter(Boolean));
     let longest = activity.streak || 0,

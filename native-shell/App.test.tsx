@@ -66,6 +66,46 @@ runTest('finish onboarding and sign in', async () => {
   await app.press('Sign in with Google');
   expect(app.shows('1. Ada')).toBe(true);
 });
+runTest('accessibility prompt shows once per launch and reflects the setting', async () => {
+  const disabled = { ...snapshot, accessibilityEnabled: false };
+  const app = await open('./App.tsx', {
+    host: { handlers: { connect: () => disabled, check: () => null, action: () => null } },
+  });
+  expect(app.shows('Enable automatic refresh?')).toBe(true);
+  await app.press('Not now');
+  expect(app.shows('Enable automatic refresh?')).toBe(false);
+  await app.press('Settings');
+  await app.press('Home');
+  expect(app.shows('Enable automatic refresh?')).toBe(false);
+  await app.host.send('snapshot', disabled);
+  expect(app.shows('Enable automatic refresh?')).toBe(false);
+  const relaunched = await open('./App.tsx', {
+    host: { handlers: { connect: () => disabled, check: () => null, action: () => null } },
+  });
+  expect(relaunched.shows('Enable automatic refresh?')).toBe(true);
+  await relaunched.press('Accessibility settings');
+  expect(relaunched.shows('Enable automatic refresh?')).toBe(false);
+  expect(JSON.stringify(relaunched.host.posts())).toContain('"id":"accessibility"');
+});
+runTest('accessibility prompt disappears when the setting is enabled and stays hidden when already on', async () => {
+  const disabled = { ...snapshot, accessibilityEnabled: false };
+  const app = await open('./App.tsx', {
+    host: { handlers: { connect: () => disabled, check: () => null, action: () => null } },
+  });
+  expect(app.shows('Enable automatic refresh?')).toBe(true);
+  await app.host.send('snapshot', { ...disabled, accessibilityEnabled: true });
+  expect(app.shows('Enable automatic refresh?')).toBe(false);
+  const enabled = await open('./App.tsx', {
+    host: {
+      handlers: {
+        connect: () => ({ ...disabled, accessibilityEnabled: true }),
+        check: () => null,
+        action: () => null,
+      },
+    },
+  });
+  expect(enabled.shows('Enable automatic refresh?')).toBe(false);
+});
 
 runTest('pinned dimensions and independent launcher layouts survive navigation', async () => {
   const app = await open('./App.tsx', {

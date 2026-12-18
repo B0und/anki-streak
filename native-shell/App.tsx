@@ -1,5 +1,6 @@
 import { calculateStudy, isStudyInput } from './study';
 import { RestartNotice, UpdateBar } from './Update';
+import { AccessibilityPrompt } from './Accessibility';
 import { createMotion, host, mount, View, Scroll, Text, computed, effect, safeAreaInsets, setColorScheme, windowSize } from 'nsh';
 import { Icon } from './art';
 import { Medal } from './medal';
@@ -389,6 +390,9 @@ function Content() {
         }
       >
         <Intro />
+      </If>
+      <If when={state().accessibilityPrompt && !state().step && !state().award}>
+        <AccessibilityPrompt />
       </If>
     </View>
   );

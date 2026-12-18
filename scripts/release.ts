@@ -57,6 +57,9 @@ function releaseEnvironment(track: ReleaseTrack, metadata: ReleaseMetadata): Env
   if (!env.ANDROID_HOME && !env.ANDROID_SDK_ROOT && existsSync(join(local, 'sdk'))) {
     env.ANDROID_HOME = join(local, 'sdk');
   }
+  if (env.JAVA_HOME) {
+    env.PATH = `${join(env.JAVA_HOME, 'bin')}:${env.PATH ?? ''}`;
+  }
   env.RELEASE_TRACK = track.id;
   env.RELEASE_APPLICATION_ID = track.applicationId;
   env.RELEASE_TAG = metadata.tag;

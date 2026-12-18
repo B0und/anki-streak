@@ -102,10 +102,10 @@ jobs:
             fi
             if ! gh release view "$tag" >/dev/null 2>&1; then
               gh release create "$tag" --verify-tag --draft "${release_flags[@]}" \
-                --latest="$publish_latest" --title "$track_title $tag" --notes-file release/release-notes.md
+                --title "$track_title $tag" --notes-file release/release-notes.md
             fi
             gh release edit "$tag" --title "$track_title $tag" --notes-file release/release-notes.md \
-              --prerelease="$prerelease" --latest="$publish_latest"
+              --prerelease="$prerelease"
             assets=("release/$apk_name" release/SHA256SUMS.txt)
             if [[ "$updater" == nsh ]]; then
               assets+=(

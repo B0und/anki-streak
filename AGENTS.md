@@ -1,6 +1,8 @@
 # Releases
 
-Publish a new stable GitHub release for every completed app change. Follow the [release requirements](README.md#build-an-apk) for the version bump, signing key, tag, and APK filename. Verify that the public release and APK are downloadable, then include the release link in the handoff. Report the exact blocker if publication fails.
+Use OTA whenever it can deliver the change. If only NSH interface code, translations, or assets changed and the package runs on the already released runtime and host capabilities, publish a signed interface OTA on the current stable release: bump only the NSH build in `native-shell/nsh.json`, keep the app version, `versionCode`, update tag/URL, and `host/build.gradle` unchanged, upload a fresh `interface-<build>.nshpkg` to that release, then replace `latest.json` and `latest.json.sig`. Do not create a newer stable APK release for an OTA-eligible change; the app checks APK releases before OTA packages and would bypass the OTA. Follow the [OTA publishing steps](README.md#publish-signed-nsh-updates).
+
+When OTA cannot deliver the change (native Android, runtime, host capability, permission, or widget-renderer changes, or a package that cannot run on the released runtime), publish a new stable GitHub release/APK and follow the [release requirements](README.md#build-an-apk) for the version bump, signing key, tag, and APK filename. Verify the public OTA package and manifests, or the public release and APK, are downloadable, then include the release link in the handoff. Report the exact blocker if publication fails.
 
 # Pixel ADB
 

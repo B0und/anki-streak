@@ -8,5 +8,5 @@
     "publicKey": "XEphrRam6OLDQG0ZbTWBkWx8SxBI+1974PbSNOeEZj4=",
     "packages": { "roots": ["Xe64p9M9disQY5G5QasPc6ahYBlC46uLSRwSLBUBB98="] }
   },
-  "capabilities": { "host": ["connect", "action", "friends", "install", "check", "canPrefetch", "studyResult"] }
+  "capabilities": { "host": ["connect", "action", "friends", "install", "check", "canPrefetch", "studyResult", "updater"] }
 }

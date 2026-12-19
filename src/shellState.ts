@@ -94,3 +94,4 @@ export function watchReleases(check: () => void, refresh: () => void) {
 }
 
 export { updateWidgetSettings, validGoal, saveGoals } from './widgetSettings';
+export { runUpdater } from './updater';

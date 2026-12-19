@@ -1,4 +1,5 @@
 import { calculateStudy, isStudyInput } from './study';
+import { runUpdater } from './generated/actor';
 import { RestartNotice, UpdateBar } from './Update';
 import { AccessibilityPrompt } from './Accessibility';
 import { type GestureResponderEvent, createMotion, host, mount, View, Scroll, Text, computed, effect, safeAreaInsets, setColorScheme, windowSize } from 'nsh';
@@ -447,7 +448,9 @@ function App() {
     </If>
   );
 }
-if (host.params.study !== undefined) {
+if (host.params.updater !== undefined) {
+  host.post('updater', runUpdater(host.params.updater));
+} else if (host.params.study !== undefined) {
   if (!isStudyInput(host.params.study)) throw new Error('Invalid study input');
   host.post('studyResult', calculateStudy(host.params.study));
 } else {

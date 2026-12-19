@@ -10,6 +10,8 @@ import java.io.File
 import java.net.URI
 import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
+import org.json.JSONArray
+import org.json.JSONObject
 
 private const val RELEASE_CERTIFICATE = "15ccfdb1ab164994b925cbe9667218be7073815cf7892af5c43300fed06e9a13"
 private const val MAX_APK_BYTES = 128L * 1024 * 1024
@@ -39,23 +41,6 @@ internal fun canOffer(candidate: String, installed: String): Boolean {
   return order > 0 || (order == 0 && installed.contains("-beta."))
 }
 
-internal fun pruneUpdates(dir: File, installed: String) {
-  val candidates = dir.listFiles().orEmpty().filter { file ->
-    val tag = file.name.removeSuffix(".apk")
-    if (!file.isFile || file.extension != "apk") return@filter false
-    if (tag.startsWith("update-")) {
-      file.delete()
-      return@filter false
-    }
-    releaseTag.matches(tag) && releaseOrder(tag.drop(1)) != null
-  }
-  for (channel in candidates.groupBy { it.name.contains("-beta.") }.values) {
-    val latest = channel.filter { canOffer(it.nameWithoutExtension.drop(1), installed) }
-      .maxWithOrNull { a, b -> compareRelease(a.nameWithoutExtension.drop(1), b.nameWithoutExtension.drop(1)) }
-    channel.filter { it != latest }.forEach { it.delete() }
-  }
-}
-
 class Updates(private val context: Context) {
   private val preferences get() = context.getSharedPreferences("app-updates", Context.MODE_PRIVATE)
   val automatic get() = preferences.getBoolean("unmetered", true)
@@ -82,8 +67,25 @@ class Updates(private val context: Context) {
     }
   }
 
+  private fun prune(dir: File, installed: String) {
+    val files = dir.listFiles().orEmpty()
+      .filter { it.isFile && it.extension == "apk" }
+      .map { it.name }
+    if (files.isEmpty()) return
+    val policy = evaluateUpdater(context, JSONObject()
+      .put("op", "prune").put("installed", installed).put("files", JSONArray(files)))
+    val remove = policy.optJSONArray("remove") ?: return
+    val root = dir.canonicalFile
+    for (i in 0 until remove.length()) {
+      val name = remove.optString(i)
+      if (!name.endsWith(".apk") || name.contains('/') || name.contains('\\')) continue
+      val candidate = File(dir, name)
+      if (candidate.parentFile?.canonicalFile == root) candidate.delete()
+    }
+  }
+
   fun cleanCache() = synchronized(Updates::class.java) {
-    pruneUpdates(File(context.cacheDir, "app-update"), installedPackage().versionName.orEmpty())
+    prune(File(context.cacheDir, "app-update"), installedPackage().versionName.orEmpty())
   }
 
   fun prepareInstalledChannel() {
@@ -104,28 +106,23 @@ class Updates(private val context: Context) {
     request.readTimeout = 15000
     val body = try { request.inputStream.bufferedReader().use { it.readText() } } finally { request.disconnect() }
     val current = installed.versionName.orEmpty()
-    val releases = if (stable) listOf(org.json.JSONObject(body)) else {
-      val list = org.json.JSONArray(body)
-      (0 until list.length()).map { list.getJSONObject(it) }
-    }
-    val release = releases.filter {
-      val tag = it.optString("tag_name")
-      tag.startsWith("v") && tag.contains("-beta.") != stable &&
-        it.optBoolean("prerelease") != stable && !it.optBoolean("draft") && canOffer(tag.drop(1), current)
-    }.maxWithOrNull { a, b ->
-      compareRelease(a.getString("tag_name").drop(1), b.getString("tag_name").drop(1))
-    } ?: error("current")
-    val tag = release.getString("tag_name")
-    val assets = release.getJSONArray("assets")
-    val asset = (0 until assets.length()).map { assets.getJSONObject(it) }.single { it.getString("name") == "Anki-Streak.apk" }
-    require(asset.getString("state")=="uploaded" && asset.getString("browser_download_url")=="https://github.com/B0und/anki-streak/releases/download/$tag/Anki-Streak.apk")
-    require(!release.getBoolean("draft") && release.getBoolean("prerelease")!=stable)
-    val digest = asset.getString("digest").removePrefix("sha256:")
-    val size = asset.getLong("size")
+    val selected = evaluateUpdater(context, JSONObject()
+      .put("op", "select").put("stable", stable).put("installed", current).put("body", body))
+    if (selected.optString("kind") == "current") error("current")
+    require(selected.getString("kind") == "release")
+    val version = selected.getString("version")
+    val tag = "v$version"
+    require(releaseTag.matches(tag) && version.contains("-beta.") != stable)
+    require(canOffer(version, current))
+    val asset = selected.getJSONObject("asset")
+    require(asset.optString("name") == "Anki-Streak.apk")
+    require(asset.optString("state") == "uploaded" &&
+      asset.optString("browser_download_url") == "https://github.com/B0und/anki-streak/releases/download/$tag/Anki-Streak.apk")
+    val digest = asset.optString("digest").removePrefix("sha256:")
+    val size = asset.optLong("size")
     require(sha256Hex.matches(digest) && size in 1..MAX_APK_BYTES)
-    val notes = release.optString("body").lineSequence().map { it.trim() }
-      .filter { it.startsWith("- ") }.take(3).joinToString("\n") { "• " + it.drop(2).replace("**", "") }.take(460)
-    val result = org.json.JSONObject().put("version",tag.drop(1)).put("size",size).put("digest",digest).put("notes",notes)
+    val notes = selected.optString("notes")
+    val result = JSONObject().put("version", version).put("size", size).put("digest", digest).put("notes", notes)
     offered = result
     return result
   }
@@ -164,7 +161,7 @@ class Updates(private val context: Context) {
     require(installed.signerDigests() == setOf(RELEASE_CERTIFICATE))
     val apk = file(tag)
     val dir = requireNotNull(apk.parentFile).apply { mkdirs() }
-    pruneUpdates(dir, installed.versionName.orEmpty())
+    prune(dir, installed.versionName.orEmpty())
     if (apk.isFile && apk.length() == size) {
       val hash = MessageDigest.getInstance("SHA-256")
       apk.inputStream().use { stream ->
@@ -189,7 +186,7 @@ class Updates(private val context: Context) {
       }
       validateUpdate(pending, installed, tag)
       check(pending.renameTo(apk))
-      pruneUpdates(dir, installed.versionName.orEmpty())
+      prune(dir, installed.versionName.orEmpty())
       check(apk.isFile)
       return apk
     } finally { pending.delete() }

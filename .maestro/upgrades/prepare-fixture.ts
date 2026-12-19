@@ -33,12 +33,12 @@ try {
   mkdirSync(repo + '/.nsh-build');
   symlinkSync(root + '/.nsh-build/0.9.0', repo + '/.nsh-build/0.9.0');
 
-  // Disable the competing APK lookup and background prefetch only in the copied fixture.
+  // Default to manual updates in the fixture. The automatic flow opts in through Settings.
   const updates = Bun.file(repo + '/host/src/main/java/Updates.kt');
   const source = await updates.text();
-  const isolated = source.replace('= automatic &&', '= false &&')
+  const isolated = source.replace('getBoolean("unmetered", true)', 'getBoolean("unmetered", false)')
     .replace('fun checkRelease(stable: Boolean): org.json.JSONObject {', '$&\n    error("current")');
-  if (!isolated.includes('error("current")\n    val installed') || !isolated.includes('= false &&')) {
+  if (!isolated.includes('error("current")\n    val installed') || !isolated.includes('getBoolean("unmetered", false)')) {
     throw new Error('Review the fixture against the current Android updater.');
   }
   await Bun.write(updates, isolated);

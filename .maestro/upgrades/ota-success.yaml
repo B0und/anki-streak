@@ -33,3 +33,14 @@ appId: com.ankistreak.anime
     timeout: 15000
 - assertVisible: "1.13.0 · NSH 113000001 · OTA fixture"
 - assertNotVisible: "Restart to apply OTA 113000001"
+
+# Previewing Beta must leave the installed channel and running build unchanged.
+- tapOn: Beta
+- assertVisible: "No compatible beta is available[.]"
+- pressKey: Back
+- tapOn: "App updates.*"
+- assertVisible:
+    text: Stable
+    checked: true
+- assertVisible: "1.13.0 · NSH 113000001 · OTA fixture"
+- assertNotVisible: "Restart to apply OTA .*"

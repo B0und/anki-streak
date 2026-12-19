@@ -7,3 +7,19 @@ appId: com.ankistreak.anime
 - assertVisible:
     text: "1"
     above: "Reviews today"
+- launchApp
+- extendedWaitUntil:
+    visible: "All Caught Up"
+    timeout: 15000
+- assertVisible: "You unlocked 1 more"
+- tapOn: Continue
+- tapOn:
+    text: "Not now"
+    optional: true
+- assertVisible: "Reviews today"
+- tapOn: Progress
+- assertVisible: "Daily quests"
+- assertVisible: "1 / 20"
+- assertVisible: "1 / 5"
+- assertVisible: "Achievements"
+- assertVisible: "2 of 4 earned"

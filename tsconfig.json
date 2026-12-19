@@ -40,7 +40,6 @@
     "lingui.config.ts",
     "src/**/*.ts",
     "release/**/*.ts",
-    "tests/**/*.ts",
     "tools/**/*.ts",
     ".maestro/**/*.ts"
   ]

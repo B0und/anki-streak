@@ -35,6 +35,11 @@ appId: com.ankistreak.anime
 - tapOn: "Create profile"
 - assertVisible: "Invites"
 - tapOn: "Delete account"
+- assertVisible: "This removes your profile, friends, and shared streak.*"
+- pressKey: Back
+- assertNotVisible: "This removes your profile, friends, and shared streak.*"
+- assertVisible: "Sign out"
+- tapOn: "Delete account"
 - assertVisible: "This removes your profile, friends, and shared streak. Your AnkiDroid data stays on your phone."
 - tapOn:
     text: "^Delete account$"

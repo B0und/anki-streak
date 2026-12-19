@@ -10,7 +10,7 @@
 
 When adding a rule, prove it rejects a failing example and accepts the intended replacement. Give the diagnostic enough detail to fix the issue. [Oxlint config](../oxlint.config.mts)
 
-Repo-specific Oxlint JS plugins live in [tools/oxlint](../tools/oxlint) and run through Node, because Oxlint's `RuleTester` requires Node 22+. [Lint rule tests](../tools/oxlint/rules.test.ts) cover `repo-policy` rules that require Effect Schema JSON decoding (`Schema.fromJsonString`), reject hand-written JSON parsers/serializers, and require `Bun.semver.order` for version comparisons and sorting. Prefer the built-in APIs over custom helpers, and keep raw `JSON.parse` to tests, generated code, or the lightweight NSH runtime.
+The [repository Oxlint rules](../tools/oxlint) require Effect Schema for JSON decoding, reject hand-written JSON parsers and serializers, and require `Bun.semver.order` for version comparisons and sorting. Run `bun run lint` on the real source.
 
 Keep Oxlint and `@oxlint/plugins` on the same version. Check the compiler compatibility matrix before changing tool versions. [Effect compiler compatibility](https://github.com/Effect-TS/tsgo#supported-package-versions)
 

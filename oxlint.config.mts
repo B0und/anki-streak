@@ -48,11 +48,6 @@ export default defineConfig({
       // NSH's compiler supplies If and Each to TSX without imports.
       rules: { 'react/jsx-no-undef': 'off' },
     },
-    {
-      files: ['**/*.test.ts', '**/*.test.tsx'],
-      // Tests inspect raw emitted JSON directly.
-      rules: { 'repo-policy/prefer-schema-json': 'off' },
-    },
   ],
   ignorePatterns: [
     ...cloudflare.ignorePatterns ?? [],

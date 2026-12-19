@@ -46,7 +46,7 @@ abstract class BundleNsh extends Exec {
 def bundleNsh = tasks.register('bundleNsh', BundleNsh) {
   dependsOn prepareShell
   inputs.files nshCli, widgetCatalog
-  inputs.files fileTree('../native-shell') { exclude '.nsh/**', '**/*.test.tsx' }
+  inputs.files fileTree('../native-shell') { exclude '.nsh/**' }
   workingDir '..'
   executable nshCli
   doFirst {
@@ -124,8 +124,6 @@ dependencies {
   implementation "androidx.compose.runtime:runtime:1.7.8"
   implementation 'io.sentry:sentry:8.57.0'
   implementation 'androidx.activity:activity:1.8.2'
-  testImplementation "org.json:json:20240303"
-  testImplementation "junit:junit:4.13.2"
   implementation files(nshAar).builtBy(installNsh)
   implementation 'androidx.core:core:1.18.0'
   implementation 'androidx.credentials:credentials:1.6.0'

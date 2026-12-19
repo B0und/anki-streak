@@ -4,7 +4,7 @@ Follow the [Maestro setup](maestro.md). Verified with Maestro 2.14.0, Android 16
 
 ## Prepare a reusable baseline
 
-1. Complete AnkiDroid onboarding. Create decks named `Included` and `Excluded` with one new basic card each. Start with no reviews or previous streak. Leave the deck picker open when exiting AnkiDroid.
+1. Complete AnkiDroid onboarding. Create decks named `Included` and `Excluded` with one new basic card each. Start with no reviews, previous streak or earned achievements. Keep the default goals and include both decks. Leave the deck picker open when exiting AnkiDroid.
 2. Open Anki Streak, grant database access, enable Anki Streak automatic refresh in Accessibility and finish onboarding. Keep system language English, the Miku theme and Daily Progress for both sizes.
 3. In Widget, choose Compact and Add home-screen widget. Confirm the launcher prompt. Verify the widget displays 0 reviews and a 0-day streak. Keep it on the default page or one swipe left from there, with no separate Anki Streak shortcut on the default page.
 4. Save the baseline. Restore it before each independent journey, especially after changing locale, permissions or collection data. Recreate it when the study day changes or the installed APK changes.
@@ -15,6 +15,10 @@ bun run e2e .maestro/review.yaml .maestro/review-result.yaml
 
 adb -s "$ANDROID_SERIAL" emu avd snapshot load e2e-ready
 adb -s "$ANDROID_SERIAL" wait-for-device
+bun run e2e .maestro/study-settings.yaml
+
+adb -s "$ANDROID_SERIAL" emu avd snapshot load e2e-ready
+adb -s "$ANDROID_SERIAL" wait-for-device
 bun run e2e .maestro/widget-preferences.yaml
 
 adb -s "$ANDROID_SERIAL" emu avd snapshot load e2e-ready
@@ -22,7 +26,9 @@ adb -s "$ANDROID_SERIAL" wait-for-device
 bun run e2e .maestro/recovery.yaml
 ```
 
-The two review files must run in separate Maestro sessions. Android temporarily unbinds accessibility services during UI automation on this image. The first session answers a card with Easy and returns to the launcher. After the service reconnects, the second checks for one review and a one-day streak without reopening Anki Streak. This verifies recovery after service reconnection. It cannot prove the normal continuous accessibility event path. Today's total includes all decks. Exclusions affect the due queue.
+The two review files must run in separate Maestro sessions. Android temporarily unbinds accessibility services during UI automation on this image. The first session answers a card with Easy and returns to the launcher. After the service reconnects, the second checks for one review and a one-day streak without reopening Anki Streak. Only then does it open the app, dismiss the All Caught Up award and verify one review, one new card and two earned achievements in Progress. This verifies recovery after service reconnection. It cannot prove the normal continuous accessibility event path. Today's total includes all decks. Exclusions affect the due queue.
+
+Study settings starts with the default goals of 20 reviews and 5 new cards. It exercises Undo, saves both goals, discards a later edit, filters decks and excludes one. After relaunch it checks the targets in Progress, verifies the deck choices and restores all decks.
 
 Preferences changes Compact to Study Pulse, checks Tall remains Daily Progress, selects Emilia and switches to Russian. After relaunch it checks the saved choices, the 17-week label and the Russian launcher widget. Recovery denies database access, verifies the reconnect state in the app and launcher, restores access and verifies both recover.
 

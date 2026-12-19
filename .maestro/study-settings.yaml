@@ -1,0 +1,49 @@
+appId: com.ankistreak.anime
+---
+- runFlow: helpers/home.yaml
+- assertVisible: "Reviews today"
+- tapOn: Settings
+- tapOn: "Daily quests, 20 reviews · 5 new"
+- tapOn: "Reviews 50"
+- tapOn: "Save goals"
+- tapOn: Undo
+- assertVisible: "Daily quests, 20 reviews · 5 new"
+- tapOn: "Daily quests, .*"
+- tapOn: "Reviews 30"
+- tapOn: "New cards 15"
+- tapOn: "Save goals"
+- assertVisible: "Daily quests, 30 reviews · 15 new"
+- assertVisible: "Celebrations, First review"
+- tapOn: "Daily quests, .*"
+- tapOn: "Reviews 50"
+- pressKey: Back
+- tapOn: "Keep editing"
+- assertVisible: "Today · 0 / 50"
+- tapOn: Widget
+- tapOn: Discard
+- assertVisible: Layout
+- tapOn: Settings
+- tapOn: "Review queue, .*"
+- assertVisible: Included
+- tapOn: "Find a deck"
+- inputText: EXCL
+- hideKeyboard
+- assertNotVisible: Included
+- tapOn: Excluded
+- runFlow: helpers/home.yaml
+- tapOn: Progress
+- assertVisible: "0 / 30"
+- assertVisible: "0 / 15"
+- tapOn: Settings
+- assertVisible: "Daily quests, 30 reviews · 15 new"
+- tapOn: "Review queue, .*"
+- assertVisible:
+    text: Excluded
+    checked: false
+- assertVisible:
+    text: Included
+    checked: true
+- tapOn: "Include all"
+- assertVisible:
+    text: Excluded
+    checked: true

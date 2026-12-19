@@ -103,9 +103,14 @@ appId: com.ankistreak.anime
 - tapOn: "Back"
 - assertVisible: "([0-9]+[.] )?Bob"
 
-# Alice removes Bob.
+# Cancelling keeps Bob in the list. Only confirmation removes him.
 - tapOn: "Add friends"
 - assertVisible: "([0-9]+[.] )?Bob"
+- tapOn: "Bob"
+- assertVisible: "Remove Bob[?]"
+- tapOn: Cancel
+- assertNotVisible: "Remove Bob[?]"
+- assertVisible: "Bob"
 - tapOn: "Bob"
 - assertVisible: "Remove Bob[?]"
 - tapOn:

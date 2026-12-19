@@ -3,13 +3,7 @@ package com.ankistreak.anime
 import android.content.Context
 import com.longbridge.nsh.NshPackage
 import com.longbridge.nsh.NshTrust
-import com.longbridge.nsh.NshView
 import java.io.File
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 // Only the foreground PackageLauncher may start or promote a trial. NSH 0.9.0
@@ -47,27 +41,7 @@ private fun studySnapshot(value: Any?): Map<String, Any?> {
 
 // Called only on Study's serial reader thread. Verification and waiting never block the UI.
 internal fun calculateStudy(app: Context, input: JSONObject): Map<String, Any?> {
-  fun run(pkg: NshPackage?) = runBlocking {
-    withContext(Dispatchers.Main) {
-      val answer = CompletableDeferred<Map<String, Any?>>()
-      val view = NshView(app)
-      try {
-        check(view.setGrantedCapabilities("""{"host":["studyResult"]}"""))
-        check(view.setParams(JSONObject().put("study", input)))
-        view.setErrorListener { answer.completeExceptionally(IllegalStateException("Study engine failed")) }
-        view.handle("studyResult") { data, reply ->
-          runCatching { studySnapshot(data) }.fold(answer::complete, answer::completeExceptionally)
-          reply.resolve(null)
-        }
-        // NSH defers engine startup until the first non-empty layout.
-        view.layout(0, 0, 8, 8)
-        if (pkg == null) check(view.loadAssetBundle("nsh")) else view.runPackage(pkg)
-        withTimeout(4000) { answer.await() }
-      } finally {
-        view.destroy()
-      }
-    }
-  }
+  fun run(pkg: NshPackage?) = runPolicy(app, "study", "studyResult", input, 4000, pkg, ::studySnapshot)
   try {
     acceptedPackage(app)?.use { return run(it) }
   } catch (failure: Exception) {

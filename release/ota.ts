@@ -5,8 +5,16 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Schema } from 'effect';
-import { buildForVersion, interfaceRevisionForBuild, nshMetadataSchema, releaseMetadata, tagsForTrack } from './metadata';
-import { readOtaManifest, verifyInterface } from './manifest';
+import {
+  checksumText,
+  releaseEnvironment,
+  signApk,
+  verifyApk,
+  verifySigningFiles,
+  type Environment,
+} from './apk';
+import { buildForVersion, interfaceRevisionForBuild, nshMetadataSchema, releaseMetadata, tagsForTrack, versionCodeFor } from './metadata';
+import { readOtaManifest, verifyApkUpdaterConfig, verifyInterface } from './manifest';
 import type { ReleaseTrack } from './tracks';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -32,13 +40,13 @@ function output(command: string[]) {
   return execFileSync(file, args, { cwd: root, encoding: 'utf8', timeout: 120_000 }).trim();
 }
 
-function run(command: string[]) {
-  const result = Bun.spawnSync(command, { cwd: root, stdout: 'inherit', stderr: 'inherit' });
+function run(command: string[], env: Environment = process.env) {
+  const result = Bun.spawnSync(command, { cwd: root, env, stdout: 'inherit', stderr: 'inherit' });
   if (result.exitCode !== 0) throw new Error(`${command[0]} exited with status ${result.exitCode}`);
 }
 
-function download(url: string, file: string) {
-  run(['curl', '--fail', '--location', '--retry', '3', '--connect-timeout', '15', '--max-time', '60',
+function download(url: string, file: string, timeoutSeconds = 60) {
+  run(['curl', '--fail', '--location', '--retry', '3', '--connect-timeout', '15', '--max-time', String(timeoutSeconds),
     '--silent', '--show-error', url, '-o', file]);
 }
 
@@ -58,7 +66,7 @@ function currentRelease(track: ReleaseTrack, tag: string, resuming = false) {
     output(['gh', 'release', 'view', tag, '--repo', repo, '--json', 'tagName,isDraft,isPrerelease,url,assets']),
   );
   assert(!release.isDraft && !release.isPrerelease && release.tagName === tag, 'OTA requires a public stable release.');
-  for (const name of [track.apk, 'interface.nshpkg', ...(resuming ? [] : manifests)]) {
+  for (const name of [track.apk, 'SHA256SUMS.txt', 'interface.nshpkg', ...(resuming ? [] : manifests)]) {
     assert(release.assets.some((asset) => asset.name === name), `Release ${tag} is missing ${name}.`);
   }
   return release;
@@ -82,6 +90,23 @@ function verifyPackage(dir: string, metadataFile: string) {
   assert(roots.includes(readFileSync(join(trust, 'root.pub'), 'utf8').trim()), 'root.pub is not trusted by the released app.');
   run([cli, 'verify', join(dir, `interface-${metadata.build}.nshpkg`), '--root', join(trust, 'root.pub')]);
   verifyInterface(dir, metadata);
+}
+
+function verifyPreparedApk(dir: string, metadataFile: string, track: ReleaseTrack, env: Environment) {
+  const metadata = readMetadata(metadataFile);
+  const apk = join(dir, track.apk);
+  assert(existsSync(apk), `Prepared OTA is missing ${track.apk}.`);
+  verifyApk(track, { version: metadata.version, versionCode: versionCodeFor(metadata.version) }, env, apk);
+  verifyApkUpdaterConfig(apk, metadata);
+  const checksumFile = join(dir, 'SHA256SUMS.txt');
+  assert(existsSync(checksumFile), 'Prepared OTA is missing SHA256SUMS.txt.');
+  assert.equal(readFileSync(checksumFile, 'utf8'), checksumText(apk, track.apk),
+    'Prepared SHA256SUMS.txt does not match the signed APK.');
+}
+
+function verifyPrepared(dir: string, metadataFile: string, track: ReleaseTrack, env: Environment) {
+  verifyPackage(dir, metadataFile);
+  verifyPreparedApk(dir, metadataFile, track, env);
 }
 
 function downloadManifests(url: string, dir: string) {
@@ -144,10 +169,12 @@ export function releaseOta(track: ReleaseTrack, options: {
   const lock = resolve(root, output(['git', 'rev-parse', '--git-common-dir']), `ota-${track.id}.lock`);
   let locked = false;
   let out: string | undefined;
+  let createdOut = false;
   let prepared = false;
   let allocatedMetadata: string | undefined;
   const remoteLock = `tags/ota-lock-${track.id}`;
   let remoteLocked = false;
+  let env: Environment = releaseEnvironment(track, { ...expected, build: metadata.build });
   try {
     if (!options.dryRun) {
       try {
@@ -164,7 +191,7 @@ export function releaseOta(track: ReleaseTrack, options: {
       assert.equal(readFileSync(join(out, 'source.txt'), 'utf8').trim(), source, 'Prepared OTA belongs to another source commit.');
       assert.equal(readFileSync(join(out, 'checks.txt'), 'utf8').trim(), 'passed', 'Prepared OTA did not pass release checks.');
       assert.equal(readFileSync(join(out, 'metadata.json'), 'utf8'), original, 'Local metadata differs from the prepared OTA.');
-      verifyPackage(out, metadataFile);
+      verifyPrepared(out, metadataFile, track, env);
       prepared = true;
     } else {
       downloadManifests(metadata.updater.url, previous);
@@ -175,30 +202,35 @@ export function releaseOta(track: ReleaseTrack, options: {
       assert.equal(buildForVersion(metadata.version, revision), build);
       out = join(root, 'dist', `ota-${expected.tag}-${build}`);
       process.stdout.write(`${JSON.stringify({ track: track.id, tag: expected.tag, version: metadata.version,
-        build, package: `interface-${build}.nshpkg`, out, release: release.url }, null, 2)}\n`);
+        build, package: `interface-${build}.nshpkg`, apk: track.apk, out, release: release.url }, null, 2)}\n`);
       if (options.dryRun) return;
       assert(!existsSync(out), `Prepared directory already exists: ${out}. Resume it or move it aside.`);
-      for (const name of ['release.secret', 'release.cert', 'root.pub', 'update.secret']) {
-        assert(existsSync(join(trust, name)), `Missing signing file: ${join(trust, name)}`);
-      }
+      verifySigningFiles(track);
       const next = original.replace(/("build"\s*:\s*)\d+/, (_match, before: string) => `${before}${build}`);
       allocatedMetadata = next;
       writeFileSync(metadataFile, next);
-      assert.equal(readMetadata(metadataFile).build, build);
-      if (options.skipChecks) run(['bash', 'tools/gradle.sh', 'prepareShell']);
-      else run(track.checkCommand);
+      const nextMetadata = readMetadata(metadataFile);
+      assert.equal(nextMetadata.build, build);
+      env = releaseEnvironment(track, { ...expected, build: nextMetadata.build });
+      rmSync(join(root, track.unsignedApk), { force: true });
+      if (options.skipChecks) run(['bash', 'tools/gradle.sh', 'prepareShell'], env);
+      else run(track.checkCommand, env);
       verifySource(track, source, next);
       mkdirSync(out, { recursive: true });
+      createdOut = true;
       mkdirSync(join(out, 'previous'));
       for (const name of manifests) writeFileSync(join(out, 'previous', name), readFileSync(join(previous, name)));
       writeFileSync(join(out, 'metadata.json'), next);
       writeFileSync(join(out, 'source.txt'), `${source}\n`);
+      for (const command of track.buildCommands) run(command, env);
+      signApk(track, { version: nextMetadata.version, versionCode: expected.versionCode }, env, out);
+      writeFileSync(join(out, 'SHA256SUMS.txt'), checksumText(join(out, track.apk), track.apk));
       const pkg = join(out, `interface-${build}.nshpkg`);
       run([cli, 'publish', dirname(track.metadata), '--key', join(trust, 'release.secret'),
-        '--cert', join(trust, 'release.cert'), '--source-map', 'none', '-o', pkg]);
+        '--cert', join(trust, 'release.cert'), '--source-map', 'none', '-o', pkg], env);
       run([cli, 'update-manifest', '--entry', dirname(track.metadata), '--key', join(trust, 'update.secret'),
-        '--package', pkg, '--base-url', dirname(metadata.updater.url), '-o', out]);
-      verifyPackage(out, metadataFile);
+        '--package', pkg, '--base-url', dirname(metadata.updater.url), '-o', out], env);
+      verifyPrepared(out, metadataFile, track, env);
       verifySource(track, source, next);
       writeFileSync(join(out, 'checks.txt'), options.skipChecks ? 'skipped\n' : 'passed\n');
       prepared = true;
@@ -211,8 +243,10 @@ export function releaseOta(track: ReleaseTrack, options: {
         : `Prepared OTA. Publish with:\n${resume}\nCommit ${track.metadata} after publication.\n`);
       return;
     }
-    const candidate = readOtaManifest(out, readMetadata(metadataFile));
-    verifySource(track, source, readFileSync(join(out, 'metadata.json'), 'utf8'));
+    if (!out) throw new Error('OTA preparation directory is missing.');
+    const preparedDirectory = out;
+    const candidate = readOtaManifest(preparedDirectory, readMetadata(metadataFile));
+    verifySource(track, source, readFileSync(join(preparedDirectory, 'metadata.json'), 'utf8'));
     process.stdout.write(`Acquiring publication lock refs/${remoteLock}. If it already exists, confirm the previous publisher has stopped before deleting it.\n`);
     output(['gh', 'api', '--method', 'POST', `repos/${repo}/git/refs`,
       '-f', `ref=refs/${remoteLock}`, '-f', `sha=${baseCommit}`]);
@@ -226,30 +260,46 @@ export function releaseOta(track: ReleaseTrack, options: {
       if (options.resume && !latest.assets.some((asset) => asset.name === name)) continue;
       download(new URL(name, metadata.updater.url).href, join(remote, name));
       const bytes = readFileSync(join(remote, name));
-      assert([out, join(out, 'previous')].some((dir) => bytes.equals(readFileSync(join(dir, name)))),
+      assert([preparedDirectory, join(preparedDirectory, 'previous')].some((dir) => bytes.equals(readFileSync(join(dir, name)))),
         'The public feed changed since preparation. Prepare a new OTA instead of overwriting it.');
     }
     const name = `interface-${candidate.package.build}.nshpkg`;
     if (!latest.assets.some((asset) => asset.name === name)) {
-      run(['gh', 'release', 'upload', expected.tag, join(out, name), '--repo', repo]);
+      run(['gh', 'release', 'upload', expected.tag, join(preparedDirectory, name), '--repo', repo]);
     }
     download(candidate.package.url, join(remote, name));
-    assert(readFileSync(join(remote, name)).equals(readFileSync(join(out, name))),
+    assert(readFileSync(join(remote, name)).equals(readFileSync(join(preparedDirectory, name))),
       'Public package differs from the prepared package; refusing to replace the manifest.');
-    const preparedDirectory = out;
+    const baseUrl = dirname(metadata.updater.url);
+    const publicApk = new URL(track.apk, baseUrl).href;
+    const publicChecksum = new URL('SHA256SUMS.txt', baseUrl).href;
+    run(['gh', 'release', 'upload', expected.tag, join(preparedDirectory, track.apk), join(preparedDirectory, 'SHA256SUMS.txt'), '--clobber', '--repo', repo]);
+    const verifyPublicApk = () => {
+      download(publicApk, join(remote, track.apk), 300);
+      download(publicChecksum, join(remote, 'SHA256SUMS.txt'));
+      verifyPreparedApk(remote, metadataFile, track, env);
+      for (const file of [track.apk, 'SHA256SUMS.txt']) {
+        assert(readFileSync(join(remote, file)).equals(readFileSync(join(preparedDirectory, file))),
+          `Public ${file} differs from the prepared file.`);
+      }
+    };
+    verifyPublicApk();
     const manifestFiles = manifests.map((file) => join(preparedDirectory, file));
     run(['gh', 'release', 'upload', expected.tag, ...manifestFiles, '--clobber', '--repo', repo]);
     downloadManifests(metadata.updater.url, remote);
     for (const file of manifests) {
-      assert(readFileSync(join(remote, file)).equals(readFileSync(join(out, file))), `Public ${file} differs from the prepared file.`);
+      assert(readFileSync(join(remote, file)).equals(readFileSync(join(preparedDirectory, file))), `Public ${file} differs from the prepared file.`);
     }
     download(candidate.package.url, join(remote, name));
-    verifyPackage(remote, metadataFile);
-    process.stdout.write(`Published and publicly verified OTA build ${candidate.package.build}: ${release.url}\nCommit ${track.metadata}, then check the new build on the phone.\n`);
+    verifyPublicApk();
+    verifyPrepared(remote, metadataFile, track, env);
+    process.stdout.write(`Published and publicly verified OTA build ${candidate.package.build}: ${release.url}\n` +
+      `Refreshed ${track.apk} and SHA256SUMS.txt on the same tag. Commit ${track.metadata}, then check the new build on the phone.\n`);
   } catch (error) {
     if (!prepared && allocatedMetadata && readFileSync(metadataFile, 'utf8') === allocatedMetadata) {
       writeFileSync(metadataFile, original);
     }
+    if (!prepared && createdOut && out) rmSync(out, { recursive: true, force: true });
     if (out && prepared) process.stderr.write(`Prepared files retained in ${out}. Retry with --resume ${JSON.stringify(out)} --publish.\n`);
     throw error;
   } finally {

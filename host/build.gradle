@@ -12,7 +12,70 @@ buildscript {
 }
 apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+
+def widgetInfo = new groovy.xml.XmlSlurper(false, false).parse(file('src/main/res/xml/widget.xml'))
+if ((widgetInfo.'@android:updatePeriodMillis'.text() as long) < 1_800_000L) {
+  throw new GradleException('Widget background refresh must be scheduled at least 30 minutes apart.')
+}
+
 def nshConfig = new groovy.json.JsonSlurper().parse(file('../native-shell/nsh.json'))
+def nshCli = file('../.nsh-build/0.9.0/nsh/bin/nsh')
+def nshAar = file('../.nsh-build/0.9.0/maven/com/longbridge/nsh/0.9.0/nsh-0.9.0.aar')
+def installNsh = tasks.register('installNsh', Exec) {
+  inputs.file '../scripts/install-nsh.ts'
+  outputs.files nshCli, nshAar
+  workingDir '..'
+  commandLine 'bun', 'scripts/install-nsh.ts'
+}
+
+def widgetCatalog = file('../.nsh-build/assets/widgets.json')
+def prepareShell = tasks.register('prepareShell', Exec) {
+  dependsOn installNsh
+  inputs.files '../scripts/prepare-shell.ts', '../native-shell/nsh.json', '../bun.lock', '../package.json'
+  inputs.dir '../src'
+  outputs.dir '../native-shell/generated'
+  outputs.file widgetCatalog
+  workingDir '..'
+  commandLine 'bun', 'scripts/prepare-shell.ts'
+}
+
+abstract class BundleNsh extends Exec {
+  @OutputDirectory abstract DirectoryProperty getAssets()
+}
+
+def bundleNsh = tasks.register('bundleNsh', BundleNsh) {
+  dependsOn prepareShell
+  inputs.files nshCli, widgetCatalog
+  inputs.files fileTree('../native-shell') { exclude '.nsh/**', '**/*.test.tsx' }
+  workingDir '..'
+  executable nshCli
+  doFirst {
+    def output = assets.get().asFile
+    output.deleteDir()
+    args 'build', 'native-shell', '--release', '--out', new File(output, 'nsh')
+  }
+  doLast {
+    def output = assets.get().asFile
+    def bundle = new File(output, 'nsh')
+    java.nio.file.Files.copy(widgetCatalog.toPath(), new File(output, 'widgets.json').toPath())
+    for (name in ['LICENSE-APACHE', 'LICENSE-LUCIDE']) {
+      java.nio.file.Files.copy(new File(workingDir, "native-shell/$name").toPath(), new File(bundle, name).toPath())
+    }
+    def updater = new File(bundle, 'assets/nsh-updater.json')
+    updater.parentFile.mkdirs()
+    updater.text = groovy.json.JsonOutput.toJson([id: nshConfig.id, version: nshConfig.version, build: nshConfig.build] + nshConfig.updater)
+  }
+}
+
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+  variant.sources.assets.addGeneratedSourceDirectory(bundleNsh) { it.assets }
+}
+
+tasks.withType(Test).configureEach {
+  dependsOn prepareShell
+  inputs.file widgetCatalog
+}
+
 def nshVersion = nshConfig.version as String
 // Keep this versionCode formula aligned with scripts/release-meta.ts.
 if (!(nshVersion ==~ /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.[1-9][0-9]*)?$/)) {
@@ -27,6 +90,14 @@ if (nshVersionCode < 1 || nshVersionCode > 2100000000) {
   throw new GradleException("Unsupported release version ${nshVersion}: Android versionCode is out of range.")
 }
 android {
+  buildTypes {
+    e2e {
+      initWith debug
+      matchingFallbacks = ["debug"]
+      versionNameSuffix "-e2e"
+      buildConfigField "String", "SENTRY_DSN", "\"\""
+    }
+  }
   buildFeatures { compose = true; buildConfig = true }
   namespace 'com.ankistreak.anime'
   compileSdk 37
@@ -42,7 +113,6 @@ android {
     ndk { abiFilters (project.findProperty('nshAbi') ?: 'arm64-v8a') }
   }
   sourceSets.main {
-    assets.srcDir '../.nsh-build/assets'
     res.srcDir '../modules/anki-activity/android/src/main/res'
   }
   packaging.jniLibs.useLegacyPackaging = true
@@ -56,7 +126,7 @@ dependencies {
   implementation 'androidx.activity:activity:1.8.2'
   testImplementation "org.json:json:20240303"
   testImplementation "junit:junit:4.13.2"
-  implementation files('../.nsh-build/0.9.0/maven/com/longbridge/nsh/0.9.0/nsh-0.9.0.aar')
+  implementation files(nshAar).builtBy(installNsh)
   implementation 'androidx.core:core:1.18.0'
   implementation 'androidx.credentials:credentials:1.6.0'
   implementation 'androidx.credentials:credentials-play-services-auth:1.6.0'

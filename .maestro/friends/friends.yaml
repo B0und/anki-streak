@@ -1,0 +1,139 @@
+appId: com.ankistreak.anime
+---
+# Friends journey: two disposable identities on the isolated local MSW fixture.
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: health
+- assertTrue: ${output.fixtureOk}
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Skip|Not now|Settings"
+    timeout: 15000
+- runFlow:
+    when:
+      visible: "Skip"
+    commands:
+      - tapOn: "Skip"
+- tapOn:
+    text: "Not now"
+    optional: true
+
+# Alice signs in and creates her profile.
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: identity
+      SUBJECT: alice
+- assertTrue: ${output.identityOk}
+- tapOn: "Leaderboards"
+- assertVisible: "Sign in with Google"
+- tapOn: "Sign in with Google"
+- assertVisible: "Add friends"
+- tapOn: "Add friends"
+- assertVisible: "Profile"
+- tapOn: "Display name"
+- inputText: "Alice"
+- hideKeyboard
+- tapOn: "Create profile"
+- assertVisible: "Invites"
+
+# Generate an invite through the real app.
+- tapOn: "Share invite link"
+- pressKey: Back
+- assertVisible: "Copy invite link"
+
+# Bob signs in, previews Alice's invite, cancels, retries the check and confirms.
+- tapOn: "Sign out"
+- assertVisible: "Sign in with Google"
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: identity
+      SUBJECT: bob
+- assertTrue: ${output.identityOk}
+- tapOn: "Sign in with Google"
+- assertVisible: "Create profile"
+- tapOn: "Display name"
+- inputText: "Bob"
+- hideKeyboard
+- tapOn: "Create profile"
+- assertVisible: "Invites"
+- tapOn:
+    text: "Invite code.*"
+- inputText: fixture-alice-invite00
+- hideKeyboard
+- tapOn: "Check code"
+- assertVisible: "Add Alice as a friend[?]"
+- tapOn: "Cancel"
+- assertNotVisible: "Add Alice as a friend[?]"
+- tapOn:
+    text: "Invite code.*"
+- inputText: fixture-alice-invite00
+- hideKeyboard
+- tapOn: "Check code"
+- assertVisible: "Add Alice as a friend[?]"
+- tapOn: "Add friend"
+- assertVisible: "Friend added."
+- assertVisible: "([0-9]+[.] )?Alice"
+- tapOn: "Done"
+- tapOn: "Back"
+- assertVisible: "([0-9]+[.] )?Alice"
+
+# Alice signs in and sees Bob in her ranking.
+- tapOn: "Add friends"
+- assertVisible: "Sign out"
+- tapOn: "Sign out"
+- assertVisible: "Sign in with Google"
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: identity
+      SUBJECT: alice
+- assertTrue: ${output.identityOk}
+- tapOn: "Sign in with Google"
+- assertVisible: "([0-9]+[.] )?Bob"
+- tapOn: "Back"
+- assertVisible: "([0-9]+[.] )?Bob"
+
+# Alice removes Bob.
+- tapOn: "Add friends"
+- assertVisible: "([0-9]+[.] )?Bob"
+- tapOn: "Bob"
+- assertVisible: "Remove Bob[?]"
+- tapOn:
+    text: "^Remove$"
+    below: "Remove Bob[?]"
+- assertVisible: "No friends yet."
+
+# Relaunch Alice: the removal persists and Bob is gone from her ranking.
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: "Not now|Settings"
+    timeout: 15000
+- tapOn:
+    text: "Not now"
+    optional: true
+- tapOn: "Leaderboards"
+- assertVisible: "Invite a friend to compare your Anki streaks."
+- assertNotVisible: "([0-9]+[.] )?Bob"
+
+# Switch to Bob after relaunch and verify the other side is empty too.
+- tapOn: "Add friends"
+- assertVisible: "Sign out"
+- tapOn: "Sign out"
+- assertVisible: "Sign in with Google"
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: identity
+      SUBJECT: bob
+- assertTrue: ${output.identityOk}
+- tapOn: "Sign in with Google"
+- assertVisible: "No friends yet."
+- assertNotVisible: "([0-9]+[.] )?Alice"
+- tapOn: "Back"
+- assertVisible: "Invite a friend to compare your Anki streaks."
+- assertNotVisible: "([0-9]+[.] )?Alice"

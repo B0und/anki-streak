@@ -9,14 +9,16 @@ import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.*
 import kotlinx.coroutines.*
 import org.json.JSONObject
+import java.net.HttpURLConnection
 import java.net.URL
-import javax.net.ssl.HttpsURLConnection
 
 class Friends(private val activity: Activity) {
-  private val session = Session(activity.getSharedPreferences("nsh-friends", 0))
+  private val session = Session(activity.getSharedPreferences(if (BuildConfig.BUILD_TYPE == "e2e") "fixture-friends" else "nsh-friends", 0))
+  private val origin = if (BuildConfig.BUILD_TYPE == "e2e") "http://127.0.0.1:8787" else "https://192.145.45.73"
   val signedIn get() = session.current != null
+
   private suspend fun request(method: String, path: String, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
-    val connection = URL("https://192.145.45.73/v1/$path").openConnection() as HttpsURLConnection
+    val connection = URL("$origin/v1/$path").openConnection() as HttpURLConnection
     try {
       connection.instanceFollowRedirects = false
       connection.connectTimeout = 10000
@@ -51,20 +53,22 @@ class Friends(private val activity: Activity) {
         val challenge = runCatching { request("POST","auth/challenge") }.onFailure { Reporting.failure("friends.challenge",it) }.getOrThrow()
         if(challenge.has("failure")) return challenge
         val nonce = challenge.getString("nonce")
-        val google = GetSignInWithGoogleOption.Builder(challenge.getString("webClientId")).setNonce(nonce).build()
-        val result = try {
-          CredentialManager.create(activity).getCredential(activity,
-            GetCredentialRequest.Builder().addCredentialOption(google).build())
-        } catch (_: GetCredentialCancellationException) {
-          return JSONObject().put("cancelled", true)
-        } catch (_: NoCredentialException) {
-          return JSONObject().put("failure", "noGoogleAccount")
-        } catch (_: GetCredentialProviderConfigurationException) {
-          return JSONObject().put("failure", "noGoogleProvider")
-        } catch (_: GetCredentialUnsupportedException) {
-          return JSONObject().put("failure", "noGoogleProvider")
+        val token = if (BuildConfig.BUILD_TYPE == "e2e") "fixture" else {
+          val google = GetSignInWithGoogleOption.Builder(challenge.getString("webClientId")).setNonce(nonce).build()
+          val result = try {
+            CredentialManager.create(activity).getCredential(activity,
+              GetCredentialRequest.Builder().addCredentialOption(google).build())
+          } catch (_: GetCredentialCancellationException) {
+            return JSONObject().put("cancelled", true)
+          } catch (_: NoCredentialException) {
+            return JSONObject().put("failure", "noGoogleAccount")
+          } catch (_: GetCredentialProviderConfigurationException) {
+            return JSONObject().put("failure", "noGoogleProvider")
+          } catch (_: GetCredentialUnsupportedException) {
+            return JSONObject().put("failure", "noGoogleProvider")
+          }
+          GoogleIdTokenCredential.createFrom(result.credential.data).idToken
         }
-        val token = GoogleIdTokenCredential.createFrom(result.credential.data).idToken
         val resultToken = runCatching { request("POST","auth/google",JSONObject().put("nonce",nonce).put("token",token)) }.onFailure { Reporting.failure("friends.exchange",it) }.getOrThrow()
         if(resultToken.has("failure")) return resultToken
         withContext(Dispatchers.IO) { session.save(resultToken.getString("token")) }

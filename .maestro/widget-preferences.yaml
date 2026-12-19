@@ -1,0 +1,35 @@
+appId: com.ankistreak.anime
+---
+- runFlow: helpers/home.yaml
+- assertVisible: "17 weeks"
+- tapOn: Widget
+- tapOn: Compact
+- tapOn: Layout
+- tapOn: Study Pulse
+- tapOn: Back
+- assertVisible: "Study Pulse"
+- tapOn: Tall
+- assertVisible: "Daily Progress"
+- tapOn: Compact
+- assertVisible: "Study Pulse"
+- tapOn: Character
+- tapOn: Emilia
+- tapOn: Back
+- assertVisible: Emilia
+- tapOn: Settings
+- tapOn: "Language, .*"
+- tapOn: Русский
+- assertVisible: "Язык, Русский"
+- launchApp
+- tapOn:
+    text: "Не сейчас"
+    optional: true
+- assertVisible: "История занятий"
+- assertVisible: "17 недель"
+- tapOn: Виджет
+- assertVisible: Emilia
+- assertVisible: "Пульс занятий"
+- runFlow: helpers/widget-ready.yaml
+- extendedWaitUntil:
+    visible: "карточек сегодня"
+    timeout: 15000

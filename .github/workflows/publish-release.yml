@@ -50,8 +50,8 @@ jobs:
 
           existing_tags=$(mktemp)
           gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/$tag_prefix" --jq '.[].ref' |
-            sed -E 's#^refs/tags/##' | grep -Fvx -- "$tag" > "$existing_tags" || true
-          bun source/scripts/check-release-tags.ts --tag "$tag" < "$existing_tags"
+            awk -v current="refs/tags/$tag" '$0 != current { sub(/^refs\/tags\//, ""); print }' > "$existing_tags"
+          bun source/scripts/check-release.ts --tag "$tag" --existing-tags "$existing_tags"
           rm -f "$existing_tags"
 
           mkdir release
@@ -84,7 +84,6 @@ jobs:
           [[ "$package" == *" versionCode='$version_code' "* ]]
           [[ "$package" == *" versionName='$version' "* ]]
 
-          bun source/scripts/check-release.ts --tag "$tag"
           if [[ -n "$size_check" ]]; then
             bun "source/$size_check" "release/$apk_name"
           fi

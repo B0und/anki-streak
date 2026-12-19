@@ -54,6 +54,8 @@ Release builds report selected Android failures to the existing Anki Streak Sent
 
 ## Build an APK
 
+For local Android end-to-end testing, see the [Maestro setup and flows](docs/maestro.md).
+
 Use Linux x86_64, Bun, Node.js, curl, unzip, JDK 21, Android SDK Platform 37, Build-Tools 37.0.0 and NDK 27.1.12297006. Set JAVA_HOME and ANDROID_HOME.
 
 ```sh
@@ -61,18 +63,20 @@ bun install --frozen-lockfile
 bun run check
 ```
 
-This checks the pinned NSH 0.9.0 downloads, bundles the XState actor and translations, tests the NSH UI, checks the widget model and Android code, and generates the unsigned release APK. Use `bun run android` for a build without the full test suite. The Android host owns AnkiDroid access, widgets, credentials, notifications and the APK installer.
+Gradle's `prepareShell` task installs the pinned NSH 0.9.0 tools and generates the XState actor, interface data and widget catalog. Then `nsh check` generates the NSH types and checks the interface. Bun runs the NSH tests, TypeScript checks, lint, widget checks and Android build in parallel.
 
-For a stable release on `main` that cannot ship as an OTA interface update (see [Publish signed NSH updates](#publish-signed-nsh-updates)), commit or stash tracked changes and use the release command:
+Use `bun run android` to build the unsigned release APK without the full test suite. Gradle runs `bundleNsh` when the interface or its inputs change and packages the compiled interface, updater configuration, licenses and widget catalog as Android assets. A direct `assembleRelease` also handles preparation and bundling.
+
+For a stable release on `main` that cannot ship as an OTA interface update (see [Publish signed NSH updates](#publish-signed-nsh-updates)), commit or stash all changes (including untracked source files) and use the release command:
 
 ```sh
 bun run release -- patch --dry-run
 bun run release -- v1.13.0 --notes /tmp/notes.md --publish
 ```
 
-Targets are `patch`, `minor`, `major`, an explicit `vX.Y.Z`, `beta`, or an explicit `vX.Y.Z-beta.N`. `--track ID` selects a track from `release-tracks.json`; `--dry-run` prints the derived version without changing files; `--skip-checks` skips the track check command for a local build. `--notes FILE` is required with `--publish`.
+Targets are `patch`, `minor`, `major`, an explicit `vX.Y.Z`, `beta`, or an explicit `vX.Y.Z-beta.N`. `--track ID` selects a track from `release-tracks.json`; `--dry-run` prints the derived version without changing files; `--skip-checks` skips the track check command for a local build and cannot be combined with `--publish`. `--notes FILE` is required with `--publish`.
 
-The command derives the next version from the latest stable tag for the track, checks the version ordering, then runs the track check and build commands. It updates the track's metadata file, signs and verifies the APK with the release certificate, builds and manifests the signed NSH package when `updater` is `nsh`, commits the metadata change on `main` and tags it. `--publish` also runs `scripts/publish-release.sh` to push the commit/tag and stage the artifacts for GitHub Actions. A beta builds from a temporary tagged commit on `main`; there is no beta branch, and beta releases keep the stable series Android `versionCode` and NSH build range below the next stable version.
+The command derives the next version from the latest stable tag for the track, checks the version ordering, then runs the track check and build commands. It updates the track's metadata file, signs and verifies the APK with the release certificate, builds and manifests the signed NSH package when `updater` is `nsh`, commits the metadata change on `main` and tags it. `--publish` also runs `scripts/publish-release.sh` to push the commit/tag and stage the artifacts for GitHub Actions. A successful command means staging completed. Wait for the Publish signed APK workflow to succeed and verify the downloads before announcing the release. A beta builds from a temporary tagged commit on `main`; there is no beta branch, and beta releases keep the stable series Android `versionCode` and NSH build range below the next stable version.
 
 Version rules are enforced by `scripts/release-meta.ts` and `host/build.gradle`:
 
@@ -99,24 +103,27 @@ The signing key files are `release.p12`, `keystore-password`, and `nsh/release.s
 
 Publish the initial manifest with the same build as the APK. The release check rejects a different build to avoid offering a redundant download.
 
-Use an OTA interface update when the change can ship that way: only NSH interface code, translations, or assets changed, and the package runs on the released runtime and host capabilities. Keep the app version, Android `versionCode`, updater URL, and current stable release/tag unchanged. Bump only `build` in the track's metadata file to the next free slot for that version (`versionCode * 10000 + 0..499` for stable, or `versionCode * 10000 + 500 + beta * 10 + 0..9` for beta), then sign and verify the fresh package and manifests:
+Use an OTA interface update when only NSH interface code, translations, or assets changed and the package runs on the released runtime and host capabilities. Commit or stash source changes, then use:
 
 ```sh
-tag=v1.13.0
-build=113000001
-out=dist/ota-$tag-$build
-cli=.nsh-build/0.9.0/nsh/bin/nsh
-trust=$HOME/.config/anki-streak/signing/nsh
-mkdir -p "$out"
-"$cli" publish native-shell --key "$trust/release.secret" --cert "$trust/release.cert" \
-  --source-map none -o "$out/interface.nshpkg"
-"$cli" verify "$out/interface.nshpkg" --root "$trust/root.pub"
-"$cli" update-manifest --entry native-shell --key "$trust/update.secret" \
-  --package "$out/interface.nshpkg" \
-  --base-url "https://github.com/B0und/anki-streak/releases/download/$tag" -o "$out"
-bun scripts/check-ota.ts --track anki-streak --metadata native-shell/nsh.json --ota-only "$out"
+bun run release -- ota --dry-run
+bun run release -- ota --publish
 ```
 
-Upload that package to the current stable GitHub release first, then replace `latest.json` and `latest.json.sig` together using `gh release upload "$tag" "$out/interface.nshpkg" --clobber` and `gh release upload "$tag" "$out/latest.json" "$out/latest.json.sig" --clobber`. Keep earlier packages available for clients with a cached manifest. Verify the public files and check the new build on the phone. Do not publish a newer stable APK release for an OTA-eligible change, because the app checks APK releases before interface OTA packages and would bypass the OTA.
+`--track ID` selects an NSH release track. The command targets that track's newest published stable release and keeps its app version, Android `versionCode`, updater URL, tag, APK and release notes unchanged. It rejects native Android, runtime, dependency, capability and trust changes that require an APK. Stable OTA builds use the next free slot in `versionCode * 10000 + 0..499`, above the local metadata build, the verified public manifest and all numbered packages already uploaded, including an upload whose manifest was never published. Beta OTA publication is not supported by this command.
+
+The command bumps only `build` in the track's metadata, prepares generated interface sources, runs the track's checks, signs `interface-<build>.nshpkg`, and verifies both package trust and manifest integrity. It uploads the package without overwriting existing assets, verifies its public bytes, then replaces `latest.json` and `latest.json.sig`. Finally it downloads all three files without authentication, compares them with the prepared files, and verifies the public package signature, manifest signature, digest, size, version and build. A successful command means publication and public verification both completed. Check the new build on the phone and commit the metadata build change afterwards.
+
+To prepare without uploading, omit `--publish`. Signed artifacts, the metadata snapshot, source commit, check result and previous manifests stay in `dist/ota-<tag>-<build>/`. Publish those exact artifacts, or retry after an interrupted upload, with:
+
+```sh
+bun run release -- ota --resume dist/ota-v1.13.0-113000001 --publish
+```
+
+Resume requires the same source commit and metadata and a preparation whose checks passed. It accepts an existing package only when the public bytes match, repairs a partially replaced manifest/signature pair, and refuses to replace a feed that another publication has advanced. Failures before preparation completes restore the metadata build; failures afterwards preserve it and the artifacts for retry. `--skip-checks` is available only for local inspection: those artifacts cannot be published with `--resume`.
+
+A local lock prevents simultaneous OTA commands for the same track. Publication also atomically creates the temporary GitHub ref `refs/tags/ota-lock-<track>` before checking and replacing the feed, so publishers on different machines cannot overwrite one another. Both locks are removed on success or a handled failure. If the process is killed, confirm that the old command has stopped before removing its local lock directory or deleting the remote lock with `gh api --method DELETE repos/B0und/anki-streak/git/refs/tags/ota-lock-anki-streak` (substitute the track ID). The next run names any lock it cannot acquire.
+
+Earlier numbered packages remain available for clients with cached manifests. The APK launch package `interface.nshpkg` is never replaced. Do not publish a newer stable APK release for an OTA-eligible change, because the app checks APK releases before interface OTA packages and would bypass the OTA.
 
 When OTA cannot deliver the change — native Android, runtime, host capability, permission, or widget-renderer changes, or a package that cannot run on the released runtime — publish a new stable APK release with a new tag.

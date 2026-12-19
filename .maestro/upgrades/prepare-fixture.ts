@@ -1,0 +1,75 @@
+import { $ } from 'bun';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import config from '../../native-shell/nsh.json';
+import { releaseMetadata } from '../../scripts/release-meta';
+
+const root = resolve(import.meta.dir, '../..');
+const output = mkdtempSync(join(tmpdir(), 'anki-upgrades-'));
+const repo = join(output, 'app');
+const keys = join(output, 'keys');
+const nsh = join(root, '.nsh-build/0.9.0/nsh/bin/nsh');
+const base = 'http://127.0.0.1:9443';
+process.stdout.write(`Disposable fixture directory ${output}\n`);
+mkdirSync(keys, { mode: 0o700 });
+try {
+  for (const name of ['root', 'release', 'update']) await $`${nsh} keygen ${keys}/${name}`.quiet();
+  await $`${nsh} certify --root ${keys}/root.secret --key ${keys}/release.pub --apps ${config.id} --days 7 --out ${keys}/release.cert`;
+  await $`keytool -genkeypair -keystore ${keys}/test.p12 -storepass disposable -alias test -keyalg RSA -validity 7 -dname CN=Maestro`;
+  const updater = {
+    url: base + '/latest.json',
+    publicKey: (await Bun.file(keys + '/update.pub').text()).trim(),
+    packages: { roots: [(await Bun.file(keys + '/root.pub').text()).trim()] },
+  };
+
+  for (const path of ['scripts', 'src', 'modules', 'host', 'native-shell', 'bun.lock', 'package.json', 'tsconfig.json', 'lingui.config.ts']) {
+    cpSync(join(root, path), join(repo, path), {
+      recursive: true,
+      filter: file => !/\/(build|\.gradle|\.kotlin|\.cxx|\.nsh|generated|node_modules)$/.test(file),
+    });
+  }
+  symlinkSync(root + '/node_modules', repo + '/node_modules');
+  mkdirSync(repo + '/.nsh-build');
+  symlinkSync(root + '/.nsh-build/0.9.0', repo + '/.nsh-build/0.9.0');
+
+  // Disable the competing APK lookup and background prefetch only in the copied fixture.
+  const updates = Bun.file(repo + '/host/src/main/java/Updates.kt');
+  const source = await updates.text();
+  const isolated = source.replace('= automatic &&', '= false &&')
+    .replace('fun checkRelease(stable: Boolean): org.json.JSONObject {', '$&\n    error("current")');
+  if (!isolated.includes('error("current")\n    val installed') || !isolated.includes('= false &&')) {
+    throw new Error('Review the fixture against the current Android updater.');
+  }
+  await Bun.write(updates, isolated);
+
+  async function configure(version: string, revision = 0) {
+    const build = releaseMetadata(version).build + revision;
+    await Bun.write(repo + '/native-shell/nsh.json', JSON.stringify({ ...config, version, build, updater }));
+    return build;
+  }
+
+  async function apk(version: string, name: string) {
+    await configure(version);
+    await $`bash scripts/gradle.sh assembleE2e -PnshAbi=x86_64 -Pandroid.injected.signing.store.file=${keys}/test.p12 -Pandroid.injected.signing.store.password=disposable -Pandroid.injected.signing.key.alias=test -Pandroid.injected.signing.key.password=disposable`.cwd(repo);
+    await $`cp ${repo}/host/build/outputs/apk/e2e/AnkiStreak-e2e.apk ${output}/${name}.apk`;
+  }
+
+  await apk('1.13.0', 'old');
+  const settings = Bun.file(repo + '/native-shell/Settings.tsx');
+  const original = await settings.text();
+  await Bun.write(settings, original.replace(" + build()} />", " + build() + ' · OTA fixture'} />"));
+  const build = await configure('1.13.0', 1);
+  await $`bun scripts/prepare-shell.ts`.cwd(repo);
+  const feed = output + '/feed';
+  mkdirSync(feed);
+  const pkg = feed + '/interface-' + build + '.nshpkg';
+  await $`${nsh} publish ${repo}/native-shell --key ${keys}/release.secret --cert ${keys}/release.cert --source-map none -o ${pkg}`;
+  await $`${nsh} verify ${pkg} --root ${keys}/root.pub`;
+  await $`${nsh} update-manifest --entry ${repo}/native-shell --key ${keys}/update.secret --package ${pkg} --base-url ${base} -o ${feed}`;
+  await Bun.write(settings, original);
+  await apk('1.13.1', 'new');
+} finally {
+  rmSync(keys, { recursive: true, force: true });
+  rmSync(repo, { recursive: true, force: true });
+}

@@ -1,0 +1,15 @@
+appId: com.ankistreak.anime
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Skip|Not now|Settings"
+    timeout: 15000
+- runFlow:
+    when:
+      visible: Skip
+    commands:
+      - tapOn: Skip
+- tapOn:
+    text: "Not now"
+    optional: true
+- assertVisible: Settings

@@ -1,0 +1,35 @@
+appId: com.ankistreak.anime
+---
+# Requires the isolated fixture with the good loopback feed and the old fixture APK.
+- runFlow: ../helpers/home.yaml
+
+# Save a setting before offering the signed interface package.
+- tapOn: Settings
+- tapOn: "Appearance.*"
+- tapOn: Dark
+- assertVisible: "Appearance, Dark"
+- tapOn: "App updates.*"
+- extendedWaitUntil:
+    visible: "Check for updates"
+    timeout: 10000
+- assertVisible: "1.13.0 · NSH 113000000"
+- tapOn: "Check for updates"
+
+# The signed package is downloaded and staged, then asks for a restart.
+- extendedWaitUntil:
+    visible: "Restart to apply OTA 113000001"
+    timeout: 60000
+- assertVisible: "Swipe Anki Streak away in Recent apps, then open it again."
+- assertNotVisible: ".*OTA fixture.*"
+
+# Relaunching runs the staged package and retains the saved setting.
+- stopApp
+- runFlow: ../helpers/home.yaml
+- tapOn: Settings
+- assertVisible: "Appearance, Dark"
+- tapOn: "App updates.*"
+- extendedWaitUntil:
+    visible: ".*OTA fixture.*"
+    timeout: 15000
+- assertVisible: "1.13.0 · NSH 113000001 · OTA fixture"
+- assertNotVisible: "Restart to apply OTA 113000001"

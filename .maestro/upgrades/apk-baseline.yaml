@@ -1,0 +1,13 @@
+appId: com.ankistreak.anime
+---
+- runFlow: ../helpers/home.yaml
+- tapOn: Settings
+- tapOn: "Appearance.*"
+- tapOn: Dark
+- assertVisible: "Appearance, Dark"
+- tapOn: Widget
+- scrollUntilVisible:
+    element: "Add home-screen widget"
+- tapOn: "Add home-screen widget"
+- tapOn: "(?i)add to home screen"
+- runFlow: ../helpers/widget-ready.yaml

@@ -1,0 +1,26 @@
+appId: com.ankistreak.anime
+---
+- launchApp:
+    permissions:
+      com.ichi2.anki.permission.READ_WRITE_DATABASE: deny
+- tapOn:
+    text: Not now
+    optional: true
+- assertVisible: Connect AnkiDroid
+- runFlow: helpers/widget-ready.yaml
+- extendedWaitUntil:
+    visible: "Open Anki Streak to connect"
+    timeout: 15000
+- launchApp:
+    permissions:
+      com.ichi2.anki.permission.READ_WRITE_DATABASE: allow
+- tapOn:
+    text: Not now
+    optional: true
+- assertVisible: "Reviews today"
+- assertNotVisible: Connect AnkiDroid
+- runFlow: helpers/widget-ready.yaml
+- extendedWaitUntil:
+    visible: "Reviews today"
+    timeout: 15000
+- assertNotVisible: "Open Anki Streak to connect"

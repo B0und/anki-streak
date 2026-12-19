@@ -1,0 +1,33 @@
+appId: com.ankistreak.anime
+---
+# Requires the isolated fixture with the corrupt loopback feed and the old fixture APK.
+- runFlow: ../helpers/home.yaml
+- tapOn: Settings
+- tapOn: "App updates.*"
+- extendedWaitUntil:
+    visible: "Check for updates"
+    timeout: 10000
+- assertVisible: "1.13.0 · NSH 113000000"
+- tapOn: "Check for updates"
+
+# The signed manifest points at a corrupted package, so download validation fails.
+- extendedWaitUntil:
+    visible: "OTA download failed."
+    timeout: 60000
+- assertNotVisible: ".*Restart to apply OTA.*"
+- assertNotVisible: ".*OTA fixture.*"
+- assertNotVisible: ".*OTA corrupt.*"
+- assertVisible: "Try again"
+
+# The previous interface still starts after relaunch.
+- stopApp
+- runFlow: ../helpers/home.yaml
+- tapOn: Settings
+- tapOn: "App updates.*"
+- extendedWaitUntil:
+    visible: "Check for updates"
+    timeout: 10000
+- assertVisible: "1.13.0 · NSH 113000000"
+- assertNotVisible: ".*OTA fixture.*"
+- assertNotVisible: ".*OTA corrupt.*"
+- assertNotVisible: ".*Restart to apply OTA.*"

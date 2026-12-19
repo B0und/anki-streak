@@ -1,0 +1,10 @@
+appId: com.ankistreak.anime
+---
+- runFlow: ../helpers/home.yaml
+- tapOn: Settings
+- assertVisible: "Appearance, Dark"
+- tapOn: "App updates.*"
+- assertVisible: "1.13.1 · NSH 113010000"
+- assertNotVisible: ".*OTA fixture.*"
+- runFlow: ../helpers/widget-ready.yaml
+- assertVisible: "Open Anki Streak to connect"

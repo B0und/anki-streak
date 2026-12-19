@@ -1,0 +1,11 @@
+appId: com.ankistreak.anime
+---
+- pressKey: Home
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      notVisible: "Anki Streak"
+    commands:
+      - swipe:
+          direction: LEFT
+- assertVisible: "Anki Streak"

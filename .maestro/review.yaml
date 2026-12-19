@@ -1,0 +1,12 @@
+appId: com.ankistreak.anime
+---
+- runFlow: helpers/widget-ready.yaml
+- assertVisible: "0-day streak"
+- assertVisible:
+    text: "0"
+    above: "Reviews today"
+- launchApp: com.ichi2.anki
+- tapOn: Included
+- tapOn: Show answer
+- tapOn: Easy
+- pressKey: Home

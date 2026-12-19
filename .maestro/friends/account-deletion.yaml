@@ -1,0 +1,45 @@
+appId: com.ankistreak.anime
+---
+# Account deletion stays isolated from friend invitations and rankings.
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: health
+- assertTrue: ${output.fixtureOk}
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Skip|Not now|Settings"
+    timeout: 15000
+- runFlow:
+    when:
+      visible: "Skip"
+    commands:
+      - tapOn: "Skip"
+- tapOn:
+    text: "Not now"
+    optional: true
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: identity
+      SUBJECT: carol
+- assertTrue: ${output.identityOk}
+- tapOn: "Leaderboards"
+- tapOn: "Sign in with Google"
+- assertVisible: "Add friends"
+- tapOn: "Add friends"
+- tapOn: "Display name"
+- inputText: "Carol"
+- hideKeyboard
+- tapOn: "Create profile"
+- assertVisible: "Invites"
+- tapOn: "Delete account"
+- assertVisible: "This removes your profile, friends, and shared streak. Your AnkiDroid data stays on your phone."
+- tapOn:
+    text: "^Delete account$"
+    below: "This removes your profile, friends, and shared streak. Your AnkiDroid data stays on your phone."
+- assertVisible: "Sign in with Google"
+- tapOn: "Sign in with Google"
+- assertVisible: "Create profile"
+- assertNotVisible: "Carol"

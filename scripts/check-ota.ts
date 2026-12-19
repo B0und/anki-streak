@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash, createPublicKey, verify } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util';
 import { Option, Schema } from 'effect';
 import { interfaceRevisionForBuild, nshMetadataSchema, parseVersion, releaseMetadata } from './release-meta';
 import { parseTracksConfigText, trackById } from './release-tracks';
+import { readOtaManifest } from './ota-manifest';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const { values, positionals } = parseArgs({
@@ -22,20 +23,6 @@ const { values, positionals } = parseArgs({
 if (positionals.length > 1) {
   throw new Error('Usage: bun scripts/check-ota.ts [--track ID] [--metadata FILE] [--ota-only] [release-dir]');
 }
-
-const latestManifestSchema = Schema.StructWithRest(
-  Schema.Struct({
-    id: Schema.String,
-    package: Schema.Struct({
-      version: Schema.String,
-      build: Schema.Number,
-      url: Schema.String,
-      sha256: Schema.String,
-      size: Schema.Number,
-    }),
-  }),
-  [Schema.Record(Schema.String, Schema.Json)],
-);
 
 const tracks = parseTracksConfigText(readFileSync(join(root, 'release-tracks.json'), 'utf8'));
 const track = trackById(tracks, values.track ?? tracks.defaultTrack);
@@ -60,8 +47,9 @@ assert.notEqual(
 assert.equal(metadata.updater.url, expected.updaterUrl,
   `Release metadata updater URL must be ${expected.updaterUrl}.`);
 
+const otaOnly = values['ota-only'];
 const dir = resolve(positionals[0] ?? join(root, 'dist', expected.tag));
-if (!values['ota-only']) {
+if (!otaOnly) {
   const apk = join(dir, track.apk);
   const embedded = execFileSync('unzip', ['-p', apk, 'assets/nsh/assets/nsh-updater.json'], { encoding: 'utf8' });
   const decodedEmbedded = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(embedded);
@@ -73,29 +61,16 @@ if (!values['ota-only']) {
   );
   assert.deepEqual(embeddedJson, expectedEmbedded);
 }
-const manifest = readFileSync(join(dir, 'latest.json'));
-const signature = Buffer.from(readFileSync(join(dir, 'latest.json.sig'), 'utf8').trim(), 'base64');
-const key = createPublicKey({
-  key: Buffer.concat([
-    Buffer.from('302a300506032b6570032100', 'hex'),
-    Buffer.from(metadata.updater.publicKey, 'base64'),
-  ]),
-  format: 'der', type: 'spki',
-});
-assert(verify(null, Buffer.concat([Buffer.from('nsh-updater-manifest\0'), manifest]), key, signature));
-const decodedUpdate = Schema.decodeUnknownOption(
-  Schema.fromJsonString(latestManifestSchema),
-)(manifest.toString('utf8'));
-if (Option.isNone(decodedUpdate)) throw new Error('latest.json must be a valid NSH update manifest.');
-const update = decodedUpdate.value;
-assert.equal(update.id, metadata.id);
+const update = readOtaManifest(dir, metadata);
 const pkg = update.package;
-assert.equal(pkg.build, metadata.build, 'The launch manifest must match the APK to prevent a redundant OTA');
+assert.equal(pkg.build, metadata.build, 'The manifest package build must match the release metadata');
 assert.equal(pkg.version, metadata.version);
-assert.equal(pkg.url, new URL('interface.nshpkg', expected.updaterUrl).href);
-const bytes = readFileSync(join(dir, 'interface.nshpkg'));
+const packageName = otaOnly ? `interface-${metadata.build}.nshpkg` : 'interface.nshpkg';
+const packageUrl = new URL(packageName, expected.updaterUrl).href;
+assert.equal(pkg.url, packageUrl, `The OTA manifest package URL must be ${packageUrl}.`);
+const bytes = readFileSync(join(dir, packageName));
 assert.equal(bytes.length, pkg.size);
 assert.equal(createHash('sha256').update(bytes).digest('hex'), pkg.sha256);
 console.log(
-  `Verified ${track.id} embedded NSH configuration, signed manifest and OTA package digest for build ${pkg.build}`,
+  `Verified ${track.id} ${otaOnly ? 'OTA' : 'embedded NSH'} package ${packageName}, signed manifest and digest for build ${pkg.build}`,
 );

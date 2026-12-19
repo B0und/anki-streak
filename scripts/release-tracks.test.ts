@@ -15,7 +15,7 @@ const currentTrack = {
   githubLatest: true,
   updater: 'nsh',
   checkCommand: ['bun', 'run', 'check'],
-  buildCommands: [['bun', 'scripts/build-nsh.ts']],
+  buildCommands: [['host/gradlew', '-p', 'host', 'assembleRelease']],
   unsignedApk: 'host/build/outputs/apk/release/AnkiStreak-release-unsigned.apk',
   apkSizeCheck: 'scripts/check-apk-size.ts',
 };

@@ -4,7 +4,7 @@
 
 - Decode provider, network, and native responses with Effect Schema at their boundary. Derive domain types from the schemas and pass those types through callers. [Friends protocol](../src/friendsProtocol.ts) · [Android study reader](../host/src/main/java/StudyReader.kt)
 - Run Effect at actor or native entry points and pass through the caller's cancellation signal. Use scoped acquisition for resources that need cleanup. Keep frame callbacks and Android background jobs in their platform lifecycle. [Widget refresh](../host/src/main/java/Widgets.kt)
-- Test through the normal entry point and substitute platform services at their boundary. Use a test clock for timing. For retryable writes, exercise a partial failure followed by a retry.
+- Verify behavior through end-to-end flows at the normal entry point with disposable data. For retryable writes, exercise a real failure followed by a retry. Use MSW only at the HTTP boundary of installed-app [Maestro flows](maestro.md). Keep real API and signed artifact validation. Do not add unit tests, simulated app logic, or custom `check-*` scripts; keep direct validation only for properties a UI cannot prove, such as release integrity and formal widget invariants. [Maestro migration plan](maestro-migration.md)
 
 ## Lint changes
 

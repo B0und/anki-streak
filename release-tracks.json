@@ -12,7 +12,6 @@
       "updater": "nsh",
       "checkCommand": ["bun", "run", "check"],
       "buildCommands": [
-        ["bun", "scripts/build-nsh.ts"],
         ["host/gradlew", "-p", "host", "assembleRelease"]
       ],
       "unsignedApk": "host/build/outputs/apk/release/AnkiStreak-release-unsigned.apk",

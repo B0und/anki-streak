@@ -1,0 +1,9 @@
+appId: com.ankistreak.anime
+---
+- runFlow: helpers/widget-ready.yaml
+- extendedWaitUntil:
+    visible: "1-day streak"
+    timeout: 30000
+- assertVisible:
+    text: "1"
+    above: "Reviews today"

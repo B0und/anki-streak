@@ -15,4 +15,4 @@ if [[ ! -d "$ANDROID_HOME/platforms" ]]; then
   exit 1
 fi
 
-exec host/gradlew -p host testDebugUnitTest lintRelease assembleRelease
+exec host/gradlew -p host "$@"

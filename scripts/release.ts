@@ -38,13 +38,15 @@ Targets:
   vX.Y.Z                  Explicit stable version
   beta                    Next beta for the track's latest stable version
   vX.Y.Z-beta.N           Explicit beta version
+  ota                     Next interface build on the current stable release
 
 Options:
   --track <id>            Release track from release-tracks.json (default: defaultTrack)
   --notes <file>          Release notes (required with --publish)
-  --publish               Stage and publish the release through GitHub Actions
-  --skip-checks           Build release artifacts without running the track check command
+  --publish               Stage APK publication in CI, or publish and verify OTA
+  --skip-checks           Skip the track check command for a local build only
   --dry-run               Print the derived release metadata without changing files
+  --resume <directory>    Publish an already prepared OTA (with --publish)
 `);
 }
 
@@ -214,6 +216,7 @@ const { values, positionals } = parseArgs({
     publish: { type: 'boolean', default: false },
     'skip-checks': { type: 'boolean', default: false },
     'dry-run': { type: 'boolean', default: false },
+    resume: { type: 'string' },
   },
 });
 
@@ -228,6 +231,16 @@ try {
   const dryRun = values['dry-run'] === true;
   const notes = values.notes ? resolve(process.cwd(), values.notes) : undefined;
   const track = trackById(config, values.track ?? config.defaultTrack);
+  if (target === 'ota') {
+    if (notes) throw new Error('OTA keeps the existing release notes; --notes is only for APK releases.');
+    const { releaseOta } = await import('./release-ota');
+    releaseOta(track, { publish, dryRun, skipChecks, resume: values.resume });
+    process.exit(0);
+  }
+  if (values.resume) throw new Error('--resume is only supported for OTA releases.');
+  if (publish && skipChecks) {
+    throw new Error('--skip-checks cannot be used with --publish.');
+  }
 
   if (git(['rev-parse', '--abbrev-ref', 'HEAD']) !== 'main') {
     throw new Error('Release from the main branch; beta releases are built from main without a separate branch.');
@@ -239,9 +252,9 @@ try {
     process.exit(0);
   }
   const releaseNotesText = publish ? readReleaseNotes(notes) : '';
-  const status = git(['status', '--porcelain', '--untracked-files=no']);
+  const status = git(['status', '--porcelain', '--untracked-files=all']);
   if (status) {
-    throw new Error(`Commit or stash tracked changes before releasing:\n${status}`);
+    throw new Error(`Commit, stash, or remove uncommitted changes before releasing:\n${status}`);
   }
 
   const metadataPath = join(root, track.metadata);
@@ -269,7 +282,11 @@ try {
       const releaseNotes = join(out, 'notes.md');
       writeFileSync(releaseNotes, releaseNotesText);
       run(['bash', 'scripts/publish-release.sh', metadata.tag, releaseNotes], env);
-      process.stdout.write(`Published ${metadata.tag} for track ${track.id}. Verify the GitHub release and assets after the workflow completes.\n`);
+      process.stdout.write(
+        `Staged ${metadata.tag} for ${track.id}. Publication is pending.\n` +
+        `Check progress with gh run list --workflow publish-release.yml --branch release-assets/${metadata.tag}\n` +
+        'Verify the public release and downloads after the workflow succeeds.\n',
+      );
     } else {
       process.stdout.write(`${JSON.stringify({ track: track.id, ...metadata }, null, 2)}\n`);
       process.stdout.write(

@@ -7,24 +7,13 @@ description: Verify widget publication and launcher parity when changing AnkiDro
 
 When the app submits a widget snapshot, its artwork must reflect the review data, theme, and language current at that handoff. A slow render must never put old stats or the wrong character back on the launcher.
 
-To isolate the verification, run `bun scripts/check-widget-model.ts` and `bun scripts/check-widget-refresh.ts`.
+Run `bun scripts/check-widget-model.ts` and the [AnkiDroid and launcher journeys](../../../docs/maestro-widget.md). Verify the launcher before opening the app, since opening it can trigger a refresh.
 
 ## Coverage and code mapping
 
-- [WidgetRefresh.tla](../../../verification/widget-refresh/WidgetRefresh.tla) checks that a queued request submits the current inputs when it gets the publication permit. The submit step represents the handoff to Android.
-- [The actor check](../../../scripts/check-widget-refresh.ts) holds a native submission open and changes review data, layout, theme, language, and opacity. It checks the subsequent JSON sent to Android, including the switch from Streak First to Daily Progress. It also cold-starts the actor with the last successful review snapshot and holds the provider read open to verify the displayed counts stay available. The Daily Quests scenario edits review targets during a pending publication and checks the next widget snapshot.
-- Verify Android rendering separately. The preview builds its own snapshot from the current app preferences through the same renderer as the launcher.
+[WidgetRefresh.tla](../../../verification/widget-refresh/WidgetRefresh.tla) checks that a queued request submits the current inputs when it gets the publication permit. The submit step represents the handoff to Android. After editing the model, run `bun scripts/check-widget-model.ts --mutate-freshness` and confirm the mutation violates `NoStalePublication`.
 
-## Investigate a failure
-
-Translate the model checker's trace into the user's steps. Replay a failing input order in the actor check and compare the published JSON with what the widget should show. When the intended behavior changes, update the model and actor scenarios together. Verify both before shipping.
-
-Run each mutation after editing the verification. The model should report `NoStalePublication` and the actor should report a stale widget snapshot. Both mutations run in scratch files.
-
-```sh
-bun scripts/check-widget-model.ts --mutate-freshness
-bun scripts/check-widget-refresh.ts --mutate-freshness
-```
+Replay failing model traces through the installed app where possible. Maestro verifies visible results after a review, permission recovery and preference changes. It cannot force a particular order of overlapping reads and native submissions. Compare the preview and launcher independently.
 
 ## Verify launcher parity
 

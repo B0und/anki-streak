@@ -1,0 +1,13 @@
+appId: com.ankistreak.anime
+---
+- runFlow: helpers/home.yaml
+- tapOn: Settings
+- tapOn: "Appearance.*"
+- tapOn: Dark
+- assertVisible: "Appearance, Dark"
+- runFlow: helpers/home.yaml
+- tapOn: Settings
+- assertVisible: "Appearance, Dark"
+- tapOn: "Appearance, Dark"
+- tapOn: System
+- assertVisible: "Appearance, System"

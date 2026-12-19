@@ -9,6 +9,7 @@ import {
   interfaceRevisionForBuild,
   nshMetadataSchema,
   parseVersion,
+  validateReleaseTag,
   releaseMetadata,
   type ReleaseMetadata,
 } from './release-meta';
@@ -26,6 +27,7 @@ const { values } = parseArgs({
   options: {
     tag: { type: 'string' },
     metadata: { type: 'string' },
+    'existing-tags': { type: 'string' },
   },
 });
 if (values.metadata && !values.tag) throw new Error('--metadata requires --tag.');
@@ -82,6 +84,11 @@ function validateTrack(
 }
 
 const tagged = values.tag === undefined ? null : resolveTrackForTag(config, values.tag);
+if (values['existing-tags'] !== undefined) {
+  if (!tagged || !values.tag) throw new Error('--existing-tags requires --tag.');
+  const tags = readFileSync(values['existing-tags'], 'utf8').split('\n').map(line => line.trim()).filter(Boolean);
+  validateReleaseTag(tagged.track.tagPrefix, values.tag, tags);
+}
 const tracks = tagged ? [tagged.track] : Object.values(config.tracks);
 const metadataOverride = values.metadata ? resolve(process.cwd(), values.metadata) : undefined;
 for (const track of tracks) {

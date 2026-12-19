@@ -1,0 +1,23 @@
+# Signed interface and APK upgrades
+
+Use the [Maestro setup](maestro.md) on a separate disposable x86_64 emulator with Launcher3, English and no AnkiDroid. These APKs use a fresh signing key and cannot replace a normal debug install. Start with Anki Streak uninstalled.
+
+```sh
+bash scripts/gradle.sh prepareShell
+bun .maestro/upgrades/prepare-fixture.ts
+# Use the directory printed by the command.
+export OTA_FIXTURE_DIR=/tmp/anki-upgrades-...
+adb -s "$ANDROID_SERIAL" install "$OTA_FIXTURE_DIR/old.apk"
+bun run e2e .maestro/upgrades/ota-corrupted.yaml .maestro/upgrades/ota-success.yaml
+bun run e2e .maestro/upgrades/apk-baseline.yaml
+adb -s "$ANDROID_SERIAL" install -r "$OTA_FIXTURE_DIR/new.apk"
+bun run e2e .maestro/upgrades/apk-upgraded.yaml
+```
+
+The order matters. Corruption leaves the original build installed. To repeat the OTA pair, restore a snapshot from just after installing `old.apk`. If starting fresh, use both APKs from the same fixture directory.
+
+- MSW serves the signed manifest and signature unchanged. The corrupt scenario flips one package byte. The app must report a failed download, offer retry and still start on build 113000000.
+- The good scenario serves the original package. After restart the UI must display the OTA marker and build 113000001, with Dark mode preserved.
+- The baseline flow pins a widget. After replacing the APK, the app must show version 1.13.1 and build 113010000, retain Dark mode and still render the reconnect prompt on the launcher. Use `adb -s "$ANDROID_SERIAL" shell dumpsys appwidget` to compare widget IDs.
+
+The preparation script generates disposable NSH and Android keys and builds from a temporary source copy. Only that copy uses the test trust roots and loopback update URL, disables automatic downloads and skips GitHub APK lookup. It deletes the keys and source copy after packaging. MSW serves the feed through ADB reverse on port 9443. No emulator root access or device trust changes are needed. The APK upgrade uses Android package replacement and leaves the in-app GitHub installer UI untested.

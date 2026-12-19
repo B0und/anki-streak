@@ -1,0 +1,19 @@
+/* eslint-disable no-undef -- Maestro supplies ACTION, SUBJECT, http, json and output. */
+// E2E Friends fixture control. Maestro runs this script on the host; the e2e app reaches
+// the loopback fixture through `adb reverse`.
+const base = 'http://127.0.0.1:8787';
+
+if (ACTION === 'health') {
+  const response = http.get(base + '/fixture/health');
+  const body = json(response.body);
+  output.fixtureOk = response.ok && body.fixture === true;
+} else if (ACTION === 'identity') {
+  const response = http.post(base + '/fixture/identity', {
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ subject: SUBJECT }),
+  });
+  const body = json(response.body);
+  output.identityOk = response.ok && body.subject === SUBJECT;
+} else {
+  throw new Error('Unknown fixture action: ' + ACTION);
+}

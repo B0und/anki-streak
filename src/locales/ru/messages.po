@@ -463,6 +463,12 @@ msgstr "Не удалось загрузить рейтинг. Попробуй�
 msgid "refreshError"
 msgstr "Не удалось обновить виджет. Попробуй ещё раз."
 
+#. Shown when Android could not reopen Anki Streak for a staged update.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "restartError"
+msgstr "Не удалось перезапустить. Попробуйте ещё раз."
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "transparencyError"
@@ -1015,6 +1021,12 @@ msgstr "Удалить из друзей? {name}"
 msgid "replayAward"
 msgstr "Повторить анимацию"
 
+#. Button that restarts Anki Streak to apply a ready interface update.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "updateRestart"
+msgstr "Перезапустить сейчас"
+
 #. Retry a failed app update download.
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -1345,6 +1357,12 @@ msgstr "Обновите Anki Streak, чтобы включить автообн
 #: src/messages.ts
 msgid "unsupported"
 msgstr "Обнови AnkiDroid до версии с поддержкой поиска карточек."
+
+#. Banner label when a signed interface update is ready to apply.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "updateReady"
+msgstr "Обновление готово"
 
 #. Timestamp for the last Anki streak observation, formatted in the viewer’s locale.
 #. js-lingui-explicit-id

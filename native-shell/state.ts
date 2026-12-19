@@ -50,6 +50,7 @@ export type State = {
   prompt?: boolean;
   stagedBuild?: number;
   restartPrompt?: boolean;
+  restarting?: boolean;
   downloadingBuild?: number;
   otaFailure?: 'check' | 'download';
   apkStatus?: ApkStatus;

@@ -22,6 +22,7 @@ class MainActivity : ComponentActivity() {
   private var connected = false
   private var invite: String? = null
   private var awaitingInstallPermission = false
+  private var restarting = false
   private val updates by lazy { Updates(applicationContext) }
   private val accessibilityReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
@@ -49,7 +50,7 @@ class MainActivity : ComponentActivity() {
       setContentView(TextView(this).apply {
         text = "Anki Streak could not start. Tap to reopen."
         gravity = android.view.Gravity.CENTER
-        setOnClickListener { recreate() }
+        setOnClickListener { restartShell() }
       })
     }
     shell.registerComponent("streak.portrait") { Portrait(it.context) }
@@ -68,7 +69,7 @@ class MainActivity : ComponentActivity() {
           val reason=when(key) {
             "share" -> "inviteShareFailed"; "theme" -> "themeError"; "transparency" -> "transparencyError"
             "permission" -> "permissionError"; "open" -> "openError"; "pin" -> "pinFallback"
-            "accessibility" -> "accessibilityError"
+            "accessibility" -> "accessibilityError"; "restart" -> "restartError"
             else -> "settingsError"
           }
           shell.send("actionError",reason)
@@ -131,6 +132,17 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun inviteFrom(intent: Intent): String? = intent.data?.lastPathSegment?.takeIf { it.matches(Regex("[\\w-]{22}")) }
+
+  // A fresh activity destroys the old NSH view, then lets NSH run and trial the staged
+  // package from the next start. The clean intent must not replay an invite link.
+  private fun restartShell() {
+    if (restarting) return
+    restarting = true
+    val fresh = Intent(this, MainActivity::class.java)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+    finishAndRemoveTask()
+    startActivity(fresh)
+  }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
@@ -200,6 +212,7 @@ class MainActivity : ComponentActivity() {
     val key = data["id"] as String
     val value = data["value"]
     when (key) {
+      "restart" -> restartShell()
       "studyTick" -> refresh()
       "autoDownload" -> updates.setAutomatic(value == "on")
       "permission" -> requestPermissions(arrayOf(ANKI_PERMISSION),1)

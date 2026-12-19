@@ -267,7 +267,7 @@ export function connect() {
     }),
   );
   host.on<string>('sync', (syncStatus) => change({ syncStatus, refreshing: false }));
-  host.on<string>('actionError', (message) => change({ status: t(message) }));
+  host.on<string>('actionError', (message) => change({ status: t(message), restarting: false }));
   host.on('celebrate', () => change({ celebrate: true }));
   readSnapshot();
 }
@@ -458,6 +458,16 @@ export function apkMessage() {
     case 'updateFailed':
     case 'verifyingUpdate':
       return t(status);
+  }
+}
+export async function restartUpdate() {
+  const { restarting, stagedBuild } = state();
+  if (restarting || !stagedBuild) return;
+  change({ restarting: true });
+  try {
+    await host.call('action', { id: 'restart' });
+  } catch {
+    change({ restarting: false, status: t('restartError') });
   }
 }
 export function updateLabel() {

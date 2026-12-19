@@ -20,6 +20,7 @@ await Bun.write(dir + '/actor.js', result.outputs[0]);
 await Bun.write(
   dir + '/actor.d.ts',
   `import type {State,Change,Goals} from '../state';
+export declare function updateWidgetSettings(input:unknown,write:(patch:unknown)=>Promise<unknown>):Promise<{theme:string;transparency:number}>;
 export declare function watchReleases(check:()=>void,refresh:()=>void):{active(value:boolean):void;stop():void};
 export declare function start(initial:State,render:(value:State)=>void):{change(patch:Change):void;saved(previous?:Goals):void;back():void;stop():void};`,
 );

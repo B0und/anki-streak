@@ -1,6 +1,6 @@
 import { host, signal, computed, cleanup } from 'nsh';
 import { checkForPackage, downloadPackage, runningPackage, shellInfo } from 'nsh/updater';
-import { start, watchReleases } from './generated/actor';
+import { updateWidgetSettings, start, watchReleases } from './generated/actor';
 import { characters, labels, palettes, themeIds, version, bundledBuild, installedChannel } from './generated/data';
 import type { State, Snapshot, Board, Goals, DownloadSample } from './state';
 
@@ -40,8 +40,17 @@ export function post(id: string, value?: unknown) {
   host.post('action', { id, value });
 }
 export function save(id: string, value: string) {
+  if (id === 'theme' || id === 'transparency') {
+    const patch = id === 'theme' ? { theme: value } : { transparency: Number(value) };
+    void updateWidgetSettings(patch, (settings) => host.call('action', { id: 'widgetSettings', value: settings }))
+      .then(({ theme, transparency }) => {
+        change({ prefs: { ...state().prefs, theme, transparency: String(transparency) } });
+      })
+      .catch(() => change({ status: t('widgetAppearanceFailed') }));
+    return;
+  }
   change({ prefs: { ...state().prefs, [id]: value } });
-  post(id, id === 'transparency' ? Number(value) : value);
+  post(id, value);
 }
 export function excludedCount() {
   const { decks, excluded, activity, deckStatus } = state();

@@ -63,8 +63,11 @@ class MainActivity : ComponentActivity() {
       invite = null
     }
     shell.handle("action") { data, reply ->
-      runCatching { action(data as Map<*,*>) }
-        .onSuccess { reply.resolve(null) }.onFailure {
+      runCatching {
+        val request = data as Map<*, *>
+        if (request["id"] == "widgetSettings") saveWidgetSettings(request["value"] as Map<*, *>)
+        else { action(request); null }
+      }.onSuccess { reply.resolve(it) }.onFailure {
           val key=(data as? Map<*,*>)?.get("id")
           Reporting.failure("android.action",it)
           val reason=when(key) {
@@ -209,6 +212,27 @@ class MainActivity : ComponentActivity() {
     } }
   }
 
+  private fun saveWidgetSettings(patch: Map<*, *>): JSONObject {
+    require(patch.isNotEmpty() && patch.keys.all { it == "theme" || it == "transparency" })
+    val theme = if ("theme" in patch) WidgetTheme.entries.single { it.id == patch["theme"] } else null
+    val transparency = if ("transparency" in patch) {
+      val value = (patch["transparency"] as Number).toDouble()
+      require(value in 0.0..100.0 && value == value.toInt().toDouble())
+      value.toInt()
+    } else null
+    redrawWidgets {
+      val edit = widgetPrefs.edit()
+      theme?.let { edit.putString("theme", it.id) }
+      transparency?.let { edit.putInt("backgroundTransparency", it) }
+      edit.apply()
+    }
+    theme?.let {
+      runCatching { reconcileLauncherIcon(this, it) }.onFailure { shell.send("actionError", "themeError") }
+    }
+    return JSONObject().put("theme", WidgetTheme.selected(this).id)
+      .put("transparency", widgetPrefs.getInt("backgroundTransparency", 0))
+  }
+
   private fun action(data: Map<*,*>) {
     val key = data["id"] as String
     val value = data["value"]
@@ -245,14 +269,7 @@ class MainActivity : ComponentActivity() {
         Study.setExcluded(this, (value as List<*>).filterIsInstance<String>().toSet())
         refresh()
       }
-      "theme" -> {
-        val theme = WidgetTheme.fromId(value as String)
-        redrawWidgets { widgetPrefs.edit().putString("theme",theme.id).apply() }
-        reconcileLauncherIcon(this,theme)
-      }
-      "transparency" -> {
-        redrawWidgets { widgetPrefs.edit().putInt("backgroundTransparency",(value as Number).toInt().coerceIn(0,100)).apply() }
-      }
+      "theme", "transparency" -> saveWidgetSettings(mapOf(key to value))
       else -> {
         require(key in setOf("appearance","language","milestone","notifications","animate","reviewTarget","newTarget","streakTarget",
           "layout-compact","layout-tall","earned-achievements","onboarding"))

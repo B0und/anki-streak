@@ -1,0 +1,7 @@
+appId: com.ankistreak.anime
+---
+- runFlow: helpers/widget-ready.yaml
+- assertScreenshot:
+    path: baselines/compact-daily-progress.png
+    thresholdPercentage: 100
+    cropOn: "Anki Streak"

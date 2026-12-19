@@ -8,11 +8,11 @@ type Box = { left: number; top: number; width: number; height: number };
 type Image = { data: Buffer; width: number; height: number };
 type RGB = readonly [number, number, number];
 
-const usage = `Compare widget captures or measure their visible text edges.
+const usage = `Compare widget captures for visual review or measure their visible text edges.
 
   compare <reference> <capture> --output <png>
     [--reference-crop <box>] [--actual-crop <box>] [--pixel-tolerance <0-255>]
-    [--max-changed-percent <0-100> | --scale-for-review]
+    [--scale-for-review]
   rail <capture> --count-box <box> --label-box <box> --count-color <hex> --label-color <hex>
     [--crop <box>] [--color-tolerance <0-255>] [--max-offset <pixels>]
 
@@ -73,15 +73,11 @@ const raw = ({ data, width, height }: Image) => sharp(data, { raw: { width, heig
 async function compare(args: string[]) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
     'reference-crop': cropOption, 'actual-crop': cropOption, output: cropOption,
-    'pixel-tolerance': cropOption, 'max-changed-percent': cropOption, 'scale-for-review': { type: 'boolean' },
+    'pixel-tolerance': cropOption, 'scale-for-review': { type: 'boolean' },
   } });
   if (positionals.length !== 2) throw new Error('Provide a reference and a capture.');
-  if (values['scale-for-review'] && values['max-changed-percent'] !== undefined) {
-    throw new Error('Choose either --scale-for-review or --max-changed-percent.');
-  }
   const output = required(values.output, '--output');
   const tolerance = limit(values['pixel-tolerance'], 16, 255, '--pixel-tolerance');
-  const maxChanged = limit(values['max-changed-percent'], 100, 100, '--max-changed-percent', false);
   const [reference, capture] = await Promise.all([
     load(required(positionals[0], 'reference'), values['reference-crop']),
     load(required(positionals[1], 'capture'), values['actual-crop']),
@@ -121,7 +117,6 @@ async function compare(args: string[]) {
 
   const percent = 100 * changed / (width * height);
   process.stdout.write(`${percent.toFixed(2)}% of pixels exceed a channel difference of ${tolerance}. ${output}\n`);
-  return percent > maxChanged;
 }
 
 function ink(image: Image, bounds: Box, rgb: RGB, tolerance: number) {
@@ -161,7 +156,7 @@ async function rail(args: string[]) {
 try {
   const [, , command, ...args] = process.argv;
   if (command === '--help' || command === '-h' || args.includes('--help') || args.includes('-h')) process.stdout.write(usage);
-  else if (command === 'compare') process.exitCode = Number(await compare(args));
+  else if (command === 'compare') await compare(args);
   else if (command === 'rail') process.exitCode = Number(await rail(args));
   else throw new Error(usage);
 } catch (error) {

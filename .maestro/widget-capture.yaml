@@ -1,0 +1,6 @@
+appId: com.ankistreak.anime
+---
+- runFlow: helpers/widget-ready.yaml
+- takeScreenshot:
+    path: baselines/compact-daily-progress
+    cropOn: "Anki Streak"

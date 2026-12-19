@@ -1,173 +1,181 @@
 // @effect-diagnostics unstableApiUsage:off -- The server integration uses the pinned Effect HttpApi handlers and middleware.
-import { Database } from '@tursodatabase/database/compat';
-import { betterAuth, type BetterAuthOptions } from 'better-auth';
-import { getMigrations } from 'better-auth/db/migration';
-import { bearer } from 'better-auth/plugins';
-import { DateTime, Effect, Layer, Option, Redacted } from 'effect';
+import { Context, Effect, Layer, ManagedRuntime, Option, Redacted } from 'effect';
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { HttpApiBuilder, HttpApiError } from 'effect/http-api';
-import { Kysely, SqliteDialect } from 'kysely';
 
 import { AccountSession, CurrentAccount, FriendsApi, RateLimited } from './friendsApi';
-import { makeFriendsStore } from './friendsStore';
+import { FriendsAuth, type FriendsAuthError, makeFriendsAuthLayer } from './friendsAuth';
+import { makeFriendsDatabaseLayer } from './friendsDatabase';
+import { type FriendsStoreError, makeFriendsRepositoryLayer } from './friendsStore';
+import type {
+  AccountDeletionConflict, InvalidCredentials, InvalidReport, InviteConflict, InviteNotFound, ProfileRequired,
+  RateLimitExceeded,
+} from './friendsWorkflows';
+import { FriendsWorkflows, makeFriendsWorkflowsLayer } from './friendsWorkflows';
 
 type ServerConfig = { databasePath: string; url: string; secret: string; googleClientId: string; googleClientSecret: string };
-const currentTime = Effect.map(DateTime.now, DateTime.toEpochMillis);
+
 const noStore = HttpRouter.middleware(
   (request) => Effect.map(request, HttpServerResponse.setHeader('cache-control', 'no-store')),
   { global: true },
 );
 
-function operation<T>(run: () => T | Promise<T>) {
-  return Effect.tryPromise({
-    try: async () => run(),
-    catch: () => new HttpApiError.InternalServerError(),
-  });
+const internalServerError = () => Effect.fail(new HttpApiError.InternalServerError());
+
+function mapStoreErrors<A, R>(effect: Effect.Effect<A, FriendsStoreError, R>) {
+  return effect.pipe(Effect.catch(internalServerError));
 }
 
-function permit(limit: number) {
-  const calls = new Map<string, number>();
-  let windowEnd = 0;
-  return (key: string, now: number) => {
-    if (now >= windowEnd) {
-      windowEnd = now + 60_000;
-      calls.clear();
-    }
-    const count = calls.get(key) ?? 0;
-    if (count >= limit) return false;
-    calls.set(key, count + 1);
-    return true;
-  };
+function mapAuthErrors<A, R>(effect: Effect.Effect<A, FriendsAuthError, R>) {
+  return effect.pipe(Effect.catch(internalServerError));
 }
 
-function sessionHeaders(token: string) {
-  return new Headers({ authorization: `Bearer ${token}` });
+function mapChallengeErrors<A, R>(effect: Effect.Effect<A, RateLimitExceeded | FriendsStoreError, R>) {
+  return effect.pipe(
+    Effect.catchTag('FriendsStoreError', internalServerError),
+    Effect.catchTag('RateLimitExceeded', () => Effect.fail(new RateLimited())),
+  );
+}
+
+function mapSignInErrors<A, R>(
+  effect: Effect.Effect<A, InvalidCredentials | FriendsStoreError | FriendsAuthError, R>,
+) {
+  return effect.pipe(
+    Effect.catchTag('FriendsStoreError', internalServerError),
+    Effect.catchTag('FriendsAuthError', internalServerError),
+    Effect.catchTag('InvalidCredentials', () => Effect.fail(new HttpApiError.Unauthorized())),
+  );
+}
+
+function mapReportErrors<A, R>(effect: Effect.Effect<A, InvalidReport | FriendsStoreError, R>) {
+  return effect.pipe(
+    Effect.catchTag('FriendsStoreError', internalServerError),
+    Effect.catchTag('InvalidReport', () => Effect.fail(new HttpApiError.BadRequest())),
+  );
+}
+
+function mapInviteErrors<A, R>(effect: Effect.Effect<A, RateLimitExceeded | InviteConflict | FriendsStoreError, R>) {
+  return effect.pipe(
+    Effect.catchTag('FriendsStoreError', internalServerError),
+    Effect.catchTags({
+      RateLimitExceeded: () => Effect.fail(new RateLimited()),
+      InviteConflict: () => Effect.fail(new HttpApiError.Conflict()),
+    }),
+  );
+}
+
+function mapPreviewErrors<A, R>(effect: Effect.Effect<A, RateLimitExceeded | InviteNotFound | FriendsStoreError, R>) {
+  return effect.pipe(
+    Effect.catchTag('FriendsStoreError', internalServerError),
+    Effect.catchTags({
+      RateLimitExceeded: () => Effect.fail(new RateLimited()),
+      InviteNotFound: () => Effect.fail(new HttpApiError.NotFound()),
+    }),
+  );
+}
+
+function mapAcceptErrors<A, R>(
+  effect: Effect.Effect<A, RateLimitExceeded | InviteNotFound | ProfileRequired | FriendsStoreError, R>,
+) {
+  return effect.pipe(
+    Effect.catchTag('FriendsStoreError', internalServerError),
+    Effect.catchTags({
+      RateLimitExceeded: () => Effect.fail(new RateLimited()),
+      InviteNotFound: () => Effect.fail(new HttpApiError.NotFound()),
+      ProfileRequired: () => Effect.fail(new HttpApiError.Conflict()),
+    }),
+  );
+}
+
+function mapDeleteAccountErrors<A, R>(
+  effect: Effect.Effect<A, AccountDeletionConflict | FriendsAuthError, R>,
+) {
+  return effect.pipe(
+    Effect.catchTag('FriendsAuthError', internalServerError),
+    Effect.catchTag('AccountDeletionConflict', () => Effect.fail(new HttpApiError.Conflict())),
+  );
 }
 
 export async function makeFriendsServer(config: ServerConfig) {
-  const db = new Kysely({ dialect: new SqliteDialect({ database: new Database(config.databasePath) }) });
-  const authOptions = {
-    database: { db, type: 'sqlite', transaction: true },
-    baseURL: config.url,
-    secret: config.secret,
-    plugins: [bearer({ requireSignature: true })],
-    socialProviders: { google: { clientId: config.googleClientId, clientSecret: config.googleClientSecret } },
-    user: { deleteUser: { enabled: true } },
-  } satisfies BetterAuthOptions;
-  const auth = betterAuth(authOptions);
+  const database = makeFriendsDatabaseLayer(config.databasePath);
+  const auth = makeFriendsAuthLayer(config).pipe(Layer.provideMerge(database));
+  const repository = makeFriendsRepositoryLayer.pipe(Layer.provideMerge(auth));
+  const workflowLayer = makeFriendsWorkflowsLayer({ googleClientId: config.googleClientId }).pipe(
+    Layer.provideMerge(repository),
+  );
+  const runtime = ManagedRuntime.make(workflowLayer);
   try {
-    const migrations = await getMigrations(authOptions);
-    await migrations.runMigrations();
-    const store = await makeFriendsStore(db);
-    const allowChallenge = permit(30);
-    const allowInvite = permit(30);
-
+    const services = await runtime.context();
+    const authService = Context.get(services, FriendsAuth);
+    const workflows = Context.get(services, FriendsWorkflows);
     const sessions = Layer.succeed(AccountSession, {
       bearer: (next, { credential }) => Effect.gen(function*() {
         const token = Redacted.value(credential);
-        const session = yield* operation(() => auth.api.getSession({ headers: sessionHeaders(token) }));
-        if (!session) return yield* new HttpApiError.Unauthorized();
-        return yield* Effect.provideService(next, CurrentAccount, { id: session.user.id, token });
+        const account = yield* mapAuthErrors(authService.currentAccount(token));
+        if (!account) return yield* new HttpApiError.Unauthorized();
+        return yield* Effect.provideService(next, CurrentAccount, { id: account.id, token });
       }),
     });
+    const routeServices = Layer.merge(Layer.succeedContext(services), sessions);
 
     const publicHandlers = HttpApiBuilder.group(FriendsApi, 'auth', (handlers) => handlers.handleAll({
       challenge: Effect.fnUntraced(function*() {
         const request = yield* HttpServerRequest.HttpServerRequest;
-        const now = yield* currentTime;
-        if (!allowChallenge(Option.getOrElse(request.remoteAddress, () => 'local'), now)) {
-          return yield* new RateLimited();
-        }
-        const nonce = yield* operation(() => store.issueNonce(now));
-        return { nonce, webClientId: config.googleClientId };
+        return yield* mapChallengeErrors(
+          workflows.challenge(Option.getOrElse(request.remoteAddress, () => 'local')),
+        );
       }),
       signIn: Effect.fnUntraced(function*({ payload }) {
-        const now = yield* currentTime;
-        const consumed = yield* operation(() => store.consumeNonce(payload.nonce, now));
-        if (!consumed) return yield* new HttpApiError.Unauthorized();
-        const response = yield* operation(() => auth.api.signInSocial({
-          body: { provider: 'google', idToken: { token: payload.token, nonce: payload.nonce } },
-          asResponse: true,
-        }));
-        const token = response.ok ? response.headers.get('set-auth-token') : null;
-        if (!token) return yield* new HttpApiError.Unauthorized();
-        return { token };
+        return yield* mapSignInErrors(workflows.signIn(payload.nonce, payload.token));
       }),
-    }));
+    })).pipe(Layer.provide(routeServices));
 
     const friendsHandlers = HttpApiBuilder.group(FriendsApi, 'friends', (handlers) => handlers.handleAll({
       board: Effect.fnUntraced(function*() {
         const { id } = yield* CurrentAccount;
-        const now = yield* currentTime;
-        return yield* operation(() => store.board(id, now));
+        return yield* mapStoreErrors(workflows.board(id));
       }),
       profile: Effect.fnUntraced(function*({ payload }) {
         const { id } = yield* CurrentAccount;
-        const now = yield* currentTime;
-        return yield* operation(async () => {
-          await store.profile(id, payload.name, payload.sharing);
-          return store.board(id, now);
-        });
+        return yield* mapStoreErrors(workflows.updateProfile(id, payload));
       }),
       report: Effect.fnUntraced(function*({ payload }) {
         const { id } = yield* CurrentAccount;
-        const now = yield* currentTime;
-        if (payload.observedAt > now + 5 * 60_000) return yield* new HttpApiError.BadRequest();
-        yield* operation(() => store.report(id, payload));
+        yield* mapReportErrors(workflows.report(id, payload));
       }),
       invite: Effect.fnUntraced(function*() {
         const { id } = yield* CurrentAccount;
-        const now = yield* currentTime;
-        if (!allowInvite(id, now)) return yield* new RateLimited();
-        const invite = yield* operation(() => store.invite(id, now));
-        if (!invite) return yield* new HttpApiError.Conflict();
-        return invite;
+        return yield* mapInviteErrors(workflows.createInvite(id));
       }),
       preview: Effect.fnUntraced(function*({ payload }) {
         const { id } = yield* CurrentAccount;
-        const now = yield* currentTime;
-        if (!allowInvite(id, now)) return yield* new RateLimited();
-        const invite = yield* operation(() => store.preview(id, payload.code, now));
-        if (!invite) return yield* new HttpApiError.NotFound();
-        return invite;
+        return yield* mapPreviewErrors(workflows.previewInvite(id, payload.code));
       }),
       accept: Effect.fnUntraced(function*({ payload }) {
         const { id } = yield* CurrentAccount;
-        const now = yield* currentTime;
-        if (!allowInvite(id, now)) return yield* new RateLimited();
-        const status = yield* operation(() => store.accept(id, payload.code, now));
-        if (status === 'profileRequired') return yield* new HttpApiError.Conflict();
-        if (status === 'invalid') return yield* new HttpApiError.NotFound();
-        return yield* operation(() => store.board(id, now));
+        return yield* mapAcceptErrors(workflows.acceptInvite(id, payload.code));
       }),
       remove: Effect.fnUntraced(function*({ params }) {
         const { id } = yield* CurrentAccount;
-        const now = yield* currentTime;
-        return yield* operation(async () => {
-          await store.remove(id, params.id);
-          return store.board(id, now);
-        });
+        return yield* mapStoreErrors(workflows.removeFriend(id, params.id));
       }),
       signOut: Effect.fnUntraced(function*() {
         const { token } = yield* CurrentAccount;
-        yield* operation(() => auth.api.signOut({ headers: sessionHeaders(token) }));
+        yield* mapAuthErrors(workflows.signOut(token));
       }),
       deleteAccount: Effect.fnUntraced(function*() {
         const { token } = yield* CurrentAccount;
-        const response = yield* operation(() => auth.api.deleteUser({
-          headers: sessionHeaders(token), body: {}, asResponse: true,
-        }));
-        if (!response.ok) return yield* new HttpApiError.Conflict();
+        yield* mapDeleteAccountErrors(workflows.deleteAccount(token));
       }),
-    }));
+    })).pipe(Layer.provide(routeServices));
 
     const routes = HttpApiBuilder.layer(FriendsApi).pipe(
       Layer.provide([publicHandlers, friendsHandlers]),
-      Layer.provide(sessions),
+      Layer.provide(routeServices),
     );
-    return { routes: Layer.merge(routes, noStore), close: () => db.destroy() };
+    return { routes: Layer.merge(routes, noStore), close: () => runtime.dispose() };
   } catch (error) {
-    await db.destroy();
+    await runtime.dispose();
     throw error;
   }
 }

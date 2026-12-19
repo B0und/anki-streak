@@ -1,3 +1,4 @@
+import { dailyGoals } from './generated/data';
 import type { State, Bounds, Activity } from './state';
 
 const example: Activity = {
@@ -21,8 +22,8 @@ export function widgetSnapshot(state: State, bounds: Bounds, theme: string, layo
     height: bounds.height,
     theme,
     language: prefs.language === 'ru' || (prefs.language !== 'en' && state.ru) ? 'ru' : 'en',
-    reviewTarget: prefs.reviewTarget || '20',
-    newTarget: prefs.newTarget || '5',
+    reviewTarget: prefs.reviewTarget || dailyGoals.reviewTarget,
+    newTarget: prefs.newTarget || dailyGoals.newTarget,
     opacity: String(opacity ?? prefs.transparency ?? 0),
     happy: !!activity.today !== (!picker && state.flip),
     activity,

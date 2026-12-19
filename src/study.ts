@@ -1,5 +1,5 @@
 import { Schema } from 'effect';
-import { studyPolicy } from './studyPolicy';
+import { dailyGoals, studyPolicy } from './studyPolicy';
 
 const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const positive = Schema.Int.check(Schema.isGreaterThan(0));
@@ -26,8 +26,8 @@ export function calculateStudy(raw: unknown) {
   const reviewed = days.slice(0, averageDays).reduce((sum, count) => sum + count, 0);
   function reached() {
     switch (milestone) {
-      case 'reviewTarget': return today >= (target ?? 20);
-      case 'newTarget': return newToday >= (target ?? 5);
+      case 'reviewTarget': return today >= (target ?? Number(dailyGoals.reviewTarget));
+      case 'newTarget': return newToday >= (target ?? Number(dailyGoals.newTarget));
       case 'finishDue': return queueCleared;
       case 'streakTarget': return streak > 0 && streak % (target ?? 7) === 0;
       default: return true;

@@ -4,6 +4,7 @@ import { getI18n } from '../../src/i18n';
 import { messages } from '../../src/messages';
 import { social } from '../../src/friendsMessages';
 import { characterPalettes } from '../../src/character-palettes';
+import { dailyGoals, defaultLayout, widgetLayouts } from '../../src/studyPolicy';
 import { themes } from '../../src/themes';
 
 const dir = 'native-shell/generated';
@@ -66,6 +67,9 @@ await Bun.write(
 export const version = ${JSON.stringify(config.version)};
 export const installedChannel: 'stable' | 'beta' = ${JSON.stringify(config.version.includes('-beta.') ? 'beta' : 'stable')};
 export const bundledBuild = ${config.build};
+export const dailyGoals = ${JSON.stringify(dailyGoals)};
+export const defaultLayout = ${JSON.stringify(defaultLayout)};
+export const widgetLayouts = ${JSON.stringify(widgetLayouts)};
 export const characters = ${JSON.stringify(themes)};
 export const themeIds = ${JSON.stringify(Object.keys(themes))} as const;
 export const palettes = ${JSON.stringify(characterPalettes)};`,

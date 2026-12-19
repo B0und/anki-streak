@@ -1,7 +1,7 @@
 import { Icon } from './art';
 import { nativeComponent, View, Text, signal, windowSize, computed } from 'nsh';
 import { Slider } from 'nsh/base';
-import { characters, themeIds } from './generated/data';
+import { characters, themeIds, defaultLayout, widgetLayouts } from './generated/data';
 import { state, post, change, save, go, colors as c, t, theme, character } from './store';
 import { Label, Card, Choices, Portrait, row } from './ui';
 import type { Bounds } from './state';
@@ -9,14 +9,13 @@ import { widgetSnapshot } from './widgetSnapshot';
 const Preview = nativeComponent<{
   data: ReturnType<typeof widgetSnapshot>;
 }>('streak.widget', { props: ['data'] });
-const layouts = ['current', 'focus', 'first', 'dailyQuests'];
 const candidates = computed(() => state().sizes.filter((item) => item.size === state().size));
 const bounds = computed(
   (): Bounds =>
     candidates().find((item) => item.id === state().widgetId) ??
     candidates()[0] ?? { width: 360, height: state().size === 'compact' ? 97 : 202, size: state().size, id: 0 },
 );
-const layout = () => state().prefs['layout-' + state().size] || 'current';
+const layout = () => state().prefs['layout-' + state().size] || defaultLayout;
 function Sample(p: { layout: string; opacity?: number }) {
   const scale = computed(() =>
     Math.min(
@@ -217,7 +216,7 @@ export function Widget() {
               }
             >
               <Sizes />
-              <Each of={state().size === 'compact' ? ['studyPulse', ...layouts] : layouts} key={(id) => id}>
+              <Each of={widgetLayouts[state().size]} key={(id) => id}>
                 {(id) => (
                   <View
                     role="radio"

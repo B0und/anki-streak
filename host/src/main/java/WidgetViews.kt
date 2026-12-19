@@ -50,9 +50,9 @@ internal fun Context.pinnedSizes(): JSONArray {
 }
 
 internal fun Context.layoutFor(size: String): String {
-  val options = listOf("current","first","focus","dailyQuests","studyPulse")
+  val options = widgetLayouts.getValue(size)
   return listOf("layout-$size","layout").mapNotNull { settings.getString(it,null) }
-    .firstOrNull { it in options && (size == "compact" || it != "studyPulse") } ?: "current"
+    .firstOrNull { it in options } ?: DEFAULT_LAYOUT
 }
 
 private object Catalog {
@@ -70,7 +70,7 @@ private suspend fun Context.composeCard(size: SizeF, data: JSONObject, sample: M
   val opacity = sample?.get("opacity")?.toString()?.toIntOrNull() ?: widgetPrefs.getInt("backgroundTransparency",0)
   fun target(key: String, fallback: Int) = (sample?.get(key) as? String ?: settings.getString(key,null))?.toIntOrNull()?.takeIf { it in 1..9999 } ?: fallback
   val card = WidgetCard(size.width,size.height,layout,data,Catalog.load(this).getJSONObject("themes").getJSONObject(theme.id),
-    sample?.get("language")?.let { Catalog.load(this).getJSONObject(it.toString()) } ?: widgetLabels(),happy,opacity.coerceIn(0,100),target("reviewTarget",20),target("newTarget",5))
+    sample?.get("language")?.let { Catalog.load(this).getJSONObject(it.toString()) } ?: widgetLabels(),happy,opacity.coerceIn(0,100),target("reviewTarget",DEFAULT_REVIEW_GOAL),target("newTarget",DEFAULT_NEW_GOAL))
   return GlanceRemoteViews().compose(this, DpSize(size.width.dp,size.height.dp)) {
     card.content(if (happy) theme.happyPortrait else theme.waitingPortrait, sample != null)
   }.remoteViews

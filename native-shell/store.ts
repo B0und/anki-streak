@@ -1,7 +1,7 @@
 import { host, signal, computed, cleanup } from 'nsh';
 import { checkForPackage, downloadPackage, runningPackage, shellInfo } from 'nsh/updater';
 import { runFriends, reportActivity, friendInviteLink, saveGoals, updateWidgetSettings, start, watchReleases } from './generated/actor';
-import { characters, labels, palettes, themeIds, version, bundledBuild, installedChannel } from './generated/data';
+import { dailyGoals, characters, labels, palettes, themeIds, version, bundledBuild, installedChannel } from './generated/data';
 import type { FriendsReply } from './generated/actor';
 import type { State, Snapshot, Goals, DownloadSample } from './state';
 
@@ -62,7 +62,7 @@ export function excludedCount() {
   }
   return activity.activeExclusions?.length ?? excluded.length;
 }
-export const defaults = { reviewTarget: '20', newTarget: '5' };
+export const defaults = dailyGoals;
 export function targets(): Goals {
   const { reviewTarget, newTarget } = state().prefs;
   return { reviewTarget: reviewTarget || defaults.reviewTarget, newTarget: newTarget || defaults.newTarget };

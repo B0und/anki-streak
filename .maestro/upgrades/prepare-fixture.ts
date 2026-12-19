@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import config from '../../native-shell/nsh.json';
-import { releaseMetadata } from '../../scripts/release-meta';
+import { releaseMetadata } from '../../release/metadata';
 
 const root = resolve(import.meta.dir, '../..');
 const output = mkdtempSync(join(tmpdir(), 'anki-upgrades-'));
@@ -23,7 +23,7 @@ try {
     packages: { roots: [(await Bun.file(keys + '/root.pub').text()).trim()] },
   };
 
-  for (const path of ['scripts', 'src', 'modules', 'host', 'native-shell', 'bun.lock', 'package.json', 'tsconfig.json', 'lingui.config.ts']) {
+  for (const path of ['tools', 'src', 'modules', 'host', 'native-shell', 'bun.lock', 'package.json', 'tsconfig.json', 'lingui.config.ts']) {
     cpSync(join(root, path), join(repo, path), {
       recursive: true,
       filter: file => !/\/(build|\.gradle|\.kotlin|\.cxx|\.nsh|generated|node_modules)$/.test(file),
@@ -51,7 +51,7 @@ try {
 
   async function apk(version: string, name: string) {
     await configure(version);
-    await $`bash scripts/gradle.sh assembleE2e -PnshAbi=x86_64 -Pandroid.injected.signing.store.file=${keys}/test.p12 -Pandroid.injected.signing.store.password=disposable -Pandroid.injected.signing.key.alias=test -Pandroid.injected.signing.key.password=disposable`.cwd(repo);
+    await $`bash tools/gradle.sh assembleE2e -PnshAbi=x86_64 -Pandroid.injected.signing.store.file=${keys}/test.p12 -Pandroid.injected.signing.store.password=disposable -Pandroid.injected.signing.key.alias=test -Pandroid.injected.signing.key.password=disposable`.cwd(repo);
     await $`cp ${repo}/host/build/outputs/apk/e2e/AnkiStreak-e2e.apk ${output}/${name}.apk`;
   }
 
@@ -60,7 +60,7 @@ try {
   const original = await settings.text();
   await Bun.write(settings, original.replace(" + build()} />", " + build() + ' · OTA fixture'} />"));
   const build = await configure('1.13.0', 1);
-  await $`bun scripts/prepare-shell.ts`.cwd(repo);
+  await $`bun tools/nsh/prepare.ts`.cwd(repo);
   const feed = output + '/feed';
   mkdirSync(feed);
   const pkg = feed + '/interface-' + build + '.nshpkg';

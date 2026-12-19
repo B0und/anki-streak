@@ -47,4 +47,4 @@ For public use, terminate TLS in a reverse proxy and forward requests to the Bun
 
 Register `com.ankistreak.anime` and the release APK certificate's SHA-1 fingerprint as an Android OAuth client in the same Google Cloud project as the web client. Add the development signing fingerprint separately if you test with a development APK. Set `EXPO_PUBLIC_LEADERBOARD_URL` to the public API origin when bundling the Android app. The app receives the public web client ID from the server at sign-in. [Google's Android client setup](https://developers.google.com/android/guides/client-auth)
 
-Run `bun scripts/check-friends.ts` to exercise the API over HTTP with a local signing key standing in for Google. On a device with Google Play services, verify sign-in with the signed APK and check that two accounts can connect by code and see a shared streak.
+Run `bun server/e2e/friends.ts` to exercise the API over HTTP with a local signing key standing in for Google. On a device with Google Play services, verify sign-in with the signed APK and check that two accounts can connect by code and see a shared streak.

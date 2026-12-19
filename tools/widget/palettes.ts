@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import Color from 'colorjs.io';
 
-import { themes } from '../src/themes';
+import { themes } from '../../src/themes';
 
 const roleColors = {
   widget: {
@@ -45,7 +45,7 @@ const roleColors = {
   },
 };
 type PaletteSet = typeof roleColors;
-const output = new URL('../src/character-palettes.ts', import.meta.url);
+const output = new URL('../../src/character-palettes.ts', import.meta.url);
 const modes = ['light', 'dark'] as const;
 const readableContrast = 4.5;
 

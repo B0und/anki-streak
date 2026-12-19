@@ -22,21 +22,21 @@ def nshConfig = new groovy.json.JsonSlurper().parse(file('../native-shell/nsh.js
 def nshCli = file('../.nsh-build/0.9.0/nsh/bin/nsh')
 def nshAar = file('../.nsh-build/0.9.0/maven/com/longbridge/nsh/0.9.0/nsh-0.9.0.aar')
 def installNsh = tasks.register('installNsh', Exec) {
-  inputs.file '../scripts/install-nsh.ts'
+  inputs.file '../tools/nsh/install.ts'
   outputs.files nshCli, nshAar
   workingDir '..'
-  commandLine 'bun', 'scripts/install-nsh.ts'
+  commandLine 'bun', 'tools/nsh/install.ts'
 }
 
 def widgetCatalog = file('../.nsh-build/assets/widgets.json')
 def prepareShell = tasks.register('prepareShell', Exec) {
   dependsOn installNsh
-  inputs.files '../scripts/prepare-shell.ts', '../native-shell/nsh.json', '../bun.lock', '../package.json'
+  inputs.files '../tools/nsh/prepare.ts', '../native-shell/nsh.json', '../bun.lock', '../package.json'
   inputs.dir '../src'
   outputs.dir '../native-shell/generated'
   outputs.file widgetCatalog
   workingDir '..'
-  commandLine 'bun', 'scripts/prepare-shell.ts'
+  commandLine 'bun', 'tools/nsh/prepare.ts'
 }
 
 abstract class BundleNsh extends Exec {
@@ -77,7 +77,7 @@ tasks.withType(Test).configureEach {
 }
 
 def nshVersion = nshConfig.version as String
-// Keep this versionCode formula aligned with scripts/release-meta.ts.
+// Keep this versionCode formula aligned with release/metadata.ts.
 if (!(nshVersion ==~ /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.[1-9][0-9]*)?$/)) {
   throw new GradleException("Unsupported release version ${nshVersion}.")
 }

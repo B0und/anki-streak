@@ -4,8 +4,10 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { resolveRelease, updatedMetadataText, type ReleaseMetadata } from './release-meta';
-import { parseTracksConfigText, trackById, type ReleaseTrack } from './release-tracks';
+import { Schema } from 'effect';
+import { verifyInterface } from './manifest';
+import { nshMetadataSchema, resolveRelease, updatedMetadataText, type ReleaseMetadata } from './metadata';
+import { parseTracksConfigText, trackById, type ReleaseTrack } from './tracks';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const tracksPath = join(root, 'release-tracks.json');
@@ -174,10 +176,8 @@ function signAndPackage(track: ReleaseTrack, metadata: ReleaseMetadata, env: Env
       '--base-url', `https://github.com/${releaseRepo}/releases/download/${metadata.tag}`,
       '-o', out,
     ], env);
-    for (const file of ['latest.json', 'latest.json.sig', 'interface.nshpkg']) {
-      if (!existsSync(join(out, file))) throw new Error(`NSH release did not create ${file}.`);
-    }
-    run(['bun', 'scripts/check-ota.ts', '--track', track.id, out], env);
+    const app = Schema.decodeUnknownSync(Schema.fromJsonString(nshMetadataSchema))(readFileSync(join(root, track.metadata), 'utf8'));
+    verifyInterface(out, app, track.apk);
   }
   return out;
 }
@@ -233,7 +233,7 @@ try {
   const track = trackById(config, values.track ?? config.defaultTrack);
   if (target === 'ota') {
     if (notes) throw new Error('OTA keeps the existing release notes; --notes is only for APK releases.');
-    const { releaseOta } = await import('./release-ota');
+    const { releaseOta } = await import('./ota');
     releaseOta(track, { publish, dryRun, skipChecks, resume: values.resume });
     process.exit(0);
   }
@@ -281,7 +281,7 @@ try {
     if (publish) {
       const releaseNotes = join(out, 'notes.md');
       writeFileSync(releaseNotes, releaseNotesText);
-      run(['bash', 'scripts/publish-release.sh', metadata.tag, releaseNotes], env);
+      run(['bash', 'release/publish.sh', metadata.tag, releaseNotes], env);
       process.stdout.write(
         `Staged ${metadata.tag} for ${track.id}. Publication is pending.\n` +
         `Check progress with gh run list --workflow publish-release.yml --branch release-assets/${metadata.tag}\n` +
@@ -290,7 +290,7 @@ try {
     } else {
       process.stdout.write(`${JSON.stringify({ track: track.id, ...metadata }, null, 2)}\n`);
       process.stdout.write(
-        `Prepared ${metadata.tag} for track ${track.id} in ${out}. Run scripts/publish-release.sh ${metadata.tag} <notes-file> to publish it.\n`,
+        `Prepared ${metadata.tag} for track ${track.id} in ${out}. Run release/publish.sh ${metadata.tag} <notes-file> to publish it.\n`,
       );
     }
   } finally {

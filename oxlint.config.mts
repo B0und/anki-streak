@@ -44,11 +44,6 @@ export default defineConfig({
   overrides: [
     ...cloudflare.overrides ?? [],
     {
-      files: ['scripts/check-*.ts'],
-      globals: { Bun: 'readonly' },
-      rules: { 'no-console': 'off' }, // Local check scripts report results on stdout.
-    },
-    {
       files: ['native-shell/**/*.tsx'],
       // NSH's compiler supplies If and Each to TSX without imports.
       rules: { 'react/jsx-no-undef': 'off' },
@@ -66,7 +61,6 @@ export default defineConfig({
     '.agents/skills/gridlines/audit.mjs',
     '.agents/skills/gridlines/probe.js',
     '.agent_sources/**',
-    'scripts/.widget-check-*/**',
     'src/locales/*/messages.ts',
     'android/**',
     'native-shell/.nsh/**',

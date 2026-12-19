@@ -102,7 +102,7 @@ function checkApk(path: string, portraits: ReturnType<typeof checkPortraits>) {
 
 try {
   const [, , apk, extra] = process.argv;
-  const usage = 'Usage: bun scripts/check-apk-size.ts [apk]';
+  const usage = 'Usage: bun release/apk-size.ts [apk]';
   if (extra) throw new Error(usage);
   if (apk === '--help' || apk === '-h') process.stdout.write(`${usage}\n`);
   else {

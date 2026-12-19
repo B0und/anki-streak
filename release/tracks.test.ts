@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import {
   parseTracksConfigText,
   resolveTrackForTag,
-} from './release-tracks';
+} from './tracks';
 
 const currentTrack = {
   applicationId: 'com.ankistreak.anime',
@@ -17,7 +17,7 @@ const currentTrack = {
   checkCommand: ['bun', 'run', 'check'],
   buildCommands: [['host/gradlew', '-p', 'host', 'assembleRelease']],
   unsignedApk: 'host/build/outputs/apk/release/AnkiStreak-release-unsigned.apk',
-  apkSizeCheck: 'scripts/check-apk-size.ts',
+  apkSizeCheck: 'release/apk-size.ts',
 };
 
 const rewriteTrack = {
@@ -29,7 +29,7 @@ const rewriteTrack = {
   certificateSha256: '15ccfdb1ab164994b925cbe9667218be7073815cf7892af5c43300fed06e9a13',
   githubLatest: false,
   updater: 'none',
-  buildCommands: [['bun', 'scripts/build-next.ts']],
+  buildCommands: [['bun', 'next/build.ts']],
   unsignedApk: 'next/build/app-unsigned.apk',
   apkSizeCheck: null,
 };

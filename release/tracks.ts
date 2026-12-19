@@ -4,7 +4,7 @@ import {
   releaseMetadata,
   type ReleaseMetadata,
   type ReleaseVersion,
-} from './release-meta';
+} from './metadata';
 
 export type UpdaterType = 'nsh' | 'none';
 

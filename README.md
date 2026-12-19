@@ -76,9 +76,9 @@ bun run release -- v1.13.0 --notes /tmp/notes.md --publish
 
 Targets are `patch`, `minor`, `major`, an explicit `vX.Y.Z`, `beta`, or an explicit `vX.Y.Z-beta.N`. `--track ID` selects a track from `release-tracks.json`; `--dry-run` prints the derived version without changing files; `--skip-checks` skips the track check command for a local build and cannot be combined with `--publish`. `--notes FILE` is required with `--publish`.
 
-The command derives the next version from the latest stable tag for the track, checks the version ordering, then runs the track check and build commands. It updates the track's metadata file, signs and verifies the APK with the release certificate, builds and manifests the signed NSH package when `updater` is `nsh`, commits the metadata change on `main` and tags it. `--publish` also runs `scripts/publish-release.sh` to push the commit/tag and stage the artifacts for GitHub Actions. A successful command means staging completed. Wait for the Publish signed APK workflow to succeed and verify the downloads before announcing the release. A beta builds from a temporary tagged commit on `main`; there is no beta branch, and beta releases keep the stable series Android `versionCode` and NSH build range below the next stable version.
+The command derives the next version from the latest stable tag for the track, checks the version ordering, then runs the track check and build commands. It updates the track's metadata file, signs and verifies the APK with the release certificate, builds and manifests the signed NSH package when `updater` is `nsh`, commits the metadata change on `main` and tags it. `--publish` also runs `release/publish.sh` to push the commit/tag and stage the artifacts for GitHub Actions. A successful command means staging completed. Wait for the Publish signed APK workflow to succeed and verify the downloads before announcing the release. A beta builds from a temporary tagged commit on `main`; there is no beta branch, and beta releases keep the stable series Android `versionCode` and NSH build range below the next stable version.
 
-Version rules are enforced by `scripts/release-meta.ts` and `host/build.gradle`:
+Version rules are enforced by `release/metadata.ts` and `host/build.gradle`:
 
 - Android `versionCode` is `major * 10000 + minor * 100 + patch`, with minor and patch below 100. A beta shares its base stable `versionCode`.
 - NSH `build` is `versionCode * 10000 + slot`. Stable slots are `0..499` for interface-only revisions; beta slots are `500 + beta * 10 + 0..9`. This keeps every generated build strictly increasing across stable, beta and interface-only releases.
@@ -94,12 +94,12 @@ Keep the root secret offline. Use a valid release certificate for the track's ap
 
 - signs and verifies the APK certificate, application ID, `versionName` and `versionCode`
 - publishes `native-shell` to `dist/<tag>/interface.nshpkg`, verifies it with `root.pub`, and writes `latest.json` and `latest.json.sig`
-- verifies the embedded updater configuration, manifest signature, package digest and matching build with `scripts/check-ota.ts`
+- verifies the embedded updater configuration, manifest signature, package digest and matching build with `release/manifest.ts`
 - commits the metadata change, tags the release and stages the artifacts
 
 The signing key files are `release.p12`, `keystore-password`, and `nsh/release.secret`, `nsh/release.cert`, `nsh/root.pub` and `nsh/update.secret` under `~/.config/anki-streak/signing`.
 
-`scripts/publish-release.sh` pushes `main` and the tag for a stable release, or only the temporary tag for a beta, plus a temporary `release-assets/<tag>` staging branch. GitHub Actions validates the release tag history, certificate, application ID, version metadata, APK size and NSH OTA files, then publishes the GitHub release. The release is marked latest only for the track with `githubLatest: true` on a stable release. The workflow deletes the staging branch after publishing. Verify that the public release page, APK, checksums, package and both manifest files are downloadable.
+`release/publish.sh` pushes `main` and the tag for a stable release, or only the temporary tag for a beta, plus a temporary `release-assets/<tag>` staging branch. GitHub Actions validates the release tag history, certificate, application ID, version metadata, APK size and NSH OTA files, then publishes the GitHub release. The release is marked latest only for the track with `githubLatest: true` on a stable release. The workflow deletes the staging branch after publishing. Verify that the public release page, APK, checksums, package and both manifest files are downloadable.
 
 Publish the initial manifest with the same build as the APK. The release check rejects a different build to avoid offering a redundant download.
 

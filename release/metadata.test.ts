@@ -9,7 +9,7 @@ import {
   updaterUrl,
   validateReleaseTag,
   versionCodeFor,
-} from './release-meta';
+} from './metadata';
 
 test('stable releases derive versionCode, build and updater URL from the version', () => {
   expect(releaseMetadata('1.13.0')).toEqual({

@@ -1,7 +1,7 @@
 import { RuleTester } from 'oxlint/plugins-dev';
-import { noHandRolledJsonRule } from '../tools/oxlint/rules/no-hand-rolled-json.mts';
-import { preferBunSemverRule } from '../tools/oxlint/rules/prefer-bun-semver.mts';
-import { preferSchemaJsonRule } from '../tools/oxlint/rules/prefer-schema-json.mts';
+import { noHandRolledJsonRule } from './rules/no-hand-rolled-json.mts';
+import { preferBunSemverRule } from './rules/prefer-bun-semver.mts';
+import { preferSchemaJsonRule } from './rules/prefer-schema-json.mts';
 
 const tester = new RuleTester({
   languageOptions: { parserOptions: { lang: 'ts' } },

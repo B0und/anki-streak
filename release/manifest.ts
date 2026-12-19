@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { createPublicKey, verify } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { createHash, createPublicKey, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Schema } from 'effect';
-import { interfaceRevisionForBuild, type nshMetadataSchema } from './release-meta';
+import { interfaceRevisionForBuild, type nshMetadataSchema } from './metadata';
 
 export const otaManifestSchema = Schema.StructWithRest(
   Schema.Struct({
@@ -40,4 +41,20 @@ export function readOtaManifest(dir: string, metadata: typeof nshMetadataSchema.
     .some((name) => new URL(name, metadata.updater.url).href === update.package.url),
   'Unexpected OTA package URL.');
   return update;
+}
+
+export function verifyInterface(dir: string, metadata: typeof nshMetadataSchema.Type, apk?: string) {
+  if (apk) {
+    const embedded = execFileSync('unzip', ['-p', join(dir, apk), 'assets/nsh/assets/nsh-updater.json'], { encoding: 'utf8' });
+    assert.deepEqual(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(embedded), {
+      id: metadata.id, version: metadata.version, build: metadata.build, ...metadata.updater,
+    }, 'The APK embeds a different updater configuration.');
+  }
+  const { package: pkg } = readOtaManifest(dir, metadata);
+  const name = apk ? 'interface.nshpkg' : `interface-${metadata.build}.nshpkg`;
+  assert.equal(pkg.build, metadata.build, 'The manifest targets a different build.');
+  assert.equal(pkg.url, new URL(name, metadata.updater.url).href, 'Unexpected package URL.');
+  const bytes = readFileSync(join(dir, name));
+  assert.equal(bytes.length, pkg.size, 'Package size differs from the signed manifest.');
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), pkg.sha256, 'Package digest differs from the signed manifest.');
 }

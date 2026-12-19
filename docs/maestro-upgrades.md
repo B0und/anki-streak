@@ -3,7 +3,7 @@
 Use the [Maestro setup](maestro.md) on a separate disposable x86_64 emulator with Launcher3, English and no AnkiDroid. These APKs use a fresh signing key and cannot replace a normal debug install. Start with Anki Streak uninstalled.
 
 ```sh
-bash scripts/gradle.sh prepareShell
+bash tools/gradle.sh prepareShell
 bun .maestro/upgrades/prepare-fixture.ts
 # Use the directory printed by the command.
 export OTA_FIXTURE_DIR=/tmp/anki-upgrades-...

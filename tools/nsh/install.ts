@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const version = '0.9.0';
-const root = fileURLToPath(new URL('../', import.meta.url));
+const root = fileURLToPath(new URL('../../', import.meta.url));
 const cache = join(root, '.nsh-build', version);
 const cli = join(cache, 'nsh', 'bin', 'nsh');
 const artifact = join(cache, 'maven', 'com', 'longbridge', 'nsh', version);

@@ -5,7 +5,7 @@ The goal is fewer custom scripts and stronger evidence from the installed app. S
 ## 1. Prove the device setup first
 
 - Pull main with local edits preserved. Read [AGENTS.md](../AGENTS.md), inspect the current package scripts and run `bun run check` for a baseline. Keep GitHub Actions reserved for signed APK publication.
-- Use an isolated local emulator. Record the Maestro version, Android image, launcher, locale, font scale, AnkiDroid version and setup steps. The pinned NSH AAR includes x86_64. On an x86_64 emulator start with `bash scripts/gradle.sh assembleE2e -PnshAbi=x86_64`. Install the E2E APK on the selected serial. Keep release ABI and signing settings unchanged.
+- Use an isolated local emulator. Record the Maestro version, Android image, launcher, locale, font scale, AnkiDroid version and setup steps. The pinned NSH AAR includes x86_64. On an x86_64 emulator start with `bash tools/gradle.sh assembleE2e -PnshAbi=x86_64`. Install the E2E APK on the selected serial. Keep release ABI and signing settings unchanged.
 - Create a disposable AnkiDroid collection with a due card in an included deck and a second deck that can be excluded. Start from known counts and a pinned widget. Document how to restore the baseline before each run, preferably with an emulator snapshot. Never reset a personal device.
 - Use `maestro hierarchy` on Home, Settings, AnkiDroid and the launcher. Confirm which NSH labels and IDs are visible. Prefer stable IDs for actions and text for assertions about wording. Add NSH `testID` only where needed and confirm the resulting Android selector. Keep accessibility labels meaningful.
 - Add a local `bun run e2e` entry in [package.json](../package.json) invoking Maestro directly. Keep it outside the `check:*` wildcard. Start with `.maestro/smoke.yaml` opening Settings, changing a preference and verifying it after relaunch without clearing storage. Make the command target the intended emulator and fail clearly if the device or prerequisites are missing. Document a single-flow command too.
@@ -24,21 +24,12 @@ The goal is fewer custom scripts and stronger evidence from the installed app. S
 
 Use shared subflows for repeated setup. Wait for specific UI changes with bounded timeouts. Avoid fixed sleeps and coordinate taps. Capture the hierarchy, screenshot and relevant logs on failure using disposable data. Keep ADB limited to device setup, environment changes and evidence Maestro cannot collect. If a debug fixture needs a native change, isolate it from release builds. Record blocked flows explicitly and continue with independent ones.
 
-## 3. Delete or reduce the current scripts
+## 3. Where checks live
 
-Work one row at a time. Remove obsolete package entries, references in guides and unused fixtures in the same change. Do not preserve a script by renaming it or moving its assertions into a new helper.
-
-| Current script under `scripts/` | Decision and completion condition |
-| --- | --- |
-| `check-effect-reporting.ts` | Delete first after reconfirming that only this script calls `src/effectReporting.ts`. Remove the unused helper if no consumers remain. Android uses `host/src/main/java/Reporting.kt`. A successful retry demonstrates recovery but cannot establish telemetry redaction. |
-| `check-locales.ts` | Move catalog sync and missing-message checks to the existing Lingui CLI in package.json. Preserve a deterministic stale compiled-catalog check or generate catalogs before consumption. Avoid rewriting tracked files during parallel checks. Cover visible English and Russian wording in the preferences flow. The UI currently renders 17 weeks. Retire the synthetic 1/22-week examples without adding a test-only screen. Delete the wrapper once catalog freshness is handled. |
-| `check-widget-refresh.ts` | Replace simulated actor transitions and snapshots with review, persistence, resize and recovery flows. Preserve the XML scheduling constraint in existing Android build validation if needed. Keep the TLA+ model. Verify the launcher independently from the preview. Update [the widget guide](../.agents/skills/verify-widget-refresh/SKILL.md) and AGENTS.md together, including obsolete actor mutation commands. Record any timing guarantees that remain unproven. |
-| `check-friends.ts` | Move observable journeys to Maestro. Preserve direct HTTP proof of unauthorized access rejection, private responses, invalid tokens and replay behavior. Use real requests to an isolated server for those API E2E cases. Remove duplicated setup and assertions. Delete the script only when the remaining protocol checks have a working home. |
-| `check-widget-screenshot.ts` | Let Maestro drive screens and capture images. Retain the measurement tool for pixel comparisons unless a replacement demonstrates the same measurements. |
-| `check-widget-model.ts` | Keep formal verification. A device run samples one ordering of events and cannot exhaust stale-publication races. |
-| `check-apk-size.ts`, `check-ota.ts`, `check-release.ts` | Keep size, signature, digest, metadata and tag validation before publication. A working UI cannot prove these. Consolidate only if it removes duplicated logic while preserving all local and workflow callers. |
-
-After the scripts, compare the new flows against `native-shell/App.test.tsx` and `scripts/silent-ota.test.ts`. Remove covered duplication incrementally. Avoid blanket deletion of existing suites or new mocked tests. Reconcile conflicting verification guidance in [engineering.md](engineering.md) with the E2E-only rule.
+- Installed Android journeys live under [Maestro](maestro.md). The [Friends HTTP journey](../server/e2e/friends.ts) also exercises the actual server with disposable identities. MSW substitutes the server for Android journeys.
+- [Release tooling](../release/) owns tag ordering, signed manifests and APK budgets. The publishing workflow validates the staged artifacts against the tagged source.
+- Run `bun run check:widget-model` for the [TLA+ model](../verification/widget-refresh/WidgetRefresh.tla). Follow the [widget guide](../.agents/skills/verify-widget-refresh/SKILL.md) for the negative control and [screenshot measurements](widget-screenshots.md) for pixel comparisons.
+- Lingui checks catalog freshness. The old Effect reporting helper had no production callers. Keep telemetry redaction separate from user-visible recovery.
 
 ## 4. Final verification and handoff
 

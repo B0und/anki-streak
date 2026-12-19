@@ -5,9 +5,9 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Schema } from 'effect';
-import { buildForVersion, interfaceRevisionForBuild, nshMetadataSchema, releaseMetadata, tagsForTrack } from './release-meta';
-import { readOtaManifest } from './ota-manifest';
-import type { ReleaseTrack } from './release-tracks';
+import { buildForVersion, interfaceRevisionForBuild, nshMetadataSchema, releaseMetadata, tagsForTrack } from './metadata';
+import { readOtaManifest, verifyInterface } from './manifest';
+import type { ReleaseTrack } from './tracks';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const repo = 'B0und/anki-streak';
@@ -74,14 +74,14 @@ function assetBuilds(release: typeof releaseSchema.Type, version: string) {
   });
 }
 
-function verifyPackage(dir: string, track: ReleaseTrack, metadataFile: string) {
+function verifyPackage(dir: string, metadataFile: string) {
   const metadata = readMetadata(metadataFile);
   const roots = Schema.decodeUnknownSync(Schema.Struct({ packages: Schema.Struct({ roots: Schema.Array(Schema.String) }) }))(
     metadata.updater,
   ).packages.roots;
   assert(roots.includes(readFileSync(join(trust, 'root.pub'), 'utf8').trim()), 'root.pub is not trusted by the released app.');
   run([cli, 'verify', join(dir, `interface-${metadata.build}.nshpkg`), '--root', join(trust, 'root.pub')]);
-  run(['bun', 'scripts/check-ota.ts', '--track', track.id, '--metadata', metadataFile, '--ota-only', dir]);
+  verifyInterface(dir, metadata);
 }
 
 function downloadManifests(url: string, dir: string) {
@@ -133,7 +133,7 @@ export function releaseOta(track: ReleaseTrack, options: {
   assert.deepEqual({ ...metadata, build: baseMetadata.build }, baseMetadata,
     'OTA may change only the NSH build in metadata; capabilities, trust and version changes require an APK.');
   const nativeChanges = output(['git', 'diff', '--name-only', baseCommit, '--',
-    'host', 'modules', 'assets', 'bun.lock', 'scripts/build-nsh.ts', 'scripts/install-nsh.ts', 'scripts/prepare-shell.ts']);
+    'host', 'modules', 'assets', 'bun.lock', 'tools/nsh']);
   assert(!nativeChanges, `These changes require an APK release:\n${nativeChanges}`);
   const decodeDependencies = Schema.decodeUnknownSync(Schema.fromJsonString(packageDependencies));
   assert.deepEqual(decodeDependencies(readFileSync(join(root, 'package.json'), 'utf8')),
@@ -164,7 +164,7 @@ export function releaseOta(track: ReleaseTrack, options: {
       assert.equal(readFileSync(join(out, 'source.txt'), 'utf8').trim(), source, 'Prepared OTA belongs to another source commit.');
       assert.equal(readFileSync(join(out, 'checks.txt'), 'utf8').trim(), 'passed', 'Prepared OTA did not pass release checks.');
       assert.equal(readFileSync(join(out, 'metadata.json'), 'utf8'), original, 'Local metadata differs from the prepared OTA.');
-      verifyPackage(out, track, metadataFile);
+      verifyPackage(out, metadataFile);
       prepared = true;
     } else {
       downloadManifests(metadata.updater.url, previous);
@@ -185,7 +185,7 @@ export function releaseOta(track: ReleaseTrack, options: {
       allocatedMetadata = next;
       writeFileSync(metadataFile, next);
       assert.equal(readMetadata(metadataFile).build, build);
-      if (options.skipChecks) run(['bash', 'scripts/gradle.sh', 'prepareShell']);
+      if (options.skipChecks) run(['bash', 'tools/gradle.sh', 'prepareShell']);
       else run(track.checkCommand);
       verifySource(track, source, next);
       mkdirSync(out, { recursive: true });
@@ -198,7 +198,7 @@ export function releaseOta(track: ReleaseTrack, options: {
         '--cert', join(trust, 'release.cert'), '--source-map', 'none', '-o', pkg]);
       run([cli, 'update-manifest', '--entry', dirname(track.metadata), '--key', join(trust, 'update.secret'),
         '--package', pkg, '--base-url', dirname(metadata.updater.url), '-o', out]);
-      verifyPackage(out, track, metadataFile);
+      verifyPackage(out, metadataFile);
       verifySource(track, source, next);
       writeFileSync(join(out, 'checks.txt'), options.skipChecks ? 'skipped\n' : 'passed\n');
       prepared = true;
@@ -244,7 +244,7 @@ export function releaseOta(track: ReleaseTrack, options: {
       assert(readFileSync(join(remote, file)).equals(readFileSync(join(out, file))), `Public ${file} differs from the prepared file.`);
     }
     download(candidate.package.url, join(remote, name));
-    verifyPackage(remote, track, metadataFile);
+    verifyPackage(remote, metadataFile);
     process.stdout.write(`Published and publicly verified OTA build ${candidate.package.build}: ${release.url}\nCommit ${track.metadata}, then check the new build on the phone.\n`);
   } catch (error) {
     if (!prepared && allocatedMetadata && readFileSync(metadataFile, 'utf8') === allocatedMetadata) {

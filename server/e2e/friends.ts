@@ -1,3 +1,4 @@
+// @effect-diagnostics unstableApiUsage:off -- This journey exercises the same pinned HttpApi client and server as production.
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 
@@ -5,9 +6,9 @@ import { Effect, Layer, Schema } from 'effect';
 import { FetchHttpClient, HttpRouter, HttpServer } from 'effect/http';
 import { HttpApiClient } from 'effect/http-api';
 
-import { FriendsApi } from '../server/friendsApi';
-import { makeFriendsServer } from '../server/friendsServer';
-import { appSession, createdInvite, friendInviteLink, friendsBoard, googleChallenge, invitePreview } from '../src/friendsProtocol';
+import { FriendsApi } from '../friendsApi';
+import { makeFriendsServer } from '../friendsServer';
+import { appSession, createdInvite, friendInviteLink, friendsBoard, googleChallenge, invitePreview } from '../../src/friendsProtocol';
 
 const plainFetch = globalThis.fetch;
 const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -146,7 +147,7 @@ try {
   await checkInviteLink(alice, carol);
   await request('/v1/auth/sign-out', 'POST', 204, alice);
   await request('/v1/leaderboard', 'GET', 401, alice);
-  console.log('Google test-token sign-in, invite links and confirmation, private rankings, invite retries, removal, and deletion passed');
+  process.stdout.write('Google test-token sign-in, invite links and confirmation, private rankings, invite retries, removal, and deletion passed\n');
 } finally {
   globalThis.fetch = plainFetch;
   await listener.stop(true);

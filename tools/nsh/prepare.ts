@@ -1,10 +1,10 @@
-import config from '../native-shell/nsh.json';
+import config from '../../native-shell/nsh.json';
 import { mkdirSync } from 'node:fs';
-import { getI18n } from '../src/i18n';
-import { messages } from '../src/messages';
-import { social } from '../src/friendsMessages';
-import { characterPalettes } from '../src/character-palettes';
-import { themes } from '../src/themes';
+import { getI18n } from '../../src/i18n';
+import { messages } from '../../src/messages';
+import { social } from '../../src/friendsMessages';
+import { characterPalettes } from '../../src/character-palettes';
+import { themes } from '../../src/themes';
 
 const dir = 'native-shell/generated';
 mkdirSync(dir, { recursive: true });

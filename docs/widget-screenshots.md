@@ -7,10 +7,10 @@
 
 ## Compare captures
 
-[`scripts/check-widget-screenshot.ts`](../scripts/check-widget-screenshot.ts) runs locally with Bun and Sharp. Crop coordinates are `left,top,right,bottom` in pixels, with exclusive right and bottom edges.
+[`tools/widget/screenshot.ts`](../tools/widget/screenshot.ts) runs locally with Bun and Sharp. Crop coordinates are `left,top,right,bottom` in pixels, with exclusive right and bottom edges.
 
 ```sh
-bun scripts/check-widget-screenshot.ts compare reference.png launcher.png \
+bun tools/widget/screenshot.ts compare reference.png launcher.png \
   --reference-crop 17,6,729,200 --actual-crop 30,640,602,796 \
   --scale-for-review --output .gridlines/widget-comparison.png
 ```
@@ -18,7 +18,7 @@ bun scripts/check-widget-screenshot.ts compare reference.png launcher.png \
 For a regression check against an approved capture, use crops of equal size and replace `--scale-for-review` with `--max-changed-percent`. Choose the limit on repeated captures of the same state. Scaled comparisons require matching aspect ratios and are useful for visual review. Resizing changes anti-aliased edges.
 
 ```sh
-bun scripts/check-widget-screenshot.ts rail tall.png \
+bun tools/widget/screenshot.ts rail tall.png \
   --count-box 0,100,347,225 --label-box 0,230,347,272 \
   --count-color '#FFFDF8' --label-color '#BDB5AB' --max-offset 2
 ```

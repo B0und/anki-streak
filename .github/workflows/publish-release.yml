@@ -34,7 +34,7 @@ jobs:
           mkdir source
           gh api "repos/$GH_REPO/tarball/$tag" |
             tar -xz -C source --strip-components=1
-          info=$(bun source/scripts/release-info.ts --tag "$tag")
+          info=$(bun source/release/info.ts --tag "$tag")
           track_id=$(jq -r '.track.id' <<<"$info")
           track_title=$(jq -r '.track.title' <<<"$info")
           apk_name=$(jq -r '.track.apk' <<<"$info")
@@ -47,12 +47,6 @@ jobs:
           version_code=$(jq -r '.versionCode' <<<"$info")
           prerelease=$(jq -r '.prerelease' <<<"$info")
           publish_latest=$(jq -r '.publishLatest' <<<"$info")
-
-          existing_tags=$(mktemp)
-          gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/$tag_prefix" --jq '.[].ref' |
-            awk -v current="refs/tags/$tag" '$0 != current { sub(/^refs\/tags\//, ""); print }' > "$existing_tags"
-          bun source/scripts/check-release.ts --tag "$tag" --existing-tags "$existing_tags"
-          rm -f "$existing_tags"
 
           mkdir release
           for file in release-notes.md SHA256SUMS.txt "$apk_name"; do
@@ -87,9 +81,11 @@ jobs:
           if [[ -n "$size_check" ]]; then
             bun "source/$size_check" "release/$apk_name"
           fi
-          if [[ "$updater" == nsh ]]; then
-            bun source/scripts/check-ota.ts --track "$track_id" "$PWD/release"
-          fi
+          existing_tags=$(mktemp)
+          gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/$tag_prefix" --jq '.[].ref' |
+            awk -v current="refs/tags/$tag" '$0 != current { sub(/^refs\/tags\//, ""); print }' > "$existing_tags"
+          bun source/release/info.ts --tag "$tag" --existing-tags "$existing_tags" --artifacts "$PWD/release" >/dev/null
+          rm -f "$existing_tags"
 
           if gh release view "$tag" --json isDraft --jq .isDraft | grep -qx false; then
             gh release download "$tag" --pattern "$apk_name" --output published.apk

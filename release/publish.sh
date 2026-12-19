@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-tag=${1:?Usage: scripts/publish-release.sh TAG path/to/release-notes.md}
+tag=${1:?Usage: release/publish.sh TAG path/to/release-notes.md}
 notes=${2:?Provide a release notes file}
 
-info=$(bun scripts/release-info.ts --tag "$tag")
-track=$(jq -r '.track.id' <<<"$info")
+info=$(bun release/info.ts --tag "$tag" --from-git --artifacts "dist/$tag")
 apk_name=$(jq -r '.track.apk' <<<"$info")
-metadata_path=$(jq -r '.track.metadata' <<<"$info")
 updater=$(jq -r '.track.updater' <<<"$info")
 size_check=$(jq -r '.track.apkSizeCheck // empty' <<<"$info")
 stable=$(jq -r '.channel == "stable"' <<<"$info")
@@ -22,21 +20,12 @@ else
   [[ "$(git rev-parse "$tag_commit^")" == "$(git rev-parse HEAD)" ]]
 fi
 git show "$tag_commit:.github/workflows/publish-release.yml" >/dev/null
-git show "$tag_commit:release-tracks.json" >/dev/null
-git show "$tag_commit:$metadata_path" >/dev/null
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-metadata_file="$work/metadata.json"
-git show "$tag_commit:$metadata_path" > "$metadata_file"
-bun scripts/check-release.ts --tag "$tag" --metadata "$metadata_file"
 if [[ -n "$size_check" ]]; then
   bun "$size_check" "$apk"
 fi
-if [[ "$updater" == nsh ]]; then
-  bun scripts/check-ota.ts --track "$track" --metadata "$metadata_file" "dist/$tag"
-fi
-
 if [[ "$stable" == true ]]; then
   git push --atomic origin "HEAD:refs/heads/main" "refs/tags/$tag"
 else

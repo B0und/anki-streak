@@ -7,7 +7,7 @@ Install Maestro and the Android SDK, put `maestro` and `adb` on PATH and select 
 ```sh
 export ANDROID_SERIAL=emulator-5554
 bun install --frozen-lockfile
-bash scripts/gradle.sh assembleE2e -PnshAbi=x86_64
+bash tools/gradle.sh assembleE2e -PnshAbi=x86_64
 adb -s "$ANDROID_SERIAL" install -r host/build/outputs/apk/e2e/AnkiStreak-e2e.apk
 bun run e2e
 ```

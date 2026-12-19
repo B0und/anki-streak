@@ -66,7 +66,7 @@ function currentRelease(track: ReleaseTrack, tag: string, resuming = false) {
     output(['gh', 'release', 'view', tag, '--repo', repo, '--json', 'tagName,isDraft,isPrerelease,url,assets']),
   );
   assert(!release.isDraft && !release.isPrerelease && release.tagName === tag, 'OTA requires a public stable release.');
-  for (const name of [track.apk, 'SHA256SUMS.txt', 'interface.nshpkg', ...(resuming ? [] : manifests)]) {
+  for (const name of ['interface.nshpkg', ...(resuming ? [] : [track.apk, 'SHA256SUMS.txt', ...manifests])]) {
     assert(release.assets.some((asset) => asset.name === name), `Release ${tag} is missing ${name}.`);
   }
   return release;
@@ -270,28 +270,36 @@ export function releaseOta(track: ReleaseTrack, options: {
     download(candidate.package.url, join(remote, name));
     assert(readFileSync(join(remote, name)).equals(readFileSync(join(preparedDirectory, name))),
       'Public package differs from the prepared package; refusing to replace the manifest.');
-    const baseUrl = dirname(metadata.updater.url);
-    const publicApk = new URL(track.apk, baseUrl).href;
-    const publicChecksum = new URL('SHA256SUMS.txt', baseUrl).href;
-    run(['gh', 'release', 'upload', expected.tag, join(preparedDirectory, track.apk), join(preparedDirectory, 'SHA256SUMS.txt'), '--clobber', '--repo', repo]);
-    const verifyPublicApk = () => {
-      download(publicApk, join(remote, track.apk), 300);
-      download(publicChecksum, join(remote, 'SHA256SUMS.txt'));
-      verifyPreparedApk(remote, metadataFile, track, env);
-      for (const file of [track.apk, 'SHA256SUMS.txt']) {
+    const apkFiles = [track.apk, 'SHA256SUMS.txt'];
+    const replaceChanged = (files: string[]) => {
+      const changed = files.filter((file) => {
+        if (!options.resume || !latest.assets.some((asset) => asset.name === file)) return true;
+        const path = join(remote, file);
+        if (!existsSync(path)) download(new URL(file, metadata.updater.url).href, path, 300);
+        return !readFileSync(path).equals(readFileSync(join(preparedDirectory, file)));
+      });
+      if (changed.length) {
+        run(['gh', 'release', 'upload', expected.tag, ...changed.map((file) => join(preparedDirectory, file)),
+          '--clobber', '--repo', repo]);
+      }
+    };
+    const downloadApkFiles = () => {
+      for (const file of apkFiles) {
+        download(new URL(file, metadata.updater.url).href, join(remote, file), 300);
         assert(readFileSync(join(remote, file)).equals(readFileSync(join(preparedDirectory, file))),
           `Public ${file} differs from the prepared file.`);
       }
     };
-    verifyPublicApk();
-    const manifestFiles = manifests.map((file) => join(preparedDirectory, file));
-    run(['gh', 'release', 'upload', expected.tag, ...manifestFiles, '--clobber', '--repo', repo]);
+    replaceChanged(apkFiles);
+    downloadApkFiles();
+    verifyPreparedApk(remote, metadataFile, track, env);
+    replaceChanged(manifests);
     downloadManifests(metadata.updater.url, remote);
     for (const file of manifests) {
       assert(readFileSync(join(remote, file)).equals(readFileSync(join(preparedDirectory, file))), `Public ${file} differs from the prepared file.`);
     }
     download(candidate.package.url, join(remote, name));
-    verifyPublicApk();
+    downloadApkFiles();
     verifyPrepared(remote, metadataFile, track, env);
     process.stdout.write(`Published and publicly verified OTA build ${candidate.package.build}: ${release.url}\n` +
       `Refreshed ${track.apk} and SHA256SUMS.txt on the same tag. Commit ${track.metadata}, then check the new build on the phone.\n`);

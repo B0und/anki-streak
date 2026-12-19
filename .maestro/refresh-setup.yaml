@@ -17,6 +17,7 @@ appId: com.ankistreak.anime
 - extendedWaitUntil:
     visible: "Anki Streak automatic refresh"
     timeout: 15000
+- waitForAnimationToEnd
 - tapOn: "Anki Streak automatic refresh"
 - extendedWaitUntil:
     visible: "App was denied access"
@@ -47,6 +48,7 @@ appId: com.ankistreak.anime
 - extendedWaitUntil:
     visible: "Anki Streak automatic refresh"
     timeout: 15000
+- waitForAnimationToEnd
 - tapOn: "Anki Streak automatic refresh"
 - extendedWaitUntil:
     visible: "Use Anki Streak automatic refresh"

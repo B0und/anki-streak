@@ -194,14 +194,7 @@ class MainActivity : ComponentActivity() {
         if (connected && manual) shell.send("sync",if (success && result.optString("kind")=="ready") "refreshSuccess" else "refreshError")
         if (connected) shell.send("snapshot",snapshot())
         deliverCelebration()
-        val friends = Friends(this)
-        if (result.optString("kind") == "ready" && friends.signedIn) {
-          scope.launch {
-            runCatching { friends.report(result) }.onFailure {
-              if (!isDestroyed && connected && !friends.signedIn) shell.send("sessionExpired", null)
-            }
-          }
-        }
+        if (connected) shell.send("studyRead", result)
       }
     }
   }

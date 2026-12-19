@@ -19,7 +19,12 @@ if (!result.success || !result.outputs[0]) throw new AggregateError(result.logs)
 await Bun.write(dir + '/actor.js', result.outputs[0]);
 await Bun.write(
   dir + '/actor.d.ts',
-  `import type {State,Change,Goals} from '../state';
+  `import type {State,Change,Goals,Activity,Board} from '../state';
+export type FriendsReply = Board | {failure:string;signedIn?:boolean} | {signedOut:true} | {cancelled:true} | {code:string} | {name:string} | {ok:true};
+type Transport = (id:string,value?:object)=>Promise<FriendsReply>;
+export declare function runFriends(call:Transport,id:string,value:string,activity:Activity):Promise<FriendsReply>;
+export declare function reportActivity(call:Transport,activity:Activity):Promise<{signedOut:true}|undefined>;
+export declare function friendInviteLink(code:string):string;
 export declare function runUpdater(request:unknown):object;
 export declare function validGoal(value:string):boolean;
 export declare function saveGoals(input:Goals,write:(value:Goals)=>Promise<void>):Promise<Goals>;

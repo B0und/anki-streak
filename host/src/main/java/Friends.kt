@@ -42,13 +42,9 @@ class Friends(private val activity: Activity) {
     } finally { connection.disconnect() }
   }
 
-  suspend fun report(data: JSONObject) {
-    request("PUT","streak",JSONObject().put("streak",data.getInt("streak")).put("observedAt",data.getJSONObject("clock").getLong("at")))
-  }
-
   suspend fun run(data: Map<*,*>): JSONObject {
-    val value = data["value"] as? String ?: ""
-    when (data["id"]) {
+    val value = data["value"] as? Map<*, *>
+    return when (data["id"]) {
       "signin" -> {
         val challenge = runCatching { request("POST","auth/challenge") }.onFailure { Reporting.failure("friends.challenge",it) }.getOrThrow()
         if(challenge.has("failure")) return challenge
@@ -72,6 +68,7 @@ class Friends(private val activity: Activity) {
         val resultToken = runCatching { request("POST","auth/google",JSONObject().put("nonce",nonce).put("token",token)) }.onFailure { Reporting.failure("friends.exchange",it) }.getOrThrow()
         if(resultToken.has("failure")) return resultToken
         withContext(Dispatchers.IO) { session.save(resultToken.getString("token")) }
+        JSONObject().put("ok", true)
       }
       "signout","delete" -> {
         val previous = session.current
@@ -82,22 +79,13 @@ class Friends(private val activity: Activity) {
         previous?.let { session.clear(it) }
         return JSONObject().put("signedOut",true)
       }
-      "profile" -> {
-        val profile=request("PUT","profile",JSONObject().put("name",value.trim()).put("sharing",true))
-        if(profile.has("failure")) return profile
-      }
-      "invite" -> return request("POST","friends/invite")
-      "preview" -> return request("POST","friends/preview",JSONObject().put("code",value))
-      "accept" -> return request("POST","friends/accept",JSONObject().put("code",value))
-      "remove" -> return request("DELETE","friends/"+android.net.Uri.encode(value))
-      "load" -> Unit
+      "profile" -> request("PUT", "profile", JSONObject(requireNotNull(value)))
+      "report" -> request("PUT", "streak", JSONObject(requireNotNull(value))).put("ok", true)
+      "invite" -> request("POST", "friends/invite")
+      "preview", "accept" -> request("POST", "friends/${data["id"]}", JSONObject(requireNotNull(value)))
+      "remove" -> request("DELETE", "friends/" + android.net.Uri.encode(value?.get("id") as String))
+      "load" -> request("GET", "leaderboard")
       else -> error("Unknown operation")
     }
-    if (data["id"] in listOf("signin","profile")) {
-      Study.current().takeIf { it.has("clock") }?.let { runCatching { report(it) } }
-    }
-    val board = request("GET","leaderboard")
-    if (board.has("failure")) board.put("signedIn", signedIn)
-    return board
   }
 }

@@ -1,8 +1,9 @@
 import { host, signal, computed, cleanup } from 'nsh';
 import { checkForPackage, downloadPackage, runningPackage, shellInfo } from 'nsh/updater';
-import { saveGoals, updateWidgetSettings, start, watchReleases } from './generated/actor';
+import { runFriends, reportActivity, friendInviteLink, saveGoals, updateWidgetSettings, start, watchReleases } from './generated/actor';
 import { characters, labels, palettes, themeIds, version, bundledBuild, installedChannel } from './generated/data';
-import type { State, Snapshot, Board, Goals, DownloadSample } from './state';
+import type { FriendsReply } from './generated/actor';
+import type { State, Snapshot, Goals, DownloadSample } from './state';
 
 import { readHome, rememberHome } from './homeCache';
 import { initialState } from './state';
@@ -273,7 +274,13 @@ export function connect() {
   cleanup(() => actor.stop());
   host.on<Snapshot>('snapshot', (s) => snapshot(s, false));
   host.on('back', back);
-  host.on('sessionExpired', () => signOut('unauthorized'));
+  host.on<State['activity']>('studyRead', (activity) => {
+    if (!state().signedIn) return;
+    const current = session;
+    void reportActivity(callFriends, activity).then((expired) => {
+      if (expired && current === session) signOut('unauthorized');
+    });
+  });
   host.on('home', () => go('home'));
   host.on<string>('invite', invite);
   host.on<State['decks'] | null>('decks', (decks) =>
@@ -298,36 +305,37 @@ function signOut(socialStatus?: string) {
 }
 
 export const displayName = () => state().draft ?? state().board?.me?.name ?? '';
+function callFriends(id: string, value?: object) {
+  return host.call<FriendsReply>('friends', { id, value }, { timeout: id === 'signin' ? 0 : 90_000 });
+}
 export async function friends(id: string, value = '') {
   if (state().busy) return;
   const current = session;
   change({ busy: true, socialStatus: undefined, status: '', confirm: undefined });
   try {
-    const result = await host.call<
-      Board & { failure?: string; signedOut?: boolean; signedIn?: boolean; cancelled?: boolean; code?: string; name?: string }
-    >('friends', { id, value }, { timeout: id === 'signin' ? 0 : 90_000 });
-    if (session !== current || result.cancelled) return;
-    if (result.failure) {
+    const result = await runFriends(callFriends, id, value, state().activity);
+    if (session !== current || 'cancelled' in result) return;
+    if ('failure' in result) {
       change({ socialStatus: result.failure, signedIn: result.signedIn ?? state().signedIn });
       return;
     }
-    if (result.signedOut) {
+    if ('signedOut' in result) {
       signOut(id === 'signout' || id === 'delete' ? undefined : 'unauthorized');
       return;
     }
-    if (id === 'invite') {
-      const link = 'https://calendar.unbound-dev.com/anki-streak/invite/' + result.code;
+    if ('code' in result) {
+      const link = friendInviteLink(result.code);
       change({ link });
       post('share', t('inviteMessage').replace('{link}', link));
       return;
     }
-    if (id === 'preview') {
+    if ('name' in result) {
       if (state().page === 'friends' && state().code === value && result.name) {
         change({ confirm: { kind: 'accept', id: value, name: result.name } });
       }
       return;
     }
-    if (!Array.isArray(result.friends)) throw new Error('Missing leaderboard');
+    if (!('friends' in result)) throw new Error('Missing leaderboard');
     const saved = id === 'profile' && displayName() === value;
     change({ signedIn: true, board: result, draft: saved ? undefined : state().draft });
     if (id === 'accept' && state().code === value) change({ code: '', socialStatus: 'friendAdded' });

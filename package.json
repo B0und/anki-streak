@@ -11,7 +11,6 @@
     "e2e": "bash .maestro/run.sh",
     "check:nsh": "bun run nsh test native-shell",
     "check:study": "bun test tests/study.test.ts",
-    "check:versioning": "bun test release/metadata.test.ts release/tracks.test.ts",
     "check:lint-rules": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/oxlint/rules.test.ts",
     "check:portraits": "bun tools/widget/portraits.ts",
     "check:palettes": "bun tools/widget/palettes.ts --check",

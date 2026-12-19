@@ -1,0 +1,20 @@
+appId: com.ankistreak.anime
+---
+- runFlow: ../helpers/home.yaml
+- tapOn: Settings
+- tapOn: "App updates.*"
+- assertVisible: "1.13.0 · NSH 113000000"
+- tapOn: "Check for updates"
+- extendedWaitUntil:
+    visible: "Restart now"
+    timeout: 60000
+- tapOn: "Restart now"
+- extendedWaitUntil:
+    visible: "Anki Streak could not start.*|Continue reviewing|Connect AnkiDroid|Not now"
+    timeout: 15000
+- stopApp
+- runFlow: ../helpers/home.yaml
+- tapOn: Settings
+- tapOn: "App updates.*"
+- assertVisible: "1.13.0 · NSH 113000000"
+- assertNotVisible: "Restart now"

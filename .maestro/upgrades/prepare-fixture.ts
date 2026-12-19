@@ -59,17 +59,26 @@ try {
   const settings = Bun.file(repo + '/native-shell/Settings.tsx');
   const original = await settings.text();
   await Bun.write(settings, original.replace(" + build()} />", " + build() + ' · OTA fixture'} />"));
-  const build = await configure('1.13.0', 1);
-  await $`bun tools/nsh/prepare.ts`.cwd(repo);
-  const feed = output + '/feed';
-  mkdirSync(feed);
-  const pkg = feed + '/interface-' + build + '.nshpkg';
-  await $`${nsh} publish ${repo}/native-shell --key ${keys}/release.secret --cert ${keys}/release.cert --source-map none -o ${pkg}`;
-  await $`${nsh} verify ${pkg} --root ${keys}/root.pub`;
-  await $`${nsh} update-manifest --entry ${repo}/native-shell --key ${keys}/update.secret --package ${pkg} --base-url ${base} -o ${feed}`;
+  async function publishFixture(directory: string, revision: number) {
+    const build = await configure('1.13.0', revision);
+    await $`bun tools/nsh/prepare.ts`.cwd(repo);
+    const feed = directory + '/feed';
+    mkdirSync(feed, { recursive: true });
+    const pkg = feed + '/interface-' + build + '.nshpkg';
+    await $`${nsh} publish ${repo}/native-shell --key ${keys}/release.secret --cert ${keys}/release.cert --source-map none -o ${pkg}`;
+    await $`${nsh} verify ${pkg} --root ${keys}/root.pub`;
+    await $`${nsh} update-manifest --entry ${repo}/native-shell --key ${keys}/update.secret --package ${pkg} --base-url ${base} -o ${feed}`;
+  }
+  await publishFixture(output, 1);
   await apk('1.13.0', 'refreshed', 1);
   await Bun.write(settings, original);
   await apk('1.13.1', 'new');
+
+  const app = Bun.file(repo + '/native-shell/App.tsx');
+  const entry = await app.text();
+  if (!entry.includes('  mount(App);')) throw new Error('Review the rollback fixture entry point.');
+  await Bun.write(app, entry.replace('  mount(App);', "  throw new Error('Failed trial fixture');"));
+  await publishFixture(output + '/rollback', 2);
 } finally {
   rmSync(keys, { recursive: true, force: true });
   rmSync(repo, { recursive: true, force: true });

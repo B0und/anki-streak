@@ -34,6 +34,7 @@ jobs:
           mkdir source
           gh api "repos/$GH_REPO/tarball/$tag" |
             tar -xz -C source --strip-components=1
+          (cd source && bun install --production --frozen-lockfile --ignore-scripts)
           info=$(bun source/release/info.ts --tag "$tag")
           track_id=$(jq -r '.track.id' <<<"$info")
           track_title=$(jq -r '.track.title' <<<"$info")
@@ -87,18 +88,18 @@ jobs:
           bun source/release/info.ts --tag "$tag" --existing-tags "$existing_tags" --artifacts "$PWD/release" >/dev/null
           rm -f "$existing_tags"
 
-          if gh release view "$tag" --json isDraft --jq .isDraft | grep -qx false; then
+          draft=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" |
+            jq -r --arg tag "$tag" '.[] | select(.tag_name == $tag) | .draft')
+          if [[ -z "$draft" ]]; then
+            gh release create "$tag" --verify-tag --draft --prerelease="$prerelease" \
+              --title "$track_title $tag" --notes-file release/release-notes.md
+            draft=true
+          fi
+          if [[ "$draft" == false ]]; then
             gh release download "$tag" --pattern "$apk_name" --output published.apk
             cmp "release/$apk_name" published.apk
           else
-            release_flags=()
-            if [[ "$prerelease" == true ]]; then
-              release_flags+=(--prerelease)
-            fi
-            if ! gh release view "$tag" >/dev/null 2>&1; then
-              gh release create "$tag" --verify-tag --draft "${release_flags[@]}" \
-                --title "$track_title $tag" --notes-file release/release-notes.md
-            fi
+            [[ "$draft" == true ]]
             gh release edit "$tag" --title "$track_title $tag" --notes-file release/release-notes.md \
               --prerelease="$prerelease"
             assets=("release/$apk_name" release/SHA256SUMS.txt)

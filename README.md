@@ -67,6 +67,8 @@ Gradle's `prepareShell` task installs the pinned NSH 0.9.0 tools and generates t
 
 Use `bun run android` to build the unsigned release APK without the full test suite. Gradle runs `bundleNsh` when the interface or its inputs change and packages the compiled interface, updater configuration, licenses and widget catalog as Android assets. A direct `assembleRelease` also handles preparation and bundling.
 
+Signed release APKs must stay within 40,000,000 bytes. The release size check measures the whole signed APK and requires exactly one NSH runtime (`lib/*/libnsh.so`) and its bytecode bundle (`assets/nsh/bundle.nshc`). Portraits must be unique lossless WebP files of at most 800,000 bytes each. Run `bun run check:portraits` to validate them.
+
 For a stable release on `main` that cannot ship as an OTA interface update (see [Publish signed NSH updates](#publish-signed-nsh-updates)), commit or stash all changes (including untracked source files) and use the release command:
 
 ```sh

@@ -13,7 +13,7 @@
     "check:study": "bun test tests/study.test.ts",
     "check:versioning": "bun test release/metadata.test.ts release/tracks.test.ts",
     "check:lint-rules": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/oxlint/rules.test.ts",
-    "check:portraits": "bun release/apk-size.ts",
+    "check:portraits": "bun tools/widget/portraits.ts",
     "check:palettes": "bun tools/widget/palettes.ts --check",
     "check:locales": "lingui check sync --clean --overwrite && lingui check missing --mode catalog && bash -euo pipefail -c 'tmp=$(mktemp -d); cleanup() { rm -rf -- \"$tmp\"; }; trap cleanup EXIT; mkdir -p \"$tmp/src\"; cp lingui.config.ts \"$tmp/\"; cp -R src/locales \"$tmp/src/locales\"; ln -s \"$PWD/node_modules\" \"$tmp/node_modules\"; (cd \"$tmp\" && lingui compile --strict --typescript); for catalog in src/locales/*/messages.ts; do cmp \"$catalog\" \"$tmp/$catalog\" || { echo \"$catalog is stale. Run bun run compile.\" >&2; exit 1; }; done'",
     "check:silent-ota": "bun test tests/silent-ota.test.ts",

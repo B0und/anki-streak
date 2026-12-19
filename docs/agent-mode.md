@@ -4,7 +4,7 @@ Let a user ask OpenCode or another remote MCP client to edit Anki Streak while t
 
 ## Effect TypeScript architecture
 
-Follow the [existing-code migration plan](effect-migration.md). Prove the installed NSH runtime and reuse the authenticated Effect client from the leaderboard migration. The rest of the migration can proceed independently.
+Follow the [existing-code migration plan](effect-migration.md). The installed app runs Effect for leaderboard requests. Extend the authenticated transport with an interruptible long poll before starting the relay. The rest of the migration can proceed independently.
 
 Share command, result and error schemas between app and server. XState owns session transitions. Effect owns the phone polling loop, validation, command dispatch, deadlines, cancellation and asset transfer. On Netcup, use scoped Effect services for MCP, authorization and waiting polls. Keep the Android bridge limited to platform operations. Avoid adding a Kotlin Agent mode service.
 

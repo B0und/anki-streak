@@ -65,7 +65,7 @@ bun install --frozen-lockfile
 bun run check
 ```
 
-Gradle's `prepareShell` task installs the pinned NSH 0.9.0 tools and generates the XState actor, interface data and widget catalog. Then `nsh check` generates the NSH types and checks the interface. Bun runs the NSH tests, TypeScript checks, lint, widget checks and Android build in parallel.
+Gradle's `prepareShell` task installs the pinned NSH 0.9.0 tools and bundles the XState actor, Effect services, interface data and widget catalog. The `widgetResources` task generates Android portrait bindings and shared policy constants from TypeScript. See the [migration status](docs/effect-migration.md#implementation-status) for the remaining Android responsibilities. Then `nsh check` generates the NSH types and checks the interface. Bun runs the NSH tests, TypeScript checks, lint, widget checks and Android build in parallel.
 
 Use `bun run android` to build the unsigned release APK without the full test suite. Gradle runs `bundleNsh` when the interface or its inputs change and packages the compiled interface, updater configuration, licenses and widget catalog as Android assets. A direct `assembleRelease` also handles preparation and bundling.
 

@@ -43,12 +43,16 @@ export function readOtaManifest(dir: string, metadata: typeof nshMetadataSchema.
   return update;
 }
 
+export function verifyApkUpdaterConfig(apk: string, metadata: typeof nshMetadataSchema.Type) {
+  const embedded = execFileSync('unzip', ['-p', apk, 'assets/nsh/assets/nsh-updater.json'], { encoding: 'utf8' });
+  assert.deepEqual(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(embedded), {
+    id: metadata.id, version: metadata.version, build: metadata.build, ...metadata.updater,
+  }, 'The APK embeds a different updater configuration.');
+}
+
 export function verifyInterface(dir: string, metadata: typeof nshMetadataSchema.Type, apk?: string) {
   if (apk) {
-    const embedded = execFileSync('unzip', ['-p', join(dir, apk), 'assets/nsh/assets/nsh-updater.json'], { encoding: 'utf8' });
-    assert.deepEqual(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(embedded), {
-      id: metadata.id, version: metadata.version, build: metadata.build, ...metadata.updater,
-    }, 'The APK embeds a different updater configuration.');
+    verifyApkUpdaterConfig(join(dir, apk), metadata);
   }
   const { package: pkg } = readOtaManifest(dir, metadata);
   const name = apk ? 'interface.nshpkg' : `interface-${metadata.build}.nshpkg`;

@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { Schema } from 'effect';
+import { releaseEnvironment, signingDirectory, signApk, verifySigningFiles, type Environment } from './apk';
 import { verifyInterface } from './manifest';
 import { nshMetadataSchema, resolveRelease, updatedMetadataText, type ReleaseMetadata } from './metadata';
 import { parseTracksConfigText, trackById, type ReleaseTrack } from './tracks';
@@ -13,8 +14,6 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const tracksPath = join(root, 'release-tracks.json');
 const nshCli = join(root, '.nsh-build', '0.9.0', 'nsh', 'bin', 'nsh');
 const releaseRepo = 'B0und/anki-streak';
-
-type Environment = NodeJS.ProcessEnv;
 
 function git(args: string[], env: Environment = process.env): string {
   return execFileSync('git', args, { cwd: root, env, encoding: 'utf8' }).trim();
@@ -52,75 +51,9 @@ Options:
 `);
 }
 
-function releaseEnvironment(track: ReleaseTrack, metadata: ReleaseMetadata): Environment {
-  const env: Environment = { ...process.env };
-  const local = join(homedir(), '.local', 'share', 'anki-streak-build');
-  if (!env.JAVA_HOME && existsSync(join(local, 'jdk', 'bin', 'java'))) {
-    env.JAVA_HOME = join(local, 'jdk');
-  }
-  if (!env.ANDROID_HOME && !env.ANDROID_SDK_ROOT && existsSync(join(local, 'sdk'))) {
-    env.ANDROID_HOME = join(local, 'sdk');
-  }
-  if (env.JAVA_HOME) {
-    env.PATH = `${join(env.JAVA_HOME, 'bin')}:${env.PATH ?? ''}`;
-  }
-  env.RELEASE_TRACK = track.id;
-  env.RELEASE_APPLICATION_ID = track.applicationId;
-  env.RELEASE_TAG = metadata.tag;
-  env.RELEASE_VERSION = metadata.version;
-  env.RELEASE_VERSION_CODE = String(metadata.versionCode);
-  env.RELEASE_BUILD = String(metadata.build);
-  env.RELEASE_UPDATER_URL = metadata.updaterUrl;
-  return env;
-}
-
-function buildTools(env: Environment): string {
-  const sdk = env.ANDROID_HOME ?? env.ANDROID_SDK_ROOT;
-  if (!sdk) throw new Error('Set ANDROID_HOME or ANDROID_SDK_ROOT to the Android SDK.');
-  const directory = join(sdk, 'build-tools');
-  const versions = readdirSync(directory).filter((name) => /^\d+\.\d+\.\d+$/.test(name))
-    .sort(Bun.semver.order);
-  const newest = versions.at(-1);
-  if (!newest) throw new Error(`No Android build-tools were found in ${directory}.`);
-  return join(directory, newest);
-}
-
-function inspectApk(tools: string, apk: string) {
-  const output = execFileSync(join(tools, 'aapt2'), ['dump', 'badging', apk], { encoding: 'utf8' });
-  const line = output.split('\n', 1)[0] ?? '';
-  const field = (name: string) => {
-    const match = new RegExp(`(?:^| )${name}='([^']*)'`).exec(line);
-    const value = match?.[1];
-    if (value === undefined) throw new Error(`Could not read ${name} from the APK manifest.`);
-    return value;
-  };
-  return {
-    applicationId: field('name'),
-    versionCode: Number(field('versionCode')),
-    versionName: field('versionName'),
-  };
-}
-
 function signAndPackage(track: ReleaseTrack, metadata: ReleaseMetadata, env: Environment): string {
-  const signing = join(homedir(), '.config', 'anki-streak', 'signing');
-  const trust = join(signing, 'nsh');
-  const keys = [
-    join(signing, track.keystore),
-    join(signing, track.keystorePassword),
-  ];
-  if (track.updater === 'nsh') {
-    keys.push(
-      join(trust, 'release.secret'),
-      join(trust, 'release.cert'),
-      join(trust, 'root.pub'),
-      join(trust, 'update.secret'),
-    );
-  }
-  for (const key of keys) {
-    if (!existsSync(key)) throw new Error(`Missing signing file: ${key}`);
-  }
-  const unsignedApk = join(root, track.unsignedApk);
-  if (!existsSync(unsignedApk)) throw new Error(`Build the unsigned APK first: ${unsignedApk}`);
+  const trust = join(signingDirectory(), 'nsh');
+  verifySigningFiles(track);
   if (track.updater === 'nsh' && !existsSync(nshCli)) {
     throw new Error(`Build the NSH tools first: ${nshCli}`);
   }
@@ -128,35 +61,7 @@ function signAndPackage(track: ReleaseTrack, metadata: ReleaseMetadata, env: Env
   const out = join(root, 'dist', metadata.tag);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  const tools = buildTools(env);
-  const apk = join(out, track.apk);
-  run([
-    join(tools, 'apksigner'), 'sign',
-    '--ks', join(signing, track.keystore),
-    '--ks-pass', `file:${join(signing, track.keystorePassword)}`,
-    '--out', apk,
-    unsignedApk,
-  ], env);
-  const certificates = execFileSync(join(tools, 'apksigner'), ['verify', '--print-certs', apk], {
-    cwd: root, env, encoding: 'utf8',
-  });
-  const fingerprints = new Set(
-    Array.from(certificates.matchAll(/certificate SHA-256 digest: ([0-9a-f]{64})/gi), (match) => match[1]?.toLowerCase()),
-  );
-  if (fingerprints.size !== 1 || !fingerprints.has(track.certificateSha256)) {
-    throw new Error(`APK certificate does not match the ${track.id} release key.`);
-  }
-  const actual = inspectApk(tools, apk);
-  if (actual.applicationId !== track.applicationId) {
-    throw new Error(`APK applicationId ${actual.applicationId} does not match track ${track.id}: ${track.applicationId}`);
-  }
-  if (actual.versionName !== metadata.version) {
-    throw new Error(`APK versionName ${actual.versionName} does not match release ${metadata.version}`);
-  }
-  if (actual.versionCode !== metadata.versionCode) {
-    throw new Error(`APK versionCode ${actual.versionCode} does not match expected ${metadata.versionCode}`);
-  }
-  if (track.apkSizeCheck) run(['bun', track.apkSizeCheck, apk], env);
+  signApk(track, metadata, env, out);
 
   if (track.updater === 'nsh') {
     const bundle = join(out, 'interface.nshpkg');

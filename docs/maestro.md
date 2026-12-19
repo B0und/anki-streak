@@ -28,6 +28,7 @@ Use your own AVD and snapshot names. A shared lock queues concurrent runs across
 With no arguments the runner changes Appearance to Dark, relaunches, checks the saved setting and restores System. Pass one or more YAML paths to run other flows in order. The first failure stops the command. Maestro prints the local debug directory on failure. Use `maestro --device "$ANDROID_SERIAL" hierarchy` to investigate selectors.
 
 - [AnkiDroid and launcher](maestro-widget.md) requires a seeded collection and pinned widget.
+- Run `bun run e2e .maestro/review-history.yaml` from the same fresh collection baseline. The flow answers one card in AnkiDroid, switches between today and yesterday in Review history, then dismisses the details.
 - [Friends](maestro-friends.md) uses the real local API with a fresh in-memory database for each journey.
 - [Signed updates](maestro-upgrades.md) requires a separate install with disposable signing keys.
 - Automatic refresh setup (`.maestro/refresh-setup.yaml`) requires automatic refresh off and restricted settings enforced with `adb shell cmd appops set com.ankistreak.anime ACCESS_RESTRICTED_SETTINGS ignore`. It covers the launch prompt, restricted-setting warning, App info menu, enabling the service and the blocked fallback. Android unbinds the service while Maestro is attached, so verify the final success view after the session releases UI automation.

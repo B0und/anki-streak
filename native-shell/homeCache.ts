@@ -10,6 +10,11 @@ function count(n: unknown): n is number {
 function valid(value: unknown): value is Activity {
   if (!value || typeof value !== 'object' || !('history' in value)) return false;
   const history = value.history;
+  if ('clock' in value) {
+    const clock = value.clock;
+    if (!clock || typeof clock !== 'object' || !('at' in clock) || !count(clock.at)
+      || !('offset' in clock) || typeof clock.offset !== 'number' || !Number.isSafeInteger(clock.offset)) return false;
+  }
   return 'kind' in value && value.kind === 'ready'
     && 'today' in value && count(value.today)
     && 'streak' in value && count(value.streak)
@@ -36,13 +41,13 @@ export async function readHome(): Promise<Activity | undefined> {
 }
 
 export function rememberHome(activity: Activity, previous?: Activity) {
-  const { kind, today, newToday, streak, dueReviews, queueCleared, dailyReviewed, dailyLearned, history } = activity;
+  const { kind, today, newToday, streak, dueReviews, queueCleared, dailyReviewed, dailyLearned, history, clock } = activity;
   if (kind === 'loading' || kind === 'unavailable') return previous;
   if (kind !== 'ready') {
     void Storage.removeItem(key).catch(() => undefined);
     return undefined;
   }
-  const home = { kind, today, newToday, streak, dueReviews, queueCleared, dailyReviewed, dailyLearned, history };
+  const home = { kind, today, newToday, streak, dueReviews, queueCleared, dailyReviewed, dailyLearned, history, clock };
   void Storage.setItem(key, JSON.stringify(home)).catch(() => undefined);
   return home;
 }

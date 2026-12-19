@@ -1,6 +1,6 @@
 import { View, Text, computed, signal, cleanup, effect, reduceMotion, windowSize } from 'nsh';
 import { Laurels, ReviewStamp } from './art';
-import { colors as c, local, t, state, character, post, change, excludedCount } from './store';
+import { colors as c, local, t, state, character, post, change, excludedCount, russian } from './store';
 import { Button, Label, Portrait, row, display } from './ui';
 
 // Only Home can display a saved read. Other consumers still see the host's live status.
@@ -11,6 +11,28 @@ const activity = computed(() => {
   return live;
 });
 
+const dayMs = 86_400_000;
+
+function formatDay(day: number) {
+  const date = new Date(day * dayMs);
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const year = date.getUTCFullYear();
+  return local(m + '/' + d + '/' + year, d + '.' + m + '.' + year);
+}
+
+function cardsReviewed(count: number) {
+  if (!russian()) return count + (count === 1 ? ' card reviewed' : ' cards reviewed');
+  const lastTwo = count % 100;
+  const last = count % 10;
+  const word = last === 1 && lastTwo !== 11
+    ? 'карточка'
+    : last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)
+      ? 'карточки'
+      : 'карточек';
+  return 'Повторено: ' + count + ' ' + word;
+}
+
 function History() {
   // Page insets, weekday labels and 17 gaps.
   const side = computed(() => {
@@ -19,19 +41,42 @@ function History() {
   });
   const history = computed(() => activity().history);
   const today = computed(() => 112 + (history()?.todayRow ?? 6));
+  // Shift the observation to local wall time, then apply Anki's 4 a.m. rollover.
+  const studyDay = computed(() => {
+    const clock = activity().clock;
+    return clock && Math.floor((clock.at + clock.offset - 4 * 3_600_000) / dayMs);
+  });
   const cells = computed(() => {
     const values = history()?.counts.slice(-today() - 1) ?? [];
     const sorted = values.filter((n) => n > 0).sort((a, b) => a - b);
     const thresholds = [0.45, 0.72, 0.9].map((p) => sorted[Math.floor((sorted.length - 1) * p)] || 0);
-    return Array.from({ length: 119 }, (_, i) =>
-      values[i] ? 1 + thresholds.filter((n) => values[i] > n).length : 0,
-    );
+    const last = studyDay();
+    return values.map((count, i) => {
+      const ago = values.length - 1 - i;
+      const day = last === undefined ? undefined : last - ago;
+      const label = ago === 0 ? local('Today', 'Сегодня') : ago === 1 ? local('Yesterday', 'Вчера')
+        : day === undefined ? '' : formatDay(day);
+      const heat = count ? 1 + thresholds.filter((n) => count > n).length : 0;
+      return { day, label, heat, reviews: cardsReviewed(count) };
+    });
+  });
+  const selection = computed(() => {
+    const day = state().selectedStudyDay;
+    return day === undefined ? undefined : cells().find((cell) => cell.day === day);
+  });
+  const heading = computed(() => {
+    const day = selection()?.day;
+    return day === undefined ? t('activity') : formatDay(day);
   });
   return (
     <View style={{ gap: 14 }}>
-      <View style={{ ...row, justifyContent: 'space-between' }}>
-        <Text role="header" style={{ fontWeight: '700', fontSize: 18, color: c().text }}>{t('activity')}</Text>
-        <Text style={{ color: c().muted, fontSize: 13 }}>{t('historyWeeks')}</Text>
+      <View accessibilityLiveRegion="polite" style={{ ...row, flexWrap: 'wrap', justifyContent: 'space-between' }}>
+        <Text role="header" style={{ fontWeight: '700', fontSize: 18, color: c().text }}>
+          {heading()}
+        </Text>
+        <Text testID="review-history-summary" style={{ color: selection() ? c().text : c().muted, fontSize: 13 }}>
+          {selection()?.reviews ?? t('historyWeeks')}
+        </Text>
       </View>
       <View style={{ gap: 3 }}>
         <Each of={['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']} key="index">
@@ -39,19 +84,31 @@ function History() {
             <View style={{ ...row, gap: 3 }}>
               <Text style={{ fontSize: 10, width: 26, color: c().muted }}>{t(day())}</Text>
               <Each of={Array.from({ length: 17 }, (_, i) => i)} key="index">
-                {(x) => (
-                  <View
-                    style={{
-                      width: side(),
-                      height: side(),
-                      borderRadius: 3,
-                      backgroundColor:
-                        x() * 7 + y() > today() ? 'transparent' : c().heat[cells()[x() * 7 + y()]],
-                      borderWidth: history() && x() * 7 + y() === today() ? 1.4 : 0,
-                      borderColor: c().accent,
-                    }}
-                  />
-                )}
+                {(x) => {
+                  const index = () => x() * 7 + y();
+                  const cell = () => cells()[index()];
+                  const valid = () => cell()?.day !== undefined;
+                  const isSelected = () => valid() && selection() === cell();
+                  return (
+                    <View
+                      role={valid() ? 'button' : undefined}
+                      accessibilityLabel={valid() ? cell().label + ', ' + cell().reviews : undefined}
+                      accessibilityState={valid() ? { selected: isSelected() } : undefined}
+                      hitSlop={1.5}
+                      onPress={valid() ? () => change({ selectedStudyDay: isSelected() ? undefined : cell().day }) : undefined}
+                      activeStyle={valid() ? { opacity: 0.7 } : undefined}
+                      style={{
+                        width: side(),
+                        height: side(),
+                        borderRadius: 3,
+                        backgroundColor:
+                          index() > today() ? 'transparent' : c().heat[cell()?.heat ?? 0],
+                        borderWidth: isSelected() ? 2 : history() && index() === today() ? 1.4 : 0,
+                        borderColor: isSelected() ? c().text : c().accent,
+                      }}
+                    />
+                  );
+                }}
               </Each>
             </View>
           )}

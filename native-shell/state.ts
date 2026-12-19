@@ -8,6 +8,7 @@ export type Activity = {
   activeExclusions?: string[];
   dailyReviewed?: number;
   dailyLearned?: number;
+  clock?: { at: number; offset: number };
   history?: { counts: number[]; todayRow: number };
 };
 export type Preferences = Record<string, string>;
@@ -69,6 +70,7 @@ export type State = {
   refreshReturn?: string;
   lastCheck?: string;
   refreshing?: boolean;
+  selectedStudyDay?: number;
   savedHome?: Activity;
   checkingStudy?: boolean;
   syncStatus?: string;

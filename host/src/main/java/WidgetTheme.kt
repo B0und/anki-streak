@@ -5,19 +5,11 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 
-internal enum class WidgetTheme(val id: String, val happyPortrait: Int, val waitingPortrait: Int) {
-  MIKU("miku", R.drawable.miku_happy, R.drawable.miku_waiting),
-  TWO_B("2b", R.drawable.twob_happy, R.drawable.twob_waiting),
-  EMILIA("emilia", R.drawable.emilia_happy, R.drawable.emilia_waiting),
-  RUDEUS("rudeus", R.drawable.rudeus_happy, R.drawable.rudeus_waiting),
-  ROXY("roxy", R.drawable.roxy_happy, R.drawable.roxy_waiting),
-  SYLPHIETTE("sylphiette", R.drawable.sylphiette_happy, R.drawable.sylphiette_waiting),
-  ERIS("eris", R.drawable.eris_happy, R.drawable.eris_waiting),
-  RUIJERD("ruijerd", R.drawable.ruijerd_happy, R.drawable.ruijerd_waiting),
-  ASTOLFO("astolfo", R.drawable.astolfo_happy, R.drawable.astolfo_waiting);
-
+internal class WidgetTheme(val id: String, val happyPortrait: Int, val waitingPortrait: Int) {
   companion object {
-    fun fromId(id: String?): WidgetTheme = entries.firstOrNull { it.id == id } ?: MIKU
+    val entries get() = widgetResources
+    val default get() = entries.first { it.id == "miku" }
+    fun fromId(id: String?): WidgetTheme = entries.firstOrNull { it.id == id } ?: default
 
     fun selected(context: Context): WidgetTheme = fromId(preferences(context).getString("theme", null))
 
@@ -37,7 +29,7 @@ internal fun reconcileLauncherIcon(context: Context, theme: WidgetTheme) {
     }
     val current = manager.getComponentEnabledSetting(component)
     val enabled = when (current) {
-      PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> candidate == WidgetTheme.MIKU
+      PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> candidate == WidgetTheme.default
       PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
       else -> false
     }

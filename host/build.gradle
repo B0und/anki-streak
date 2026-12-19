@@ -39,6 +39,14 @@ def prepareShell = tasks.register('prepareShell', Exec) {
   commandLine 'bun', 'tools/nsh/prepare.ts'
 }
 
+def widgetResources = tasks.register('widgetResources', Exec) {
+  inputs.files '../tools/nsh/widgetResources.ts', '../src/themes.ts'
+  outputs.file '../.nsh-build/kotlin/WidgetResources.kt'
+  workingDir '..'
+  commandLine 'bun', 'tools/nsh/widgetResources.ts'
+}
+tasks.named('preBuild').configure { dependsOn widgetResources }
+
 abstract class BundleNsh extends Exec {
   @OutputDirectory abstract DirectoryProperty getAssets()
 }
@@ -113,6 +121,7 @@ android {
     ndk { abiFilters (project.findProperty('nshAbi') ?: 'arm64-v8a') }
   }
   sourceSets.main {
+    kotlin.srcDir '../.nsh-build/kotlin'
     res.srcDir '../modules/anki-activity/android/src/main/res'
   }
   packaging.jniLibs.useLegacyPackaging = true

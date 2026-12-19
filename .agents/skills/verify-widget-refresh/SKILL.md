@@ -11,7 +11,7 @@ Run `bun run check:widget-model` and the [AnkiDroid and launcher journeys](../..
 
 ## Coverage and code mapping
 
-[WidgetRefresh.tla](../../../verification/widget-refresh/WidgetRefresh.tla) checks that a queued request submits the current inputs when it gets the publication permit. The submit step represents the handoff to Android. After editing the model, run `bun run tla-ts -config verification/widget-refresh/StalePublication.cfg verification/widget-refresh/WidgetRefresh.tla -noGenerateSpecTE` and confirm the mutation violates `NoStalePublication`.
+[WidgetRefresh.tla](../../../verification/widget-refresh/WidgetRefresh.tla) checks that a queued request submits the current inputs when it gets the publication permit. The submit step represents the handoff to Android. After editing the model, run `bun run tla -config verification/widget-refresh/StalePublication.cfg verification/widget-refresh/WidgetRefresh.tla -noGenerateSpecTE` and confirm the mutation violates `NoStalePublication`.
 
 Replay failing model traces through the installed app where possible. Maestro verifies visible results after a review, permission recovery and preference changes. It cannot force a particular order of overlapping reads and native submissions. Compare the preview and launcher independently.
 

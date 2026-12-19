@@ -58,9 +58,62 @@ internal fun pruneUpdates(dir: File, installed: String) {
 
 class Updates(private val context: Context) {
   private val preferences get() = context.getSharedPreferences("app-updates", Context.MODE_PRIVATE)
+  private val cacheLock = Any()
   val automatic get() = preferences.getBoolean("unmetered", true)
-  fun allowDownload() = automatic &&
-    context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == false
+  private fun connectivity() = context.getSystemService(android.net.ConnectivityManager::class.java)
+  fun allowDownload() = automatic && connectivity()?.isActiveNetworkMetered == false
+  private fun isOnline() = connectivity()?.activeNetwork != null
+
+  private fun verifiedKey(tag: String) = "verified-apk-$tag"
+  private fun verifiedValue(digest: String, size: Long) = "$digest:$size"
+
+  private fun recordVerifiedLocked(tag: String, digest: String, size: Long) {
+    preferences.edit().putString(verifiedKey(tag), verifiedValue(digest, size)).apply()
+  }
+
+  private fun forgetVerifiedLocked(tag: String) {
+    preferences.edit().remove(verifiedKey(tag)).apply()
+  }
+
+  private fun cachedDigest(tag: String): Pair<String, Long>? {
+    val stored = preferences.getString(verifiedKey(tag), null) ?: return null
+    val digest = stored.substringBefore(':')
+    val size = stored.substringAfter(':').toLongOrNull() ?: return null
+    if (!sha256Hex.matches(digest) || size !in 1..MAX_APK_BYTES) return null
+    return digest to size
+  }
+
+  private fun sha256(file: File): String {
+    val hash = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { stream ->
+      val buffer = ByteArray(64 * 1024)
+      while (true) {
+        val count = stream.read(buffer)
+        if (count < 0) break
+        hash.update(buffer, 0, count)
+      }
+    }
+    return hash.digest().toHex()
+  }
+
+  private fun invalidateStale(tag: String, digest: String, size: Long) = synchronized(cacheLock) {
+    val apk = file(tag)
+    if (!apk.isFile) {
+      forgetVerifiedLocked(tag)
+      return@synchronized
+    }
+    val expected = verifiedValue(digest, size)
+    val matches = apk.length() == size && when {
+      preferences.getString(verifiedKey(tag), null) == expected -> true
+      else -> runCatching { sha256(apk) == digest }.getOrDefault(false)
+    }
+    if (matches) {
+      if (preferences.getString(verifiedKey(tag), null) != expected) recordVerifiedLocked(tag, digest, size)
+    } else {
+      apk.delete()
+      forgetVerifiedLocked(tag)
+    }
+  }
 
   fun setAutomatic(enabled: Boolean) {
     preferences.edit().putBoolean("unmetered", enabled).apply()
@@ -89,8 +142,8 @@ class Updates(private val context: Context) {
   fun prepareInstalledChannel() {
     if (!allowDownload()) return
     val stable = !installedPackage().versionName.orEmpty().contains("-beta.")
-    val version = checkRelease(stable).getString("version")
-    if (allowDownload()) download(stable, version, true) {}
+    val release = checkRelease(stable)
+    if (allowDownload()) prepareRelease(release, true) {}
   }
 
   @Volatile private var offered: org.json.JSONObject? = null
@@ -125,18 +178,37 @@ class Updates(private val context: Context) {
     require(sha256Hex.matches(digest) && size in 1..MAX_APK_BYTES)
     val notes = release.optString("body").lineSequence().map { it.trim() }
       .filter { it.startsWith("- ") }.take(3).joinToString("\n") { "• " + it.drop(2).replace("**", "") }.take(460)
-    return org.json.JSONObject().put("version",tag.drop(1)).put("size",size).put("digest",digest).put("notes",notes)
-      .also { offered = it }
+    val result = org.json.JSONObject().put("version",tag.drop(1)).put("size",size).put("digest",digest).put("notes",notes)
+    invalidateStale(tag, digest, size)
+    offered = result
+    return result
   }
 
-  fun download(stable: Boolean, version: String, auto: Boolean = false, progress: (org.json.JSONObject) -> Unit): File {
-    val release = offered?.takeIf { it.getString("version") == version && version.contains("-beta.") != stable }
-      ?: checkRelease(stable)
-    if (release.getString("version") != version) error("current")
+  private fun prepareRelease(release: org.json.JSONObject, auto: Boolean, progress: (org.json.JSONObject) -> Unit): File {
     val tag = "v"+release.getString("version")
     val size = release.getLong("size")
     val digest = release.getString("digest")
     return prepare(tag, digest, size, auto, progress)
+  }
+
+  fun download(stable: Boolean, version: String, auto: Boolean = false, progress: (org.json.JSONObject) -> Unit): File {
+    val tag = "v$version"
+    require(releaseTag.matches(tag) && version.contains("-beta.") != stable) { "current" }
+    if (isOnline()) {
+      val fresh = try {
+        checkRelease(stable).also { if (it.getString("version") != version) error("current") }
+      } catch (error: Exception) {
+        if (error.message == "current") throw error
+        if (error !is java.io.IOException) throw error
+        null
+      }
+      if (fresh != null) return prepareRelease(fresh, auto, progress)
+    }
+    val cached = runCatching { verifiedFile(tag) }
+    cached.getOrNull()?.let { return it }
+    val release = offered?.takeIf { it.getString("version") == version && version.contains("-beta.") != stable }
+    if (release != null) return prepareRelease(release, auto, progress)
+    return cached.getOrThrow()
   }
 
   fun file(tag: String): File {
@@ -151,21 +223,18 @@ class Updates(private val context: Context) {
     val apk = file(tag)
     val dir = requireNotNull(apk.parentFile).apply { mkdirs() }
     pruneUpdates(dir, installed.versionName.orEmpty())
-    if (apk.isFile && apk.length() == size) {
-      val hash = MessageDigest.getInstance("SHA-256")
-      apk.inputStream().use { stream ->
-        val buffer = ByteArray(64 * 1024)
-        while (true) {
-          val count = stream.read(buffer)
-          if (count < 0) break
-          hash.update(buffer, 0, count)
-        }
-      }
-      if (hash.digest().toHex() == digest) {
+    val cached = synchronized(cacheLock) {
+      if (apk.isFile && apk.length() == size && sha256(apk) == digest) {
         validateUpdate(apk, installed, tag)
-        return apk
+        recordVerifiedLocked(tag, digest, size)
+        apk
+      } else {
+        if (apk.exists()) apk.delete()
+        forgetVerifiedLocked(tag)
+        null
       }
     }
+    if (cached != null) return cached
     val pending = File.createTempFile("update-", ".apk", dir)
     try {
       if (auto) check(allowDownload())
@@ -174,19 +243,25 @@ class Updates(private val context: Context) {
         progress(sample)
       }
       validateUpdate(pending, installed, tag)
-      check(pending.renameTo(apk))
+      synchronized(cacheLock) {
+        check(pending.renameTo(apk))
+        recordVerifiedLocked(tag, digest, size)
+      }
       pruneUpdates(dir, installed.versionName.orEmpty())
       check(apk.isFile)
       return apk
     } finally { pending.delete() }
   }
 
-  fun verifiedFile(tag: String): File {
+  fun verifiedFile(tag: String): File = synchronized(cacheLock) {
     val apk = file(tag)
     val installed = installedPackage()
     require(installed.signerDigests() == setOf(RELEASE_CERTIFICATE))
     validateUpdate(apk, installed, tag)
-    return apk
+    cachedDigest(tag)?.let { (digest, size) ->
+      require(apk.length() == size && sha256(apk) == digest)
+    }
+    apk
   }
 
   fun canUpdate(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&

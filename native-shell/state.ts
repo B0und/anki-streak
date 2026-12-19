@@ -1,3 +1,4 @@
+import type { friendsBoard } from '../src/friendsProtocol';
 export type Activity = {
   kind: string;
   streak?: number;
@@ -29,9 +30,8 @@ export type Snapshot = {
   onboard: boolean;
   invite?: string;
 };
-type Profile = { name: string; report?: { streak: number; observedAt: number } | null };
-export type Friend = Profile & { id: string };
-export type Board = { me?: (Profile & { sharing: boolean }) | null; friends: Friend[]; asOf: number };
+export type Board = typeof friendsBoard.Type;
+export type Friend = Board['friends'][number];
 export type Goals = { reviewTarget: string; newTarget: string };
 export type DownloadSample = { received: number; size: number; speed: number };
 type ApkStatus =

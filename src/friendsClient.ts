@@ -6,8 +6,8 @@ const failure = Schema.Struct({ failure: Schema.String, signedIn: Schema.optiona
 const signedOut = Schema.Struct({ signedOut: Schema.Literal(true) });
 const cancelled = Schema.Struct({ cancelled: Schema.Literal(true) });
 const response = Schema.Union([failure, signedOut, cancelled, friendsBoard, createdInvite, invitePreview, Schema.Struct({ ok: Schema.Literal(true) })]);
-type Reply = typeof response.Type;
-type Transport = (id: string, value?: object) => Promise<Reply>;
+export type FriendsReply = typeof response.Type;
+type Transport = (id: string, value?: object) => Promise<FriendsReply>;
 
 function request(call: Transport, id: string, value?: object) {
   return Effect.tryPromise(() => call(id, value)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(response)));

@@ -40,7 +40,7 @@ export function RestartNotice() {
     >
       <Text
         accessibilityLiveRegion="polite"
-        style={{ flex: 1, color: c().text, fontSize: 15, fontWeight: '700', numberOfLines: 1 }}
+        style={{ flex: 1, color: c().text, fontSize: 15, fontWeight: '700' }}
       >
         {t('updateReady')}
       </Text>
@@ -52,7 +52,7 @@ export function RestartNotice() {
           if (!restartBusy()) void restartUpdate();
         }}
         style={{
-          minHeight: 44,
+          minHeight: 48,
           justifyContent: 'center',
           paddingHorizontal: 8,
           opacity: restartBusy() ? 0.55 : 1,
@@ -65,7 +65,7 @@ export function RestartNotice() {
           role="button"
           accessibilityLabel={t('updateLater')}
           onPress={() => change({ restartPrompt: false })}
-          style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 6 }}
+          style={{ minHeight: 48, justifyContent: 'center', paddingHorizontal: 6 }}
         >
           <Text style={{ color: c().accent, fontWeight: '600' }}>{t('updateLater')}</Text>
         </View>

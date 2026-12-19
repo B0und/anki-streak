@@ -267,7 +267,7 @@ export function connect() {
     }),
   );
   host.on<string>('sync', (syncStatus) => change({ syncStatus, refreshing: false }));
-  host.on<string>('actionError', (message) => change({ status: t(message), restarting: false }));
+  host.on<string>('actionError', (message) => change({ status: t(message) }));
   host.on('celebrate', () => change({ celebrate: true }));
   readSnapshot();
 }

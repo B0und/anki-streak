@@ -50,7 +50,7 @@ class MainActivity : ComponentActivity() {
       setContentView(TextView(this).apply {
         text = "Anki Streak could not start. Tap to reopen."
         gravity = android.view.Gravity.CENTER
-        setOnClickListener { restartShell() }
+        setOnClickListener { recreate() }
       })
     }
     shell.registerComponent("streak.portrait") { Portrait(it.context) }
@@ -137,11 +137,10 @@ class MainActivity : ComponentActivity() {
   // package from the next start. The clean intent must not replay an invite link.
   private fun restartShell() {
     if (restarting) return
-    restarting = true
     val fresh = Intent(this, MainActivity::class.java)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-    finishAndRemoveTask()
     startActivity(fresh)
+    restarting = true
   }
 
   override fun onNewIntent(intent: Intent) {

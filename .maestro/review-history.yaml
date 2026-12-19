@@ -45,6 +45,13 @@ appId: com.ankistreak.anime
 - assertVisible:
     id: review-history-summary
     text: ".*1 card reviewed.*"
+- swipe:
+    start: 50%, 53%
+    end: 50%, 40%
+    duration: 450
+- assertVisible:
+    id: review-history-summary
+    text: "1 card reviewed"
 - tapOn: "Cards today"
 - assertVisible: "Review history"
 - assertVisible:

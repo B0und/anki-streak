@@ -1,7 +1,7 @@
 import { calculateStudy, isStudyInput } from './study';
 import { RestartNotice, UpdateBar } from './Update';
 import { AccessibilityPrompt } from './Accessibility';
-import { createMotion, host, mount, View, Scroll, Text, computed, effect, safeAreaInsets, setColorScheme, windowSize } from 'nsh';
+import { type GestureResponderEvent, createMotion, host, mount, View, Scroll, Text, computed, effect, safeAreaInsets, setColorScheme, windowSize } from 'nsh';
 import { Icon } from './art';
 import { Medal } from './medal';
 import { Home, dismissStudyDay } from './Home';
@@ -233,16 +233,36 @@ function StudyRefresh() {
   );
 }
 
+// A drag can still fire onPress when the whole page fits without scrolling.
+function outsideDayTap() {
+  const tapSlop = 8;
+  let start: { x: number; y: number } | undefined;
+  return {
+    start(event: GestureResponderEvent) {
+      start = event.touches.length > 1 ? undefined : { x: event.pageX, y: event.pageY };
+    },
+    move(event: GestureResponderEvent) {
+      if (start && Math.hypot(event.pageX - start.x, event.pageY - start.y) > tapSlop) start = undefined;
+    },
+    press() {
+      if (start) dismissStudyDay();
+    },
+  };
+}
+
 function Screen() {
   const page = computed(() => state().page);
   const daySelected = () => page() === 'home' && state().selectedStudyDay !== undefined;
+  const outside = outsideDayTap();
   const sub = () => !tabs.some((tab) => tab === page());
   const selected = () => (['themes', 'layouts'].includes(page()) ? 'widget' : sub() ? 'settings' : page());
   return (
     <View
       focusable={false}
       accessible={false}
-      onPress={daySelected() ? dismissStudyDay : undefined}
+      onTouchStartCapture={daySelected() ? outside.start : undefined}
+      onTouchMoveCapture={daySelected() ? outside.move : undefined}
+      onPress={daySelected() ? outside.press : undefined}
       style={{ flex: 1 }}
     >
       <View style={{ ...row, minHeight: 62, paddingHorizontal: 20 }}>
@@ -282,7 +302,7 @@ function Screen() {
             <View
               accessible={false}
               focusable={false}
-              onPress={daySelected() ? dismissStudyDay : undefined}
+              onPress={daySelected() ? outside.press : undefined}
               style={{
                 flexGrow: id() === 'home' ? 1 : 0,
                 paddingHorizontal: selected() === 'settings' ? 18 : 20,

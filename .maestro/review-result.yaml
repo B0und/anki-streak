@@ -6,7 +6,7 @@ appId: com.ankistreak.anime
     timeout: 30000
 - assertVisible:
     text: "1"
-    above: "Reviews today"
+    above: "Cards today"
 - launchApp
 - extendedWaitUntil:
     visible: "All Caught Up"
@@ -16,7 +16,7 @@ appId: com.ankistreak.anime
 - tapOn:
     text: "Not now"
     optional: true
-- assertVisible: "Reviews today"
+- assertVisible: "Cards today"
 - tapOn: Progress
 - assertVisible: "Daily quests"
 - assertVisible: "1 / 20"

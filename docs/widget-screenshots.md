@@ -21,7 +21,7 @@ Approve a baseline only after reviewing that artifact, then save it at `.maestro
 bun run e2e .maestro/widget-visual.yaml
 ```
 
-On failure Maestro reports the match percentage and writes a diff image under the run's `assert-screenshot/` directory. The committed crop is 796 × 345 pixels on API 36 with Launcher3, Miku and zero reviews. Match the launcher, locale, fonts, backdrop and widget state before investigating a mismatch. Replace the reference only after reviewing an intentional visual change.
+On failure Maestro reports the match percentage and writes a diff image under the run's `assert-screenshot/` directory. The committed crop is 796 × 345 pixels on API 36 with Launcher3, Miku and zero cards studied today. Match the launcher, locale, fonts, backdrop and widget state before investigating a mismatch. Replace the reference only after reviewing an intentional visual change.
 
 ## Compare captures for review
 

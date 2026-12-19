@@ -1,7 +1,7 @@
 appId: com.ankistreak.anime
 ---
 - runFlow: helpers/home.yaml
-- assertVisible: "Reviews today"
+- assertVisible: "Cards today"
 - tapOn: Settings
 - tapOn: "Daily quests, 20 reviews · 5 new"
 - tapOn: "Reviews 50"

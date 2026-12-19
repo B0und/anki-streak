@@ -17,10 +17,10 @@ appId: com.ankistreak.anime
 - tapOn:
     text: Not now
     optional: true
-- assertVisible: "Reviews today"
+- assertVisible: "Cards today"
 - assertNotVisible: Connect AnkiDroid
 - runFlow: helpers/widget-ready.yaml
 - extendedWaitUntil:
-    visible: "Reviews today"
+    visible: "Cards today"
     timeout: 15000
 - assertNotVisible: "Open Anki Streak to connect"

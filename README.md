@@ -18,11 +18,13 @@ Tap the widget to open Anki Streak. In **Widget → Character**, choose Miku, 2B
 
 ## Home, Progress and widget layouts
 
-**Home** shows your streak, today's reviews and first-time answers, both daily averages, and the full heatmap. If you celebrate streak milestones, the streak card also shows how many days are left until the next one.
+**Home** shows your streak, today's card count and first-time answers, both daily averages, and the full heatmap. If you celebrate streak milestones, the streak card also shows how many days are left until the next one.
+
+**Cards today** counts each card once per Anki study day, even if you answer it multiple times.
 
 **Progress** opens with daily quests, followed by achievements. Tap an earned achievement to replay it.
 
-In **Widget**, use **Character** to change the character across the app and home-screen widget. The preview starts with today's mood. Tap the face icon to preview the other mood. Choose Compact or Tall and select the dimensions of a pinned widget to preview its exact layout. Tap **Layout** to choose Compact and Tall designs in the same picker. **Study Pulse** is a compact layout with a portrait on the left and review statistics on the right. **Daily Progress** shows today’s reviews and your streak, with daily averages in Compact and the current week in Tall. **Daily quests** shows completed goals and adds both target bars in Tall. **Daily Focus** and **Streak First** emphasize a single number.
+In **Widget**, use **Character** to change the character across the app and home-screen widget. The preview starts with today's mood. Tap the face icon to preview the other mood. Choose Compact or Tall and select the dimensions of a pinned widget to preview its exact layout. Tap **Layout** to choose Compact and Tall designs in the same picker. **Study Pulse** is a compact layout with a portrait on the left and review statistics on the right. **Daily Progress** shows today’s card count and your streak, with daily averages in Compact and the current week in Tall. **Daily quests** shows completed goals and adds both target bars in Tall. **Daily Focus** and **Streak First** emphasize a single number.
 
 In **Settings → Daily quests**, edit both targets together.
 

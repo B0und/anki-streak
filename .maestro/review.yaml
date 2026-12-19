@@ -4,7 +4,7 @@ appId: com.ankistreak.anime
 - assertVisible: "0-day streak"
 - assertVisible:
     text: "0"
-    above: "Reviews today"
+    above: "Cards today"
 - launchApp: com.ichi2.anki
 - tapOn: Included
 - tapOn: Show answer

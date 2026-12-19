@@ -41,7 +41,7 @@ msgstr "Дней подряд: {count}"
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "activityDescription"
-msgstr "{name}. Дней подряд: {streak}. Повторено сегодня: {today}. Повторов в среднем: {reviews}. Новых в среднем: {learned}."
+msgstr "{name}. Дней подряд: {streak}. Карточек сегодня: {today}. Повторов в среднем: {reviews}. Новых в среднем: {learned}."
 
 #. received and total are formatted amounts of data in megabytes.
 #. js-lingui-explicit-id
@@ -290,11 +290,34 @@ msgstr "Бета"
 msgid "socialCancel"
 msgstr "Отмена"
 
+#. Short label for the number of Anki cards reviewed today.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "shortReviews"
+msgstr "Карточки"
+
 #. Captions the large count of cards reviewed today in Study Pulse. Use lowercase.
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "pulseToday"
 msgstr "карточек сегодня"
+
+#. Captions the large count of cards reviewed today in the tall Daily Progress widget. Use lowercase.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "widgetReviewed"
+msgstr "карточек сегодня"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "reviewed"
+msgstr "Карточек сегодня"
+
+#. Compact metric showing the number of Anki cards reviewed today.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "widgetReviewCount"
+msgstr "Карточки: {count}"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -1033,38 +1056,15 @@ msgstr "История занятий"
 msgid "firstReviewAwardDetail"
 msgstr "Повтори первую карточку."
 
-#. Short label for the number of Anki card reviews.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "shortReviews"
-msgstr "Повторы"
-
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "refreshSuccess"
 msgstr "Статистика и виджет обновлены."
 
-#. Captions the large count of reviews in the tall Daily Progress widget. Use lowercase.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetReviewed"
-msgstr "повторено сегодня"
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "reviewed"
-msgstr "Повторено сегодня"
-
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "reviewsUnavailable"
 msgstr "Повторы недоступны"
-
-#. Compact metric showing the number of Anki card reviews today.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetReviewCount"
-msgstr "Повторы: {count}"
 
 #. Short lowercase form of saturday under the widget week bar.
 #. js-lingui-explicit-id
@@ -1289,17 +1289,17 @@ msgstr "Сегодня"
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "focusDetail"
-msgstr "Повторы за сегодня"
+msgstr "Карточки за сегодня"
+
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "currentTallDetail"
+msgstr "Карточки за сегодня, серия и активность за неделю"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "reviewsComplete"
 msgstr "Повторения на сегодня завершены"
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "currentTallDetail"
-msgstr "Повторы за сегодня, серия и активность за неделю"
 
 #. js-lingui-explicit-id
 #: src/friendsMessages.ts

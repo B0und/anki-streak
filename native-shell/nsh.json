@@ -2,7 +2,7 @@
   "name": "Anki Streak",
   "id": "com.ankistreak.anime",
   "version": "1.13.3",
-  "build": 113030001,
+  "build": 113030002,
   "updater": {
     "url": "https://github.com/B0und/anki-streak/releases/download/v1.13.3/latest.json",
     "publicKey": "XEphrRam6OLDQG0ZbTWBkWx8SxBI+1974PbSNOeEZj4=",

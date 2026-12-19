@@ -1,6 +1,6 @@
 import { host, signal, computed, cleanup } from 'nsh';
 import { checkForPackage, downloadPackage, runningPackage, shellInfo } from 'nsh/updater';
-import { updateWidgetSettings, start, watchReleases } from './generated/actor';
+import { saveGoals, updateWidgetSettings, start, watchReleases } from './generated/actor';
 import { characters, labels, palettes, themeIds, version, bundledBuild, installedChannel } from './generated/data';
 import type { State, Snapshot, Board, Goals, DownloadSample } from './state';
 
@@ -8,8 +8,10 @@ import { readHome, rememberHome } from './homeCache';
 import { initialState } from './state';
 const initial = initialState(installedChannel);
 export const state = signal(initial);
-const actor = start(initial, (next) => state.set(next));
-export const change = actor.change;
+let actor: ReturnType<typeof start>;
+export function change(patch: Partial<State>) {
+  actor.change(patch);
+}
 export const theme = computed(() => themeIds.find((id) => id === state().prefs.theme) ?? 'miku');
 export const character = computed(() => characters[theme()]);
 export const darkMode = computed(() => {
@@ -66,10 +68,14 @@ export function targets(): Goals {
 }
 export function applyGoals(goals: Goals, undo = false) {
   const previous = targets();
-  change({ prefs: { ...state().prefs, ...goals }, goals: undefined });
-  post('goals', goals);
-  actor.saved(undo ? undefined : previous);
-  if (!undo) go(state().returnTo || 'settings');
+  const page = state().page;
+  void saveGoals(goals, (value) => host.call<void>('action', { id: 'goals', value }))
+    .then((saved) => {
+      change({ prefs: { ...state().prefs, ...saved }, goals: undefined });
+      actor.saved(undo ? undefined : previous);
+      if (!undo && state().page === page) go(state().returnTo || 'settings');
+    })
+    .catch(() => change({ status: t('settingsError') }));
 }
 export function go(page: string) {
   if (page === 'appearance' || page === 'language') {
@@ -245,6 +251,7 @@ export function readSnapshot() {
     .catch(() => change({ status: 'Offline' }));
 }
 export function connect() {
+  actor = start(initial, (next) => state.set(next));
   const watcher = watchReleases(() => void checkRelease(false), () => post('studyTick'));
   watcher.active(true);
   host.on<boolean>('active', (active) => {

@@ -2,6 +2,7 @@ import { View, Text } from 'nsh';
 import { Input } from 'nsh/base';
 import { Button, Card, Label, row } from './ui';
 import { state, change, back, go, applyGoals, targets, defaults, local, t, colors as c } from './store';
+import { validGoal as valid } from './generated/actor';
 import type { Goals } from './state';
 
 export const goalsTitle = () => t('dailyQuests');
@@ -9,7 +10,7 @@ const label = (id: keyof Goals) =>
   id === 'reviewTarget' ? local('Reviews', 'Повторения') : local('New cards', 'Новые карты');
 const fields = ['reviewTarget', 'newTarget'] as const;
 const draft = () => state().goals || targets();
-const valid = (value: string) => /^[1-9]\d{0,3}$/.test(value);
+
 function Field(p: { id: keyof Goals }) {
   const value = () => draft()[p.id];
   const count = () => (p.id === 'reviewTarget' ? state().activity.today : state().activity.newToday);

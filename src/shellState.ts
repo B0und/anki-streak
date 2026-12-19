@@ -93,4 +93,4 @@ export function watchReleases(check: () => void, refresh: () => void) {
   };
 }
 
-export { updateWidgetSettings } from './widgetSettings';
+export { updateWidgetSettings, validGoal, saveGoals } from './widgetSettings';

@@ -79,6 +79,7 @@ export function go(page: string) {
   }
   change({
     page,
+    selectedStudyDay: undefined,
     sheet: undefined,
     flip: false,
     status: '',

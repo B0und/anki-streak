@@ -18,7 +18,7 @@ Tap the widget to open Anki Streak. In **Widget → Character**, choose Miku, 2B
 
 ## Home, Progress and widget layouts
 
-**Home** shows your streak, today's reviews and first-time answers, both daily averages, and the full heatmap. If you celebrate streak milestones, the streak card also shows how many days are left until the next one.
+**Home** shows your streak, today's reviews and first-time answers, both daily averages, and the full heatmap. Tap a square in **Review history** to see the study date and how many distinct cards you reviewed. Tap another square to switch days or tap the same square again to close the details. If you celebrate streak milestones, the streak card also shows how many days are left until the next one.
 
 **Progress** opens with daily quests, followed by achievements. Tap an earned achievement to replay it.
 

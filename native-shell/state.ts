@@ -39,6 +39,7 @@ type ApkStatus =
   | 'downloading' | 'verifyingUpdate' | 'prepared' | 'permission' | 'downloaded' | 'updateFailed'
   | DownloadSample;
 export type State = {
+  foreground: boolean;
   connected?: boolean;
   goals?: Goals;
   undo?: Goals;
@@ -115,6 +116,7 @@ export const initialState = (channel: State['channel']): State => ({
   award: '',
   channel,
   status: '',
+  foreground: true,
   busy: false,
   code: '',
   decks: [],

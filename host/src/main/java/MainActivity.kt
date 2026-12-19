@@ -282,8 +282,8 @@ class MainActivity : ComponentActivity() {
       if (connected) shell.send("installAllowed", packageManager.canRequestPackageInstalls())
     }
     if (connected) {
-      shell.send("snapshot", snapshot())
       shell.send("active", true)
+      shell.send("snapshot", snapshot())
     }
     refresh()
   }

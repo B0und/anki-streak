@@ -213,7 +213,7 @@ function snapshot(data: Snapshot, first: boolean, previous = state().savedHome) 
     lastCheck: data.lastCheck,
   });
   if (first && step === 0 && !data.updateRestart) askAccessibility();
-  if (activity.kind === 'ready') {
+  if (state().foreground && activity.kind === 'ready') {
     const earned = new Set((prefs['earned-achievements'] || '').split(',').filter(Boolean));
     let longest = activity.streak || 0,
       run = 0;
@@ -256,6 +256,7 @@ export function connect() {
   const watcher = watchReleases(() => void checkRelease(false), () => post('studyTick'));
   watcher.active(true);
   host.on<boolean>('active', (active) => {
+    change({ foreground: active });
     watcher.active(active);
     if (active) change({ checkingStudy: true });
   });

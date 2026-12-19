@@ -46,7 +46,7 @@ export type State = {
   search?: string;
   sheet?: string;
   streakDraft?: string;
-  update?: { version: string; size: number; notes?: string };
+  update?: { version: string; size: number; digest: string; notes?: string };
   prompt?: boolean;
   stagedBuild?: number;
   restartPrompt?: boolean;

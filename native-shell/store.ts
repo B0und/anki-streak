@@ -385,7 +385,7 @@ export async function checkRelease(manual = true) {
       state().prefs.autoDownload !== 'off' &&
       (await canPrefetch());
     if (ticket !== sequence) return;
-    const same = previous && update?.version === previous.version;
+    const same = previous && update?.version === previous.version && update.digest === previous.digest;
     if (same && ready) {
       change({ apkStatus });
       return;

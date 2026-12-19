@@ -33,6 +33,10 @@ function cardsReviewed(count: number) {
   return 'Повторено: ' + count + ' ' + word;
 }
 
+export function dismissStudyDay() {
+  if (state().selectedStudyDay !== undefined) change({ selectedStudyDay: undefined });
+}
+
 function History() {
   // Page insets, weekday labels and 17 gaps.
   const side = computed(() => {
@@ -191,6 +195,10 @@ export function Home() {
     const f = Math.min(1, Math.max(0, (elapsed() - delay) / 620));
     return n === undefined ? '—' : String(Math.round(n * (1 - (1 - f) ** 3)));
   }
+  function openAnki() {
+    dismissStudyDay();
+    post(permission() ? 'permission' : 'open');
+  }
   const permission = () => activity().kind === 'permission';
   const unavailable = () => ['missing', 'unsupported'].includes(activity().kind);
   const due = () => (activity().dueReviews ?? 0) > 0;
@@ -258,7 +266,7 @@ export function Home() {
                     : learn() ? local('Learn new cards', 'Учить новые карты')
                     : openLabel()
                 }
-                tap={() => post(permission() ? 'permission' : 'open')}
+                tap={openAnki}
               />
             }
           >
@@ -271,7 +279,7 @@ export function Home() {
         <View
           role="button"
           accessibilityLabel={openLabel()}
-          onPress={() => post('open')}
+          onPress={openAnki}
           style={{
             ...row,
             minHeight: 60,

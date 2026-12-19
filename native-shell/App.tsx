@@ -4,7 +4,7 @@ import { AccessibilityPrompt } from './Accessibility';
 import { createMotion, host, mount, View, Scroll, Text, computed, effect, safeAreaInsets, setColorScheme, windowSize } from 'nsh';
 import { Icon } from './art';
 import { Medal } from './medal';
-import { Home } from './Home';
+import { Home, dismissStudyDay } from './Home';
 import { Widget } from './Widget';
 import { GoalNotice } from './Goals';
 import { Settings, settingsTitle, PreferenceSheet } from './Settings';
@@ -235,10 +235,16 @@ function StudyRefresh() {
 
 function Screen() {
   const page = computed(() => state().page);
+  const daySelected = () => page() === 'home' && state().selectedStudyDay !== undefined;
   const sub = () => !tabs.some((tab) => tab === page());
   const selected = () => (['themes', 'layouts'].includes(page()) ? 'widget' : sub() ? 'settings' : page());
   return (
-    <View style={{ flex: 1 }}>
+    <View
+      focusable={false}
+      accessible={false}
+      onPress={daySelected() ? dismissStudyDay : undefined}
+      style={{ flex: 1 }}
+    >
       <View style={{ ...row, minHeight: 62, paddingHorizontal: 20 }}>
         <If when={sub()}>
           <View
@@ -269,9 +275,16 @@ function Screen() {
       </View>
       <Each of={[page()]} key={(id) => id}>
         {(id) => (
-          <Scroll style={{ flex: 1, width: '100%', maxWidth: 640, alignSelf: 'center' }}>
+          <Scroll
+            style={{ flex: 1, width: '100%', maxWidth: 640, alignSelf: 'center' }}
+            contentStyle={id() === 'home' ? { flexGrow: 1 } : undefined}
+          >
             <View
+              accessible={false}
+              focusable={false}
+              onPress={daySelected() ? dismissStudyDay : undefined}
               style={{
+                flexGrow: id() === 'home' ? 1 : 0,
                 paddingHorizontal: selected() === 'settings' ? 18 : 20,
                 paddingBottom: selected() === 'settings' ? 16 : 24,
               }}

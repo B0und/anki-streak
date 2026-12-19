@@ -32,3 +32,27 @@ appId: com.ankistreak.anime
     text: ".*0 cards reviewed.*"
 - tapOn: "Yesterday, 0 cards reviewed"
 - assertVisible: "Review history"
+- tapOn: "Today, 1 card reviewed"
+- assertVisible:
+    id: review-history-summary
+    text: ".*1 card reviewed.*"
+- tapOn: "Mon"
+- assertVisible: "Review history"
+- assertVisible:
+    id: review-history-summary
+    text: "17 weeks"
+- tapOn: "Today, 1 card reviewed"
+- assertVisible:
+    id: review-history-summary
+    text: ".*1 card reviewed.*"
+- tapOn: "Cards today"
+- assertVisible: "Review history"
+- assertVisible:
+    id: review-history-summary
+    text: "17 weeks"
+- tapOn: "Yesterday, 0 cards reviewed"
+- assertVisible:
+    id: review-history-summary
+    text: "0 cards reviewed"
+- tapOn: "Anki Streak"
+- assertVisible: "Review history"

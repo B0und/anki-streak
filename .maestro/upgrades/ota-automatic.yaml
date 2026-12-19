@@ -4,18 +4,18 @@ appId: com.ankistreak.anime
 - tapOn: Settings
 - tapOn: "App updates.*"
 - assertVisible: "1.13.0 · NSH 113000000"
-- assertNotVisible: "Restart to apply OTA .*"
+- assertNotVisible: "Restart now"
 - tapOn: "Auto-download updates"
 - stopApp
 - runFlow: ../helpers/home.yaml
 - extendedWaitUntil:
-    visible: "Restart to apply OTA 113000001"
+    visible: "Restart now"
     timeout: 60000
 - tapOn: Later
-- assertNotVisible: "Restart to apply OTA .*"
+- assertNotVisible: "Restart now"
 - tapOn: Settings
 - tapOn: "App updates.*"
-- assertVisible: "Restart to apply OTA 113000001"
+- assertVisible: "Restart now"
 - assertNotVisible: Later
 - assertVisible: "1.13.0 · NSH 113000000"
 - stopApp
@@ -23,4 +23,4 @@ appId: com.ankistreak.anime
 - tapOn: Settings
 - tapOn: "App updates.*"
 - assertVisible: "1.13.0 · NSH 113000001 · OTA fixture"
-- assertNotVisible: "Restart to apply OTA .*"
+- assertNotVisible: "Restart now"

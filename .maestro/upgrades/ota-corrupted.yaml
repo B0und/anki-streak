@@ -14,7 +14,7 @@ appId: com.ankistreak.anime
 - extendedWaitUntil:
     visible: "OTA download failed."
     timeout: 60000
-- assertNotVisible: ".*Restart to apply OTA.*"
+- assertNotVisible: "Restart now"
 - assertNotVisible: ".*OTA fixture.*"
 - assertNotVisible: ".*OTA corrupt.*"
 - assertVisible: "Try again"
@@ -30,4 +30,4 @@ appId: com.ankistreak.anime
 - assertVisible: "1.13.0 · NSH 113000000"
 - assertNotVisible: ".*OTA fixture.*"
 - assertNotVisible: ".*OTA corrupt.*"
-- assertNotVisible: ".*Restart to apply OTA.*"
+- assertNotVisible: "Restart now"

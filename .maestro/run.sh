@@ -133,7 +133,7 @@ for flow in "$@"; do
     "$root"/.maestro/friends/*) start_fixture 8787 friends ;;
     "$root"/.maestro/upgrades/ota-*)
       case ${path##*/} in
-        ota-success.yaml|ota-automatic.yaml) mode=good ;;
+        ota-success.yaml|ota-automatic.yaml|ota-bundled.yaml) mode=good ;;
         ota-corrupted.yaml) mode=corrupt ;;
         *) fail "Unknown OTA scenario: $flow" ;;
       esac

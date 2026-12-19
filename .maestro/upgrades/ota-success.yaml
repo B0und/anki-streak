@@ -17,14 +17,19 @@ appId: com.ankistreak.anime
 
 # The signed package is downloaded and staged, then asks for a restart.
 - extendedWaitUntil:
-    visible: "Restart to apply OTA 113000001"
+    visible: "Restart now"
     timeout: 60000
-- assertVisible: "Swipe Anki Streak away in Recent apps, then open it again."
+- assertVisible: "Update ready"
 - assertNotVisible: ".*OTA fixture.*"
 
-# Relaunching runs the staged package and retains the saved setting.
-- stopApp
-- runFlow: ../helpers/home.yaml
+# The app itself must start the staged package without a test-driven relaunch.
+- tapOn: "Restart now"
+- extendedWaitUntil:
+    notVisible: "Restart now"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: Settings
+    timeout: 15000
 - tapOn: Settings
 - assertVisible: "Appearance, Dark"
 - tapOn: "App updates.*"
@@ -32,7 +37,7 @@ appId: com.ankistreak.anime
     visible: ".*OTA fixture.*"
     timeout: 15000
 - assertVisible: "1.13.0 · NSH 113000001 · OTA fixture"
-- assertNotVisible: "Restart to apply OTA 113000001"
+- assertNotVisible: "Restart now"
 
 # Previewing Beta must leave the installed channel and running build unchanged.
 - tapOn: Beta
@@ -43,4 +48,4 @@ appId: com.ankistreak.anime
     text: Stable
     checked: true
 - assertVisible: "1.13.0 · NSH 113000001 · OTA fixture"
-- assertNotVisible: "Restart to apply OTA .*"
+- assertNotVisible: "Restart now"

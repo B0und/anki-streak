@@ -49,8 +49,8 @@ try {
     return build;
   }
 
-  async function apk(version: string, name: string) {
-    await configure(version);
+  async function apk(version: string, name: string, revision = 0) {
+    await configure(version, revision);
     await $`bash tools/gradle.sh assembleE2e -PnshAbi=x86_64 -Pandroid.injected.signing.store.file=${keys}/test.p12 -Pandroid.injected.signing.store.password=disposable -Pandroid.injected.signing.key.alias=test -Pandroid.injected.signing.key.password=disposable`.cwd(repo);
     await $`cp ${repo}/host/build/outputs/apk/e2e/AnkiStreak-e2e.apk ${output}/${name}.apk`;
   }
@@ -67,6 +67,7 @@ try {
   await $`${nsh} publish ${repo}/native-shell --key ${keys}/release.secret --cert ${keys}/release.cert --source-map none -o ${pkg}`;
   await $`${nsh} verify ${pkg} --root ${keys}/root.pub`;
   await $`${nsh} update-manifest --entry ${repo}/native-shell --key ${keys}/update.secret --package ${pkg} --base-url ${base} -o ${feed}`;
+  await apk('1.13.0', 'refreshed', 1);
   await Bun.write(settings, original);
   await apk('1.13.1', 'new');
 } finally {

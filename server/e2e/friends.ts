@@ -1,51 +1,20 @@
 // @effect-diagnostics unstableApiUsage:off -- This journey exercises the same pinned HttpApi client and server as production.
 import { deepEqual, equal, ok } from 'node:assert/strict';
-import { generateKeyPairSync, sign } from 'node:crypto';
 
-import { Effect, Layer, Schema } from 'effect';
-import { FetchHttpClient, HttpRouter, HttpServer } from 'effect/http';
+import { Effect, Schema } from 'effect';
+import { FetchHttpClient } from 'effect/http';
 import { HttpApiClient } from 'effect/http-api';
 
 import { FriendsApi } from '../friendsApi';
-import { makeFriendsServer } from '../friendsServer';
 import { appSession, createdInvite, friendInviteLink, friendsBoard, googleChallenge, invitePreview } from '../../src/friendsProtocol';
+import { createFriendsBackend, fixtureGoogleToken, installGoogleFixtureFetch } from './backend';
 
 const plainFetch = globalThis.fetch;
-const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
-const jwk = { ...keys.publicKey.export({ format: 'jwk' }), kid: 'leaderboard-test', alg: 'RS256' };
-const fixtureClient = 'leaderboard-test.apps.googleusercontent.com';
-const config = {
-  databasePath: ':memory:',
-  url: 'http://localhost:3000',
-  secret: 'local-leaderboard-test-secret-only-2026',
-  googleClientId: fixtureClient,
-  googleClientSecret: 'local-test',
-};
-
+const googleToken = fixtureGoogleToken;
+const restoreFetch = installGoogleFixtureFetch();
+const backend = await createFriendsBackend('http://localhost:3000');
+const listener = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (request) => backend.handler(request) });
 type JsonFields = Readonly<Record<string, string | number | boolean>>;
-
-function encodePart(value: JsonFields) {
-  return Buffer.from(JSON.stringify(value)).toString('base64url');
-}
-
-function googleToken(sub: string, nonce: string, audience = fixtureClient) {
-  const iat = Math.floor(Date.now() / 1000);
-  const claims = {
-    sub, nonce, iss: 'https://accounts.google.com', aud: audience, iat, exp: iat + 300,
-    name: sub, email: `${sub}@example.test`, email_verified: true,
-  };
-  const unsigned = `${encodePart({ alg: 'RS256', kid: jwk.kid })}.${encodePart(claims)}`;
-  return `${unsigned}.${sign('sha256', Buffer.from(unsigned), keys.privateKey).toString('base64url')}`;
-}
-
-const app = await makeFriendsServer(config);
-const web = HttpRouter.toWebHandler(app.routes.pipe(Layer.provide(HttpServer.layerServices)), { disableLogger: true });
-const listener = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (request) => web.handler(request) });
-globalThis.fetch = Object.assign(async (request: RequestInfo | URL, options?: RequestInit) => {
-  const url = typeof request === 'string' ? request : 'url' in request ? request.url : request.href;
-  return url === 'https://www.googleapis.com/oauth2/v3/certs'
-    ? Response.json({ keys: [jwk] }) : plainFetch(request, options);
-}, { preconnect: plainFetch.preconnect });
 
 function request(path: string, method: string, status: number, token?: string, payload?: JsonFields) {
   const headers = new Headers();
@@ -149,8 +118,7 @@ try {
   await request('/v1/leaderboard', 'GET', 401, alice);
   process.stdout.write('Google test-token sign-in, invite links and confirmation, private rankings, invite retries, removal, and deletion passed\n');
 } finally {
-  globalThis.fetch = plainFetch;
+  restoreFetch();
   await listener.stop(true);
-  await web.dispose();
-  await app.close();
+  await backend.close();
 }

@@ -26,7 +26,7 @@ Use shared subflows for repeated setup. Wait for specific UI changes with bounde
 
 ## 3. Where checks live
 
-- Installed Android journeys live under [Maestro](maestro.md). The [Friends HTTP journey](../server/e2e/friends.ts) also exercises the actual server with disposable identities. MSW substitutes the server for Android journeys.
+- Installed Android journeys live under [Maestro](maestro.md). The [Friends HTTP journey](../server/e2e/friends.ts) also exercises the actual server with disposable identities. The installed app uses that same backend. MSW serves the signed OTA feed and its corrupted variant.
 - [Release tooling](../release/) owns tag ordering, signed manifests and APK budgets. The publishing workflow validates the staged artifacts against the tagged source.
 - Run `bun run check:widget-model` for the [TLA+ model](../verification/widget-refresh/WidgetRefresh.tla). Follow the [widget guide](../.agents/skills/verify-widget-refresh/SKILL.md) for the negative control and [screenshot measurements](widget-screenshots.md) for pixel comparisons.
 - Lingui checks catalog freshness. The old Effect reporting helper had no production callers. Keep telemetry redaction separate from user-visible recovery.

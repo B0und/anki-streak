@@ -30,6 +30,8 @@ Prefer one realistic journey that verifies several observable outcomes. Use stab
 
 Run affected flows on an isolated local emulator with disposable data. Keep device runs separate from `bun run check`. Report what ran and any unverified behavior. Follow the Pixel guide for physical-device checks. Never clear personal app data or use production accounts for destructive scenarios.
 
+Reuse one compatible disposable emulator for related flows. Follow the [Maestro runner guide](docs/maestro.md) and pass all compatible flows to one invocation. Use `ANDROID_SERIAL` for a running emulator or `--avd NAME` for a managed session. If the device is busy, wait for the other run. Never start a second emulator just to bypass the lock. Keep ADB and build caches shared. Leave existing devices alone and verify temporary listeners close after testing.
+
 # Effect and TypeScript
 
 Before writing Effect code, read `node_modules/effect/AGENTS.md` completely and follow the relevant examples. Check `node_modules/effect/src` for the installed API. For Effect boundaries, lifecycle, lint changes, or upstream examples, read the [engineering guide](docs/engineering.md).

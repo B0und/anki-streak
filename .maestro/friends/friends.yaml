@@ -1,6 +1,6 @@
 appId: com.ankistreak.anime
 ---
-# Friends journey: two disposable identities on the isolated local MSW fixture.
+# Friends journey: two disposable identities on the isolated local Friends backend.
 - runScript:
     file: fixture.js
     env:
@@ -39,10 +39,16 @@ appId: com.ankistreak.anime
 - tapOn: "Create profile"
 - assertVisible: "Invites"
 
-# Generate an invite through the real app.
+# Generate an invite through the real app and read its server-issued code.
 - tapOn: "Share invite link"
 - pressKey: Back
 - assertVisible: "Copy invite link"
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: invite
+      SUBJECT: alice
+- assertTrue: ${output.inviteOk}
 
 # Bob signs in, previews Alice's invite, cancels, retries the check and confirms.
 - tapOn: "Sign out"
@@ -62,7 +68,7 @@ appId: com.ankistreak.anime
 - assertVisible: "Invites"
 - tapOn:
     text: "Invite code.*"
-- inputText: fixture-alice-invite00
+- inputText: ${output.inviteCode}
 - hideKeyboard
 - tapOn: "Check code"
 - assertVisible: "Add Alice as a friend[?]"
@@ -70,7 +76,7 @@ appId: com.ankistreak.anime
 - assertNotVisible: "Add Alice as a friend[?]"
 - tapOn:
     text: "Invite code.*"
-- inputText: fixture-alice-invite00
+- inputText: ${output.inviteCode}
 - hideKeyboard
 - tapOn: "Check code"
 - assertVisible: "Add Alice as a friend[?]"

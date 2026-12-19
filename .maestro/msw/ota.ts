@@ -19,13 +19,17 @@ export function otaHandlers(directory: string, mode: OtaFixtureMode) {
   const pathname = `/${packageName}`;
   const pkg = readFeed(packageName);
   if (pkg.length === 0) throw new Error(`OTA fixture package is empty: ${packageName}`);
-  if (mode === 'corrupt') {
-    const middle = Math.floor(pkg.length / 2);
-    const bytes = new DataView(pkg.buffer, pkg.byteOffset, pkg.byteLength);
-    bytes.setUint8(middle, bytes.getUint8(middle) ^ 1);
-  }
+  const corrupt = pkg.slice();
+  const middle = Math.floor(pkg.length / 2);
+  const bytes = new DataView(corrupt.buffer, corrupt.byteOffset, corrupt.byteLength);
+  bytes.setUint8(middle, bytes.getUint8(middle) ^ 1);
 
   return [
+    http.post('/__e2e/reset/:mode', ({ params }) => {
+      if (params.mode !== 'good' && params.mode !== 'corrupt') return new HttpResponse(null, { status: 400 });
+      mode = params.mode;
+      return new HttpResponse(null, { status: 204 });
+    }),
     http.get('/latest.json', () => {
       log('/latest.json');
       return new HttpResponse(manifest, { headers: { 'content-type': 'application/json' } });
@@ -36,7 +40,7 @@ export function otaHandlers(directory: string, mode: OtaFixtureMode) {
     }),
     http.get(pathname, () => {
       log(pathname);
-      return new HttpResponse(pkg);
+      return new HttpResponse(mode === 'corrupt' ? corrupt : pkg);
     }),
   ];
 }

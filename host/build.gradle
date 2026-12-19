@@ -40,7 +40,7 @@ def prepareShell = tasks.register('prepareShell', Exec) {
 }
 
 def widgetResources = tasks.register('widgetResources', Exec) {
-  inputs.files '../tools/nsh/widgetResources.ts', '../src/themes.ts'
+  inputs.files '../tools/nsh/widgetResources.ts', '../src/themes.ts', '../src/studyPolicy.ts'
   outputs.file '../.nsh-build/kotlin/WidgetResources.kt'
   workingDir '..'
   commandLine 'bun', 'tools/nsh/widgetResources.ts'

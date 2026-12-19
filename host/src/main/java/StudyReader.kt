@@ -8,14 +8,8 @@ import org.json.JSONObject
 
 internal const val ANKI_PERMISSION = "com.ichi2.anki.permission.READ_WRITE_DATABASE"
 private const val PROVIDER = "com.ichi2.anki.flashcards"
-private const val DUE_REVIEWS = "is:due -is:suspended -is:buried"
 internal const val DUE_REVIEW_EXCLUDED_DECKS = "dueReviewExcludedDecks"
-private const val AVERAGE_DAYS = 30
-private const val DEFAULT_DAY_ROLLOVER_HOUR = 4
 private const val HOUR_MS = 3_600_000L
-internal const val HISTORY_COLUMNS = 17
-internal const val HISTORY_ROWS = 7
-internal const val HISTORY_DAYS = HISTORY_COLUMNS * HISTORY_ROWS
 
 internal data class HistoryKey(val hour: Long, val zone: String, val offset: Int, val changes: Long)
 
@@ -90,11 +84,6 @@ class StudyReader(private val context: Context) {
       val offset = zone.getOffset(observedAt)
       val zonePrefs = studyZonePreferences(context)
       val changes = zonePrefs.getLong("changes", 0)
-      if (studyDate.get(Calendar.HOUR_OF_DAY) < DEFAULT_DAY_ROLLOVER_HOUR) {
-        studyDate.add(Calendar.DAY_OF_MONTH, -1)
-      }
-      val weekday = studyDate.get(Calendar.DAY_OF_WEEK)
-      val todayRow = (weekday + HISTORY_ROWS - Calendar.MONDAY) % HISTORY_ROWS
       val excluded = excludedDeckIds()
       val active = if (excluded.isEmpty()) emptySet() else
         readDecks(context).mapNotNull { it["id"] }.toSet().intersect(excluded)
@@ -111,7 +100,8 @@ class StudyReader(private val context: Context) {
       val target = settings.getString(milestone, null)
       val metrics = calculateStudy(context, JSONObject(mapOf(
         "days" to history, "today" to today, "newToday" to newToday,
-        "introduced" to introduced, "averageDays" to AVERAGE_DAYS,
+        "introduced" to introduced, "activeExclusions" to active.toList(),
+        "clock" to mapOf("at" to observedAt, "zone" to zone.id, "offset" to offset, "changes" to changes),
         "dueReviews" to dueReviews, "includedReview" to included,
         "milestone" to milestone, "target" to target?.toIntOrNull()?.coerceAtLeast(1)
       )))
@@ -126,23 +116,7 @@ class StudyReader(private val context: Context) {
         "Study-day timing changed during the AnkiDroid read"
       }
 
-      mapOf(
-        "kind" to "ready",
-        "today" to today,
-        "queueCleared" to metrics.queueCleared,
-        "celebrate" to metrics.celebrate,
-        "activeExclusions" to active.toList(),
-        "newToday" to newToday,
-        "dueReviews" to dueReviews,
-        "streak" to metrics.streak,
-        "clock" to mapOf(
-          "at" to observedAt, "zone" to zone.id, "offset" to offset,
-          "changes" to changes
-        ),
-        "history" to mapOf("counts" to (history.take(HISTORY_DAYS - 1).asReversed() + today), "todayRow" to todayRow),
-        "dailyReviewed" to metrics.dailyReviewed,
-        "dailyLearned" to metrics.dailyLearned
-      )
+      metrics
     } catch (_: SecurityException) {
       mapOf("kind" to "permission")
     } catch (_: IllegalArgumentException) {

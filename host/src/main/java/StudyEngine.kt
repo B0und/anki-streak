@@ -31,33 +31,32 @@ private fun acceptedPackage(app: Context): NshPackage? {
   }
 }
 
-internal data class StudyMetrics(
-  val streak: Int, val dailyReviewed: Int, val dailyLearned: Int,
-  val queueCleared: Boolean, val celebrate: Boolean,
-)
-
-internal fun studyMetrics(value: Any?): StudyMetrics {
-  val result = value as Map<*, *>
-  fun count(key: String): Int {
-    val n = result[key] as Number
-    return n.toInt().also { require(it >= 0 && n.toDouble() == it.toDouble()) }
+private fun studySnapshot(value: Any?): Map<String, Any?> {
+  val data = (value as Map<*, *>).mapKeys { it.key as String }
+  require(data["kind"] == "ready" && data["celebrate"] is Boolean && data["queueCleared"] is Boolean)
+  require(data["clock"] is Map<*, *> && data["rewardDay"] is String)
+  val history = data["history"] as Map<*, *>
+  require((history["counts"] as List<*>).size == HISTORY_DAYS)
+  require((history["todayRow"] as Number).toInt() in 0..6)
+  for (key in listOf("today", "newToday", "dueReviews", "streak", "dailyReviewed", "dailyLearned")) {
+    val n = data[key] as Number
+    require(n.toInt() >= 0 && n.toDouble() == n.toInt().toDouble())
   }
-  return StudyMetrics(count("streak"), count("dailyReviewed"), count("dailyLearned"),
-    result["queueCleared"] as Boolean, result["celebrate"] as Boolean)
+  return data
 }
 
 // Called only on Study's serial reader thread. Verification and waiting never block the UI.
-internal fun calculateStudy(app: Context, input: JSONObject): StudyMetrics {
+internal fun calculateStudy(app: Context, input: JSONObject): Map<String, Any?> {
   fun run(pkg: NshPackage?) = runBlocking {
     withContext(Dispatchers.Main) {
-      val answer = CompletableDeferred<StudyMetrics>()
+      val answer = CompletableDeferred<Map<String, Any?>>()
       val view = NshView(app)
       try {
         check(view.setGrantedCapabilities("""{"host":["studyResult"]}"""))
         check(view.setParams(JSONObject().put("study", input)))
         view.setErrorListener { answer.completeExceptionally(IllegalStateException("Study engine failed")) }
         view.handle("studyResult") { data, reply ->
-          runCatching { studyMetrics(data) }.fold(answer::complete, answer::completeExceptionally)
+          runCatching { studySnapshot(data) }.fold(answer::complete, answer::completeExceptionally)
           reply.resolve(null)
         }
         // NSH defers engine startup until the first non-empty layout.

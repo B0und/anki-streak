@@ -26,7 +26,7 @@ internal fun Context.ru() = when (settings.getString("language","system")) {
 }
 
 internal fun celebrationDay(): String {
-  val day = LocalDateTime.now().minusHours(4).toLocalDate()
+  val day = LocalDateTime.now().minusHours(STUDY_ROLLOVER_HOUR.toLong()).toLocalDate()
   return "${day.year}-${day.monthValue}-${day.dayOfMonth}"
 }
 
@@ -123,7 +123,7 @@ internal object Study {
   }
   private fun reward(app: Context, data: JSONObject) {
     val p = app.settings
-    if (data.getBoolean("celebrate")) Rewards(app).record(celebrationDay(),
+    if (data.getBoolean("celebrate")) Rewards(app).record(data.getString("rewardDay"),
       p.getString("animate",null) != "off", p.getString("notifications",null) == "on",
       app.widgetLabels().getString("rewardToast"), app.widgetLabels().getString("cheers"), app.widgetLabels().getString("rewards"))
   }

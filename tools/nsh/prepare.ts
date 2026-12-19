@@ -25,6 +25,7 @@ type Transport = (id:string,value?:object)=>Promise<FriendsReply>;
 export declare function runFriends(call:Transport,id:string,value:string,activity:Activity):Promise<FriendsReply>;
 export declare function reportActivity(call:Transport,activity:Activity):Promise<{signedOut:true}|undefined>;
 export declare function friendInviteLink(code:string):string;
+export declare function calculateStudy(input:unknown):Activity;
 export declare function runUpdater(request:unknown):object;
 export declare function validGoal(value:string):boolean;
 export declare function saveGoals(input:Goals,write:(value:Goals)=>Promise<void>):Promise<Goals>;

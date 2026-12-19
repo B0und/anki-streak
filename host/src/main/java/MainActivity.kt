@@ -57,7 +57,8 @@ class MainActivity : ComponentActivity() {
     shell.registerComponent("streak.widget") { Preview(it.context) }
     shell.handle("connect") { _, reply ->
       connected = true
-      reply.resolve(snapshot())
+      reply.resolve(snapshot().put("updateRestart", intent.getBooleanExtra("updateRestart", false)))
+      intent.removeExtra("updateRestart")
       deliverCelebration()
       invite = null
     }
@@ -138,6 +139,7 @@ class MainActivity : ComponentActivity() {
   private fun restartShell() {
     if (restarting) return
     val fresh = Intent(this, MainActivity::class.java)
+      .putExtra("updateRestart", true)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
     startActivity(fresh)
     restarting = true

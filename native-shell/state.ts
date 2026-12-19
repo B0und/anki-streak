@@ -14,6 +14,7 @@ export type Activity = {
 export type Preferences = Record<string, string>;
 export type Bounds = { width: number; height: number; size: 'compact' | 'tall'; id: number };
 export type Snapshot = {
+  updateRestart?: boolean;
   sizes?: Bounds[];
   notificationsAllowed?: boolean;
   accessibilityEnabled?: boolean;

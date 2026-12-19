@@ -196,7 +196,7 @@ function snapshot(data: Snapshot, first: boolean, previous = state().savedHome) 
       : state().accessibilityPrompt,
     lastCheck: data.lastCheck,
   });
-  if (first && step === 0) askAccessibility();
+  if (first && step === 0 && !data.updateRestart) askAccessibility();
   if (activity.kind === 'ready') {
     const earned = new Set((prefs['earned-achievements'] || '').split(',').filter(Boolean));
     let longest = activity.streak || 0,

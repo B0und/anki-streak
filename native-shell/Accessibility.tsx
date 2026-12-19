@@ -1,7 +1,7 @@
 import { Text, View } from 'nsh';
 import { Dialog } from 'nsh/base';
-import { colors as c, dismissAccessibilityPrompt, openAccessibilitySettings, t } from './store';
-import { Button, Label, row } from './ui';
+import { colors as c, dismissAccessibilityPrompt, openRefreshSetup, t } from './store';
+import { Button, Label } from './ui';
 
 export function AccessibilityPrompt() {
   return (
@@ -30,13 +30,15 @@ export function AccessibilityPrompt() {
           {t('accessibilityPromptTitle')}
         </Text>
         <Label value={t('accessibilityPromptDetail')} />
-        <View style={{ ...row, marginTop: 2 }}>
-          <View style={{ flex: 1 }}>
-            <Button label={t('notNow')} tap={dismissAccessibilityPrompt} />
-          </View>
-          <View style={{ flex: 1.25 }}>
-            <Button primary label={t('accessibilitySettings')} tap={openAccessibilitySettings} />
-          </View>
+        <View style={{ gap: 10, marginTop: 2 }}>
+          <Button
+            primary
+            icon="refresh-ccw"
+            minHeight={52}
+            label={t('setupAutomaticRefresh')}
+            tap={() => openRefreshSetup('home')}
+          />
+          <Button label={t('notNow')} tap={dismissAccessibilityPrompt} />
         </View>
       </View>
     </Dialog>

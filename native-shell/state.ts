@@ -16,6 +16,8 @@ export type Snapshot = {
   sizes?: Bounds[];
   notificationsAllowed?: boolean;
   accessibilityEnabled?: boolean;
+  accessibilityConnected?: boolean;
+  apiLevel?: number;
   lastCheck?: string;
   prefs: Omit<Preferences, 'excluded'> & { excluded?: string[] };
   activity: Activity;
@@ -59,8 +61,12 @@ export type State = {
   widgetId?: number;
   notificationsAllowed?: boolean;
   accessibilityEnabled?: boolean;
+  accessibilityConnected?: boolean;
+  apiLevel?: number;
   accessibilityPrompt?: boolean;
   accessibilityPrompted?: boolean;
+  refreshStep?: 1 | 2 | 3;
+  refreshReturn?: string;
   lastCheck?: string;
   refreshing?: boolean;
   savedHome?: Activity;

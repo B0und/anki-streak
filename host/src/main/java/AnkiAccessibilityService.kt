@@ -17,6 +17,7 @@ import android.view.inputmethod.InputMethodManager
 
 private const val ANKI_PACKAGE = "com.ichi2.anki"
 private const val LEAVE_REFRESH_DELAY_MS = 500L
+internal const val ACCESSIBILITY_STATE_CHANGED = "com.ankistreak.anime.ACCESSIBILITY_STATE_CHANGED"
 private val TRANSIENT_PACKAGES = setOf(
   "android",
   "com.android.systemui",
@@ -52,6 +53,12 @@ private fun matchesComponent(packageName: String, className: String, target: Com
 }
 
 class AnkiAccessibilityService : AccessibilityService() {
+  companion object {
+    @Volatile
+    var isConnected: Boolean = false
+      private set
+  }
+
   private val handler = Handler(Looper.getMainLooper())
   private var foregroundPackage: String? = null
   private var connected = false
@@ -70,6 +77,8 @@ class AnkiAccessibilityService : AccessibilityService() {
   override fun onServiceConnected() {
     super.onServiceConnected()
     connected = true
+    isConnected = true
+    notifyStateChanged()
     foregroundPackage = null
     cancelPendingLeave()
     registerScreenReceiver()
@@ -127,8 +136,18 @@ class AnkiAccessibilityService : AccessibilityService() {
     }.onFailure { Reporting.failure("accessibility.receiver", it) }
   }
 
+  private fun notifyStateChanged() {
+    runCatching {
+      sendBroadcast(Intent(ACCESSIBILITY_STATE_CHANGED).setPackage(packageName))
+    }
+  }
+
   private fun cleanup() {
     connected = false
+    if (isConnected) {
+      isConnected = false
+      notifyStateChanged()
+    }
     foregroundPackage = null
     cancelPendingLeave()
     if (screenReceiverRegistered) {

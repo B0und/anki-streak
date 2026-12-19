@@ -20,6 +20,13 @@ export const colors = computed(() => palettes[theme()].app[darkMode() ? 'dark' :
 export const russian = computed(
   () => state().prefs.language === 'ru' || (state().prefs.language !== 'en' && state().ru),
 );
+export const refreshWorking = computed(() => {
+  const { accessibilityEnabled, accessibilityConnected } = state();
+  return accessibilityConnected === undefined ? accessibilityEnabled === true : accessibilityConnected === true;
+});
+export const refreshBlocked = computed(
+  () => state().accessibilityEnabled === true && !refreshWorking(),
+);
 export function t(id: string) {
   return labels[russian() ? 'ru' : 'en']?.[id] ?? id;
 }
@@ -117,6 +124,10 @@ export function back() {
     return;
   }
   if (state().page === 'updates' && !state().award) restoreChannel();
+  if (state().page === 'refreshSetup') {
+    go(state().refreshReturn || 'settings');
+    return;
+  }
   if (state().page === 'home' && !state().award) post('exit');
   else actor.back();
 }
@@ -126,16 +137,28 @@ export function onboard(step: number) {
   if (!step) askAccessibility();
 }
 function askAccessibility() {
-  if (state().accessibilityEnabled === false && !state().accessibilityPrompted) {
+  if (state().accessibilityEnabled !== undefined && !refreshWorking() && !state().accessibilityPrompted) {
     change({ accessibilityPrompt: true, accessibilityPrompted: true });
   }
 }
 export function dismissAccessibilityPrompt() {
   change({ accessibilityPrompt: false });
 }
-export function openAccessibilitySettings() {
-  dismissAccessibilityPrompt();
-  post('accessibility');
+export function openRefreshSetup(returnTo: string) {
+  const step: 1 | 2 | 3 = refreshWorking()
+    ? 3
+    : refreshBlocked()
+      ? 2
+      : (state().apiLevel ?? 0) >= 33
+        ? 1
+        : 3;
+  change({
+    accessibilityPrompt: false,
+    refreshStep: step,
+    refreshReturn: returnTo,
+    status: '',
+  });
+  go('refreshSetup');
 }
 export const awards = ['firstReview', 'clearQueue', 'weekStreak', 'monthStreak'] as const;
 export type Award = (typeof awards)[number];
@@ -165,10 +188,14 @@ function snapshot(data: Snapshot, first: boolean, previous = state().savedHome) 
     size,
     notificationsAllowed: data.notificationsAllowed,
     accessibilityEnabled: data.accessibilityEnabled,
-    accessibilityPrompt: data.accessibilityEnabled === true ? false : state().accessibilityPrompt,
+    accessibilityConnected: data.accessibilityConnected,
+    apiLevel: data.apiLevel,
+    accessibilityPrompt: (data.accessibilityConnected ?? data.accessibilityEnabled) === true
+      ? false
+      : state().accessibilityPrompt,
     lastCheck: data.lastCheck,
   });
-  if (first && data.accessibilityEnabled === false && step === 0) askAccessibility();
+  if (first && step === 0) askAccessibility();
   if (activity.kind === 'ready') {
     const earned = new Set((prefs['earned-achievements'] || '').split(',').filter(Boolean));
     let longest = activity.streak || 0,

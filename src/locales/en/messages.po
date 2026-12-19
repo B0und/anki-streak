@@ -156,6 +156,18 @@ msgstr "Allow installs from Anki Streak in Android settings, then return and tap
 msgid "notificationsBlocked"
 msgstr "Allow notifications for Anki Streak in Android settings."
 
+#. Step 2 of the Android 13+ automatic refresh setup.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "setupAllowTitle"
+msgstr "Allow restricted settings"
+
+#. Status heading when the accessibility service is switched on but Android has not connected it.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "automaticRefreshBlockedTitle"
+msgstr "Android is blocking automatic refresh"
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "permissions"
@@ -209,6 +221,24 @@ msgstr "Appearance"
 msgid "automaticRefresh"
 msgstr "Automatic refresh"
 
+#. Status heading when the Android accessibility service is disabled.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "automaticRefreshOffTitle"
+msgstr "Automatic refresh is off"
+
+#. Status heading when the Android accessibility service is enabled and connected.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "automaticRefreshOnTitle"
+msgstr "Automatic refresh is on"
+
+#. Header of the guided automatic refresh setup screen.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "refreshSetupTitle"
+msgstr "Automatic refresh setup"
+
 #. Compact widget label for average new cards answered per day. Keep it short.
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -236,6 +266,12 @@ msgstr "Avg. reviews/day"
 #: src/messages.ts
 msgid "back"
 msgstr "Back"
+
+#. Button that returns to the first automatic refresh setup step.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "setupBackToStep1"
+msgstr "Back to step 1"
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -484,6 +520,12 @@ msgstr "Done"
 msgid "questDone"
 msgstr "Done"
 
+#. Button that closes the automatic refresh setup after it succeeds.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "setupDone"
+msgstr "Done"
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "downloadInstall"
@@ -541,6 +583,12 @@ msgstr "First Steps"
 #: src/messages.ts
 msgid "themePreview"
 msgstr "Flip preview mood"
+
+#. Status detail when automatic refresh is off.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "automaticRefreshOffDetail"
+msgstr "Follow these steps so your widget updates as soon as AnkiDroid opens or closes."
 
 #. Short lowercase form of friday under the widget week bar.
 #. js-lingui-explicit-id
@@ -601,6 +649,12 @@ msgstr "Home"
 #: src/messages.ts
 msgid "homeWidgetPreview"
 msgstr "Home widget preview"
+
+#. Where to find the Anki Streak service in Android Accessibility settings.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "setupEnableFind"
+msgstr "If you don’t see it, check under “Downloaded apps”."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -817,6 +871,24 @@ msgstr "One celebration per day. Background notifications arrive when Android ch
 msgid "weekStreakAward"
 msgstr "One Full Week"
 
+#. Button that opens Android Accessibility settings for an automatic refresh setup step.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "openAccessibilitySettings"
+msgstr "Open Accessibility settings"
+
+#. Explains why the first setup step intentionally triggers Android’s restricted-setting dialog.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "setupTryDetail"
+msgstr "Open Accessibility settings and try to turn on “Anki Streak automatic refresh”. Android will show a restricted-setting warning. Dismiss it — this is expected — then come back here."
+
+#. Instructions for enabling the accessibility service after restricted settings are allowed.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "setupEnableDetail"
+msgstr "Open Accessibility settings, turn on “Anki Streak automatic refresh”, then tap Allow. Your widget will update as soon as AnkiDroid opens or closes."
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "connectWidget"
@@ -826,6 +898,18 @@ msgstr "Open Anki Streak to connect"
 #: src/messages.ts
 msgid "openAnki"
 msgstr "Open AnkiDroid"
+
+#. Button that opens Android’s App info screen for Anki Streak.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "openAppInfo"
+msgstr "Open App info"
+
+#. Instructions for allowing restricted settings in Android app info.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "setupAllowDetail"
+msgstr "Open App info, tap the ⋮ button at the top right, then tap “Allow restricted settings”."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -1015,6 +1099,12 @@ msgstr "Selected"
 msgid "notifications"
 msgstr "Send a notification"
 
+#. Button that opens the guided automatic refresh setup.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "setupAutomaticRefresh"
+msgstr "Set up automatic refresh"
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "settings"
@@ -1059,10 +1149,22 @@ msgstr "Stable"
 msgid "startReviews"
 msgstr "Start today’s reviews"
 
+#. Progress label in the automatic refresh setup. step and total are numbers.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "setupStepOf"
+msgstr "Step {step} of {total}"
+
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "onboardingStep"
 msgstr "Step {step} of 3"
+
+#. Button shown on the final setup step to return to allowing restricted settings.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "setupBlockedStep2"
+msgstr "Still blocked? Go back to step 2"
 
 #. Compact widget label for consecutive study days. Use lowercase.
 #. js-lingui-explicit-id
@@ -1124,6 +1226,18 @@ msgstr "System"
 #: src/messages.ts
 msgid "tall"
 msgstr "Tall"
+
+#. Fallback hint when Android’s Allow restricted settings menu item is not visible yet.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "setupAllowMissing"
+msgstr "The menu item only appears after you try turning the service on once. If it isn’t there, go back to step 1."
+
+#. Status detail when Android lists the accessibility service but has not connected it.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "automaticRefreshBlockedDetail"
+msgstr "The service is switched on, but Android has not allowed it to run yet. Follow these steps to unblock it."
 
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -1197,6 +1311,12 @@ msgstr "Too many attempts. Try again in a minute."
 msgid "pinFallback"
 msgstr "Touch and hold your home screen, then choose Widgets → Anki Streak."
 
+#. Step 1 of the Android 13+ automatic refresh setup.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "setupTryTitle"
+msgstr "Try turning it on"
+
 #. Short lowercase form of tuesday under the widget week bar.
 #. js-lingui-explicit-id
 #: src/messages.ts
@@ -1208,6 +1328,12 @@ msgstr "tue"
 #: src/messages.ts
 msgid "tuesday"
 msgstr "Tue"
+
+#. Final step of the automatic refresh setup.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "setupEnableTitle"
+msgstr "Turn on automatic refresh"
 
 #. Shown when the Android host is too old to report automatic refresh status.
 #. js-lingui-explicit-id
@@ -1314,3 +1440,9 @@ msgstr "Your session expired. Sign in again."
 #: src/friendsMessages.ts
 msgid "socialYourStreak"
 msgstr "Your streak"
+
+#. Status detail when automatic refresh is working.
+#. js-lingui-explicit-id
+#: src/messages.ts
+msgid "automaticRefreshOnDetail"
+msgstr "Your widget now updates as soon as AnkiDroid opens or closes."

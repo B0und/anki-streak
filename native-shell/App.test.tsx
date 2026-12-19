@@ -84,8 +84,10 @@ runTest('accessibility prompt shows once per launch and reflects the setting', a
     host: { handlers: { connect: () => disabled, check: () => null, action: () => null } },
   });
   expect(relaunched.shows('Enable automatic refresh?')).toBe(true);
-  await relaunched.press('Accessibility settings');
+  await relaunched.press('Set up automatic refresh');
   expect(relaunched.shows('Enable automatic refresh?')).toBe(false);
+  expect(relaunched.shows('Automatic refresh setup')).toBe(true);
+  await relaunched.press('Open Accessibility settings');
   expect(JSON.stringify(relaunched.host.posts())).toContain('"id":"accessibility"');
 });
 runTest('accessibility prompt disappears when the setting is enabled and stays hidden when already on', async () => {

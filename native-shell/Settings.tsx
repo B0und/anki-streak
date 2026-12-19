@@ -20,16 +20,21 @@ import {
   apkMessage,
   targets,
   excludedCount,
+  openRefreshSetup,
+  refreshWorking,
+  refreshBlocked,
 } from './store';
 import { Button, Card, Choices, Label, row } from './ui';
 import { Icon } from './art';
 import { GoalEditor, goalsTitle } from './Goals';
+import { RefreshSetup } from './RefreshSetup';
 import type { iconPaths } from './iconPaths';
 
 export function settingsTitle(page: string) {
   if (page === 'excludedDueDecks') return local('Review queue', 'Очередь повторений');
   if (page === 'goals') return goalsTitle();
   if (page === 'rewards') return local('Celebrations', 'Празднования');
+  if (page === 'refreshSetup') return t('refreshSetupTitle');
   return t(page);
 }
 const milestone = () => state().prefs.milestone || 'firstReview';
@@ -221,6 +226,15 @@ export function PreferenceSheet() {
 function Overview() {
   return (
     <View style={{ gap: 19, paddingTop: 6 }}>
+      <If when={state().accessibilityEnabled !== undefined && !refreshWorking()}>
+        <Button
+          primary
+          icon="refresh-ccw"
+          minHeight={56}
+          label={t('setupAutomaticRefresh')}
+          tap={() => openRefreshSetup('settings')}
+        />
+      </If>
       <Each of={sections} key={(s) => s[0].page}>
         {(section) => (
           <View style={{ gap: 8 }}>
@@ -579,20 +593,58 @@ function Sync() {
         </Text>
       </View>
       <Card title={t('automaticRefresh')}>
-        <Label
-          value={
-            state().accessibilityEnabled === undefined
-              ? t('automaticRefreshUpdate')
-              : t(state().accessibilityEnabled ? 'automaticRefreshOn' : 'automaticRefreshOff')
-          }
-        />
-        <If when={state().accessibilityEnabled !== undefined}>
-          <View style={{ gap: 12 }}>
-            <Button label={t('accessibilitySettings')} tap={() => post('accessibility')} />
-            <Button label={t('appInfo')} tap={() => post('settings')} />
-            <Label value={t('automaticRefreshDetail')} />
-            <Label value={t('automaticRefreshRestricted')} />
+        <If
+          when={state().accessibilityEnabled !== undefined}
+          else={<Label value={t('automaticRefreshUpdate')} />}
+        >
+          <View style={{ ...row, gap: 12 }}>
+            <View
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 20,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: refreshWorking() ? c().accent : c().subtle,
+              }}
+            >
+              <Icon
+                name={refreshWorking() ? 'circle-check' : refreshBlocked() ? 'lock' : 'refresh-ccw'}
+                size={21}
+                color={refreshWorking() ? c().onAccent : c().muted}
+              />
+            </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ fontWeight: '700', fontSize: 16, color: c().text }}>
+                {refreshWorking()
+                  ? t('automaticRefreshOnTitle')
+                  : refreshBlocked()
+                    ? t('automaticRefreshBlockedTitle')
+                    : t('automaticRefreshOffTitle')}
+              </Text>
+              <Label
+                value={
+                  refreshWorking()
+                    ? t('automaticRefreshOnDetail')
+                    : refreshBlocked()
+                      ? t('automaticRefreshBlockedDetail')
+                      : t('automaticRefreshOffDetail')
+                }
+              />
+            </View>
           </View>
+          <If when={refreshWorking()}>
+            <Label value={t('automaticRefreshDetail')} />
+          </If>
+          <If when={!refreshWorking()}>
+            <Button
+              primary
+              icon="refresh-ccw"
+              minHeight={52}
+              label={t('setupAutomaticRefresh')}
+              tap={() => openRefreshSetup('sync')}
+            />
+          </If>
         </If>
       </Card>
       <Label value={t('syncDetail')} />
@@ -619,6 +671,9 @@ export function Settings() {
       </If>
       <If when={state().page === 'sync'}>
         <Sync />
+      </If>
+      <If when={state().page === 'refreshSetup'}>
+        <RefreshSetup />
       </If>
     </View>
   );

@@ -1,0 +1,71 @@
+appId: com.ankistreak.anime
+---
+# Requires automatic refresh off and restricted settings enforced, for example:
+# adb shell cmd appops set com.ankistreak.anime ACCESS_RESTRICTED_SETTINGS ignore
+- runFlow: helpers/home.yaml
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: "Enable automatic refresh?"
+    timeout: 15000
+- tapOn: "Set up automatic refresh"
+- assertVisible: "Automatic refresh setup"
+- assertVisible: "Automatic refresh is off"
+- assertVisible: "Step 1 of 3"
+- assertVisible: "Try turning it on"
+- tapOn: "Open Accessibility settings"
+- extendedWaitUntil:
+    visible: "Anki Streak automatic refresh"
+    timeout: 15000
+- tapOn: "Anki Streak automatic refresh"
+- extendedWaitUntil:
+    visible: "App was denied access"
+    timeout: 10000
+- tapOn: "CLOSE"
+- waitForAnimationToEnd
+- pressKey: Back
+- extendedWaitUntil:
+    visible: "Allow restricted settings"
+    timeout: 15000
+- assertVisible: "Step 2 of 3"
+- tapOn: "Open App info"
+- extendedWaitUntil:
+    visible: "App info"
+    timeout: 15000
+- tapOn: "More options"
+- extendedWaitUntil:
+    visible: "Allow restricted settings"
+    timeout: 5000
+- tapOn: "Allow restricted settings"
+- waitForAnimationToEnd
+- pressKey: Back
+- extendedWaitUntil:
+    visible: "Turn on automatic refresh"
+    timeout: 15000
+- assertVisible: "Step 3 of 3"
+- tapOn: "Open Accessibility settings"
+- extendedWaitUntil:
+    visible: "Anki Streak automatic refresh"
+    timeout: 15000
+- tapOn: "Anki Streak automatic refresh"
+- extendedWaitUntil:
+    visible: "Use Anki Streak automatic refresh"
+    timeout: 10000
+- tapOn: "Use Anki Streak automatic refresh"
+- extendedWaitUntil:
+    visible: "ALLOW"
+    timeout: 10000
+- tapOn: "ALLOW"
+- waitForAnimationToEnd
+- pressKey: Back
+- waitForAnimationToEnd
+- pressKey: Back
+- extendedWaitUntil:
+    visible: "Still blocked? Go back to step 2"
+    timeout: 15000
+- assertVisible: "Step 3 of 3"
+- tapOn: "Still blocked? Go back to step 2"
+- assertVisible: "Step 2 of 3"
+- tapOn: "Back to step 1"
+- assertVisible: "Step 1 of 3"
+- assertVisible: "Try turning it on"

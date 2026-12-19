@@ -30,5 +30,6 @@ With no arguments the runner changes Appearance to Dark, relaunches, checks the 
 - [AnkiDroid and launcher](maestro-widget.md) requires a seeded collection and pinned widget.
 - [Friends](maestro-friends.md) uses the real local API with a fresh in-memory database for each journey.
 - [Signed updates](maestro-upgrades.md) requires a separate install with disposable signing keys.
+- Automatic refresh setup (`.maestro/refresh-setup.yaml`) requires automatic refresh off and restricted settings enforced with `adb shell cmd appops set com.ankistreak.anime ACCESS_RESTRICTED_SETTINGS ignore`. It covers the launch prompt, restricted-setting warning, App info menu, enabling the service and the blocked fallback. Android unbinds the service while Maestro is attached, so verify the final success view after the session releases UI automation.
 
 Only the Friends API (8787) and the signed OTA feed served by `@msw/serve` (9443) need loopback servers. Keep `bun run check` separate for local build, protocol, catalog, formal and artifact validation.

@@ -5,10 +5,12 @@ import androidx.activity.OnBackPressedCallback
 import android.content.*
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowInsets
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.longbridge.nsh.*
 import kotlinx.coroutines.*
@@ -21,6 +23,11 @@ class MainActivity : ComponentActivity() {
   private var invite: String? = null
   private var awaitingInstallPermission = false
   private val updates by lazy { Updates(applicationContext) }
+  private val accessibilityReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      if (connected && this@MainActivity::shell.isInitialized && !isDestroyed) shell.send("snapshot", snapshot())
+    }
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -114,6 +121,12 @@ class MainActivity : ComponentActivity() {
       }
     }
     setContentView(shell)
+    ContextCompat.registerReceiver(
+      this,
+      accessibilityReceiver,
+      IntentFilter(ACCESSIBILITY_STATE_CHANGED),
+      ContextCompat.RECEIVER_NOT_EXPORTED,
+    )
     PackageLauncher.load(shell)
   }
 
@@ -143,6 +156,8 @@ class MainActivity : ComponentActivity() {
       .put("dark",resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
       .put("notificationsAllowed",Rewards(this).canPostMilestone())
       .put("accessibilityEnabled",accessibilityServiceEnabled())
+      .put("accessibilityConnected",AnkiAccessibilityService.isConnected)
+      .put("apiLevel",Build.VERSION.SDK_INT)
       .put("lastCheck",settings.getLong("lastCheck",0).takeIf { it>0 }?.let { android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(it)) })
       .put("signedIn",Friends(this).signedIn)
   }
@@ -258,5 +273,8 @@ class MainActivity : ComponentActivity() {
     if (code == 1) refresh()
     if (code == 2 && connected) shell.send("snapshot",snapshot())
   }
-  override fun onDestroy() { scope.cancel(); shell.destroy(); super.onDestroy() }
+  override fun onDestroy() {
+    runCatching { unregisterReceiver(accessibilityReceiver) }
+    scope.cancel(); shell.destroy(); super.onDestroy()
+  }
 }

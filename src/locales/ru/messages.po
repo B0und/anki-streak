@@ -881,7 +881,7 @@ msgstr "Открыть «Специальные возможности»"
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "setupTryDetail"
-msgstr "Откройте «Специальные возможности» и попробуйте включить «Автообновление Anki Streak». Android покажет предупреждение об ограниченной настройке. Закройте его — это нормально — и вернитесь сюда."
+msgstr "Откройте «Специальные возможности» и попробуйте включить «Автообновление Anki Streak». Android покажет предупреждение об ограниченной настройке. Закройте предупреждение и вернитесь в Anki Streak."
 
 #. Instructions for enabling the accessibility service after restricted settings are allowed.
 #. js-lingui-explicit-id
@@ -909,7 +909,7 @@ msgstr "Открыть «О приложении»"
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "setupAllowDetail"
-msgstr "Откройте «О приложении», нажмите ⋮ в правом верхнем углу, затем «Разрешить ограниченные настройки»."
+msgstr "Откройте «О приложении», нажмите ⋮ в правом верхнем углу, затем «Разрешить ограниченные настройки» и при необходимости подтвердите действие."
 
 #. js-lingui-explicit-id
 #: src/messages.ts

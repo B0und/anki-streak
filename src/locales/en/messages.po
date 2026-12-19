@@ -881,7 +881,7 @@ msgstr "Open Accessibility settings"
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "setupTryDetail"
-msgstr "Open Accessibility settings and try to turn on “Anki Streak automatic refresh”. Android will show a restricted-setting warning. Dismiss it — this is expected — then come back here."
+msgstr "Open Accessibility settings and try to turn on “Anki Streak automatic refresh”. Android will show a restricted-setting warning. Dismiss the warning and return to Anki Streak."
 
 #. Instructions for enabling the accessibility service after restricted settings are allowed.
 #. js-lingui-explicit-id
@@ -909,7 +909,7 @@ msgstr "Open App info"
 #. js-lingui-explicit-id
 #: src/messages.ts
 msgid "setupAllowDetail"
-msgstr "Open App info, tap the ⋮ button at the top right, then tap “Allow restricted settings”."
+msgstr "Open App info, tap the ⋮ button at the top right, then tap “Allow restricted settings” and confirm if prompted."
 
 #. js-lingui-explicit-id
 #: src/messages.ts

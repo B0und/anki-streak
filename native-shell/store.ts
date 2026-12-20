@@ -203,7 +203,9 @@ function snapshot(data: Snapshot, first: boolean, previous = state().savedHome) 
   const { activity, prefs, dark, ru, signedIn } = data;
   custom.set(data.customCharacters ?? []);
   const { excluded, ...settings } = prefs;
-  const step = first && data.onboard ? 1 : state().step;
+  const onboard = settings.onboarding === 'started'
+    || (settings.onboarding !== 'complete' && data.lastUpdate <= data.firstInstall);
+  const step = first && onboard ? 1 : state().step;
   const sizes = data.sizes ?? [];
   const selected = sizes.find((item) => item.id === state().widgetId);
   const size =

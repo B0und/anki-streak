@@ -34,19 +34,6 @@ class Rewards(private val context: Context) {
     }
   }
 
-  fun shouldOnboard(): Boolean {
-    onboardDecision?.takeIf { it.first == onboardState(context) }?.let { return it.second }
-    // Replays the last policy decision until a preference change reaches a new study read.
-    when (preferences.getString("onboarding", null)) {
-      "complete" -> return false
-      "started" -> return true
-    }
-    // The flags overload requires Android 13. Anki Streak runs on Android 8 and later.
-    @Suppress("DEPRECATION")
-    val app = context.packageManager.getPackageInfo(context.packageName, 0)
-    return app.lastUpdateTime <= app.firstInstallTime
-  }
-
   fun openSettings() {
     val channelBlocked = notifications.areNotificationsEnabled() && notifications.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE
     val intent = if (channelBlocked) Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID,CHANNEL_ID)
@@ -80,20 +67,4 @@ class Rewards(private val context: Context) {
 
   private val preferences get() = context.getSharedPreferences("anki-streak-settings", Context.MODE_PRIVATE)
   private val notifications get() = context.getSystemService(NotificationManager::class.java)
-
-  companion object {
-    @Volatile private var onboardDecision: Pair<String, Boolean>? = null
-
-    fun rememberOnboard(context: Context, value: Boolean) {
-      onboardDecision = onboardState(context) to value
-    }
-
-    private fun onboardState(context: Context): String {
-      @Suppress("DEPRECATION")
-      val app = context.packageManager.getPackageInfo(context.packageName, 0)
-      val onboarding = context.getSharedPreferences("anki-streak-settings", Context.MODE_PRIVATE)
-        .getString("onboarding", null)
-      return "$onboarding|${app.firstInstallTime}|${app.lastUpdateTime}"
-    }
-  }
 }

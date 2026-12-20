@@ -12,11 +12,16 @@ const layoutConstants = Object.entries(widgetLayout).map(([name, value]) =>
 );
 await Bun.write('.nsh-build/kotlin/WidgetResources.kt', `package com.ankistreak.anime
 
-internal const val STUDY_ROLLOVER_HOUR = ${studyPolicy.rolloverHour}
+internal const val LEAVE_REFRESH_DELAY_MS = ${studyPolicy.leaveRefreshDelayMs}L
+internal const val EVENT_COALESCE_MS = ${studyPolicy.eventCoalesceMs}L
+internal const val REFRESH_INTERVAL_MINUTES = ${studyPolicy.refreshIntervalMinutes}L
 internal const val HISTORY_DAYS = ${studyPolicy.historyWeeks * 7}
-internal const val AVERAGE_DAYS = ${studyPolicy.averageDays}
+internal const val HISTORY_READ_DAYS = ${studyPolicy.historyWeeks * 7 - 1}
 internal const val DUE_REVIEWS = "${studyPolicy.dueSearch}"
+internal const val INTRODUCED_SEARCH = "${studyPolicy.introducedSearch}"
+internal const val NEW_TODAY_SEARCH = "${studyPolicy.newTodaySearch}"
 internal const val RATED_TODAY = "${studyPolicy.ratedTodaySearch}"
+internal const val RATED_DAYS_AGO_PREFIX = "${studyPolicy.ratedDaysAgoPrefix}"
 internal val REDRAW_READ_KINDS = setOf(${studyPolicy.redrawReadKinds.map(id => `"${id}"`).join(', ')})
 
 internal const val DEFAULT_LAYOUT = "${defaultLayout}"

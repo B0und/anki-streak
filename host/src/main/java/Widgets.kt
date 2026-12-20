@@ -51,7 +51,6 @@ internal object Study {
     else JSONObject().put("kind","loading")
   }
   private val callbacks = mutableListOf<(JSONObject,Boolean) -> Unit>()
-  private const val EVENT_COALESCE_MS = 1_000L
   @Volatile private var lastReadAt = 0L
   private var pendingEventOnly = false
 
@@ -91,7 +90,7 @@ internal object Study {
         }
         val ticket = publication.begin()
         val fresh = runCatching {
-          JSONObject(StudyReader(app).readActivity(app, history, full))
+          JSONObject(StudyReader(app).readActivity(history, full))
         }.onFailure { Reporting.failure("ankidroid.read",it) }.getOrNull()
         if (fresh == null && eventOnly) {
           val ready = (last ?: app.cached)?.takeIf { it.optString("kind") == "ready" }
@@ -111,13 +110,11 @@ internal object Study {
         }
         if (data.optString("kind") != "ready") history.clear()
         val policy = data.remove("policy") as? JSONObject
-        if (policy != null) data.put("expiresAt", policy.getLong("expiresAt"))
         last = data
         if (policy != null) {
           runCatching {
             app.settings.edit().putString("last-review-activity", policy.getString("snapshot"))
               .putLong("lastCheck",System.currentTimeMillis()).apply()
-            Rewards.rememberOnboard(app, policy.getBoolean("onboard"))
             reward(app, policy)
           }.onFailure { Reporting.failure("ankidroid.save",it) }
         }
@@ -187,7 +184,7 @@ fun schedule(context: Context) {
   if (scheduler.getPendingJob(421)?.service?.className == "com.ankistreak.anime.RefreshJob") scheduler.cancel(421)
   WorkManager.getInstance(context).enqueueUniquePeriodicWork(
     "anki-streak-refresh", ExistingPeriodicWorkPolicy.KEEP,
-    PeriodicWorkRequestBuilder<RefreshWorker>(15, TimeUnit.MINUTES).build()
+    PeriodicWorkRequestBuilder<RefreshWorker>(REFRESH_INTERVAL_MINUTES, TimeUnit.MINUTES).build()
   )
 }
 

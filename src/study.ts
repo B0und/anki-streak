@@ -36,9 +36,6 @@ const readRequest = Schema.Struct({
     target: targetValue,
     animate: Schema.Boolean,
     notifications: Schema.Boolean,
-    onboarding: Schema.String,
-    firstInstall: count,
-    lastUpdate: count,
     lastCelebrationDay: Schema.String,
     lastNotificationDay: Schema.String,
   }),
@@ -76,6 +73,7 @@ const readyFields = {
   }),
   activeExclusions: Schema.Array(Schema.String),
   rewardDay: Schema.String,
+  expiresAt: count,
   queueCleared: Schema.Boolean,
   dailyReviewed: count,
   dailyLearned: count,
@@ -118,6 +116,18 @@ const sameMembers = (left: readonly string[], right: readonly string[]) => {
   return a.size === b.size && [...a].every((value) => b.has(value));
 };
 
+function activeExclusions(decks: { excluded: readonly string[]; known: readonly string[] }) {
+  const known = new Set(decks.known);
+  return [...new Set(decks.excluded.filter((id) => known.has(id)))].sort();
+}
+
+function savedDays(saved: typeof savedHistory.Type) {
+  if (saved.history.counts.length !== HISTORY_DAYS) return null;
+  const days = [...saved.history.counts.slice(0, COMPLETED_DAYS).reverse(), ...(saved.olderDays ?? [])];
+  // A full heatmap can hide older days; re-read instead of truncating a run.
+  return eligibleHistory(days) ? days : null;
+}
+
 function acceptedHistory(input: ReadRequest): readonly number[] | null {
   const { force, clock: current, proposed } = input;
   if (force) return proposed.source === 'live' && eligibleHistory(proposed.days) ? proposed.days : null;
@@ -127,10 +137,7 @@ function acceptedHistory(input: ReadRequest): readonly number[] | null {
   if (proposed.source === 'saved') {
     const saved = Option.getOrUndefined(decodeSavedHistory(proposed.saved));
     if (saved === undefined || !sameClock(saved.clock, current)) return null;
-    if (saved.history.counts.length !== HISTORY_DAYS) return null;
-    const days = [...saved.history.counts.slice(0, COMPLETED_DAYS).reverse(), ...(saved.olderDays ?? [])];
-    // A full heatmap can hide older days; re-read instead of truncating a run.
-    return eligibleHistory(days) ? days : null;
+    return savedDays(saved);
   }
   return eligibleHistory(proposed.days) ? proposed.days : null;
 }
@@ -152,8 +159,7 @@ function read(input: ReadRequest) {
   const days = acceptedHistory(input);
   if (days === null) return { kind: 'loading' as const, plan: { reread: 'liveHistory' as const } };
 
-  const known = new Set(decks.known);
-  const active = [...new Set(decks.excluded.filter((id) => known.has(id)))].sort();
+  const active = activeExclusions(decks);
   const milestone = prefs.milestone;
   const target = prefs.target > 0 ? prefs.target : undefined;
   const { averageDays } = studyPolicy;
@@ -184,6 +190,7 @@ function read(input: ReadRequest) {
     history: { counts: [...days.slice(0, COMPLETED_DAYS).reverse(), today], todayRow },
     activeExclusions: active,
     rewardDay: day,
+    expiresAt: (bucket(observed) + 1) * HOUR_MS - observed.offset,
     queueCleared,
     dailyReviewed: Math.round(reviewed / averageDays),
     dailyLearned: Math.round(introduced / averageDays),
@@ -198,17 +205,9 @@ function read(input: ReadRequest) {
         notification: prefs.notifications && prefs.lastNotificationDay !== day,
       }
     : null;
-  const onboard = prefs.onboarding === 'complete'
-    ? false
-    : prefs.onboarding === 'started'
-      ? true
-      : prefs.lastUpdate <= prefs.firstInstall;
-  const expiresAt = (Math.floor((observed.at + observed.offset) / HOUR_MS) + 1) * HOUR_MS - observed.offset;
   return {
     ...ready,
     policy: {
-      onboard,
-      expiresAt,
       snapshot: encodeSnapshot(persisted),
       historyDays: days,
       reward,

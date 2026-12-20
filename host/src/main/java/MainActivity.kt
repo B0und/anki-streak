@@ -189,7 +189,9 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  @Suppress("DEPRECATION")
   private fun snapshot(): JSONObject {
+    val app = packageManager.getPackageInfo(packageName, 0)
     val p = JSONObject()
     val keys = listOf("appearance","language","milestone","notifications","animate","reviewTarget","newTarget","streakTarget",
       "layout-compact","layout-tall","earned-achievements","onboarding")
@@ -199,7 +201,8 @@ class MainActivity : ComponentActivity() {
     p.put("autoDownload", if (updates.automatic) "on" else "off")
     p.put("excluded",org.json.JSONArray(widgetPrefs.getStringSet(DUE_REVIEW_EXCLUDED_DECKS,emptySet())!!.toList()))
     return JSONObject().put("customCharacters", CustomCharacters.list(this)).put("prefs",p).put("sizes",pinnedSizes()).put("activity",Study.current()).put("invite",invite)
-      .put("onboard",Rewards(this).shouldOnboard()).put("ru",resources.configuration.locales[0].language == "ru")
+      .put("firstInstall", app.firstInstallTime).put("lastUpdate", app.lastUpdateTime)
+      .put("ru",resources.configuration.locales[0].language == "ru")
       .put("dark",resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
       .put("notificationsAllowed",Rewards(this).canPostMilestone())
       .put("accessibilityEnabled",accessibilityServiceEnabled())
@@ -304,7 +307,7 @@ class MainActivity : ComponentActivity() {
       "settings" -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))
       "share" -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,value as String),null))
       "decks" -> scope.launch {
-        val decks = withContext(Dispatchers.IO) { runCatching { StudyReader(applicationContext).readDecks(applicationContext) }.getOrNull()?.sortedBy { it["name"] } }
+        val decks = withContext(Dispatchers.IO) { runCatching { StudyReader(applicationContext).readDecks() }.getOrNull()?.sortedBy { it["name"] } }
         shell.send("decks",decks)
       }
       "goals" -> {

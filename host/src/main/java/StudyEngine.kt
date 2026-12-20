@@ -39,8 +39,8 @@ private fun studySnapshot(value: Any?): Map<String, Any?> {
         require(n.toInt() >= 0 && n.toDouble() == n.toInt().toDouble())
       }
       val policy = data["policy"] as Map<*, *>
-      require(policy["onboard"] is Boolean && policy["snapshot"] is String)
-      require(policy["expiresAt"] is Number)
+      require(policy["snapshot"] is String)
+      require(data["expiresAt"] is Number)
       val days = policy["historyDays"] as List<*>
       require(days.isNotEmpty() && days.all { it is Number && it.toInt() >= 0 })
       val reward = policy["reward"]

@@ -29,7 +29,8 @@ export type Snapshot = {
   dark: boolean;
   ru: boolean;
   signedIn: boolean;
-  onboard: boolean;
+  firstInstall: number;
+  lastUpdate: number;
   invite?: string;
 };
 export type Board = typeof friendsBoard.Type;

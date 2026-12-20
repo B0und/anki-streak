@@ -16,7 +16,6 @@ import android.view.accessibility.AccessibilityManager
 import android.view.inputmethod.InputMethodManager
 
 private const val ANKI_PACKAGE = "com.ichi2.anki"
-private const val LEAVE_REFRESH_DELAY_MS = 500L
 internal const val ACCESSIBILITY_STATE_CHANGED = "com.ankistreak.anime.ACCESSIBILITY_STATE_CHANGED"
 private val TRANSIENT_PACKAGES = setOf(
   "android",

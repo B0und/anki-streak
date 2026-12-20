@@ -26,7 +26,7 @@ const server = Effect.gen(function*() {
     googleClientSecret: Redacted.value(googleClientSecret),
   })), (app) => Effect.orDie(Effect.tryPromise(app.close)));
   return yield* Layer.launch(HttpRouter.serve(routes, { disableLogger: true }).pipe(
-    Layer.provide(BunHttpServer.layer({ port, hostname, maxRequestBodySize: 32_768 })),
+    Layer.provide(BunHttpServer.layer({ port, hostname, idleTimeout: 45, maxRequestBodySize: 32_768 })),
   ));
 });
 

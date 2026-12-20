@@ -1,6 +1,7 @@
 // Local E2E-only Friends backend: the real Effect HttpApi and Better Auth with disposable SQLite and synthetic Google tokens.
 import { Option, Predicate, Schema } from 'effect';
 
+import { connectHarness } from './agent';
 import { appSession, createdInvite } from '../../src/friendsProtocol';
 import {
   createFriendsBackend, fixtureGoogleToken, fixtureIdentities, installGoogleFixtureFetch, type FixtureIdentity,
@@ -12,6 +13,7 @@ const port = Number(portText);
 const origin = `http://127.0.0.1:${port}`;
 const restoreFetch = installGoogleFixtureFetch();
 
+let harness: Awaited<ReturnType<typeof connectHarness>> | undefined;
 let backend = await createFriendsBackend(origin);
 let activeIdentity: FixtureIdentity = 'alice';
 const sessionIdentities = new Map<string, FixtureIdentity>();
@@ -66,6 +68,7 @@ async function handleApi(request: Request) {
 }
 
 const server = Bun.serve({
+  idleTimeout: 45,
   port,
   hostname: '127.0.0.1',
   async fetch(request) {
@@ -80,6 +83,15 @@ const server = Bun.serve({
       invites.clear();
       await previous.close();
       return Response.json({ reset: true });
+    }
+    if (url.pathname === '/fixture/agent' && request.method === 'POST') {
+      const action = url.searchParams.get('action');
+      if (action === 'pair') {
+        await harness?.close();
+        harness = await connectHarness(origin, await request.text());
+      }
+      if (!harness) return new Response(null, { status: 409 });
+      return Response.json(action === 'edit' ? await harness.edit() : await harness.status());
     }
     if (url.pathname === '/fixture/health' && request.method === 'GET') return Response.json({ fixture: true });
     if (url.pathname === '/fixture/identity' && request.method === 'POST') {
@@ -104,6 +116,7 @@ let closing = false;
 async function shutdown() {
   if (closing) return;
   closing = true;
+  await harness?.close();
   restoreFetch();
   await server.stop(true);
   await backend.close();

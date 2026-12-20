@@ -1,0 +1,55 @@
+appId: com.ankistreak.anime
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Skip|Not now|Settings"
+    timeout: 15000
+- tapOn:
+    text: "Skip"
+    optional: true
+- tapOn:
+    text: "Not now"
+    optional: true
+- tapOn: Settings
+- scrollUntilVisible:
+    element: "Agent mode, Off"
+- tapOn: "Agent mode, Off"
+- tapOn: "Sign in with Google"
+- tapOn: "Enable agent mode"
+- extendedWaitUntil:
+    visible: "Waiting for your agent"
+    timeout: 15000
+- copyTextFrom: "[0-9A-F]{16}"
+- runScript:
+    file: agent.js
+    env:
+      ACTION: pair
+- assertTrue: ${output.agentStatus === 'awaiting_approval'}
+- assertVisible: "Maestro MCP"
+- tapOn: "Approve"
+- assertVisible: "Session active"
+- runScript:
+    file: agent.js
+    env:
+      ACTION: edit
+- assertTrue: ${output.agentStatus === 'applied'}
+- tapOn: Widget
+- assertVisible: Emilia
+- assertVisible: "50%"
+- pressKey: Home
+- runScript:
+    file: agent.js
+    env:
+      ACTION: status
+- assertTrue: ${output.agentStatus === 'unavailable'}
+- launchApp
+- tapOn:
+    text: "Not now"
+    optional: true
+- tapOn: Widget
+- assertVisible: Emilia
+- assertVisible: "50%"
+- tapOn: Settings
+- scrollUntilVisible:
+    element: "Agent mode, Off"

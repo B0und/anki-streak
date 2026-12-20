@@ -3,9 +3,10 @@ import { Context, Effect, Layer, ManagedRuntime, Option, Redacted } from 'effect
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { HttpApiBuilder, HttpApiError } from 'effect/http-api';
 
+import { makeAgentRoutes } from './agentRoutes';
 import { AccountSession, CurrentAccount, FriendsApi, RateLimited } from './friendsApi';
 import { FriendsAuth, makeFriendsAuthLayer } from './friendsAuth';
-import { makeFriendsDatabaseLayer } from './friendsDatabase';
+import { FriendsDatabase, makeFriendsDatabaseLayer } from './friendsDatabase';
 import { makeFriendsRepositoryLayer } from './friendsStore';
 import { FriendsWorkflows, makeFriendsWorkflowsLayer } from './friendsWorkflows';
 
@@ -37,6 +38,7 @@ export async function makeFriendsServer(config: ServerConfig) {
   try {
     const services = await runtime.context();
     const authService = Context.get(services, FriendsAuth);
+    const agent = await makeAgentRoutes(config.url, Context.get(services, FriendsDatabase).db, authService.currentAccount);
     const workflows = Context.get(services, FriendsWorkflows);
     const sessions = Layer.succeed(AccountSession, {
       bearer: (next, { credential }) => Effect.gen(function*() {
@@ -97,11 +99,13 @@ export async function makeFriendsServer(config: ServerConfig) {
         return yield* Effect.mapError(workflows.removeFriend(id, params.id), internal);
       }),
       signOut: Effect.fnUntraced(function*() {
-        const { token } = yield* CurrentAccount;
+        const { token, id } = yield* CurrentAccount;
+        yield* Effect.mapError(agent.disconnect(token, id), internal);
         yield* Effect.mapError(workflows.signOut(token), internal);
       }),
       deleteAccount: Effect.fnUntraced(function*() {
-        const { token } = yield* CurrentAccount;
+        const { token, id } = yield* CurrentAccount;
+        yield* Effect.mapError(agent.disconnect(token, id), internal);
         yield* workflows.deleteAccount(token).pipe(
           Effect.mapError((e) => e._tag === 'AccountDeletionConflict' ? conflict() : internal()),
         );
@@ -112,7 +116,7 @@ export async function makeFriendsServer(config: ServerConfig) {
       Layer.provide([publicHandlers, friendsHandlers]),
       Layer.provide(sessions),
     );
-    return { routes: Layer.merge(routes, noStore), close: () => runtime.dispose() };
+    return { routes: Layer.mergeAll(routes, agent.routes, noStore), close: () => { agent.close(); return runtime.dispose(); } };
   } catch (error) {
     await runtime.dispose();
     throw error;

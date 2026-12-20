@@ -19,20 +19,16 @@ import {
   widgetSettingsArgs,
   type CreateCharacterArgs,
   type PhoneResult,
+  type PreviewWidgetArgs,
   type ResultRequest,
   type StartAssetArgs,
   type UpdateWidgetSettingsArgs,
   type WidgetPatch,
 } from '../src/agentProtocol';
-import type { makeTransfers } from './agentTransfers';
+import { transferPrefix, type AgentTransfers, type TransferKind } from './agentTransfers';
 
 type Command = typeof agentCommand.Type;
 type Grant = { accountId: string; id: string; name: string };
-type TransferKind = 'portrait' | 'preview';
-type Transfers = ReturnType<typeof makeTransfers>;
-
-/** Path prefix for short-lived single-use asset transfers. */
-export const agentTransferRoute = '/v1/transfer';
 
 /** Capabilities reported by a phone that accepts image transfers. */
 const imageCapabilities = [
@@ -62,7 +58,6 @@ type Probe = {
   readonly deadline: number;
   delivered: boolean;
   acked: boolean;
-  resultReady: boolean;
   readonly deferred: Deferred.Deferred<ProbeOutcome, never>;
 };
 
@@ -107,7 +102,11 @@ type CreateRecord = {
 };
 
 type UploadRecord = { readonly kind: 'upload'; readonly response: UploadResponse };
-type PreviewRecord = { readonly kind: 'preview'; readonly response: PreviewResponse };
+type PreviewRecord = {
+  readonly kind: 'preview';
+  readonly params: Pick<PreviewWidgetArgs, 'theme' | 'transparency' | 'happy'>;
+  readonly response: PreviewResponse;
+};
 type RequestRecord = UpdateRecord | CreateRecord | UploadRecord | PreviewRecord;
 
 type Ready = {
@@ -161,7 +160,7 @@ export type AgentToolResult =
 
 export type AgentRelayOptions = {
   readonly origin: string;
-  readonly transfers: Transfers;
+  readonly transfers: AgentTransfers;
 } & Partial<{
   onClose: (sessionId: string) => void;
   pollHoldMs: number;
@@ -273,7 +272,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
   const accounts = new Map<string, Session>();
   let disposed = false;
 
-  const transferUrl = (token: string) => `${origin}${agentTransferRoute}/${token}`;
+  const transferUrl = (token: string) => `${origin}${transferPrefix}${token}`;
 
   function closeSession(session: Session) {
     if (session.closed) return;
@@ -334,6 +333,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
   function settleTransfer(session: Session, flight: InFlight, ok: boolean, message?: string) {
     const transfer = flight.transfer;
     if (!transfer) return;
+    if (!ok) transfers.close(session.id);
     session.lastTransfer = {
       asset: transfer.asset,
       kind: transfer.kind,
@@ -356,7 +356,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
 
   function bindReadyIfPossible(session: Session, now: number) {
     const probe = session.probe;
-    if (!probe || !probe.acked || !probe.resultReady) return;
+    if (!probe?.acked) return;
     const waiter = session.waitingPoll;
     if (!waiter || !waiter.active || session.ready || session.grantId === null) return;
     if (now >= waiter.expiresAt) return;
@@ -602,7 +602,6 @@ export function makeAgentRelay(options: AgentRelayOptions) {
       if (!probe.delivered) return 409;
       if (result.status === 'ready') {
         probe.acked = true;
-        probe.resultReady = true;
         bindReadyIfPossible(session, now);
         return 204;
       }
@@ -738,7 +737,6 @@ export function makeAgentRelay(options: AgentRelayOptions) {
         deadline: now + probeTimeoutMs,
         delivered: false,
         acked: false,
-        resultReady: false,
         deferred: Deferred.makeUnsafe<ProbeOutcome>(),
       };
       session.probe = probe;
@@ -1001,6 +999,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
         downloadToken: opened.downloadToken,
       });
       if (!delivered) {
+        transfers.close(session.id);
         session.inFlight = null;
         session.requests.delete(requestId);
         session.stages -= 1;
@@ -1141,7 +1140,8 @@ export function makeAgentRelay(options: AgentRelayOptions) {
       const { session } = guarded;
       const previous = session.requests.get(input.requestId);
       if (previous) {
-        if (previous.kind !== 'preview') {
+        if (previous.kind !== 'preview' || previous.params.theme !== input.theme
+          || previous.params.transparency !== input.transparency || previous.params.happy !== input.happy) {
           return {
             kind: 'result' as const,
             result: {
@@ -1180,19 +1180,21 @@ export function makeAgentRelay(options: AgentRelayOptions) {
         status: 'preview',
         downloadUrl: transferUrl(opened.downloadToken),
       };
-      session.requests.set(requestId, { kind: 'preview', response });
+      const { theme, transparency, happy } = input;
+      session.requests.set(requestId, { kind: 'preview', params: { theme, transparency, happy }, response });
       session.lastActivity = now;
       session.inFlight = flight;
       const delivered = deliverWaiting(session, {
         kind: 'preview',
         requestId,
         deadline,
-        theme: input.theme,
-        transparency: input.transparency,
-        happy: input.happy,
+        theme,
+        transparency,
+        happy,
         uploadToken: opened.uploadToken,
       });
       if (!delivered) {
+        transfers.close(session.id);
         session.inFlight = null;
         session.requests.delete(requestId);
         return {
@@ -1275,7 +1277,6 @@ export function makeAgentRelay(options: AgentRelayOptions) {
         yield* Effect.sync(() => {
           if (disposed) return;
           for (const session of sessions.values()) {
-            expireTransfer(session, now);
             expireSession(session, now);
           }
         });

@@ -8,7 +8,6 @@ export type TransferTicket = {
   readonly asset: string;
   readonly uploadToken: string;
   readonly downloadToken: string;
-  readonly completed: Promise<boolean>;
 };
 
 export type AgentTransfers = {
@@ -45,7 +44,7 @@ type Transfer = {
 
 class BodyReadError extends Schema.TaggedError<BodyReadError>()('BodyReadError', {}) {}
 
-const transferPrefix = '/v1/transfer/';
+export const transferPrefix = '/v1/transfer/';
 const portraitMaxBytes = 2 * 1024 * 1024;
 const previewMaxBytes = 1024 * 1024;
 const maxLiveTransfers = 8;
@@ -241,8 +240,7 @@ export function makeTransfers(): AgentTransfers {
     transfers.set(sessionId, transfer);
     uploads.set(uploadToken, transfer);
     downloads.set(downloadToken, transfer);
-    const result = Effect.runPromise(Deferred.await(completed)).catch(() => false);
-    return { asset, uploadToken, downloadToken, completed: result };
+    return { asset, uploadToken, downloadToken };
   }
 
   function close(sessionId: string) {
@@ -314,6 +312,9 @@ export function makeTransfers(): AgentTransfers {
       const cleanup = watchAbort(transfer, request.signal);
       if (transfer.aborted) return empty(410);
       const reader = body.getReader();
+      transfer.cleanups.push(() => {
+        if (transfer.aborted) void reader.cancel().catch(() => undefined);
+      });
       return yield* Effect.gen(function*() {
         let total = 0;
         for (;;) {

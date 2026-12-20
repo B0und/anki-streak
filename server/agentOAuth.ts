@@ -106,13 +106,16 @@ function methodNotAllowed(allow: string) {
   return new Response(null, { status: 405, headers: baseHeaders({ allow }) });
 }
 
-function htmlResponse(html: string, status = 200) {
+function htmlResponse(html: string, status = 200, callback?: string) {
+  // Chromium checks form-action again on the redirect to the registered loopback callback.
+  const formAction = callback && isLoopbackRedirectUri(callback)
+    ? `'self' ${new URL(callback).origin}` : "'self'";
   return new Response(html, {
     status,
     headers: baseHeaders({
       'content-type': 'text/html; charset=utf-8',
       'content-security-policy':
-        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+        `default-src 'none'; style-src 'unsafe-inline'; form-action ${formAction}; frame-ancestors 'none'; base-uri 'none'`,
       'x-frame-options': 'DENY',
       'referrer-policy': 'no-referrer',
     }),
@@ -498,10 +501,11 @@ export async function makeAgentOAuth(
 <h1>Authorize Agent access</h1>
 ${errorBlock}
 <p><strong>${escapeHtml(request.clientName)}</strong> wants to connect to your Anki Streak account.</p>
-<p class="detail">It will be sent back to: <span>${escapeHtml(request.redirectUri)}</span></p>
-<p>Requested access:</p>
+<p class="detail">After approval, your browser will return to <span>${escapeHtml(request.redirectUri)}</span>.</p>
+<p>Requested access</p>
 <ul>${labels}</ul>
-<p>Open <strong>Anki Streak → Settings → Agent mode</strong> on your signed-in phone and enter the pairing code shown there. Changes can only run while Agent mode is enabled and approved on the phone.</p>
+<p>Open <strong>Anki Streak → Settings → Agent mode</strong> on your phone. Enter the one-time code here within five minutes. Never paste it into a chat.</p>
+<p>You’ll approve this client on your phone before it can read or change your widget. Close the app to end the session.</p>
 <form method="post" action="/oauth/authorize">
 <input type="hidden" name="client_id" value="${escapeHtml(request.clientId)}">
 <input type="hidden" name="redirect_uri" value="${escapeHtml(request.redirectUri)}">
@@ -518,7 +522,7 @@ ${stateInput}
 <button type="submit" name="decision" value="deny">Deny</button>
 </div>
 </form>
-`), options?.status ?? 200);
+`), options?.status ?? 200, request.redirectUri);
   }
 
   function authorizationRedirect(

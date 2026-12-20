@@ -4,15 +4,17 @@ Let a user ask OpenCode or another remote MCP client to edit Anki Streak while t
 
 ## Shipped scope and operating notes
 
-The first milestone uses the [MCP SDK](../server/mcp.ts), [live relay](../server/agentRelay.ts), [OAuth service](../server/agentOAuth.ts) and [phone actor](../src/agentClient.ts). See [desktop setup](../README.md#agent-mode). Desktop OAuth uses a single-use five-minute code from the authenticated Android session. The user confirms the client and callback on the server’s consent page. This avoids needing a second Google sign-in. Registration accepts public clients with HTTP loopback callbacks. Hosted clients with remote callback URLs need a separate registration policy.
+The [MCP SDK](../server/mcp.ts), [live relay](../server/agentRelay.ts), [OAuth service](../server/agentOAuth.ts) and [phone actor](../src/agentClient.ts) support appearance changes, private portrait imports and previews. See [desktop setup](../README.md#agent-mode). Desktop OAuth uses a single-use five-minute code from the authenticated Android session. The user confirms the client and callback on the server’s consent page. This avoids needing a second Google sign-in. Registration accepts public clients with HTTP loopback callbacks. Hosted clients with remote callback URLs need a separate registration policy.
 
 The backend accepts one phone per account and up to 128 distinct writes per session. A closed phone session returns HTTP 410, preserving the account login. A lost phone can take up to 50 seconds to expire between polls. An approval prompt has a separate five-minute deadline. HTTP 401 is reserved for invalid account or MCP credentials. Signing out revokes the account’s MCP grants.
 
-Run a single Bun process and keep the existing 32 KiB request limit. Route `/mcp`, `/oauth/*`, `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource*` and `/v1/agent/*` to that process through Caddy. Leave retries disabled and allow long polls to finish. To turn off Agent mode, have the matching Caddy handler respond with 503 before the general Friends route. Restart the backend to discard all live sessions. The existing Friends database stores hashed OAuth credentials. No edit survives process restart.
+Run a single Bun process with [two internal listeners behind Caddy](turso-oauth.md#route-agent-mode-through-caddy). Only `/v1/transfer/*` accepts more than 32 KiB. The existing Friends database stores hashed OAuth credentials. Restarting the process discards outstanding requests, pairing codes and transfer links. Characters and settings already saved on the phone survive.
+
+The phone advertises image support on connect. If the first release rejects that capability with HTTP 400, the phone retries the original connect format. The agent checks the ready phone’s capabilities before using image tools. A client can always read the static image requirements.
 
 ## Effect TypeScript architecture
 
-Follow the [existing-code migration plan](effect-migration.md). The installed app runs Effect for leaderboard requests. Extend the authenticated transport with an interruptible long poll before starting the relay. The rest of the migration can proceed independently.
+Agent mode reuses the [Friends transport](../src/friendsTransport.ts) and [shared settings operation](../src/widgetSettings.ts) from the [existing-code migration](effect-migration.md).
 
 Share command, result and error schemas between app and server. XState owns session transitions. Effect owns the phone polling loop, validation, command dispatch, deadlines, cancellation and asset transfer. On Netcup, use scoped Effect services for MCP, authorization and waiting polls. Keep the Android bridge limited to platform operations. Avoid adding a Kotlin Agent mode service.
 
@@ -25,9 +27,9 @@ Share command, result and error schemas between app and server. XState owns sess
 3. The agent sends one validated patch containing both changes. The phone saves it through the same operation as the manual controls, updates the open UI, reconciles the launcher icon and requests a widget redraw.
 4. The agent reports the applied values from the phone's reply. The user can end the session and inspect the launcher. Settings survive relaunch. Agent mode starts off.
 
-Ship this path before adding file transfer. It proves that a real harness can change a real widget with the app in control.
+This path shipped in v1.14.0. Image import and preview require v1.14.1 or later.
 
-## Proposed session rules
+## Session rules
 
 - For the first release, allow one active phone session per account and one approved MCP client grant per session. Show the client name and requested access on the phone for approval. Reject a second connection instead of silently switching targets.
 - Keep the session active while the app is in the foreground, including navigation between screens. End on explicit disconnect, backgrounding, sign-out, authorization revocation, network loss or 15 minutes without user or tool activity. Poll renewals and readiness probes do not extend the session. Require fresh enablement after termination.
@@ -54,7 +56,7 @@ Keep MCP over Streamable HTTP at `/mcp`. The phone initiates all device traffic 
 | `DELETE /v1/agent/session` | End the session, cancel the waiting poll and resolve outstanding calls according to whether dispatch occurred. |
 
 - [x] Send the session ID in a header after connecting. Disable caching and automatic proxy retries for polls. Set Bun and Caddy timeouts above the 30-second hold. Verify idle polls complete through Caddy.
-- [x] Use the shared Effect client for a cancellable poll with a read timeout above 30 seconds. [Friends.kt](../host/src/main/java/Friends.kt) uses 12 seconds for ordinary requests. Share the existing credential store and origin without changing Friends timeouts. Distinguish an expired editing session from an invalid account login.
+- [x] Use the shared Effect client for a cancellable poll with a read timeout above 30 seconds. [Transport.kt](../host/src/main/java/Transport.kt) uses 45 seconds for polls and 12 seconds for ordinary requests. Share the existing credential store and origin without changing Friends timeouts. Distinguish an expired editing session from an invalid account login.
 - [x] Have the session actor interrupt the polling effect on foreground loss reported by [MainActivity.kt](../host/src/main/java/MainActivity.kt). Invalidate the local session before cancelling network work on backgrounding or destruction. Ignore late responses from earlier sessions even after a quick resume.
 - [x] Renew immediately after a 204 or after posting a result. Reject overlapping polls. Remove each waiter on delivery, timeout or cancellation. On exit, attempt deletion even if a poll is still open. Expire abandoned sessions server-side if the phone fails to renew or reply within a bounded deadline.
 - [x] Reuse [Better Auth account identity](../server/friendsServer.ts) for the phone. The existing Android Google token exchange covers phone sign-in. Use phone pairing and browser consent for OpenCode, scoped MCP OAuth authorization with PKCE and revocation. Verify that both sign-in paths resolve to the same account. Verify discovery, client registration and sign-in with a real client early. Use the mobile bearer token only between the phone and backend. Keep MCP credentials separate.
@@ -76,23 +78,30 @@ Keep MCP over Streamable HTTP at `/mcp`. The phone initiates all device traffic 
 - [x] On Android, check the deadline, foreground state and current session at the actual preference write. Serialize this check and write with session invalidation. Correlate results by session and request ID. Bound reply waits and release resources on disconnect.
 - [x] Distinguish rejected before dispatch, phone-confirmed failure, applied, and unknown after dispatch. If the reply is lost, close the session and read back state after reconnecting before proposing another edit. Never replay automatically. A redraw request does not prove the launcher displayed it.
 
-### 4. Add custom characters and previews
+### 4. Custom characters and previews
 
-- [ ] Replace the bundled-only lookup in [store.ts](../native-shell/store.ts) and the Android renderer with a catalog supporting bundled resources and app-private files. Preserve existing IDs. Define a built-in fallback launcher icon for custom characters.
-- [ ] Expose `get_character_requirements` and `create_character`. Support waiting and happy portraits, with a single image usable for both. Let the agent generate and prepare images. Validate format, decoded dimensions, total bytes and palette on the phone.
-- [ ] For OpenCode, issue short-lived single-use upload URLs bound to the approved live session. Use polls only for transfer instructions. Pair the phone’s HTTPS download with the agent’s upload and stream through the relay with backpressure and bounded concurrency. Cancel both requests if the session ends. Reverse the transfer direction for previews. Require fresh readiness for the final import after staging.
-- [ ] The [server entry point](../server/main.ts) caps the entire listener at 32 KiB. Preserve that limit. For the image phase, route only binary transfers through Caddy to a second internal listener in the same process with a larger finite limit. Enforce the byte limit while streaming and verify proxy buffering stays bounded. Advertise upload requirements to clients that lack local file access.
-- [ ] Stage files privately on the phone. Commit the character only after every required asset validates. Remove partial files on cancellation, timeout or restart. Never retain images on Netcup or log credentials, upload URLs or image contents.
-- [ ] Add `preview_widget` using the existing Android widget preview renderer. Return a bounded image to the agent. Ask before applying a proposed design unless the user already requested activation.
+- [x] [The phone catalog](../native-shell/store.ts) combines built-in IDs with private characters. A custom character uses its chosen built-in palette and launcher icon. [Android](../host/src/main/java/CustomCharacters.kt) decodes, validates and re-encodes portraits under the app’s no-backup directory. It limits the longer edge to 384 pixels and caches a smaller launcher bitmap.
+- [x] [Shared limits](../src/agentPolicy.ts) allow four uploads per session and 20 saved characters. Each image must be PNG, JPEG or WebP, 64–2048 pixels per side and at most 2 MiB. The agent can supply a file or use its own image generator.
+- [x] [The relay](../server/agentTransfers.ts) streams one transfer per session, up to eight globally. Either endpoint can arrive first. Each endpoint can be claimed once. The transfer expires in 60 seconds, with a further five seconds for Android's acknowledgement. A finished request ID returns the outcome without a spent URL.
+- [x] The phone stages images for this session, then commits the complete directory in one rename after checking the foreground session and deadline. It clears staging at session end and on app startup. Previews use the shared [Android widget renderer](../host/src/main/java/WidgetViews.kt) with synthetic totals, the default Compact layout and a 1 MiB PNG limit.
+
+| Tool | Agent action |
+| --- | --- |
+| `get_character_requirements` | Read formats, palettes and limits. Confirm that the ready phone advertises `create_character`. |
+| `begin_character_upload` | Obtain fresh readiness, then send the raw file by HTTPS PUT with `Content-Length` to the returned URL immediately. Keep URLs out of chat and logs. Check `lastTransfer` on the next ready response for this asset before continuing. |
+| `create_character` | Recheck readiness. Supply the name, palette, waiting asset and optional happy asset. A single portrait works for both moods. Keep the returned custom theme ID. |
+| `preview_widget` | Recheck readiness, specify the theme, transparency and mood, then immediately GET the one-time PNG link. Repeat with fresh readiness for the other mood. |
+| `update_widget_settings` | Activate the saved character only if requested. This needs another fresh readiness check. |
 
 ## Verification and release
 
-- [ ] Extend the [Friends E2E setup](maestro-friends.md) with a real MCP client and long-polling relay against isolated accounts over the existing loopback HTTP fixture. Drive the installed app with [Maestro](maestro.md) on one disposable emulator. Verify disabled → agent asks → enable and approve → recheck → edit → end → launcher inspection → relaunch.
-- [ ] Let an idle poll expire and verify automatic renewal. Exercise duplicate polls, cancellation, a missing renewal after a probe and an edit during the renewal gap. Verify the relay releases waiters and never delivers a rejected edit on a later poll.
-- [ ] Exercise a spent token, two simultaneous edits, duplicate IDs with matching and conflicting payloads, and an invalid mixed patch. Verify at most one application and no partial writes.
-- [ ] Cover another account, an unapproved read, revoked access, backgrounding mid-edit, a missed acknowledgement and server restart. Verify rejected changes never appear after reconnect. Verify an image larger than 32 KiB transfers successfully while an ordinary request of that size fails. Cancel mid-transfer and confirm the previous character remains intact.
-- [ ] Follow the [widget verification guide](../.agents/skills/verify-widget-refresh/SKILL.md) for publication and renderer changes. Update the model and [launcher journeys](maestro-widget.md). Check both moods, existing themes and persistence across app restarts.
-- [ ] Run `bun run check` separately from device flows. Smoke-test OpenCode and Android over HTTPS through Caddy with a disposable account. Measure Netcup memory, CPU and open connections during simultaneous transfers and after disconnect. Set limits from measurements.
-- [ ] Deploy the relay behind a disable switch. Native host and renderer work requires a [new signed stable APK](../README.md#build-an-apk). Verify the public release and download before enabling access. To roll back, disable the relay and close live sessions. Manual controls must remain usable.
+- [x] The [installed Android journey](maestro-friends.md) paired the MCP SDK with a disposable account, waited for a 30-second poll to renew, approved the client and checked the saved settings. It covered a bad mixed patch, racing edits, spent tokens and matching and conflicting request IDs.
+- [x] The same journey rejected an invalid image, delivered two portraits larger than the normal request cap, compared the two preview PNGs, rejected reused links and cancelled an unfinished upload on backgrounding. The custom portrait appeared on the launcher before reopening the app. It persisted across relaunch with Agent mode off. Denial and grant revocation ended later sessions.
+- [x] A disposable Android build and MCP SDK ran through Caddy over loopback HTTPS. OpenCode also completed browser consent and reported the server connected on that setup. The release build uses the public HTTPS origin and Google Credential Manager. The fixture used its own certificate and synthetic Google identity.
+- [x] The [widget model](../verification/widget-refresh/WidgetRefresh.tla) explored 160,625 distinct states including manual edits, resize and paired appearance changes. Disabling the freshness check violated `NoStalePublication`. The default launcher screenshot matched the reference exactly.
+- [x] On Netcup, an isolated transfer process behind Caddy handled eight concurrent 2 MiB uploads with delayed downloads. All files matched and every spent link failed. A ninth transfer was refused. Memory was 20.87 MiB before, 40.35 MiB during the sample and 26.11 MiB afterward, with a 47.5 MiB peak. The full backend measured 71.53 MiB on a separate idle startup. These are separate runs and exclude the proxy.
+- [ ] Remaining field checks include production Google account selection, interrupted mobile connectivity during acknowledgement, changing accounts while a command is in flight and device-specific launcher resizing. The emulator and isolated load run cannot establish those outcomes.
+
+Run `bun run check` separately from device flows. Follow the [APK release procedure](../README.md#build-an-apk) and verify the public release assets before enabling the [transfer route](turso-oauth.md#route-agent-mode-through-caddy). To roll back, disable the proxy routes and close live sessions. Manual controls remain available.
 
 No background delivery, persistent command queue, push service, server-side image generation or additional database service is planned.

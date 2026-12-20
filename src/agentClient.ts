@@ -1,0 +1,326 @@
+import { Clock, Deferred, Effect, Schema } from 'effect';
+import { createActor, setup, types } from 'xstate';
+import { AgentCommand, agentProtocolVersion as protocolVersion, agentRoutes as routes, theme, transparency, widgetPatch as agentPatch } from './agentProtocol';
+import { themeOrder } from './themes';
+
+const inactivity = 900_000;
+const history = 12;
+const appearance = Schema.Struct({ theme, transparency });
+const connection = Schema.Struct({ sessionId: Schema.NonEmptyString, code: Schema.NonEmptyString });
+
+export type AgentPatch = typeof agentPatch.Type;
+export type AgentView = typeof appearance.Type;
+export type AgentRequest = (
+  method: 'GET' | 'POST' | 'DELETE',
+  path: string,
+  sessionId: string | undefined,
+  body?: unknown,
+) => Effect.Effect<unknown, Error>;
+export type AgentClientOptions = {
+  request: AgentRequest;
+  guard: (sessionId: string | null) => Promise<void>;
+  read: () => { theme: string; transparency: number };
+  write: (patch: AgentPatch, sessionId: string, deadline: number) => Promise<AgentView>;
+  changed: (view: { status: 'off' | 'connecting' | 'waiting' | 'approval' | 'ready' | 'disconnected'; client: string; code: string; recent: string }) => void;
+  device?: string;
+};
+
+type Decision = 'approved' | 'denied';
+type Phase = 'off' | 'connecting' | 'awaitingApproval' | 'ready' | 'disconnected';
+type EntryKind =
+  | 'connected' | 'approval' | 'approved' | 'denied' | 'expired'
+  | 'read' | 'applied' | 'failed';
+type Entry = { kind: EntryKind; detail?: string };
+type Context = { client: string | null; entries: Entry[] };
+type Result = {
+  status: 'approved' | 'denied' | 'ready' | 'ok' | 'applied' | 'failed';
+  theme?: string;
+  transparency?: number;
+  message?: string;
+  characters?: readonly string[];
+};
+export type AgentActivity = {
+  state: Phase;
+  client: string | null;
+  entries: ReadonlyArray<Entry>;
+};
+
+const machine = setup({
+  schemas: {
+    context: types<Context>(),
+    events: {
+      enable: types<void>(),
+      connected: types<void>(),
+      failed: types<void>(),
+      prompt: types<{ client: string | null }>(),
+      active: types<void>(),
+      approved: types<void>(),
+      denied: types<void>(),
+      entry: types<{ entry: Entry }>(),
+      end: types<void>(),
+    },
+  },
+  delays: { inactivity },
+}).createMachine({
+  context: { client: null, entries: [] },
+  initial: 'off',
+  on: {
+    entry: ({ context, event }) => ({
+      context: { ...context, entries: [...context.entries, event.entry].slice(-history) },
+    }),
+  },
+  states: {
+    off: {
+      on: {
+        enable: { target: 'connecting', context: () => ({ client: null, entries: [] }) },
+      },
+    },
+    connecting: {
+      on: {
+        connected: { target: 'ready' },
+        failed: { target: 'disconnected' },
+        end: { target: 'disconnected' },
+      },
+    },
+    awaitingApproval: {
+      after: { inactivity: { target: 'disconnected' } },
+      on: {
+        approved: { target: 'ready' },
+        denied: { target: 'disconnected' },
+        end: { target: 'disconnected' },
+      },
+    },
+    ready: {
+      after: { inactivity: { target: 'disconnected' } },
+      on: {
+        prompt: {
+          target: 'awaitingApproval',
+          context: ({ context, event }) => ({ ...context, client: event.client }),
+        },
+        active: { target: 'ready', reenter: true },
+        end: { target: 'disconnected' },
+      },
+    },
+    disconnected: {
+      on: {
+        enable: { target: 'connecting', context: () => ({ client: null, entries: [] }) },
+      },
+    },
+  },
+});
+
+const describe = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+export function makeAgentClient(options: AgentClientOptions) {
+  const { request, guard, read, write, changed, device = 'android' } = options;
+  const actor = createActor(machine);
+  let active = false;
+  let session: string | null = null;
+  let generation = 0;
+  let fiber: ReturnType<typeof Effect.runFork> | undefined;
+  let approval: Deferred.Deferred<Decision> | undefined;
+  let code = '';
+  let approved = false;
+
+  const record = (kind: EntryKind, detail?: string) => {
+    actor.send({ type: 'entry', entry: detail === undefined ? { kind } : { kind, detail } });
+  };
+
+  const invalidate = () => {
+    active = false;
+    void guard(null).catch(() => undefined);
+    generation += 1;
+    const ended = session;
+    session = null;
+    if (approval) Deferred.doneUnsafe(approval, Effect.succeed<Decision>('denied'));
+    approval = undefined;
+    return ended;
+  };
+
+  const remove = (sessionId: string) => {
+    Effect.runFork(request('DELETE', routes.session, sessionId).pipe(Effect.ignore));
+  };
+
+  const release = () => {
+    if (!active) return;
+    const ended = invalidate();
+    fiber?.interruptUnsafe();
+    fiber = undefined;
+    if (ended) remove(ended);
+  };
+
+  const abandon = () => {
+    const ended = invalidate();
+    if (ended) remove(ended);
+  };
+
+  actor.subscribe(({ value, context }) => {
+    if (value === 'disconnected') release();
+    const status = value === 'awaitingApproval' ? 'approval' : value === 'ready' && !approved ? 'waiting' : value;
+    changed({
+      status,
+      client: context.client ?? '',
+      code: status === 'waiting' ? code : '',
+      recent: context.entries.at(-1)?.kind ?? '',
+    });
+  });
+  actor.start();
+
+  const post = Effect.fnUntraced(function*(sessionId: string, requestId: string, result: Result) {
+    yield* request('POST', routes.result, sessionId, { requestId, result });
+  });
+
+  const dispatch = Effect.fnUntraced(function*(command: typeof AgentCommand.Type, sessionId: string, current: number) {
+    if (approved === (command.kind === 'approve')) return yield* Effect.fail('unexpected-command' as const);
+    if (command.deadline <= (yield* Clock.currentTimeMillis)) return yield* Effect.fail('expired-command' as const);
+    switch (command.kind) {
+      case 'approve': {
+        const decision = Deferred.makeUnsafe<Decision>();
+        approval = decision;
+        record('approval', command.client);
+        actor.send({ type: 'prompt', client: command.client ?? null });
+        const remaining = command.deadline - (yield* Clock.currentTimeMillis);
+        const outcome = remaining <= 0
+          ? 'expired'
+          : yield* Effect.race(
+            Deferred.await(decision).pipe(Effect.map((value) => value)),
+            Effect.sleep(remaining).pipe(Effect.as('expired' as const)),
+          );
+        if (approval === decision) approval = undefined;
+        if (!active || current !== generation) return;
+        if (outcome === 'expired') {
+          record('expired');
+          yield* post(sessionId, command.requestId, { status: 'failed', message: 'Approval expired' });
+          actor.send({ type: 'denied' });
+          return;
+        }
+        if (outcome === 'approved') {
+          yield* Effect.tryPromise(() => guard(sessionId));
+          approved = true;
+        }
+        record(outcome);
+        yield* post(sessionId, command.requestId, { status: outcome });
+        actor.send({ type: outcome === 'approved' ? 'approved' : 'denied' });
+        return;
+      }
+      case 'probe': {
+        yield* post(sessionId, command.requestId, { status: 'ready' });
+        return;
+      }
+      case 'read': {
+        actor.send({ type: 'active' });
+        const view = yield* Schema.decodeUnknownEffect(appearance)(read());
+        yield* post(sessionId, command.requestId, { status: 'ok', characters: themeOrder, theme: view.theme, transparency: view.transparency });
+        record('read');
+        return;
+      }
+      case 'update': {
+        const remaining = command.deadline - (yield* Clock.currentTimeMillis);
+        if (remaining <= 0) {
+          record('expired');
+          yield* post(sessionId, command.requestId, { status: 'failed', message: 'Deadline passed' });
+          return;
+        }
+        const decoded = yield* Schema.decodeUnknownEffect(agentPatch)(command.patch ?? {}).pipe(
+          Effect.map((patch) => ({ ok: true as const, patch })),
+          Effect.catch((error) => Effect.succeed({ ok: false as const, message: describe(error) })),
+        );
+        if (!decoded.ok) {
+          record('failed', decoded.message);
+          yield* post(sessionId, command.requestId, { status: 'failed', message: decoded.message });
+          return;
+        }
+        actor.send({ type: 'active' });
+        const written = yield* Effect.tryPromise(() => write(decoded.patch, sessionId, command.deadline)).pipe(
+          Effect.map((view) => ({ ok: true as const, view })),
+          Effect.catch((error) => Effect.succeed({ ok: false as const, message: describe(error) })),
+        );
+        if (!written.ok) {
+          record('failed', written.message);
+          yield* post(sessionId, command.requestId, { status: 'failed', message: written.message });
+          return;
+        }
+        const view = yield* Schema.decodeUnknownEffect(appearance)(written.view);
+        record('applied');
+        yield* post(sessionId, command.requestId, { status: 'applied', theme: view.theme, transparency: view.transparency });
+        return;
+      }
+    }
+  });
+
+  const poll = Effect.fnUntraced(function*(sessionId: string, current: number) {
+    while (active && current === generation) {
+      const reply = yield* request('GET', routes.next, sessionId);
+      if (!active || current !== generation) return;
+      if (reply === null || reply === undefined) continue;
+      const command = yield* Schema.decodeUnknownEffect(AgentCommand)(reply);
+      yield* dispatch(command, sessionId, current);
+    }
+  });
+
+  const cycle = Effect.fnUntraced(function*(current: number) {
+    const reply = yield* request('POST', routes.connect, undefined, { version: protocolVersion, device });
+    const { sessionId, code: pairing } = yield* Schema.decodeUnknownEffect(connection)(reply);
+    code = pairing;
+    if (!active || current !== generation) {
+      yield* request('DELETE', routes.session, sessionId).pipe(Effect.ignore);
+      return;
+    }
+    session = sessionId;
+    record('connected');
+    actor.send({ type: 'connected' });
+    yield* poll(sessionId, current);
+  });
+
+  function start() {
+    if (active) return;
+    active = true;
+    approved = false;
+    session = null;
+    generation += 1;
+    const current = generation;
+    actor.send({ type: 'enable' });
+    fiber = Effect.runFork(cycle(current).pipe(
+      Effect.catch((error) => Effect.sync(() => {
+        if (current !== generation) return;
+        abandon();
+        record('failed', describe(error));
+        actor.send({ type: 'end' });
+      })),
+    ));
+  }
+
+  function stop() {
+    actor.send({ type: 'end' });
+    release();
+    actor.stop();
+  }
+
+  function decide(value: Decision) {
+    const pending = approval;
+    if (!pending) return;
+    approval = undefined;
+    Deferred.doneUnsafe(pending, Effect.succeed(value));
+  }
+
+  function activity(): AgentActivity {
+    const snapshot = actor.getSnapshot();
+    return {
+      state: snapshot.value,
+      client: snapshot.context.client,
+      entries: snapshot.context.entries,
+    };
+  }
+
+  return {
+    start,
+    stop,
+    approve() {
+      decide('approved');
+    },
+    deny() {
+      decide('denied');
+    },
+    activity,
+  };
+}

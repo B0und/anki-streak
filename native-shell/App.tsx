@@ -25,6 +25,8 @@ import {
   local,
   t,
   awards,
+  agentActive,
+  agentAction,
 } from './store';
 
 const tabs = ['home', 'widget', 'progress', 'leaderboards', 'settings'] as const;
@@ -289,6 +291,9 @@ function Screen() {
             ? 'Anki Streak'
             : settingsTitle(page() === 'layouts' ? 'widgetLayouts' : page())}
         </Text>
+        <If when={agentActive() && page() !== 'agent'}>
+          <Button label={local('End session', 'Завершить сеанс')} tap={() => agentAction('stop')} />
+        </If>
         <If when={page() === 'home' && state().savedHome && (state().checkingStudy || state().refreshing)}>
           <StudyRefresh />
         </If>

@@ -90,7 +90,9 @@ class Updates(private val context: Context) {
 
   fun prepareInstalledChannel() {
     if (!allowDownload()) return
-    val stable = !installedPackage().versionName.orEmpty().contains("-beta.")
+    val stable = evaluateUpdater(context, JSONObject()
+      .put("op", "channel").put("installed", installedPackage().versionName.orEmpty()))
+      .getBoolean("stable")
     val release = checkRelease(stable)
     if (allowDownload()) prepareRelease(release, true) {}
   }
@@ -100,12 +102,16 @@ class Updates(private val context: Context) {
   fun checkRelease(stable: Boolean): org.json.JSONObject {
     val installed = installedPackage()
     require(installed.signerDigests() == setOf(RELEASE_CERTIFICATE))
-    val api = "https://api.github.com/repos/B0und/anki-streak/releases"
-    val request = URI(api + if (stable) "/latest" else "?per_page=100").toURL().openConnection() as HttpsURLConnection
+    val current = installed.versionName.orEmpty()
+    val channel = evaluateUpdater(context, JSONObject()
+      .put("op", "channel").put("installed", current)
+      .put("requested", if (stable) "stable" else "beta"))
+    require(channel.getBoolean("stable") == stable)
+    val api = "https://api.github.com/repos/B0und/anki-streak/releases" + channel.getString("releasesPath")
+    val request = URI(api).toURL().openConnection() as HttpsURLConnection
     request.connectTimeout = 15000
     request.readTimeout = 15000
     val body = try { request.inputStream.bufferedReader().use { it.readText() } } finally { request.disconnect() }
-    val current = installed.versionName.orEmpty()
     val selected = evaluateUpdater(context, JSONObject()
       .put("op", "select").put("stable", stable).put("installed", current).put("body", body))
     if (selected.optString("kind") == "current") error("current")
@@ -136,17 +142,25 @@ class Updates(private val context: Context) {
 
   fun download(stable: Boolean, version: String, auto: Boolean = false, progress: (org.json.JSONObject) -> Unit): File {
     val tag = "v$version"
-    require(releaseTag.matches(tag) && version.contains("-beta.") != stable) { "current" }
-    val previous = offered?.takeIf { it.getString("version") == version }
+    val previous = offered?.takeIf { it.optString("version") == version }
     // Automatic preparation immediately follows a release check. A manual install
     // can happen much later, after the same tag has received a refreshed APK.
-    val release = if (auto && previous != null) previous else try {
-      checkRelease(stable)
-    } catch (failure: java.io.IOException) {
-      if (previous == null || !file(tag).isFile) throw failure
-      previous
+    val cached = releaseTag.matches(tag) && file(tag).isFile
+    val source = evaluateUpdater(context, JSONObject()
+      .put("op", "source").put("auto", auto).put("stable", stable).put("version", version)
+      .put("offeredVersion", previous?.optString("version") ?: JSONObject.NULL)
+      .put("cached", cached))
+    val release = when (source.getString("action")) {
+      "useOffered" -> requireNotNull(previous)
+      "check", "checkOrFallback" -> try {
+        checkRelease(stable)
+      } catch (failure: java.io.IOException) {
+        if (previous == null || !file(tag).isFile) throw failure
+        previous
+      }
+      else -> error("current")
     }
-    if (release.getString("version") != version) error("current")
+    if (release.optString("version") != version) error("current")
     return prepareRelease(release, auto, progress)
   }
 
@@ -216,11 +230,15 @@ class Updates(private val context: Context) {
 
 }
 
+private const val MAX_APK_REDIRECTS = 3
+private val redirectStatuses = setOf(301, 302, 303, 307, 308)
+
 private fun downloadApk(
   tag: String, expectedSize: Long, file: File, expectedDigest: String, progress: (org.json.JSONObject) -> Unit
 ) {
   var url = URI("https://github.com/B0und/anki-streak/releases/download/$tag/Anki-Streak.apk")
-  repeat(4) {
+  var redirects = 0
+  while (true) {
     require(url.scheme == "https" && url.userInfo == null && url.port == -1)
     require(url.host == "github.com" || url.host == "release-assets.githubusercontent.com")
     val connection = url.toURL().openConnection() as HttpsURLConnection
@@ -229,11 +247,16 @@ private fun downloadApk(
     connection.readTimeout = 30_000
     connection.setRequestProperty("Accept-Encoding", "identity")
     try {
-      when (connection.responseCode) {
-        301, 302, 303, 307, 308 -> {
+      val status = connection.responseCode
+      when {
+        status in redirectStatuses -> {
+          // Redirects and progress stay native: a policy call per hop or chunk would start a
+          // JavaScript engine for every one of them.
+          if (redirects >= MAX_APK_REDIRECTS) error("Too many APK download redirects")
           url = url.resolve(requireNotNull(connection.getHeaderField("Location")))
+          redirects += 1
         }
-        200 -> {
+        status == 200 -> {
           val digest = MessageDigest.getInstance("SHA-256")
           var total = 0L
           val started = android.os.SystemClock.elapsedRealtime()
@@ -259,13 +282,12 @@ private fun downloadApk(
           check(total == expectedSize && digest.digest().toHex() == expectedDigest)
           return
         }
-        else -> error("GitHub APK download failed with HTTP ${connection.responseCode}")
+        else -> error("GitHub APK download failed with HTTP $status")
       }
     } finally {
       connection.disconnect()
     }
   }
-  error("Too many APK download redirects")
 }
 
 private val signingFlags: Int
@@ -297,8 +319,20 @@ class UpdateJob : android.app.job.JobService() {
     val handler = android.os.Handler(mainLooper)
     thread = kotlin.concurrent.thread(name = "update-prefetch") {
       val worker = Thread.currentThread()
-      val retry = runCatching { Updates(applicationContext).prepareInstalledChannel() }
-        .exceptionOrNull() is java.io.IOException
+      val outcome = try {
+        Updates(applicationContext).prepareInstalledChannel()
+        "ok"
+      } catch (_: java.io.IOException) {
+        "io"
+      } catch (_: InterruptedException) {
+        "cancelled"
+      } catch (_: Throwable) {
+        "other"
+      }
+      val retry = runCatching {
+        evaluateUpdater(applicationContext, JSONObject().put("op", "job").put("outcome", outcome))
+          .getBoolean("reschedule")
+      }.getOrDefault(outcome == "io")
       handler.post {
         if (worker === thread) {
           thread = null

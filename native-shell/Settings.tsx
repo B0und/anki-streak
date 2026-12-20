@@ -20,6 +20,7 @@ import {
   apkMessage,
   targets,
   excludedCount,
+  exclude,
   openRefreshSetup,
   refreshWorking,
   refreshBlocked,
@@ -28,6 +29,7 @@ import { Button, Card, Choices, Label, row } from './ui';
 import { Icon } from './art';
 import { GoalEditor, goalsTitle } from './Goals';
 import { RefreshSetup } from './RefreshSetup';
+import { Agent, agentSummary, agentTitle } from './Agent';
 import type { iconPaths } from './iconPaths';
 
 export function settingsTitle(page: string) {
@@ -35,6 +37,7 @@ export function settingsTitle(page: string) {
   if (page === 'goals') return goalsTitle();
   if (page === 'rewards') return local('Celebrations', 'Празднования');
   if (page === 'refreshSetup') return t('refreshSetupTitle');
+  if (page === 'agent') return agentTitle();
   return t(page);
 }
 const milestone = () => state().prefs.milestone || 'firstReview';
@@ -95,6 +98,8 @@ function summary(id: string) {
         access() +
         (state().activity.kind === 'ready' && state().lastCheck ? ' · ' + state().lastCheck : '')
       );
+    case 'agent':
+      return agentSummary();
     default:
       return state().update ? releaseDetail() : t(installedChannel) + ' · ' + version.split('-')[0];
   }
@@ -111,6 +116,7 @@ const sections: { page: string; icon: keyof typeof iconPaths; light: string; dar
     { page: 'excludedDueDecks', icon: 'layers', light: '#24669A', dark: '#9BD3FF' },
   ],
   [
+    { page: 'agent', icon: 'globe-2', light: '#6040A0', dark: '#CEBFFF' },
     { page: 'sync', icon: 'refresh-ccw', light: '#006C60', dark: '#8EF0DC' },
     { page: 'updates', icon: 'download', light: '#24669A', dark: '#9BD3FF' },
   ],
@@ -263,10 +269,6 @@ function Overview() {
       </Each>
     </View>
   );
-}
-function exclude(excluded: string[]) {
-  change({ excluded });
-  post('excluded', excluded);
 }
 function Decks() {
   const filtered = computed(() =>
@@ -674,6 +676,9 @@ export function Settings() {
       </If>
       <If when={state().page === 'refreshSetup'}>
         <RefreshSetup />
+      </If>
+      <If when={state().page === 'agent'}>
+        <Agent />
       </If>
     </View>
   );

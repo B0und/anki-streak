@@ -3,7 +3,8 @@ package com.ankistreak.anime
 import org.json.JSONObject
 import kotlin.math.*
 
-internal fun sizeClass(w: Float, h: Float) = if (h >= 150 && h >= w * .52f) "tall" else "compact"
+internal fun sizeClass(w: Float, h: Float) =
+  if (h >= WidgetLayoutModel.tallMinHeight && h >= w * WidgetLayoutModel.tallMinAspect) "tall" else "compact"
 
 internal data class WidgetCard(
   val w: Float, val h: Float, val layout: String, val data: JSONObject,
@@ -13,28 +14,29 @@ internal data class WidgetCard(
   fun label(id: String) = labels.getString(id)
   val ready = data.optString("kind") == "ready"
   val tall = sizeClass(w,h) == "tall"
-  val narrow = w < 240
+  val narrow = w < WidgetLayoutModel.narrowWidth
   val quests = ready && layout == "dailyQuests"
   val week = ready && tall && layout == "current"
   val pulse = ready && !tall && layout == "studyPulse"
   val aspect = palette.getJSONObject("aspect").getDouble(if (happy) "happy" else "waiting").toFloat()
-  val margin = if (narrow) 10f else 16f
-  val questFooter = if (tall && quests && h >= 126) (if (narrow) 44f else 52f) else 0f
-  val weekFooter = if (week) (if (narrow) 36f else 46f) else 0f
+  val margin = if (narrow) WidgetLayoutModel.cardMarginNarrow else WidgetLayoutModel.cardMargin
+  val questFooter = if (tall && quests && h >= WidgetLayoutModel.questFooterMinHeight)
+    (if (narrow) WidgetLayoutModel.questFooterHeightNarrow else WidgetLayoutModel.questFooterHeight) else 0f
+  val weekFooter = if (week) (if (narrow) WidgetLayoutModel.weekFooterHeightNarrow else WidgetLayoutModel.weekFooterHeight) else 0f
   val available = h - questFooter - weekFooter
-  val short = (if (quests) available else h) < 100
-  val stacked = tall && available >= max(230f, w * .82f)
-  val textHeight = if (stacked) available * .42f else available
-  val weekWidth = floor((w - 2*margin - 8) * .48f)
+  val short = (if (quests) available else h) < WidgetLayoutModel.shortMaxHeight
+  val stacked = tall && available >= max(WidgetLayoutModel.stackedMinHeight, w * WidgetLayoutModel.stackedMinAspect)
+  val textHeight = if (stacked) available * WidgetLayoutModel.stackedTextHeightFactor else available
+  val weekWidth = floor((w - 2*margin - WidgetLayoutModel.weekPortraitGap) * WidgetLayoutModel.weekWidthFactor)
   val imageLimit = when {
-    week -> w - 2*margin - weekWidth - 8
-    stacked -> w * .88f
-    !tall -> w * .46f
-    quests -> w * .55f
-    else -> w * .59f
+    week -> w - 2*margin - weekWidth - WidgetLayoutModel.weekPortraitGap
+    stacked -> w * WidgetLayoutModel.stackedImageWidthFactor
+    !tall -> w * WidgetLayoutModel.compactImageWidthFactor
+    quests -> w * WidgetLayoutModel.questImageWidthFactor
+    else -> w * WidgetLayoutModel.imageWidthFactor
   }
-  val imageHeight = max(1f, min(if (stacked && !week) available - textHeight else available - 10,
-    (imageLimit - if (week) 0 else 6) / aspect))
+  val imageHeight = max(1f, min(if (stacked && !week) available - textHeight else available - WidgetLayoutModel.imageHeightInset,
+    (imageLimit - if (week) 0f else WidgetLayoutModel.portraitFitInset) / aspect))
   val textWidth = max(1f, w - (if (stacked) margin else imageLimit) - margin)
   val today = data.optInt("today")
   val streak = data.optInt("streak")
@@ -62,20 +64,28 @@ internal data class WidgetCard(
   val reviews = data.optInt("dailyReviewed").toString()
   val newCards = data.optInt("dailyLearned").toString()
   val averages = label("widgetAverages").replace("{reviews}",reviews).replace("{learned}",newCards)
-  val numberMax = when { tall && narrow -> 42f; tall -> 64f; short -> 34f; else -> 52f }
-  val valueSize = minOf(numberMax, textWidth/max(1f,value.length*.63f),
-    textHeight * when { !short -> .45f; layout == "current" -> .29f; else -> .35f })
-  val labelSize = if (narrow || short) 11f else 15f
-  val weekGap = if(narrow) 7f else 10f
-  val weekCaptionSize = min(labelSize,weekWidth/max(1f,caption.length*.55f))
-  val streakSize = min(if(narrow) 14f else 18f,weekWidth/max(1f,secondary.length*.51f))
-  val weekArea = available-ceil(streakSize*1.25f)-weekGap-4
-  val weekFont = max(1f,minOf(numberMax,weekWidth/max(1f,value.length*.63f),(weekArea-weekCaptionSize*1.3f)/1.08f))
-  val pulseInset = if(narrow) 8f else 12f
-  val rail = floor(min(w*.285f,h*1.15f))
-  val pulsePortrait = min(h-pulseInset,(rail-pulseInset*.8f)/aspect)
-  val pulseFooter = (h*.42f).roundToInt().toFloat()
-  val pulseFont = min((h-pulseFooter)*.57f,(w-rail-pulseInset)*.45f/(value.length*.62f))
+  val numberMax = when {
+    tall && narrow -> WidgetLayoutModel.numberMaxTallNarrow
+    tall -> WidgetLayoutModel.numberMaxTall
+    short -> WidgetLayoutModel.numberMaxShort
+    else -> WidgetLayoutModel.numberMaxCompact
+  }
+  val valueSize = minOf(numberMax, textWidth/max(1f,value.length*WidgetLayoutModel.valueCharFactor),
+    textHeight * when { !short -> WidgetLayoutModel.valueHeightFactor; layout == "current" -> WidgetLayoutModel.valueHeightFactorCurrent; else -> WidgetLayoutModel.valueHeightFactorOther })
+  val labelSize = if (narrow || short) WidgetLayoutModel.labelSizeSmall else WidgetLayoutModel.labelSize
+  val weekGap = if(narrow) WidgetLayoutModel.weekGapNarrow else WidgetLayoutModel.weekGap
+  val weekCaptionSize = min(labelSize,weekWidth/max(1f,caption.length*WidgetLayoutModel.weekCaptionCharFactor))
+  val streakSize = min(if(narrow) WidgetLayoutModel.streakSizeNarrow else WidgetLayoutModel.streakSize,
+    weekWidth/max(1f,secondary.length*WidgetLayoutModel.streakCharFactor))
+  val weekArea = available-ceil(streakSize*WidgetLayoutModel.weekStreakHeightFactor)-weekGap-WidgetLayoutModel.weekAreaGap
+  val weekFont = max(1f,minOf(numberMax,weekWidth/max(1f,value.length*WidgetLayoutModel.valueCharFactor),
+    (weekArea-weekCaptionSize*WidgetLayoutModel.weekCaptionHeightFactor)/WidgetLayoutModel.weekFontHeightFactor))
+  val pulseInset = if(narrow) WidgetLayoutModel.pulseInsetNarrow else WidgetLayoutModel.pulseInset
+  val rail = floor(min(w*WidgetLayoutModel.pulseRailWidthFactor,h*WidgetLayoutModel.pulseRailHeightFactor))
+  val pulsePortrait = min(h-pulseInset,(rail-pulseInset*WidgetLayoutModel.pulseRailInsetFactor)/aspect)
+  val pulseFooter = (h*WidgetLayoutModel.pulseFooterFactor).roundToInt().toFloat()
+  val pulseFont = min((h-pulseFooter)*WidgetLayoutModel.pulseFontHeightFactor,
+    (w-rail-pulseInset)*WidgetLayoutModel.pulseFontWidthFactor/(value.length*WidgetLayoutModel.pulseFontCharFactor))
   fun day(index: Int): String {
     val history = data.optJSONObject("history")
     val counts = history?.optJSONArray("counts")

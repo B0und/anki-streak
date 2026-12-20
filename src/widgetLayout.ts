@@ -18,6 +18,46 @@ export const widgetLayout = {
   cardRadius: 20,
   portraitEndPadding: 6,
 
+  // Launcher size classes and the thresholds that select a layout variant.
+  tallMinHeight: 150,
+  tallMinAspect: 0.52,
+  narrowWidth: 240,
+
+  // Card margins, footer heights and the compact stacked summary.
+  cardMarginNarrow: 10,
+  cardMargin: 16,
+  questFooterMinHeight: 126,
+  questFooterHeightNarrow: 44,
+  questFooterHeight: 52,
+  weekFooterHeightNarrow: 36,
+  weekFooterHeight: 46,
+  shortMaxHeight: 100,
+  stackedMinHeight: 230,
+  stackedMinAspect: 0.82,
+  stackedTextHeightFactor: 0.42,
+
+  // Portrait and summary column proportions.
+  weekPortraitGap: 8,
+  weekWidthFactor: 0.48,
+  stackedImageWidthFactor: 0.88,
+  compactImageWidthFactor: 0.46,
+  questImageWidthFactor: 0.55,
+  imageWidthFactor: 0.59,
+  imageHeightInset: 10,
+  portraitFitInset: 6,
+
+  // Value and caption typesetting.
+  valueCharFactor: 0.63,
+  numberMaxTallNarrow: 42,
+  numberMaxTall: 64,
+  numberMaxShort: 34,
+  numberMaxCompact: 52,
+  valueHeightFactor: 0.45,
+  valueHeightFactorCurrent: 0.29,
+  valueHeightFactorOther: 0.35,
+  labelSizeSmall: 11,
+  labelSize: 15,
+
   // Status row shown while the snapshot is loading or the review data is unusable.
   unreadyRowMaxWidth: 260,
   unreadyNarrowImageWidth: 49,
@@ -60,6 +100,15 @@ export const widgetLayout = {
 
   // Week footer: seven day bars plus the caption above the reviewed count.
   weekCaptionHeightFactor: 1.3,
+  weekGapNarrow: 7,
+  weekGap: 10,
+  weekCaptionCharFactor: 0.55,
+  weekStreakHeightFactor: 1.25,
+  weekAreaGap: 4,
+  weekFontHeightFactor: 1.08,
+  streakSizeNarrow: 14,
+  streakSize: 18,
+  streakCharFactor: 0.51,
   weekBarGapNarrow: 5,
   weekBarGap: 6,
   weekBarHeight: 5,
@@ -76,6 +125,15 @@ export const widgetLayout = {
 
   // Study Pulse header, footer cells and portrait rail.
   pulseRadius: 11,
+  pulseInsetNarrow: 8,
+  pulseInset: 12,
+  pulseFooterFactor: 0.42,
+  pulseRailWidthFactor: 0.285,
+  pulseRailHeightFactor: 1.15,
+  pulseRailInsetFactor: 0.8,
+  pulseFontHeightFactor: 0.57,
+  pulseFontWidthFactor: 0.45,
+  pulseFontCharFactor: 0.62,
   pulseHeaderTop: 2,
   pulseCellMax: 70,
   pulseIconMax: 10,

@@ -42,7 +42,7 @@ See [Google sign-in with Turso](docs/turso-oauth.md#run-the-leaderboard-server) 
 
 ## Agent mode
 
-A desktop MCP client can read the available characters and change your widget’s character and background transparency. Study data, friends and account controls stay private. The phone must be open and connected for every edit.
+Use OpenCode or another desktop MCP client to add a character, preview both moods or change your widget’s character and background transparency. Your phone must be open and connected for every change. The agent can see widget appearance and sample previews. It has no access to study history, friends or account controls.
 
 1. Open **Settings → Agent mode** and sign in. You can skip creating a Friends profile.
 2. Enable Agent mode. Keep Anki Streak in the foreground.
@@ -61,9 +61,19 @@ A desktop MCP client can read the available characters and change your widget’
 ```
 
 4. On your computer, check the page address starts with `https://192.145.45.73/`. Enter your phone’s one-time code there within five minutes. Never send the code to a chat.
-5. Ask your agent to “Set my character to Emilia and background transparency to 50%.” Approve the named client on your phone, then have the agent check readiness again.
+5. Ask your agent to “Set my character to Emilia and background transparency to 50%.” Approve the named client on your phone. The agent checks that your phone is ready before each change.
 
-End the session at any time or switch away from the app. A new session requires approval again. Signing out revokes linked MCP grants. See the [protocol and verification notes](docs/agent-mode.md).
+End the session at any time or switch away from the app. There’s no queue for later. On your next session the linked client needs your approval again. Signing out revokes its access. Hosted clients that require a public OAuth callback aren't supported yet.
+
+### Add a custom character
+
+Give your agent access to the artwork, or ask it to generate the images if it has an image tool. For example, try this request.
+
+> Add a character named Fern using waiting.png and happy.png. Use Miku’s colors. Show me both previews at 30% transparency and wait for me to approve before switching.
+
+You can use one image for both moods. Use a PNG, JPEG or WebP up to 2 MiB with each side between 64 and 2048 pixels. The client needs to be able to upload files and download previews. The phone renders previews with sample numbers. Creating a character saves it in **Widget → Character** without changing the active widget.
+
+The phone stores up to 20 custom characters privately, with the longest edge scaled to at most 384 pixels. Choose a built-in palette for the colors and launcher icon. The relay streams the images without saving them. Each session allows four portrait uploads. See the [protocol and verification notes](docs/agent-mode.md).
 
 ## Update the app
 

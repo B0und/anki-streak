@@ -1,6 +1,6 @@
 import { Context, DateTime, Effect, Layer, Schema } from 'effect';
 
-import type { createdInvite, friendsBoard, googleChallenge, invitePreview, profileUpdate, streakReport } from '../src/friendsProtocol';
+import type { createdInvite, friendsBoard, googleChallenge, inviteLookup, inviteStatus, profileUpdate, streakReport } from '../src/friendsProtocol';
 import { FriendsAuth, type FriendsAuthError } from './friendsAuth';
 import { FriendsRepository, type FriendsStoreError } from './friendsStore';
 
@@ -8,7 +8,7 @@ type Board = typeof friendsBoard.Type;
 type Report = typeof streakReport.Type;
 type ProfileUpdate = typeof profileUpdate.Type;
 type CreatedInvite = typeof createdInvite.Type;
-type InvitePreview = typeof invitePreview.Type;
+type InviteLookup = typeof inviteLookup.Type;
 type Challenge = typeof googleChallenge.Type;
 
 export class RateLimitExceeded extends Schema.TaggedError<RateLimitExceeded>()('RateLimitExceeded', {}) {}
@@ -31,8 +31,8 @@ export class FriendsWorkflows extends Context.Service<FriendsWorkflows, {
   createInvite(accountId: string): Effect.Effect<CreatedInvite, RateLimitExceeded | InviteConflict | FriendsStoreError>;
   previewInvite(
     accountId: string,
-    code: string,
-  ): Effect.Effect<InvitePreview, RateLimitExceeded | InviteNotFound | FriendsStoreError>;
+    lookup: InviteLookup,
+  ): Effect.Effect<typeof inviteStatus.Type, RateLimitExceeded | InviteNotFound | FriendsStoreError>;
   acceptInvite(
     accountId: string,
     code: string,
@@ -41,6 +41,8 @@ export class FriendsWorkflows extends Context.Service<FriendsWorkflows, {
   signOut(token: string): Effect.Effect<void, FriendsAuthError>;
   deleteAccount(token: string): Effect.Effect<void, AccountDeletionConflict | FriendsAuthError>;
 }>()('anki-streak/FriendsWorkflows') {}
+
+const validReportTime = (payload: Report, now: number) => payload.observedAt <= now + 5 * 60_000;
 
 function permit(limit: number) {
   const calls = new Map<string, number>();
@@ -90,13 +92,14 @@ export function makeFriendsWorkflowsLayer(config: { googleClientId: string }) {
 
       const updateProfile = Effect.fnUntraced(function*(accountId: string, update: ProfileUpdate) {
         const now = yield* currentTime;
-        yield* repository.profile(accountId, update.name, update.sharing);
+        const current = update.sharing && update.report && validReportTime(update.report, now) ? update.report : undefined;
+        yield* repository.profile(accountId, update.name, update.sharing, current);
         return yield* repository.board(accountId, now);
       });
 
       const report = Effect.fnUntraced(function*(accountId: string, payload: Report) {
         const now = yield* currentTime;
-        if (payload.observedAt > now + 5 * 60_000) return yield* new InvalidReport();
+        if (!validReportTime(payload, now)) return yield* new InvalidReport();
         yield* repository.report(accountId, payload);
       });
 
@@ -108,12 +111,13 @@ export function makeFriendsWorkflowsLayer(config: { googleClientId: string }) {
         return invite;
       });
 
-      const previewInvite = Effect.fnUntraced(function*(accountId: string, code: string) {
+      const previewInvite = Effect.fnUntraced(function*(accountId: string, { code, includeAccepted }: InviteLookup) {
         const now = yield* currentTime;
         if (!allowInvite(accountId, now)) return yield* new RateLimitExceeded();
         const invite = yield* repository.preview(accountId, code, now);
-        if (!invite) return yield* new InviteNotFound();
-        return invite;
+        if (!invite || (invite.accepted && !includeAccepted)) return yield* new InviteNotFound();
+        if (invite.accepted) return yield* repository.board(accountId, now);
+        return { name: invite.name };
       });
 
       const acceptInvite = Effect.fnUntraced(function*(accountId: string, code: string) {

@@ -8,6 +8,8 @@ appId: com.ankistreak.anime
 - assertTrue: ${output.fixtureOk}
 - launchApp:
     clearState: true
+    permissions:
+      com.ichi2.anki.permission.READ_WRITE_DATABASE: allow
 - extendedWaitUntil:
     visible: "Skip|Not now|Settings"
     timeout: 15000
@@ -21,6 +23,9 @@ appId: com.ankistreak.anime
     optional: true
 
 # Alice signs in and creates her profile.
+- extendedWaitUntil:
+    visible: "Cards today"
+    timeout: 15000
 - runScript:
     file: fixture.js
     env:
@@ -55,6 +60,9 @@ appId: com.ankistreak.anime
 - hideKeyboard
 - tapOn: "Create profile"
 - assertVisible: "Invites"
+- tapOn: "Back"
+- assertVisible: "1[.] You"
+- tapOn: "Add friends"
 
 # Generate an invite through the real app and read its server-issued code.
 - tapOn: "Share invite link"
@@ -97,10 +105,17 @@ appId: com.ankistreak.anime
 - hideKeyboard
 - tapOn: "Check code"
 - assertVisible: "Add Alice as a friend[?]"
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: lose-acceptance
 - tapOn: "Add friend"
 - assertVisible: "Friend added."
 - assertVisible: "([0-9]+[.] )?Alice"
 - tapOn: "Done"
+- tapOn: "Refresh"
+- assertVisible: "Alice"
+- assertNotVisible: "Add Alice as a friend[?]"
 - tapOn: "Back"
 - assertVisible: "([0-9]+[.] )?Alice"
 
@@ -165,3 +180,20 @@ appId: com.ankistreak.anime
 - tapOn: "Back"
 - assertVisible: "Invite a friend to compare your Anki streaks."
 - assertNotVisible: "([0-9]+[.] )?Alice"
+
+# The explicit local fallback clears the saved login even when the server is unreachable.
+- tapOn: "Add friends"
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: signout-unavailable
+- tapOn: "Sign out"
+- tapOn: "Sign out on this device only"
+- assertVisible: "Sign in with Google"
+- stopApp
+- launchApp
+- tapOn:
+    text: "Not now"
+    optional: true
+- tapOn: "Leaderboards"
+- assertVisible: "Sign in with Google"

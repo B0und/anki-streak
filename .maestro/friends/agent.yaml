@@ -150,7 +150,7 @@ appId: com.ankistreak.anime
     env:
       ACTION: status
 - assertTrue: ${output.agentStatus === 'unavailable'}
-- tapOn: "Sign out"
+- tapOn: "Try again"
 - assertVisible: "Sign in with Google"
 - runScript:
     file: agent.js

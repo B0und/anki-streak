@@ -14,7 +14,7 @@ const googleToken = fixtureGoogleToken;
 const restoreFetch = installGoogleFixtureFetch();
 const backend = await createFriendsBackend('http://localhost:3000');
 const listener = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (request) => backend.handler(request) });
-type JsonFields = Readonly<Record<string, string | number | boolean>>;
+type JsonFields = Readonly<Record<string, string | number | boolean | { streak: number; observedAt: number }>>;
 
 function request(path: string, method: string, status: number, token?: string, payload?: JsonFields) {
   const headers = new Headers();
@@ -75,11 +75,20 @@ try {
   const alice = await logIn('alice');
   const bob = await logIn('bob');
   const carol = await logIn('carol');
-  for (const [name, token] of [['Alice', alice], ['Bob', bob], ['Carol', carol]] as const) {
-    await request('/v1/profile', 'PUT', 200, token, { name, sharing: name !== 'Carol' });
-  }
   const now = Date.now();
-  await request('/v1/streak', 'PUT', 204, alice, { streak: 9, observedAt: now - 1000 });
+  const aliceProfile = { name: 'Alice', sharing: true };
+  const report = { streak: 9, observedAt: now - 1000 };
+  const createdProfile = await request('/v1/profile', 'PUT', 200, alice, { ...aliceProfile, report });
+  deepEqual(Schema.decodeUnknownSync(friendsBoard)(await createdProfile.json()).me?.report, report);
+  for (const observedAt of [now - 2000, now + 600_000]) {
+    const saved = await request('/v1/profile', 'PUT', 200, alice, {
+      ...aliceProfile, report: { streak: 17, observedAt },
+    });
+    deepEqual(Schema.decodeUnknownSync(friendsBoard)(await saved.json()).me?.report, report);
+  }
+  await request('/v1/profile', 'PUT', 200, bob, { name: 'Bob', sharing: true });
+  await request('/v1/profile', 'PUT', 200, carol, { name: 'Carol', sharing: false, report });
+  equal((await readBoard(carol)).me?.report, null);
   await request('/v1/streak', 'PUT', 204, bob, { streak: 4, observedAt: now - 1000 });
   const created = await request('/v1/friends/invite', 'POST', 200, alice);
   const { code } = Schema.decodeUnknownSync(createdInvite)(await created.json());
@@ -90,6 +99,12 @@ try {
 
   await request('/v1/friends/accept', 'POST', 200, bob, { code });
   await request('/v1/friends/accept', 'POST', 200, bob, { code });
+  const lookup = { code, includeAccepted: true };
+  await request('/v1/friends/preview', 'POST', 404, bob, { code });
+  const accepted = await request('/v1/friends/preview', 'POST', 200, bob, lookup);
+  deepEqual(Schema.decodeUnknownSync(friendsBoard)(await accepted.json()).friends, (await readBoard(bob)).friends);
+  await request('/v1/friends/preview', 'POST', 404, carol, lookup);
+  await request('/v1/friends/preview', 'POST', 404, alice, lookup);
   await request('/v1/friends/accept', 'POST', 404, carol, { code });
   deepEqual((await readBoard(carol)).friends, []);
 
@@ -105,6 +120,7 @@ try {
   await request('/v1/streak', 'PUT', 204, bob, { streak: 3, observedAt: now + 1 });
   equal((await readBoard(alice)).friends[0]?.report, null);
   await request(`/v1/friends/${bobRow.id}`, 'DELETE', 200, alice);
+  await request('/v1/friends/preview', 'POST', 404, bob, lookup);
   await request('/v1/friends/accept', 'POST', 404, bob, { code });
   deepEqual((await readBoard(bob)).friends, []);
 

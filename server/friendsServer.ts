@@ -86,7 +86,7 @@ export async function makeFriendsServer(config: ServerConfig) {
       }),
       preview: Effect.fnUntraced(function*({ payload }) {
         const { id } = yield* CurrentAccount;
-        return yield* workflows.previewInvite(id, payload.code).pipe(Effect.mapError((e) => inviteErrors[e._tag]()));
+        return yield* workflows.previewInvite(id, payload).pipe(Effect.mapError((e) => inviteErrors[e._tag]()));
       }),
       accept: Effect.fnUntraced(function*({ payload }) {
         const { id } = yield* CurrentAccount;

@@ -439,7 +439,9 @@ export async function friends(id: string, value = '') {
     if (!('friends' in result)) throw new Error('Missing leaderboard');
     const saved = id === 'profile' && displayName() === value;
     change({ signedIn: true, board: result, draft: saved ? undefined : state().draft });
-    if (id === 'accept' && state().code === value) change({ code: '', socialStatus: 'friendAdded' });
+    if ((id === 'accept' || id === 'preview') && state().code === value) {
+      change({ code: '', socialStatus: 'friendAdded' });
+    }
     if (
       ['signin', 'profile', 'load'].includes(id) &&
       result.me &&

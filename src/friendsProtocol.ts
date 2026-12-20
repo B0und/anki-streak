@@ -28,11 +28,17 @@ export const friendsBoard = Schema.Struct({
   friends: Schema.Array(friend),
 });
 
-export const profileUpdate = Schema.Struct({ name: displayName, sharing: Schema.Boolean });
+export const profileUpdate = Schema.Struct({
+  name: displayName,
+  sharing: Schema.Boolean,
+  report: Schema.optionalKey(streakReport),
+});
 export const googleChallenge = Schema.Struct({ nonce, webClientId: Schema.NonEmptyString });
 export const appSession = Schema.Struct({ token: Schema.NonEmptyString });
 export const createdInvite = Schema.Struct({ code: friendCode });
 export const invitePreview = Schema.Struct({ name: displayName });
+export const inviteLookup = Schema.Struct({ code: friendCode, includeAccepted: Schema.optionalKey(Schema.Literal(true)) });
+export const inviteStatus = Schema.Union([invitePreview, friendsBoard]);
 
 export const friendsRoutes = {
   challenge: '/v1/auth/challenge',

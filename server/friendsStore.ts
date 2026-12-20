@@ -34,10 +34,10 @@ function friendPair(first: string, second: string) {
 
 export class FriendsRepository extends Context.Service<FriendsRepository, {
   board(id: string, asOf: number): Effect.Effect<Board, FriendsStoreError>;
-  profile(id: string, name: string, sharing: boolean): Effect.Effect<void, FriendsStoreError>;
+  profile(id: string, name: string, sharing: boolean, current?: Report): Effect.Effect<void, FriendsStoreError>;
   report(id: string, report: Report): Effect.Effect<void, FriendsStoreError>;
   invite(id: string, now: number): Effect.Effect<{ readonly code: string } | null, FriendsStoreError>;
-  preview(id: string, code: string, now: number): Effect.Effect<{ readonly name: string } | null, FriendsStoreError>;
+  preview(id: string, code: string, now: number): Effect.Effect<{ name: string; accepted: boolean } | null, FriendsStoreError>;
   accept(id: string, code: string, now: number): Effect.Effect<
     'accepted' | 'profileRequired' | 'invalid',
     FriendsStoreError
@@ -102,12 +102,15 @@ export const makeFriendsRepositoryLayer = Layer.effect(
       };
     });
 
-    const profile = Effect.fnUntraced(function*(id: string, name: string, sharing: boolean) {
+    const profile = Effect.fnUntraced(function*(id: string, name: string, sharing: boolean, current?: Report) {
       yield* attempt(() => sql`
-        INSERT INTO profile (id, name, sharing) VALUES (${id}, ${name}, ${Number(sharing)})
+        INSERT INTO profile (id, name, sharing, streak, observedAt)
+        VALUES (${id}, ${name}, ${Number(sharing)}, ${current?.streak ?? null}, ${current?.observedAt ?? null})
         ON CONFLICT (id) DO UPDATE SET name = excluded.name, sharing = excluded.sharing,
-          streak = CASE WHEN excluded.sharing = 1 THEN profile.streak END,
-          observedAt = CASE WHEN excluded.sharing = 1 THEN profile.observedAt END
+          streak = CASE WHEN excluded.sharing = 0 THEN NULL
+            WHEN excluded.observedAt > COALESCE(profile.observedAt, -1) THEN excluded.streak ELSE profile.streak END,
+          observedAt = CASE WHEN excluded.sharing = 0 THEN NULL
+            WHEN excluded.observedAt > COALESCE(profile.observedAt, -1) THEN excluded.observedAt ELSE profile.observedAt END
       `.execute(db));
     });
 
@@ -129,11 +132,15 @@ export const makeFriendsRepositoryLayer = Layer.effect(
     });
 
     const preview = Effect.fnUntraced(function*(id: string, code: string, now: number) {
-      const { rows } = yield* attempt(() => sql<Pick<InviteRow, 'name'>>`
-        SELECT p.name FROM friend_invite i JOIN profile p ON p.id = i.issuer
-        WHERE codeHash = ${hash(code)} AND expiresAt > ${now} AND issuer <> ${id} AND redeemedBy IS NULL
+      const { rows } = yield* attempt(() => sql<Pick<InviteRow, 'name' | 'redeemedBy'>>`
+        SELECT p.name, i.redeemedBy FROM friend_invite i JOIN profile p ON p.id = i.issuer
+        WHERE codeHash = ${hash(code)} AND expiresAt > ${now} AND issuer <> ${id}
+          AND (i.redeemedBy IS NULL OR (i.redeemedBy = ${id} AND EXISTS (
+            SELECT 1 FROM friendship WHERE firstId = min(i.issuer, i.redeemedBy) AND secondId = max(i.issuer, i.redeemedBy)
+          )))
       `.execute(db));
-      return rows[0] ?? null;
+      const match = rows[0];
+      return match ? { name: match.name, accepted: match.redeemedBy === id } : null;
     });
 
     const accept = Effect.fnUntraced(function*(id: string, code: string, now: number) {

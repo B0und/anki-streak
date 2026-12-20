@@ -17,6 +17,7 @@ const restoreFetch = installGoogleFixtureFetch();
 let idlePolls = 0;
 let failNextBoard = false;
 let failNextSignOut = false;
+let loseAcceptance = false;
 let harness: Awaited<ReturnType<typeof connectHarness>> | undefined;
 let backend = await createFriendsBackend(origin);
 let activeIdentity: FixtureIdentity = 'alice';
@@ -78,6 +79,15 @@ async function handleApi(request: Request) {
     }
     return response;
   }
+  if (loseAcceptance && pathname === friendsRoutes.accept && request.method === 'POST') {
+    const lost = http.post(request.url, async () => {
+      const saved = await backend.handler(request);
+      if (!saved.ok) throw new Error('Expected the real invite redemption to succeed');
+      return new HttpResponse(null, { status: 503 });
+    });
+    return await getResponse([lost], request.clone()) ?? new Response(null, { status: 500 });
+  }
+  if (pathname === friendsRoutes.preview) loseAcceptance = false;
   const response = await backend.handler(request);
   if (pathname === '/v1/agent/next' && response.status === 204) idlePolls++;
   return response;
@@ -99,6 +109,7 @@ const server = Bun.serve({
       idlePolls = 0;
       failNextBoard = false;
       failNextSignOut = false;
+      loseAcceptance = false;
       activeIdentity = 'alice';
       sessionIdentities.clear();
       invites.clear();
@@ -124,6 +135,10 @@ const server = Bun.serve({
       return Response.json(action === 'edit' ? await harness.edit() : await harness.status());
     }
     if (url.pathname === '/fixture/health' && request.method === 'GET') return Response.json({ fixture: true });
+    if (url.pathname === '/fixture/lose-acceptance' && request.method === 'POST') {
+      loseAcceptance = true;
+      return new Response(null, { status: 204 });
+    }
     if (url.pathname === '/fixture/signout-unavailable' && request.method === 'POST') {
       failNextSignOut = true;
       return new Response(null, { status: 204 });

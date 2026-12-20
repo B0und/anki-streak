@@ -30,6 +30,7 @@ function days(n: number) {
 }
 
 const board = computed(() => state().board);
+const signOutFailed = computed(() => state().socialStatus === 'signoutFailed');
 function SocialNotice() {
   return (
     <If when={socialMessage()}>
@@ -42,10 +43,25 @@ function SocialNotice() {
 
 export function SocialFeedback() {
   return (
-    <If when={board() && socialMessage()}>
-      <View style={{ ...row, backgroundColor: c().surface, paddingVertical: 6, paddingHorizontal: 16 }}>
-        <View style={{ flex: 1 }}><SocialNotice /></View>
-        <Button label={t('done')} tap={() => change({ socialStatus: undefined, status: '' })} />
+    <If when={(board() || signOutFailed()) && socialMessage()}>
+      <View style={{ backgroundColor: c().surface, paddingVertical: 6, paddingHorizontal: 16, gap: 8 }}>
+        <View style={row}>
+          <View style={{ flex: 1 }}><SocialNotice /></View>
+          <Button label={t('done')} tap={() => change({ socialStatus: undefined, status: '' })} />
+        </View>
+        <If when={signOutFailed()}>
+          <View style={row}>
+            <View style={{ flex: 2 }}>
+              <Button
+                label={local('Sign out on this device only', 'Выйти только на этом устройстве')}
+                tap={() => void friends('forget')}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button primary label={local('Try again', 'Повторить')} tap={() => void friends('signout')} />
+            </View>
+          </View>
+        </If>
       </View>
     </If>
   );
@@ -58,7 +74,7 @@ function inviteCode(text: string) {
 function Friends() {
   return (
     <View style={{ gap: 14 }}>
-      <If when={!board()}><SocialNotice /></If>
+      <If when={!board() && !signOutFailed()}><SocialNotice /></If>
       <If when={board()}>
         <Card title={t('profile')}>
           <Input
@@ -119,13 +135,6 @@ function Friends() {
         </If>
       </If>
       <Button disabled={state().busy} label={t('signOut')} tap={() => void friends('signout')} />
-      <If when={state().socialStatus === 'signoutFailed'}>
-        <Button
-          disabled={state().busy}
-          label={local('Sign out on this device only', 'Выйти только на этом устройстве')}
-          tap={() => void friends('forget')}
-        />
-      </If>
       <Button
         disabled={state().busy}
         label={t('deleteAccount')}

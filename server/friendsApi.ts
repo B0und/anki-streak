@@ -3,7 +3,7 @@ import { Context, Schema } from 'effect';
 import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiMiddleware, HttpApiSecurity } from 'effect/http-api';
 
 import {
-  appSession, createdInvite, friendsBoard, friendsRoutes, googleChallenge, invitePreview, nonce, profileUpdate, streakReport, userId,
+  appSession, createdInvite, friendsBoard, friendsRoutes, googleChallenge, inviteLookup, inviteStatus, nonce, profileUpdate, streakReport, userId,
 } from '../src/friendsProtocol';
 
 export class RateLimited extends Schema.TaggedError<RateLimited>()('RateLimited', {}, { httpApiStatus: 429 }) {}
@@ -35,7 +35,7 @@ const friends = HttpApiGroup.make('friends').add(
     success: createdInvite, error: [RateLimited, HttpApiError.Conflict],
   }),
   HttpApiEndpoint.post('preview', friendsRoutes.preview, {
-    payload: createdInvite, success: invitePreview, error: [RateLimited, HttpApiError.NotFound],
+    payload: inviteLookup, success: inviteStatus, error: [RateLimited, HttpApiError.NotFound],
   }),
   HttpApiEndpoint.post('accept', friendsRoutes.accept, {
     payload: createdInvite, success: friendsBoard, error: [RateLimited, HttpApiError.NotFound, HttpApiError.Conflict],

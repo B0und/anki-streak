@@ -7,6 +7,7 @@ import {
   friendsRoutes,
   googleChallenge,
   invitePreview,
+  inviteStatus,
   profileUpdate,
   streakReport,
   userId,
@@ -79,15 +80,20 @@ function write(
   );
 }
 
-const report = Effect.fnUntraced(function*(call: Transport, activity: Activity) {
+const currentReport = Effect.fnUntraced(function*(activity: Activity) {
   if (activity.kind !== 'ready' || !activity.clock) return undefined;
   const now = yield* Clock.currentTimeMillis;
   const { offset } = activity.clock;
   const hour = (at: number) => Math.floor((at + offset) / 3_600_000);
   if (hour(now) !== hour(activity.clock.at)) return undefined;
-  const payload = yield* Schema.decodeUnknownEffect(streakReport)({
+  return Option.getOrUndefined(Schema.decodeUnknownOption(streakReport)({
     streak: activity.streak, observedAt: activity.clock.at,
-  });
+  }));
+});
+
+const report = Effect.fnUntraced(function*(call: Transport, activity: Activity) {
+  const payload = yield* currentReport(activity);
+  if (!payload) return undefined;
   const written = yield* write(call, 'PUT', friendsRoutes.report, payload);
   return 'signedOut' in written ? written : undefined;
 });
@@ -119,26 +125,37 @@ const signin = Effect.fnUntraced(function*(call: Transport, activity: Activity) 
   return yield* afterSignIn(call, activity);
 });
 
+const lookupInvite = Effect.fnUntraced(function*(call: Transport, code: string) {
+  const preview = yield* read(call, 'POST', friendsRoutes.preview, inviteStatus, { code, includeAccepted: true });
+  return 'failure' in preview ? preview.failure : preview.body;
+});
+
 const operation = Effect.fnUntraced(function*(call: Transport, id: string, value: string, activity: Activity) {
   switch (id) {
     case 'signin':
       return yield* signin(call, activity);
     case 'profile': {
-      const payload = yield* Schema.decodeUnknownEffect(profileUpdate)({ name: value.trim(), sharing: true });
+      const current = yield* currentReport(activity);
+      const payload = yield* Schema.decodeUnknownEffect(profileUpdate)({
+        name: value.trim(), sharing: true, ...(current && { report: current }),
+      });
       const saved = yield* read(call, 'PUT', friendsRoutes.profile, friendsBoard, payload);
-      if ('failure' in saved) return saved.failure;
-      const expired = yield* report(call, activity).pipe(Effect.catch(() => Effect.succeed(undefined)));
-      return expired ?? saved.body;
+      return 'failure' in saved ? saved.failure : saved.body;
     }
     case 'preview': {
-      const payload = yield* Schema.decodeUnknownEffect(createdInvite)({ code: value });
-      const preview = yield* read(call, 'POST', friendsRoutes.preview, invitePreview, payload);
-      return 'failure' in preview ? preview.failure : preview.body;
+      const { code } = yield* Schema.decodeUnknownEffect(createdInvite)({ code: value });
+      return yield* lookupInvite(call, code);
     }
     case 'accept': {
       const payload = yield* Schema.decodeUnknownEffect(createdInvite)({ code: value });
-      const accepted = yield* read(call, 'POST', friendsRoutes.accept, friendsBoard, payload);
-      return 'failure' in accepted ? accepted.failure : accepted.body;
+      const accepted = yield* read(call, 'POST', friendsRoutes.accept, friendsBoard, payload).pipe(
+        Effect.catch(() => Effect.succeed({ failure: unavailable })),
+      );
+      if ('body' in accepted) return accepted.body;
+      const reason = accepted.failure;
+      if (!('failure' in reason) || reason.failure !== 'friendsUnavailable') return reason;
+      const status = yield* lookupInvite(call, payload.code);
+      return 'name' in status ? reason : status;
     }
     case 'remove': {
       const friend = yield* Schema.decodeUnknownEffect(userId)(value);

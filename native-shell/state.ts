@@ -1,3 +1,4 @@
+import type { CustomCharacter } from '../src/agentProtocol';
 import type { friendsBoard } from '../src/friendsProtocol';
 export type Activity = {
   kind: string;
@@ -15,6 +16,7 @@ export type Activity = {
 export type Preferences = Record<string, string>;
 export type Bounds = { width: number; height: number; size: 'compact' | 'tall'; id: number };
 export type Snapshot = {
+  customCharacters?: CustomCharacter[];
   updateRestart?: boolean;
   sizes?: Bounds[];
   notificationsAllowed?: boolean;

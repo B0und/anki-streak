@@ -20,13 +20,15 @@ class MainActivity : ComponentActivity() {
   private lateinit var shell: NshView
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
   private var connected = false
-  private var foreground = false
+  @Volatile private var foreground = false
   private var agentEpoch = 0
-  private var agentSession: String? = null
+  @Volatile private var agentSession: String? = null
 
   private fun endAgent() {
     agentEpoch++
+    val previous = agentSession
     agentSession = null
+    if (previous != null) scope.launch(Dispatchers.IO) { CustomCharacters.clear(applicationContext, previous) }
   }
   private var invite: String? = null
   private var awaitingInstallPermission = false
@@ -42,6 +44,7 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     invite = inviteFrom(intent)
+    scope.launch(Dispatchers.IO) { CustomCharacters.clear(applicationContext, null) }
     schedule(this)
     updates.schedule()
     scope.launch(Dispatchers.IO) {
@@ -105,6 +108,13 @@ class MainActivity : ComponentActivity() {
           shell.send("actionError",reason)
           reply.reject("Action unavailable")
         }
+    }
+    shell.handle("characterAsset") { data, reply ->
+      scope.launch {
+        runCatching { characterAsset(data as Map<*, *>) }
+          .onSuccess { reply.resolve(it) }
+          .onFailure { reply.reject("Image request failed") }
+      }
     }
     shell.handle("friends") { data, reply ->
       scope.launch {
@@ -188,7 +198,7 @@ class MainActivity : ComponentActivity() {
     p.put("theme",WidgetTheme.selected(this).id).put("transparency",widgetPrefs.getInt("backgroundTransparency",0).toString())
     p.put("autoDownload", if (updates.automatic) "on" else "off")
     p.put("excluded",org.json.JSONArray(widgetPrefs.getStringSet(DUE_REVIEW_EXCLUDED_DECKS,emptySet())!!.toList()))
-    return JSONObject().put("prefs",p).put("sizes",pinnedSizes()).put("activity",Study.current()).put("invite",invite)
+    return JSONObject().put("customCharacters", CustomCharacters.list(this)).put("prefs",p).put("sizes",pinnedSizes()).put("activity",Study.current()).put("invite",invite)
       .put("onboard",Rewards(this).shouldOnboard()).put("ru",resources.configuration.locales[0].language == "ru")
       .put("dark",resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
       .put("notificationsAllowed",Rewards(this).canPostMilestone())
@@ -226,9 +236,33 @@ class MainActivity : ComponentActivity() {
     } }
   }
 
+  private suspend fun characterAsset(data: Map<*, *>): JSONObject? {
+    val session = data["sessionId"] as String
+    val command = data["command"] as Map<*, *>
+    val deadline = (command["deadline"] as Number).toLong()
+    val valid = { foreground && agentSession == session && System.currentTimeMillis() < deadline }
+    check(valid())
+    val app = applicationContext
+    when (command["kind"]) {
+      "stage" -> CustomCharacters.stage(app, session, command["asset"] as String, command["downloadToken"] as String, valid)
+      "create" -> return CustomCharacters.create(app, session, command["name"] as String,
+        command["palette"] as String, command["waiting"] as String, command["happy"] as? String, valid)
+      "preview" -> {
+        val theme = command["theme"] as String
+        require(WidgetTheme.fromId(app, theme).id == theme)
+        val transparency = (command["transparency"] as Number).toInt()
+        require(transparency in 0..100)
+        val png = app.renderAgentPreview(theme, transparency, command["happy"] as Boolean)
+        CustomCharacters.sendPreview(session, command["uploadToken"] as String, png, valid)
+      }
+      else -> error("Unknown image operation")
+    }
+    return null
+  }
+
   private fun saveWidgetSettings(patch: Map<*, *>, request: Map<*, *> = emptyMap<String, Any>()): JSONObject {
     require(patch.isNotEmpty() && patch.keys.all { it == "theme" || it == "transparency" })
-    val theme = if ("theme" in patch) WidgetTheme.entries.single { it.id == patch["theme"] } else null
+    val theme = if ("theme" in patch) WidgetTheme.fromId(this, patch["theme"] as String).also { require(it.id == patch["theme"]) } else null
     val transparency = if ("transparency" in patch) {
       val value = (patch["transparency"] as Number).toDouble()
       require(value in 0.0..100.0 && value == value.toInt().toDouble())

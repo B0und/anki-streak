@@ -10,17 +10,37 @@ import {
   agentSessionId,
   connectRequest,
   connectionStatusArgs,
+  createCharacterArgs,
+  palette,
+  previewWidgetArgs,
   resultRequest,
+  startAssetArgs,
   updateWidgetSettingsArgs,
   widgetSettingsArgs,
+  type CreateCharacterArgs,
   type PhoneResult,
   type ResultRequest,
+  type StartAssetArgs,
   type UpdateWidgetSettingsArgs,
   type WidgetPatch,
 } from '../src/agentProtocol';
+import type { makeTransfers } from './agentTransfers';
 
 type Command = typeof agentCommand.Type;
 type Grant = { accountId: string; id: string; name: string };
+type TransferKind = 'portrait' | 'preview';
+type Transfers = ReturnType<typeof makeTransfers>;
+
+/** Path prefix for short-lived single-use asset transfers. */
+export const agentTransferRoute = '/v1/transfer';
+
+/** Capabilities reported by a phone that accepts image transfers. */
+const imageCapabilities = [
+  'get_character_requirements',
+  'begin_character_upload',
+  'create_character',
+  'preview_widget',
+] as const;
 
 type Waiter = {
   readonly deferred: Deferred.Deferred<Command | null, never>;
@@ -52,17 +72,43 @@ type InFlightOutcome =
 
 type InFlight = {
   readonly requestId: string;
-  readonly kind: 'read' | 'update';
+  readonly kind: 'read' | 'update' | 'create' | 'stage' | 'preview';
   readonly deadline: number;
+  readonly transfer?: { readonly asset: string; readonly kind: TransferKind };
   readonly deferred: Deferred.Deferred<InFlightOutcome, never>;
 };
 
+export type LastTransfer = {
+  readonly asset: string;
+  readonly kind: TransferKind;
+  readonly ok: boolean;
+  readonly message?: string;
+};
+
+type UploadResponse = { status: 'upload'; asset: string; uploadUrl: string };
+type PreviewResponse = { status: 'preview'; downloadUrl: string };
+
 type UpdateRecord = {
+  readonly kind: 'update';
   readonly requestId: string;
   readonly patch: WidgetPatch;
   done: boolean;
   result?: PhoneResult;
 };
+
+type CreateParams = Omit<CreateCharacterArgs, 'sessionId' | 'requestId' | 'readinessToken'>;
+
+type CreateRecord = {
+  readonly kind: 'create';
+  readonly requestId: string;
+  readonly params: CreateParams;
+  done: boolean;
+  result?: PhoneResult;
+};
+
+type UploadRecord = { readonly kind: 'upload'; readonly response: UploadResponse };
+type PreviewRecord = { readonly kind: 'preview'; readonly response: PreviewResponse };
+type RequestRecord = UpdateRecord | CreateRecord | UploadRecord | PreviewRecord;
 
 type Ready = {
   readonly token: string;
@@ -87,10 +133,11 @@ type Session = {
   waitingPoll: Waiter | null;
   inFlight: InFlight | null;
   readonly requests: Map<string, RequestRecord>;
+  readonly assets: Set<string>;
+  lastTransfer: LastTransfer | null;
+  stages: number;
   closed: boolean;
 };
-
-type RequestRecord = UpdateRecord;
 
 export type AgentToolResult =
   | { status: 'unavailable'; instructions: string }
@@ -102,19 +149,27 @@ export type AgentToolResult =
     device: string;
     capabilities: readonly string[];
     readinessToken: string;
+    lastTransfer?: LastTransfer;
   }
   | { status: 'rejected'; reason?: string; message: string }
   | { status: 'pending' }
   | { status: 'recheck_required'; message: string }
   | { status: 'unknown'; message: string }
+  | UploadResponse
+  | PreviewResponse
   | PhoneResult;
 
-export type AgentRelayOptions = Partial<{
+export type AgentRelayOptions = {
+  readonly origin: string;
+  readonly transfers: Transfers;
+} & Partial<{
   onClose: (sessionId: string) => void;
   pollHoldMs: number;
   approvalTimeoutMs: number;
   probeTimeoutMs: number;
   replyTimeoutMs: number;
+  transferTimeoutMs: number;
+  maxStages: number;
   inactivityMs: number;
   sweepIntervalMs: number;
   maxSessions: number;
@@ -166,6 +221,13 @@ function samePatch(left: WidgetPatch, right: WidgetPatch) {
   return left.theme === right.theme && left.transparency === right.transparency;
 }
 
+function sameCreate(left: CreateParams, right: CreateParams) {
+  return left.name === right.name
+    && left.palette === right.palette
+    && left.waiting === right.waiting
+    && left.happy === right.happy;
+}
+
 function approvalCommand(approval: Approval): Command {
   return {
     kind: 'approve',
@@ -193,11 +255,15 @@ function decodeBody<S extends Schema.Constraint>(request: Request, schema: S) {
   });
 }
 
-export function makeAgentRelay(options: AgentRelayOptions = {}) {
+export function makeAgentRelay(options: AgentRelayOptions) {
+  const origin = new URL(options.origin).origin;
+  const transfers = options.transfers;
   const pollHoldMs = positive(options.pollHoldMs, 30_000);
   const approvalTimeoutMs = positive(options.approvalTimeoutMs, 5 * 60_000);
   const probeTimeoutMs = positive(options.probeTimeoutMs, 5000);
   const replyTimeoutMs = positive(options.replyTimeoutMs, 10_000);
+  const transferTimeoutMs = positive(options.transferTimeoutMs, 65_000);
+  const maxStages = positive(options.maxStages, 4);
   const inactivityMs = positive(options.inactivityMs, 15 * 60_000);
   const sweepIntervalMs = positive(options.sweepIntervalMs, 5000);
   const maxSessions = positive(options.maxSessions, 1024);
@@ -207,10 +273,13 @@ export function makeAgentRelay(options: AgentRelayOptions = {}) {
   const accounts = new Map<string, Session>();
   let disposed = false;
 
+  const transferUrl = (token: string) => `${origin}${agentTransferRoute}/${token}`;
+
   function closeSession(session: Session) {
     if (session.closed) return;
     session.closed = true;
     options.onClose?.(session.id);
+    transfers.close(session.id);
     if (sessions.get(session.id) === session) sessions.delete(session.id);
     if (accounts.get(session.accountId) === session) accounts.delete(session.accountId);
     session.ready = null;
@@ -232,10 +301,26 @@ export function makeAgentRelay(options: AgentRelayOptions = {}) {
       resolve(flight.deferred, { ok: false, reason: 'closed' });
     }
     session.requests.clear();
+    session.assets.clear();
+  }
+
+  function transferring(session: Session) {
+    const flight = session.inFlight;
+    return flight !== null && (flight.kind === 'stage' || flight.kind === 'preview');
+  }
+
+  function expireTransfer(session: Session, now: number) {
+    const flight = session.inFlight;
+    if (!flight || !flight.transfer || now < flight.deadline) return;
+    session.inFlight = null;
+    settleTransfer(session, flight, false, 'The phone did not finish the transfer in time.');
+    resolve(flight.deferred, { ok: false, reason: 'expired' });
   }
 
   function expireSession(session: Session, now: number) {
     if (session.closed) return true;
+    expireTransfer(session, now);
+    if (transferring(session)) return false;
     const idle = now - session.lastActivity >= inactivityMs;
     const approvalExpired = session.approval !== null && now >= session.approval.deadline;
     const abandoned = !session.approval?.delivered && now - session.lastSeen > pollHoldMs + 15_000;
@@ -244,6 +329,19 @@ export function makeAgentRelay(options: AgentRelayOptions = {}) {
       return true;
     }
     return false;
+  }
+
+  function settleTransfer(session: Session, flight: InFlight, ok: boolean, message?: string) {
+    const transfer = flight.transfer;
+    if (!transfer) return;
+    session.lastTransfer = {
+      asset: transfer.asset,
+      kind: transfer.kind,
+      ok,
+      ...(ok || message === undefined ? null : { message }),
+    };
+    if (flight.kind === 'stage' && ok) session.assets.add(transfer.asset);
+    if (flight.kind === 'stage' && !ok) session.assets.delete(transfer.asset);
   }
 
   function deliverWaiting(session: Session, command: Command) {
@@ -280,7 +378,83 @@ export function makeAgentRelay(options: AgentRelayOptions = {}) {
       device: session.device,
       capabilities: [...session.capabilities],
       readinessToken: token,
+      ...(session.lastTransfer ? { lastTransfer: session.lastTransfer } : null),
     };
+  }
+
+  function guard(sessionId: string, grant: Grant, capability: string, unsupported: string, now: number) {
+    const session = sessions.get(sessionId);
+    if (!session || session.accountId !== grant.accountId || expireSession(session, now)) {
+      return { kind: 'result' as const, result: unavailable() };
+    }
+    if (!session.capabilities.includes(capability)) {
+      return { kind: 'result' as const, result: { status: 'rejected' as const, message: unsupported } };
+    }
+    if (session.grantId !== grant.id) {
+      if (session.approval?.grantId === grant.id) {
+        return { kind: 'result' as const, result: { status: 'awaiting_approval' as const } };
+      }
+      if (session.grantId !== null || session.approval) {
+        return { kind: 'result' as const, result: { status: 'busy' as const } };
+      }
+      return { kind: 'result' as const, result: { status: 'awaiting_approval' as const } };
+    }
+    return { kind: 'session' as const, session };
+  }
+
+  function liveWaiter(session: Session, now: number) {
+    const waiter = session.waitingPoll;
+    if (!waiter || !waiter.active || now >= waiter.expiresAt) {
+      if (waiter && now >= waiter.expiresAt && session.waitingPoll === waiter) {
+        session.waitingPoll = null;
+        waiter.active = false;
+        resolve(waiter.deferred, null);
+      }
+      if (session.ready) session.ready = null;
+      return null;
+    }
+    return waiter;
+  }
+
+  function consumeReadiness(session: Session, grant: Grant, token: string, now: number) {
+    const waiter = liveWaiter(session, now);
+    const ready = session.ready;
+    if (
+      !waiter
+      || !ready
+      || ready.waiter !== waiter
+      || ready.grantId !== grant.id
+      || ready.token !== token
+      || now >= ready.expiresAt
+    ) {
+      if (ready && (ready.waiter !== session.waitingPoll || now >= ready.expiresAt)) session.ready = null;
+      return false;
+    }
+    session.ready = null;
+    return true;
+  }
+
+  function awaitFlight(
+    session: Session,
+    flight: InFlight,
+    messages: { readonly timeout: string; readonly closed: string },
+  ) {
+    return Effect.gen(function*() {
+      const outcome = yield* Deferred.await(flight.deferred).pipe(
+        Effect.timeoutOption(Duration.millis(replyTimeoutMs)),
+        Effect.ensuring(Effect.sync(() => {
+          if (session.inFlight === flight) session.inFlight = null;
+        })),
+      );
+      if (Option.isNone(outcome)) {
+        yield* Effect.sync(() => {
+          if (!session.closed) closeSession(session);
+        });
+        return { status: 'unknown' as const, message: messages.timeout };
+      }
+      if (!outcome.value.ok) return { status: 'unknown' as const, message: messages.closed };
+      return outcome.value.result;
+    });
   }
 
   function authenticate(raw: string | null, accountId: string, loginId: string, now: number) {
@@ -321,7 +495,9 @@ export function makeAgentRelay(options: AgentRelayOptions = {}) {
         loginId,
         device: body.device,
         version: body.version,
-        capabilities: [...agentCapabilities],
+        capabilities: body.images === true
+          ? [...agentCapabilities, ...imageCapabilities]
+          : [...agentCapabilities],
         lastSeen: now,
         lastActivity: now,
         grantId: null,
@@ -331,6 +507,9 @@ export function makeAgentRelay(options: AgentRelayOptions = {}) {
         waitingPoll: null,
         inFlight: null,
         requests: new Map(),
+        assets: new Set(),
+        lastTransfer: null,
+        stages: 0,
         closed: false,
       };
       sessions.set(sessionId, session);
@@ -440,20 +619,27 @@ export function makeAgentRelay(options: AgentRelayOptions = {}) {
       if (now >= flight.deadline) {
         session.inFlight = null;
         resolve(flight.deferred, { ok: false, reason: 'expired' });
+        if (flight.transfer) {
+          settleTransfer(session, flight, false, 'The transfer expired before the phone replied.');
+          return 409;
+        }
         closeSession(session);
         return 409;
       }
-      const allowed = flight.kind === 'read'
+      const allowed = flight.kind === 'read' || flight.kind === 'stage' || flight.kind === 'preview'
         ? result.status === 'ok' || result.status === 'failed'
         : result.status === 'applied' || result.status === 'failed';
       if (!allowed) return 400;
       session.inFlight = null;
-      if (flight.kind === 'update') {
+      if (flight.kind === 'update' || flight.kind === 'create') {
         const record = session.requests.get(requestId);
-        if (record) {
+        if (record && record.kind === flight.kind) {
           record.done = true;
           record.result = result;
         }
+      }
+      if (flight.transfer) {
+        settleTransfer(session, flight, result.status === 'ok', result.message);
       }
       resolve(flight.deferred, { ok: true, result });
       return 204;
@@ -602,35 +788,20 @@ export function makeAgentRelay(options: AgentRelayOptions = {}) {
     if (Result.isFailure(decoded)) return rejectedArguments;
     const now = yield* Clock.currentTimeMillis;
     const prepared = yield* Effect.sync(() => {
-      const session = sessions.get(decoded.success.sessionId);
-      if (!session || session.accountId !== grant.accountId || expireSession(session, now)) {
-        return { kind: 'result' as const, result: unavailable() };
-      }
-      if (!session.capabilities.includes('get_widget_settings')) {
-        return {
-          kind: 'result' as const,
-          result: { status: 'rejected' as const, message: 'Reading widget settings is not supported.' },
-        };
-      }
-      if (session.grantId !== grant.id) {
-        if (session.approval?.grantId === grant.id) {
-          return { kind: 'result' as const, result: { status: 'awaiting_approval' as const } };
-        }
-        if (session.grantId !== null || session.approval) {
-          return { kind: 'result' as const, result: { status: 'busy' as const } };
-        }
-        return { kind: 'result' as const, result: { status: 'awaiting_approval' as const } };
-      }
+      const guarded = guard(
+        decoded.success.sessionId,
+        grant,
+        'get_widget_settings',
+        'Reading widget settings is not supported.',
+        now,
+      );
+      if (guarded.kind === 'result') return guarded;
+      const { session } = guarded;
       if (session.inFlight || session.probe) {
         return { kind: 'result' as const, result: { status: 'busy' as const } };
       }
-      const waiter = session.waitingPoll;
-      if (!waiter || !waiter.active || session.ready?.waiter !== waiter || now >= waiter.expiresAt) {
-        if (waiter && now >= waiter.expiresAt && session.waitingPoll === waiter) {
-          session.waitingPoll = null;
-          waiter.active = false;
-          resolve(waiter.deferred, null);
-        }
+      const waiter = liveWaiter(session, now);
+      if (!waiter || session.ready?.waiter !== waiter) {
         if (session.ready) session.ready = null;
         return {
           kind: 'result' as const,
@@ -658,23 +829,10 @@ export function makeAgentRelay(options: AgentRelayOptions = {}) {
       return { kind: 'flight' as const, session, flight };
     });
     if (prepared.kind === 'result') return prepared.result;
-    const { session, flight } = prepared;
-    const outcome = yield* Deferred.await(flight.deferred).pipe(
-      Effect.timeoutOption(Duration.millis(replyTimeoutMs)),
-      Effect.ensuring(Effect.sync(() => {
-        if (session.inFlight === flight) session.inFlight = null;
-      })),
-    );
-    if (Option.isNone(outcome)) {
-      yield* Effect.sync(() => {
-        if (!session.closed) closeSession(session);
-      });
-      return { status: 'unknown' as const, message: 'The phone did not reply. Reconnect before reading again.' };
-    }
-    if (!outcome.value.ok) {
-      return { status: 'unknown' as const, message: 'The session ended before the phone replied.' };
-    }
-    return outcome.value.result;
+    return yield* awaitFlight(prepared.session, prepared.flight, {
+      timeout: 'The phone did not reply. Reconnect before reading again.',
+      closed: 'The session ended before the phone replied.',
+    });
   });
 
   const updateWidgetSettings = Effect.fnUntraced(function*(grant: Grant, args: unknown) {
@@ -685,28 +843,18 @@ export function makeAgentRelay(options: AgentRelayOptions = {}) {
     const input: UpdateWidgetSettingsArgs = decoded.success;
     const now = yield* Clock.currentTimeMillis;
     const prepared = yield* Effect.sync(() => {
-      const session = sessions.get(input.sessionId);
-      if (!session || session.accountId !== grant.accountId || expireSession(session, now)) {
-        return { kind: 'result' as const, result: unavailable() };
-      }
-      if (!session.capabilities.includes('update_widget_settings')) {
-        return {
-          kind: 'result' as const,
-          result: { status: 'rejected' as const, message: 'Updating widget settings is not supported.' },
-        };
-      }
-      if (session.grantId !== grant.id) {
-        if (session.approval?.grantId === grant.id) {
-          return { kind: 'result' as const, result: { status: 'awaiting_approval' as const } };
-        }
-        if (session.grantId !== null || session.approval) {
-          return { kind: 'result' as const, result: { status: 'busy' as const } };
-        }
-        return { kind: 'result' as const, result: { status: 'awaiting_approval' as const } };
-      }
+      const guarded = guard(
+        input.sessionId,
+        grant,
+        'update_widget_settings',
+        'Updating widget settings is not supported.',
+        now,
+      );
+      if (guarded.kind === 'result') return guarded;
+      const { session } = guarded;
       const previous = session.requests.get(input.requestId);
       if (previous) {
-        if (!samePatch(previous.patch, input.patch)) {
+        if (previous.kind !== 'update' || !samePatch(previous.patch, input.patch)) {
           return {
             kind: 'result' as const,
             result: {
@@ -724,20 +872,20 @@ export function makeAgentRelay(options: AgentRelayOptions = {}) {
       if (session.inFlight) {
         return { kind: 'result' as const, result: { status: 'busy' as const } };
       }
-      let ready = session.ready;
-      const waiter = session.waitingPoll;
-      if (ready && (!ready.waiter.active || waiter !== ready.waiter || now >= ready.expiresAt)) {
-        session.ready = null;
-        ready = null;
-      }
       if (
-        !ready
-        || !waiter
-        || !waiter.active
-        || now >= waiter.expiresAt
-        || ready.token !== input.readinessToken
-        || ready.grantId !== grant.id
+        input.patch.theme !== undefined
+        && !Schema.is(palette)(input.patch.theme)
+        && !session.capabilities.includes('create_character')
       ) {
+        return {
+          kind: 'result' as const,
+          result: { status: 'rejected' as const, message: 'Custom characters are not supported by this phone.' },
+        };
+      }
+      if (session.requests.size >= maxRequests) {
+        return { kind: 'result' as const, result: { status: 'rejected' as const, message: 'Session edit limit reached. Reconnect to continue.' } };
+      }
+      if (!consumeReadiness(session, grant, input.readinessToken, now)) {
         return {
           kind: 'result' as const,
           result: { status: 'recheck_required' as const, message: 'Call get_connection_status again before editing.' },
@@ -752,11 +900,7 @@ export function makeAgentRelay(options: AgentRelayOptions = {}) {
         deadline,
         deferred: Deferred.makeUnsafe<InFlightOutcome>(),
       };
-      if (session.requests.size >= maxRequests) {
-        return { kind: 'result' as const, result: { status: 'rejected' as const, message: 'Session edit limit reached. Reconnect to continue.' } };
-      }
-      session.ready = null;
-      session.requests.set(requestId, { requestId, patch, done: false });
+      session.requests.set(requestId, { kind: 'update', requestId, patch, done: false });
       session.lastActivity = now;
       session.inFlight = flight;
       const delivered = deliverWaiting(session, { kind: 'update', requestId, deadline, patch });
@@ -771,29 +915,294 @@ export function makeAgentRelay(options: AgentRelayOptions = {}) {
       return { kind: 'flight' as const, session, flight };
     });
     if (prepared.kind === 'result') return prepared.result;
-    const { session, flight } = prepared;
-    const outcome = yield* Deferred.await(flight.deferred).pipe(
-      Effect.timeoutOption(Duration.millis(replyTimeoutMs)),
-      Effect.ensuring(Effect.sync(() => {
-        if (session.inFlight === flight) session.inFlight = null;
-      })),
+    return yield* awaitFlight(prepared.session, prepared.flight, {
+      timeout: 'The edit may not have been applied. Reconnect and read back the settings before trying again.',
+      closed: 'The session ended after dispatch. Reconnect and read back the settings before trying again.',
+    });
+  });
+
+  const beginCharacterUpload = Effect.fnUntraced(function*(grant: Grant, args: unknown) {
+    const decoded = yield* Effect.result(
+      Schema.decodeUnknownEffect(startAssetArgs, { onExcessProperty: 'error' })(args),
     );
-    if (Option.isNone(outcome)) {
-      yield* Effect.sync(() => {
-        if (!session.closed) closeSession(session);
+    if (Result.isFailure(decoded)) return rejectedArguments;
+    const input: StartAssetArgs = decoded.success;
+    const now = yield* Clock.currentTimeMillis;
+    const prepared = yield* Effect.sync(() => {
+      const guarded = guard(
+        input.sessionId,
+        grant,
+        'begin_character_upload',
+        'Uploading character artwork is not supported.',
+        now,
+      );
+      if (guarded.kind === 'result') return guarded;
+      const { session } = guarded;
+      const previous = session.requests.get(input.requestId);
+      if (previous) {
+        if (previous.kind !== 'upload') {
+          return {
+            kind: 'result' as const,
+            result: {
+              status: 'rejected' as const,
+              reason: 'request_id_conflict' as const,
+              message: 'Request ID was reused with different content.',
+            },
+          };
+        }
+        return { kind: 'result' as const, result: previous.response };
+      }
+      if (session.inFlight) {
+        return { kind: 'result' as const, result: { status: 'busy' as const } };
+      }
+      if (session.stages >= maxStages) {
+        return {
+          kind: 'result' as const,
+          result: {
+            status: 'rejected' as const,
+            message: `This session can stage ${maxStages} images. End the session to start over.`,
+          },
+        };
+      }
+      if (session.requests.size >= maxRequests) {
+        return { kind: 'result' as const, result: { status: 'rejected' as const, message: 'Session limit reached. Reconnect to continue.' } };
+      }
+      if (!consumeReadiness(session, grant, input.readinessToken, now)) {
+        return {
+          kind: 'result' as const,
+          result: { status: 'recheck_required' as const, message: 'Call get_connection_status again before uploading.' },
+        };
+      }
+      const opened = transfers.open(session.id, 'portrait');
+      if (!opened) return { kind: 'result' as const, result: { status: 'busy' as const } };
+      const requestId = input.requestId;
+      const deadline = now + transferTimeoutMs;
+      const flight: InFlight = {
+        requestId,
+        kind: 'stage',
+        deadline,
+        transfer: { asset: opened.asset, kind: 'portrait' },
+        deferred: Deferred.makeUnsafe<InFlightOutcome>(),
+      };
+      const response: UploadResponse = {
+        status: 'upload',
+        asset: opened.asset,
+        uploadUrl: transferUrl(opened.uploadToken),
+      };
+      session.stages += 1;
+      session.requests.set(requestId, { kind: 'upload', response });
+      session.lastActivity = now;
+      session.inFlight = flight;
+      const delivered = deliverWaiting(session, {
+        kind: 'stage',
+        requestId,
+        deadline,
+        asset: opened.asset,
+        downloadToken: opened.downloadToken,
       });
-      return {
-        status: 'unknown' as const,
-        message: 'The edit may not have been applied. Reconnect and read back the settings before trying again.',
+      if (!delivered) {
+        session.inFlight = null;
+        session.requests.delete(requestId);
+        session.stages -= 1;
+        return {
+          kind: 'result' as const,
+          result: { status: 'recheck_required' as const, message: 'Call get_connection_status again before uploading.' },
+        };
+      }
+      return { kind: 'result' as const, result: response };
+    });
+    return prepared.result;
+  });
+
+  const createCharacter = Effect.fnUntraced(function*(grant: Grant, args: unknown) {
+    const decoded = yield* Effect.result(
+      Schema.decodeUnknownEffect(createCharacterArgs, { onExcessProperty: 'error' })(args),
+    );
+    if (Result.isFailure(decoded)) return rejectedArguments;
+    const input: CreateCharacterArgs = decoded.success;
+    const now = yield* Clock.currentTimeMillis;
+    const prepared = yield* Effect.sync(() => {
+      const guarded = guard(
+        input.sessionId,
+        grant,
+        'create_character',
+        'Creating custom characters is not supported.',
+        now,
+      );
+      if (guarded.kind === 'result') return guarded;
+      const { session } = guarded;
+      const params: CreateParams = {
+        name: input.name,
+        palette: input.palette,
+        waiting: input.waiting,
+        ...(input.happy === undefined ? null : { happy: input.happy }),
       };
-    }
-    if (!outcome.value.ok) {
-      return {
-        status: 'unknown' as const,
-        message: 'The session ended after dispatch. Reconnect and read back the settings before trying again.',
+      const previous = session.requests.get(input.requestId);
+      if (previous) {
+        if (previous.kind !== 'create' || !sameCreate(previous.params, params)) {
+          return {
+            kind: 'result' as const,
+            result: {
+              status: 'rejected' as const,
+              reason: 'request_id_conflict' as const,
+              message: 'Request ID was reused with different content.',
+            },
+          };
+        }
+        if (!previous.done || !previous.result) {
+          return { kind: 'result' as const, result: { status: 'pending' as const } };
+        }
+        return { kind: 'result' as const, result: previous.result };
+      }
+      if (session.inFlight) {
+        return { kind: 'result' as const, result: { status: 'busy' as const } };
+      }
+      if (session.requests.size >= maxRequests) {
+        return { kind: 'result' as const, result: { status: 'rejected' as const, message: 'Session limit reached. Reconnect to continue.' } };
+      }
+      const required = params.happy === undefined || params.happy === params.waiting
+        ? [params.waiting]
+        : [params.waiting, params.happy];
+      if (!required.every((asset) => session.assets.has(asset))) {
+        return {
+          kind: 'result' as const,
+          result: {
+            status: 'rejected' as const,
+            reason: 'not_staged' as const,
+            message: 'Upload each portrait and confirm it with get_connection_status before creating the character.',
+          },
+        };
+      }
+      if (!consumeReadiness(session, grant, input.readinessToken, now)) {
+        return {
+          kind: 'result' as const,
+          result: { status: 'recheck_required' as const, message: 'Call get_connection_status again before creating the character.' },
+        };
+      }
+      const requestId = input.requestId;
+      const deadline = now + replyTimeoutMs;
+      const flight: InFlight = {
+        requestId,
+        kind: 'create',
+        deadline,
+        deferred: Deferred.makeUnsafe<InFlightOutcome>(),
       };
+      session.requests.set(requestId, { kind: 'create', requestId, params, done: false });
+      session.lastActivity = now;
+      session.inFlight = flight;
+      const delivered = deliverWaiting(session, {
+        kind: 'create',
+        requestId,
+        deadline,
+        name: params.name,
+        palette: params.palette,
+        waiting: params.waiting,
+        ...(params.happy === undefined ? null : { happy: params.happy }),
+      });
+      if (!delivered) {
+        session.inFlight = null;
+        session.requests.delete(requestId);
+        return {
+          kind: 'result' as const,
+          result: { status: 'recheck_required' as const, message: 'Call get_connection_status again before creating the character.' },
+        };
+      }
+      return { kind: 'flight' as const, session, flight, required };
+    });
+    if (prepared.kind === 'result') return prepared.result;
+    const result = yield* awaitFlight(prepared.session, prepared.flight, {
+      timeout: 'The phone did not reply. Reconnect and check the character list before trying again.',
+      closed: 'The session ended after dispatch. Reconnect and check the character list before trying again.',
+    });
+    if (result.status === 'applied') {
+      yield* Effect.sync(() => {
+        for (const asset of prepared.required) prepared.session.assets.delete(asset);
+      });
     }
-    return outcome.value.result;
+    return result;
+  });
+
+  const previewWidget = Effect.fnUntraced(function*(grant: Grant, args: unknown) {
+    const decoded = yield* Effect.result(
+      Schema.decodeUnknownEffect(previewWidgetArgs, { onExcessProperty: 'error' })(args),
+    );
+    if (Result.isFailure(decoded)) return rejectedArguments;
+    const input = decoded.success;
+    const now = yield* Clock.currentTimeMillis;
+    const prepared = yield* Effect.sync(() => {
+      const guarded = guard(
+        input.sessionId,
+        grant,
+        'preview_widget',
+        'Rendering widget previews is not supported.',
+        now,
+      );
+      if (guarded.kind === 'result') return guarded;
+      const { session } = guarded;
+      const previous = session.requests.get(input.requestId);
+      if (previous) {
+        if (previous.kind !== 'preview') {
+          return {
+            kind: 'result' as const,
+            result: {
+              status: 'rejected' as const,
+              reason: 'request_id_conflict' as const,
+              message: 'Request ID was reused with different content.',
+            },
+          };
+        }
+        return { kind: 'result' as const, result: previous.response };
+      }
+      if (session.inFlight) {
+        return { kind: 'result' as const, result: { status: 'busy' as const } };
+      }
+      if (session.requests.size >= maxRequests) {
+        return { kind: 'result' as const, result: { status: 'rejected' as const, message: 'Session limit reached. Reconnect to continue.' } };
+      }
+      if (!consumeReadiness(session, grant, input.readinessToken, now)) {
+        return {
+          kind: 'result' as const,
+          result: { status: 'recheck_required' as const, message: 'Call get_connection_status again before rendering a preview.' },
+        };
+      }
+      const opened = transfers.open(session.id, 'preview');
+      if (!opened) return { kind: 'result' as const, result: { status: 'busy' as const } };
+      const requestId = input.requestId;
+      const deadline = now + transferTimeoutMs;
+      const flight: InFlight = {
+        requestId,
+        kind: 'preview',
+        deadline,
+        transfer: { asset: opened.asset, kind: 'preview' },
+        deferred: Deferred.makeUnsafe<InFlightOutcome>(),
+      };
+      const response: PreviewResponse = {
+        status: 'preview',
+        downloadUrl: transferUrl(opened.downloadToken),
+      };
+      session.requests.set(requestId, { kind: 'preview', response });
+      session.lastActivity = now;
+      session.inFlight = flight;
+      const delivered = deliverWaiting(session, {
+        kind: 'preview',
+        requestId,
+        deadline,
+        theme: input.theme,
+        transparency: input.transparency,
+        happy: input.happy,
+        uploadToken: opened.uploadToken,
+      });
+      if (!delivered) {
+        session.inFlight = null;
+        session.requests.delete(requestId);
+        return {
+          kind: 'result' as const,
+          result: { status: 'recheck_required' as const, message: 'Call get_connection_status again before rendering a preview.' },
+        };
+      }
+      return { kind: 'result' as const, result: response };
+    });
+    return prepared.result;
   });
 
   function phone(request: Request, accountId: string, loginId: string): Promise<Response> {
@@ -831,6 +1240,12 @@ export function makeAgentRelay(options: AgentRelayOptions = {}) {
         return Effect.runPromise(getWidgetSettings(grant, args));
       case 'update_widget_settings':
         return Effect.runPromise(updateWidgetSettings(grant, args));
+      case 'begin_character_upload':
+        return Effect.runPromise(beginCharacterUpload(grant, args));
+      case 'create_character':
+        return Effect.runPromise(createCharacter(grant, args));
+      case 'preview_widget':
+        return Effect.runPromise(previewWidget(grant, args));
       default:
         return Promise.resolve({
           status: 'rejected',
@@ -859,7 +1274,10 @@ export function makeAgentRelay(options: AgentRelayOptions = {}) {
         const now = yield* Clock.currentTimeMillis;
         yield* Effect.sync(() => {
           if (disposed) return;
-          for (const session of sessions.values()) expireSession(session, now);
+          for (const session of sessions.values()) {
+            expireTransfer(session, now);
+            expireSession(session, now);
+          }
         });
       }),
     ).pipe(Effect.ignore),

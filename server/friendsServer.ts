@@ -116,7 +116,7 @@ export async function makeFriendsServer(config: ServerConfig) {
       Layer.provide([publicHandlers, friendsHandlers]),
       Layer.provide(sessions),
     );
-    return { routes: Layer.mergeAll(routes, agent.routes, noStore), close: () => { agent.close(); return runtime.dispose(); } };
+    return { transfer: agent.transfer, routes: Layer.mergeAll(routes, agent.routes, noStore), close: () => { agent.close(); return runtime.dispose(); } };
   } catch (error) {
     await runtime.dispose();
     throw error;

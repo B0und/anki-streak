@@ -1,5 +1,6 @@
 package com.ankistreak.anime
 
+import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -47,9 +48,9 @@ private fun metric(value: String, ink: Color, size: Float, modifier: GlanceModif
 }
 
 @Composable
-internal fun WidgetCard.content(portrait: Int, preview: Boolean) {
+internal fun WidgetCard.content(portrait: Int, preview: Boolean, portraitBitmap: Bitmap? = null) {
   val root = if (preview) base.fillMaxSize() else base.fillMaxSize().clickable(actionStartActivity(android.content.Intent(LocalContext.current, MainActivity::class.java)))
-  val image = ImageProvider(portrait)
+  val image = if (portraitBitmap != null) ImageProvider(portraitBitmap) else ImageProvider(portrait)
   Column {
     if (pulse) pulseCard(root, image) else {
       val background = surface(palette.getString(if (ready) "card" else "shade"))

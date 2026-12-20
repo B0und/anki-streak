@@ -5,6 +5,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import type { Kysely } from 'kysely';
 
 import { makeAgentOAuth } from './agentOAuth';
+import { makeTransfers } from './agentTransfers';
 import { makeAgentRelay } from './agentRelay';
 import type { FriendsAuthError } from './friendsAuth';
 import { serveMcp } from './mcp';
@@ -18,7 +19,8 @@ export async function makeAgentRoutes(
   account: (token: string) => Effect.Effect<{ readonly id: string } | null, FriendsAuthError>,
 ) {
   const oauth = await makeAgentOAuth(db, origin, (id) => relay.revoke(id));
-  const relay = makeAgentRelay({ onClose: oauth.unpair });
+  const transfers = makeTransfers();
+  const relay = makeAgentRelay({ onClose: oauth.unpair, origin, transfers });
 
   const handle = Effect.fnUntraced(function*(incoming: HttpServerRequest.HttpServerRequest) {
     const request = yield* HttpServerRequest.toWeb(incoming);
@@ -33,7 +35,7 @@ export async function makeAgentRoutes(
         } });
       }
       return yield* Effect.tryPromise(() => serveMcp(request, (name, args) => {
-        const scope = name === 'update_widget_settings' ? 'widget:write' : 'widget:read';
+        const scope = ['update_widget_settings', 'create_character', 'begin_character_upload'].includes(name) ? 'widget:write' : 'widget:read';
         if (name !== 'get_connection_status' && !grant.scope.split(' ').includes(scope)) {
           return Promise.resolve({ status: 'insufficient_scope' });
         }
@@ -71,6 +73,7 @@ export async function makeAgentRoutes(
       relay.disconnect(loginId(token));
       return Effect.tryPromise(() => oauth.disconnect(id));
     },
-    close: () => relay.dispose(),
+    transfer: transfers.handle,
+    close: () => { relay.dispose(); transfers.dispose(); },
   };
 }

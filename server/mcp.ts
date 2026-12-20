@@ -11,6 +11,9 @@ const instructions = [
   'If unavailable, ask the user to open Anki Streak → Settings → Agent mode, enable it and keep the app open. Wait for them.',
   'If awaiting approval, ask them to approve your client on the phone and wait. Never ask for their pairing code.',
   'Check again after approval and after each read. Use a fresh readiness token for each edit.',
+  'For custom portraits read get_character_requirements. Check ready before each upload, preview, creation and widget update.',
+  'PUT the raw image immediately to each uploadUrl. GET each preview downloadUrl immediately. Never print transfer URLs.',
+  'Creating a character saves it privately. Use update_widget_settings separately to activate it only with user permission.',
   'Only report saved values confirmed by the phone. For an unknown outcome reconnect and read back before proposing another edit.',
 ].join(' ');
 
@@ -25,6 +28,30 @@ export async function serveMcp<Result>(request: Request, invoke: Invoke<Result>)
     return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
   };
   const id = z.string().min(1).max(128);
+  const theme = z.union([z.enum(themeOrder), z.string().regex(/^custom-[0-9a-f]{32}$/u)]);
+  const transparency = z.number().int().min(0).max(100);
+  const mutation = { sessionId: id, requestId: id, readinessToken: id };
+  const asset = z.string().regex(/^[A-Za-z0-9_-]{32}$/u);
+  server.registerTool('get_character_requirements', {
+    description: 'Learn how to prepare a portrait and import it into an approved phone.',
+    inputSchema: z.strictObject({}), annotations: { readOnlyHint: true },
+  }, () => ({ content: [{ type: 'text', text: JSON.stringify({
+    formats: ['PNG', 'JPEG', 'WebP'], edgePixels: [64, 2048], maxBytesPerImage: 2_097_152,
+    palettes: themeOrder, maxUploadsPerSession: 4, maxCharacters: 20,
+    instructions: 'Prepare one image or two moods. Use begin_character_upload once per image, then PUT raw bytes with Content-Length within 60 seconds. Keep the returned asset ID. Check status again after each transfer. Create with waiting and optionally happy asset IDs. Preview uses fictional study data.',
+  }) }] }));
+  server.registerTool('begin_character_upload', {
+    description: 'Start a single live portrait upload. Use a unique requestId. PUT immediately and recheck readiness.',
+    inputSchema: z.strictObject(mutation),
+  }, (args) => call('begin_character_upload', args));
+  server.registerTool('create_character', {
+    description: 'Save a character using staged asset IDs. Omit happy to reuse waiting. Returns the new theme ID without activating it.',
+    inputSchema: z.strictObject({ ...mutation, name: z.string().trim().min(1).max(40), palette: z.enum(themeOrder), waiting: asset, happy: asset.optional() }),
+  }, (args) => call('create_character', args));
+  server.registerTool('preview_widget', {
+    description: 'Render the proposed theme with sample statistics. GET the single-use PNG URL immediately.',
+    inputSchema: z.strictObject({ ...mutation, theme, transparency, happy: z.boolean() }),
+  }, (args) => call('preview_widget', args));
   server.registerTool('get_connection_status', {
     description: 'Ask the phone for approval or confirm it is ready for one operation.',
     inputSchema: z.strictObject({}),
@@ -39,8 +66,8 @@ export async function serveMcp<Result>(request: Request, invoke: Invoke<Result>)
     inputSchema: z.strictObject({
       sessionId: id, requestId: id, readinessToken: id,
       patch: z.strictObject({
-        theme: z.enum(themeOrder).optional(),
-        transparency: z.number().int().min(0).max(100).optional(),
+        theme: theme.optional(),
+        transparency: transparency.optional(),
       }).refine((value) => Object.keys(value).length > 0),
     }),
   }, (args) => call('update_widget_settings', args));

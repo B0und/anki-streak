@@ -3,10 +3,14 @@ import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 
 const response = Schema.fromJsonString(Schema.Struct({
   status: Schema.String,
+  uploadUrl: Schema.optional(Schema.String),
+  downloadUrl: Schema.optional(Schema.String),
+  asset: Schema.optional(Schema.String),
+  lastTransfer: Schema.optional(Schema.Struct({ ok: Schema.Boolean, asset: Schema.String })),
   sessionId: Schema.optional(Schema.String),
   readinessToken: Schema.optional(Schema.String),
   theme: Schema.optional(Schema.String),
@@ -61,7 +65,49 @@ export async function connectHarness(origin: string, pairingCode: string) {
     return Schema.decodeUnknownSync(response)(text);
   };
   const status = () => call('get_connection_status');
+  async function ticket() {
+    for (let n = 0; n < 20; n++) {
+      const current = await status();
+      if (current.status === 'ready') {
+        if (current.lastTransfer) ok(current.lastTransfer.ok);
+        return { requestId: crypto.randomUUID(), sessionId: current.sessionId, readinessToken: current.readinessToken };
+      }
+      equal(current.status, 'busy');
+      await Effect.runPromise(Effect.sleep(150));
+    }
+    throw new Error('Phone did not finish transfer');
+  }
   return {
+    async importPortrait() {
+      const upload = await call('begin_character_upload', await ticket());
+      equal(upload.status, 'upload');
+      ok(upload.uploadUrl && upload.asset);
+      equal(new URL(upload.uploadUrl).origin, origin);
+      const file = Bun.file('modules/anki-activity/android/src/main/res/drawable-nodpi/roxy_waiting.webp');
+      ok(file.size > 32_768);
+      const put = await fetch(upload.uploadUrl, { method: 'PUT', body: await file.arrayBuffer() });
+      equal(put.ok, true, 'Portrait upload');
+      const created = await call('create_character', {
+        ...await ticket(), name: 'Maestro portrait', palette: 'miku', waiting: upload.asset,
+      });
+      equal(created.status, 'applied');
+      ok(created.theme?.startsWith('custom-'));
+      const preview = await call('preview_widget', {
+        ...await ticket(), theme: created.theme, transparency: 50, happy: true,
+      });
+      equal(preview.status, 'preview');
+      ok(preview.downloadUrl);
+      equal(new URL(preview.downloadUrl).origin, origin);
+      const get = await fetch(preview.downloadUrl);
+      equal(get.ok, true, 'Preview download');
+      const image = Buffer.from(await get.arrayBuffer());
+      equal(image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+      ok(image.length > 1024 && image.length <= 1_048_576);
+      equal((await fetch(preview.downloadUrl)).ok, false);
+      const saved = await call('update_widget_settings', { ...await ticket(), patch: { theme: created.theme } });
+      equal(saved.theme, created.theme);
+      return saved;
+    },
     close: () => client.close(),
     status,
     async edit() {

@@ -140,7 +140,7 @@ function Approval() {
           <Text style={{ fontWeight: '700', fontSize: 16, color: c().text }}>
             {client() || local('Unknown client', 'Неизвестный клиент')}
           </Text>
-          <Label value={local('Wants to read and change your widget appearance', 'Хочет просматривать и менять оформление виджета')} />
+          <Label value={local('Can change your widget, import images and request previews with sample data', 'Может менять виджет, добавлять изображения и запрашивать примеры с вымышленными данными')} />
         </View>
       </View>
       <Label
@@ -207,7 +207,7 @@ function Access() {
       <View style={{ ...row, gap: 12 }}>
         <Icon name="palette" size={19} color={c().accent} />
         <Text style={{ flex: 1, fontSize: 15, color: c().text }}>
-          {local('Widget theme and character', 'Тема и персонаж виджета')}
+          {local('Characters, portrait imports and sample previews', 'Персонажи, импорт и предпросмотр')}
         </Text>
       </View>
       <View style={{ ...row, gap: 12 }}>

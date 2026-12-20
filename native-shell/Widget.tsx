@@ -1,8 +1,8 @@
 import { Icon } from './art';
 import { nativeComponent, View, Text, signal, windowSize, computed } from 'nsh';
 import { Slider } from 'nsh/base';
-import { characters, themeIds, defaultLayout, widgetLayouts } from './generated/data';
-import { state, post, change, save, go, colors as c, t, theme, character } from './store';
+import { defaultLayout, widgetLayouts } from './generated/data';
+import { state, post, change, save, go, colors as c, t, theme, character, catalog } from './store';
 import { Label, Card, Choices, Portrait, row } from './ui';
 import type { Bounds } from './state';
 import { widgetSnapshot } from './widgetSnapshot';
@@ -253,25 +253,25 @@ export function Widget() {
           </>
         }
       >
-        <Each of={themeIds} key={(id) => id}>
-          {(id) => (
+        <Each of={catalog()} key={(item) => item.id}>
+          {(item) => (
             <View
               role="radio"
-              accessibilityState={{ checked: id() === theme() }}
-              onPress={() => save('theme', id())}
+              accessibilityState={{ checked: item().id === theme() }}
+              onPress={() => save('theme', item().id)}
               style={{
                 ...row,
                 borderRadius: 16,
                 backgroundColor: c().surface,
-                borderColor: id() === theme() ? c().accent : c().line,
+                borderColor: item().id === theme() ? c().accent : c().line,
                 borderWidth: 2,
                 overflow: 'hidden',
               }}
             >
-              <Portrait drawable={characters[id()].happy} style={{ width: 112, height: 120 }} />
+              <Portrait drawable={item().happy} style={{ width: 112, height: 120 }} />
               <View style={{ flex: 1 }}>
-                <Text style={{ color: c().text, fontSize: 18, fontWeight: '700' }}>{characters[id()].name}</Text>
-                <Text style={{ color: c().muted }}>{characters[id()].source}</Text>
+                <Text style={{ color: c().text, fontSize: 18, fontWeight: '700' }}>{item().name}</Text>
+                <Text style={{ color: c().muted }}>{item().source}</Text>
               </View>
             </View>
           )}

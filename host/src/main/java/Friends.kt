@@ -11,14 +11,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
+internal val serviceOrigin = if (BuildConfig.BUILD_TYPE == "e2e") "http://127.0.0.1:8787" else "https://192.145.45.73"
+
 /**
  * Native adapter for Friends and Agent mode. Credential prompts, token storage and the shared
  * HTTP transport stay here; workflow decisions live in [src/friendsClient.ts].
  */
 class Friends(private val activity: Activity) {
   private val session = Session(activity.getSharedPreferences(if (BuildConfig.BUILD_TYPE == "e2e") "fixture-friends" else "nsh-friends", 0))
-  private val origin = if (BuildConfig.BUILD_TYPE == "e2e") "http://127.0.0.1:8787" else "https://192.145.45.73"
-  private val transport = Transport(origin, session)
+  private val transport = Transport(serviceOrigin, session)
   private var pending: Pair<String, String>? = null
   val signedIn get() = session.current != null
 

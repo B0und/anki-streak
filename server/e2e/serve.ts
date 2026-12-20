@@ -99,6 +99,7 @@ const server = Bun.serve({
         harness = await connectHarness(origin, await request.text());
       }
       if (!harness) return new Response(null, { status: 409 });
+      if (action === 'portrait') return Response.json(await harness.importPortrait());
       return Response.json(action === 'edit' ? await harness.edit() : await harness.status());
     }
     if (url.pathname === '/fixture/health' && request.method === 'GET') return Response.json({ fixture: true });

@@ -21,10 +21,14 @@ const server = Effect.gen(function*() {
   if ((url.protocol !== 'https:' && !localHttp) || url.pathname !== '/' || url.search || url.hash) {
     return yield* new InvalidLeaderboardUrl({ message: 'LEADERBOARD_URL must be an HTTPS origin or a local HTTP origin' });
   }
-  const { routes } = yield* Effect.acquireRelease(Effect.tryPromise(() => makeFriendsServer({
+  const transferPort = yield* Config.Port('TRANSFER_PORT').pipe(Config.withDefault(3001));
+  const { routes, transfer } = yield* Effect.acquireRelease(Effect.tryPromise(() => makeFriendsServer({
     databasePath, url: url.origin, secret: Redacted.value(secret), googleClientId,
     googleClientSecret: Redacted.value(googleClientSecret),
   })), (app) => Effect.orDie(Effect.tryPromise(app.close)));
+  yield* Effect.acquireRelease(Effect.sync(() => Bun.serve({
+    hostname, port: transferPort, maxRequestBodySize: 2_097_152, idleTimeout: 75, fetch: transfer,
+  })), (listener) => Effect.promise(() => listener.stop(true)));
   return yield* Layer.launch(HttpRouter.serve(routes, { disableLogger: true }).pipe(
     Layer.provide(BunHttpServer.layer({ port, hostname, idleTimeout: 45, maxRequestBodySize: 32_768 })),
   ));

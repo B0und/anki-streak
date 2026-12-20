@@ -49,6 +49,12 @@ appId: com.ankistreak.anime
 - tapOn: Widget
 - assertVisible: Emilia
 - assertVisible: "50%"
+- runScript:
+    file: agent.js
+    env:
+      ACTION: portrait
+- assertTrue: ${output.agentStatus === 'applied'}
+- assertVisible: "Maestro portrait"
 - pressKey: Home
 - runScript:
     file: agent.js
@@ -60,7 +66,7 @@ appId: com.ankistreak.anime
     text: "Not now"
     optional: true
 - tapOn: Widget
-- assertVisible: Emilia
+- assertVisible: "Maestro portrait"
 - assertVisible: "50%"
 - tapOn: Settings
 - scrollUntilVisible:

@@ -20,6 +20,7 @@ import com.longbridge.nsh.NshComponent
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import kotlin.math.*
 
 private fun Bundle.sizes(): List<SizeF> {
@@ -62,17 +63,32 @@ private object Catalog {
 }
 internal fun Context.widgetLabels() = Catalog.load(this).getJSONObject(if (ru()) "ru" else "en")
 
+private fun Context.themePalette(theme: WidgetTheme): JSONObject {
+  val themes = Catalog.load(this).getJSONObject("themes")
+  val bundled = themes.getJSONObject(theme.palette)
+  if (theme.id == theme.palette) return bundled
+  val custom = CustomCharacters.find(this, theme.id) ?: return bundled
+  val aspect = JSONObject(bundled.getJSONObject("aspect").toString())
+  for ((key, field) in listOf("waiting" to "waitingAspect", "happy" to "happyAspect")) {
+    val value = custom.optDouble(field)
+    if (value.isFinite() && value > 0) aspect.put(key, value)
+  }
+  return JSONObject(bundled.toString()).put("aspect", aspect)
+}
+
 @OptIn(ExperimentalGlanceRemoteViewsApi::class)
 private suspend fun Context.composeCard(size: SizeF, data: JSONObject, sample: Map<*,*>? = null): RemoteViews {
-  val theme = if (sample == null) WidgetTheme.selected(this) else WidgetTheme.fromId(sample["theme"] as? String)
+  val theme = if (sample == null) WidgetTheme.selected(this) else WidgetTheme.fromId(this, sample["theme"] as? String)
   val happy = sample?.get("happy") as? Boolean ?: (data.optInt("today") > 0)
   val layout = sample?.get("layout") as? String ?: layoutFor(sizeClass(size.width,size.height))
   val opacity = sample?.get("opacity")?.toString()?.toIntOrNull() ?: widgetPrefs.getInt("backgroundTransparency",0)
   fun target(key: String, fallback: Int) = (sample?.get(key) as? String ?: settings.getString(key,null))?.toIntOrNull()?.takeIf { it in 1..9999 } ?: fallback
-  val card = WidgetCard(size.width,size.height,layout,data,Catalog.load(this).getJSONObject("themes").getJSONObject(theme.id),
+  val palette = themePalette(theme)
+  val portrait = if (theme.id != theme.palette) CustomCharacters.portrait(this, theme.id, happy) else null
+  val card = WidgetCard(size.width,size.height,layout,data,palette,
     sample?.get("language")?.let { Catalog.load(this).getJSONObject(it.toString()) } ?: widgetLabels(),happy,opacity.coerceIn(0,100),target("reviewTarget",DEFAULT_REVIEW_GOAL),target("newTarget",DEFAULT_NEW_GOAL))
   return GlanceRemoteViews().compose(this, DpSize(size.width.dp,size.height.dp)) {
-    card.content(if (happy) theme.happyPortrait else theme.waitingPortrait, sample != null)
+    card.content(if (happy) theme.happyPortrait else theme.waitingPortrait, sample != null, portrait)
   }.remoteViews
 }
 
@@ -102,34 +118,90 @@ internal class Preview(private val context: Context): NshComponent {
     render?.cancel()
     val app = context.applicationContext
     val size = SizeF((props["width"] as Number).toFloat(),(props["height"] as Number).toFloat())
-    val density = context.resources.displayMetrics.density
-    val w = (size.width*density).roundToInt().coerceAtLeast(1)
-    val h = (size.height*density).roundToInt().coerceAtLeast(1)
     val data = JSONObject(props["activity"] as? Map<*,*> ?: emptyMap<String,Any>())
     render = CoroutineScope(Dispatchers.Main.immediate).launch {
       try {
-        val views = app.composeCard(size,data,props)
-        ensureActive()
-        val preview = views.apply(app,FrameLayout(app))
-        preview.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
-          View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY))
-        preview.layout(0,0,w,h)
-        val bitmap = Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        val background = preview.findViewById<View>(android.R.id.background)
-        if (background?.clipToOutline == true) {
-          val outline = Outline()
-          background.outlineProvider?.getOutline(background,outline)
-          val bounds = Rect()
-          if (outline.getRect(bounds)) {
-            if (preview is ViewGroup && background !== preview) preview.offsetDescendantRectToMyCoords(background,bounds)
-            canvas.clipPath(Path().apply { addRoundRect(RectF(bounds),outline.radius,outline.radius,Path.Direction.CW) })
-          }
-        }
-        preview.draw(canvas)
-        image.setImageBitmap(bitmap)
+        image.setImageBitmap(app.drawCard(size,data,props))
       } catch (cancelled: CancellationException) { throw cancelled }
       catch (error: Exception) { Reporting.failure("widget.preview",error) }
     }
   }
+}
+
+private suspend fun Context.drawCard(size: SizeF, data: JSONObject, sample: Map<*,*>?): Bitmap {
+  val app = applicationContext
+  val density = app.resources.displayMetrics.density
+  val w = (size.width*density).roundToInt().coerceAtLeast(1)
+  val h = (size.height*density).roundToInt().coerceAtLeast(1)
+  val views = app.composeCard(size,data,sample)
+  currentCoroutineContext().ensureActive()
+  val preview = views.apply(app,FrameLayout(app))
+  preview.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
+    View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY))
+  preview.layout(0,0,w,h)
+  val bitmap = Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+  val canvas = Canvas(bitmap)
+  val background = preview.findViewById<View>(android.R.id.background)
+  if (background?.clipToOutline == true) {
+    val outline = Outline()
+    background.outlineProvider?.getOutline(background,outline)
+    val bounds = Rect()
+    if (outline.getRect(bounds)) {
+      if (preview is ViewGroup && background !== preview) preview.offsetDescendantRectToMyCoords(background,bounds)
+      canvas.clipPath(Path().apply { addRoundRect(RectF(bounds),outline.radius,outline.radius,Path.Direction.CW) })
+    }
+  }
+  preview.draw(canvas)
+  return bitmap
+}
+
+private const val AGENT_PREVIEW_WIDTH = 360f
+private const val AGENT_PREVIEW_HEIGHT = 120f
+private const val AGENT_PREVIEW_MAX_BYTES = 1 shl 20
+
+private fun syntheticActivity(): JSONObject {
+  val counts = JSONArray()
+  repeat(HISTORY_DAYS) { index -> counts.put(if (index == HISTORY_DAYS - 1) 12 else 8 + index % 5) }
+  return JSONObject()
+    .put("kind", "ready")
+    .put("today", 12)
+    .put("newToday", 3)
+    .put("dueReviews", 0)
+    .put("streak", 5)
+    .put("queueCleared", true)
+    .put("dailyReviewed", 12)
+    .put("dailyLearned", 3)
+    .put("history", JSONObject().put("counts", counts).put("todayRow", 5))
+}
+
+private fun encodePreviewPng(source: Bitmap): ByteArray {
+  var bitmap = source
+  while (true) {
+    val output = ByteArrayOutputStream()
+    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+    val bytes = output.toByteArray()
+    if (bytes.size <= AGENT_PREVIEW_MAX_BYTES || (bitmap.width <= 1 && bitmap.height <= 1)) return bytes
+    val scaled = Bitmap.createScaledBitmap(bitmap, max(1, bitmap.width / 2), max(1, bitmap.height / 2), true)
+    if (scaled !== bitmap) bitmap.recycle()
+    bitmap = scaled
+  }
+}
+
+internal suspend fun Context.renderAgentPreview(theme: String, transparency: Int, happy: Boolean): ByteArray {
+  val app = applicationContext
+  val size = SizeF(AGENT_PREVIEW_WIDTH, AGENT_PREVIEW_HEIGHT)
+  val sample = mapOf(
+    "width" to size.width,
+    "height" to size.height,
+    "theme" to theme,
+    "happy" to happy,
+    "layout" to DEFAULT_LAYOUT,
+    "opacity" to transparency.coerceIn(0, 100),
+    "reviewTarget" to DEFAULT_REVIEW_GOAL.toString(),
+    "newTarget" to DEFAULT_NEW_GOAL.toString(),
+  )
+  val bitmap = withContext(Dispatchers.Main.immediate) {
+    app.drawCard(size, syntheticActivity(), sample)
+  }
+  return withContext(Dispatchers.Default) { encodePreviewPng(bitmap) }
 }

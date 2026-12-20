@@ -2,7 +2,7 @@ import { host, signal, computed, cleanup } from 'nsh';
 import { checkForPackage, downloadPackage, runningPackage, shellInfo } from 'nsh/updater';
 import { agentRequest, makeAgentClient, runFriends, reportActivity, friendInviteLink, saveGoals, savePreference, saveExclusions, updateWidgetSettings, start, watchReleases } from './generated/actor';
 import { dailyGoals, characters, labels, palettes, themeIds, version, bundledBuild, installedChannel } from './generated/data';
-import { runUpdater } from './generated/actor';
+import { runUpdater, type CustomCharacter } from './generated/actor';
 import type { State, Snapshot, Goals, DownloadSample } from './state';
 
 import { readHome, rememberHome } from './homeCache';
@@ -13,13 +13,24 @@ let actor: ReturnType<typeof start>;
 export function change(patch: Partial<State>) {
   actor.change(patch);
 }
-export const theme = computed(() => themeIds.find((id) => id === state().prefs.theme) ?? 'miku');
-export const character = computed(() => characters[theme()]);
+const custom = signal<CustomCharacter[]>([]);
+export const catalog = computed(() => [
+  ...custom().map((entry) => ({
+    ...characters[entry.palette], id: entry.id, name: entry.name, palette: entry.palette,
+    source: local('Custom character', 'Свой персонаж'),
+    happy: entry.id + '_happy', waiting: entry.id + '_waiting',
+    portraitAspect: { happy: entry.happyAspect, waiting: entry.waitingAspect },
+  })),
+  ...themeIds.map((id) => ({ ...characters[id], id, palette: id })),
+]);
+export const character = computed(() => catalog().find((item) => item.id === state().prefs.theme)
+  ?? { ...characters.miku, id: 'miku', palette: 'miku' as const });
+export const theme = computed(() => character().id);
 export const darkMode = computed(() => {
   const { prefs, dark } = state();
   return prefs.appearance === 'dark' || (prefs.appearance !== 'light' && dark);
 });
-export const colors = computed(() => palettes[theme()].app[darkMode() ? 'dark' : 'light']);
+export const colors = computed(() => palettes[character().palette].app[darkMode() ? 'dark' : 'light']);
 export const russian = computed(
   () => state().prefs.language === 'ru' || (state().prefs.language !== 'en' && state().ru),
 );
@@ -190,6 +201,7 @@ export const awards = ['firstReview', 'clearQueue', 'weekStreak', 'monthStreak']
 export type Award = (typeof awards)[number];
 function snapshot(data: Snapshot, first: boolean, previous = state().savedHome) {
   const { activity, prefs, dark, ru, signedIn } = data;
+  custom.set(data.customCharacters ?? []);
   const { excluded, ...settings } = prefs;
   const step = first && data.onboard ? 1 : state().step;
   const sizes = data.sizes ?? [];
@@ -331,6 +343,9 @@ export function agentAction(action: 'start' | 'stop' | 'approve' | 'deny') {
     agent = makeAgentClient({
       request: (method, path, sessionId, body) => agentRequest(callFriends, method, path, sessionId, body),
       guard: (value) => host.call<void>('action', { id: 'agentGuard', epoch, value }),
+      images: (command, sessionId) => host.call<object | null>('characterAsset', { command, sessionId }, { timeout: 70_000 }),
+      created: (entry) => custom.set([entry, ...custom().filter((item) => item.id !== entry.id)]),
+      characters: () => custom().map((entry) => entry.id),
       read: () => ({ theme: theme(), transparency: Number(state().prefs.transparency || 0) }),
       write: (patch, sessionId, deadline) => appearance(patch, { sessionId, deadline }),
       changed: (next) => {
@@ -338,6 +353,9 @@ export function agentAction(action: 'start' | 'stop' | 'approve' | 'deny') {
         const recent = next.recent === 'applied'
           ? local('Saved ', 'Сохранено ') + theme() + ' · ' + (state().prefs.transparency || 0) + '%'
           : next.recent === 'read' ? local('Read widget settings', 'Чтение настроек виджета')
+          : next.recent === 'stage' ? local('Portrait received', 'Изображение получено')
+          : next.recent === 'create' ? local('Character saved', 'Персонаж сохранён')
+          : next.recent === 'preview' ? local('Sample preview sent', 'Пример виджета отправлен')
           : next.recent === 'failed' ? local('Request failed', 'Ошибка запроса') : '';
         agentView.set({ ...next, recent });
       },

@@ -55,7 +55,7 @@ export async function createFriendsBackend(url = 'http://127.0.0.1:8787') {
   const app = await makeFriendsServer(fixtureConfig(url));
   const web = HttpRouter.toWebHandler(app.routes.pipe(Layer.provide(HttpServer.layerServices)), { disableLogger: true });
   return {
-    handler: (request: Request) => web.handler(request),
+    handler: (request: Request) => new URL(request.url).pathname.startsWith('/v1/transfer/') ? app.transfer(request) : web.handler(request),
     async close() {
       await web.dispose();
       await app.close();

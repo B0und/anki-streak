@@ -1,6 +1,6 @@
 import { Clock, Deferred, Effect, Schema } from 'effect';
 import { createActor, setup, types } from 'xstate';
-import { AgentCommand, agentProtocolVersion as protocolVersion, agentRoutes as routes, theme, transparency, widgetPatch as agentPatch } from './agentProtocol';
+import { AgentCommand, customCharacter, type CustomCharacter, agentProtocolVersion as protocolVersion, agentRoutes as routes, theme, transparency, widgetPatch as agentPatch } from './agentProtocol';
 import { themeOrder } from './themes';
 
 const inactivity = 900_000;
@@ -19,6 +19,9 @@ export type AgentRequest = (
 export type AgentClientOptions = {
   request: AgentRequest;
   guard: (sessionId: string | null) => Promise<void>;
+  images: (command: Extract<AgentCommand, { kind: 'stage' | 'create' | 'preview' }>, sessionId: string) => Promise<object | null>;
+  created: (character: CustomCharacter) => void;
+  characters: () => string[];
   read: () => { theme: string; transparency: number };
   write: (patch: AgentPatch, sessionId: string, deadline: number) => Promise<AgentView>;
   changed: (view: { status: 'off' | 'connecting' | 'waiting' | 'approval' | 'ready' | 'disconnected'; client: string; code: string; recent: string }) => void;
@@ -29,7 +32,7 @@ type Decision = 'approved' | 'denied';
 type Phase = 'off' | 'connecting' | 'awaitingApproval' | 'ready' | 'disconnected';
 type EntryKind =
   | 'connected' | 'approval' | 'approved' | 'denied' | 'expired'
-  | 'read' | 'applied' | 'failed';
+  | 'read' | 'applied' | 'failed' | 'stage' | 'create' | 'preview';
 type Entry = { kind: EntryKind; detail?: string };
 type Context = { client: string | null; entries: Entry[] };
 type Result = {
@@ -210,8 +213,23 @@ export function makeAgentClient(options: AgentClientOptions) {
       case 'read': {
         actor.send({ type: 'active' });
         const view = yield* Schema.decodeUnknownEffect(appearance)(read());
-        yield* post(sessionId, command.requestId, { status: 'ok', characters: themeOrder, theme: view.theme, transparency: view.transparency });
+        yield* post(sessionId, command.requestId, { status: 'ok', characters: [...themeOrder, ...options.characters()], theme: view.theme, transparency: view.transparency });
         record('read');
+        return;
+      }
+      case 'create':
+      case 'stage':
+      case 'preview': {
+        actor.send({ type: 'active' });
+        const result = yield* Effect.gen(function*() {
+          const value = yield* Effect.tryPromise(() => options.images(command, sessionId));
+          if (command.kind !== 'create') return { status: 'ok' as const };
+          const character = yield* Schema.decodeUnknownEffect(customCharacter)(value);
+          options.created(character);
+          return { status: 'applied' as const, theme: character.id };
+        }).pipe(Effect.catch(() => Effect.succeed({ status: 'failed' as const, message: 'Phone could not process the image.' })));
+        record(result.status === 'failed' ? 'failed' : command.kind);
+        yield* post(sessionId, command.requestId, result);
         return;
       }
       case 'update': {
@@ -259,7 +277,7 @@ export function makeAgentClient(options: AgentClientOptions) {
   });
 
   const cycle = Effect.fnUntraced(function*(current: number) {
-    const reply = yield* request('POST', routes.connect, undefined, { version: protocolVersion, device });
+    const reply = yield* request('POST', routes.connect, undefined, { version: protocolVersion, device, images: true });
     const { sessionId, code: pairing } = yield* Schema.decodeUnknownEffect(connection)(reply);
     code = pairing;
     if (!active || current !== generation) {

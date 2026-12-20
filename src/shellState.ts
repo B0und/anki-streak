@@ -98,3 +98,4 @@ export { runUpdater } from './updater';
 export { agentRequest, runFriends, reportActivity, friendInviteLink } from './friendsClient';
 export { calculateStudy } from './study';
 export { makeAgentClient } from './agentClient';
+export type { CustomCharacter } from './agentProtocol';

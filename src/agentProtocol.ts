@@ -30,7 +30,15 @@ export const agentDevice = Schema.String.check(
   Schema.makeFilter((value) => value.trim().length > 0 || 'must contain a device label'),
 );
 
-export const theme = Schema.Literals(themeOrder);
+export const palette = Schema.Literals(themeOrder);
+export const customId = Schema.String.check(Schema.isPattern(/^custom-[a-f0-9]{32}$/u));
+export const theme = Schema.Union([palette, customId]);
+const name = Schema.Trimmed.check(Schema.isNonEmpty(), Schema.isMaxLength(40), Schema.isPattern(/^[^\p{Cc}\p{Cf}]+$/u));
+const aspect = Schema.Number.check(Schema.isBetween({ minimum: 1 / 32, maximum: 32 }));
+export const customCharacter = Schema.Struct({ id: customId, name, palette, waitingAspect: aspect, happyAspect: aspect });
+export type CustomCharacter = typeof customCharacter.Type;
+const asset = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{32}$/u));
+const transfer = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{43}$/u));
 export const transparency = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
 
 export const widgetPatch = Schema.Struct({
@@ -61,6 +69,7 @@ export const phoneResult = Schema.Struct({
 export const connectRequest = Schema.Struct({
   version: Schema.Literal(agentProtocolVersion),
   device: agentDevice,
+  images: Schema.optionalKey(Schema.Literal(true)),
 });
 
 const approvalCommand = Schema.Struct({
@@ -86,7 +95,18 @@ const updateCommand = Schema.Struct({
   patch: widgetPatch,
 });
 
+const mutation = { sessionId: agentSessionId, requestId: agentRequestId, readinessToken };
+const createFields = { name, palette, waiting: asset, happy: Schema.optionalKey(asset) };
+const previewFields = { theme, transparency, happy: Schema.Boolean };
+const timed = { requestId: agentRequestId, deadline: epochMillis };
+export const startAssetArgs = Schema.Struct(mutation);
+export const createCharacterArgs = Schema.Struct({ ...mutation, ...createFields });
+export const previewWidgetArgs = Schema.Struct({ ...mutation, ...previewFields });
+
 export const agentCommand = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal('stage'), ...timed, asset, downloadToken: transfer }),
+  Schema.Struct({ kind: Schema.Literal('create'), ...timed, ...createFields }),
+  Schema.Struct({ kind: Schema.Literal('preview'), ...timed, ...previewFields, uploadToken: transfer }),
   approvalCommand, probeCommand, readCommand, updateCommand,
 ]);
 export const AgentCommand = agentCommand;
@@ -115,3 +135,6 @@ export type PhoneResult = typeof phoneResult.Type;
 export type WidgetPatch = typeof widgetPatch.Type;
 export type ResultRequest = typeof resultRequest.Type;
 export type UpdateWidgetSettingsArgs = typeof updateWidgetSettingsArgs.Type;
+export type CreateCharacterArgs = typeof createCharacterArgs.Type;
+export type StartAssetArgs = typeof startAssetArgs.Type;
+export type PreviewWidgetArgs = typeof previewWidgetArgs.Type;

@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto';
 
 import { Clock, Deferred, Duration, Effect, Exit, Result, Schema, Scope } from 'effect';
 
+import { agentPolicy } from '../src/agentPolicy';
+
 export type TransferKind = 'portrait' | 'preview';
 
 export type TransferTicket = {
@@ -13,6 +15,7 @@ export type TransferTicket = {
 export type AgentTransfers = {
   open(sessionId: string, kind: TransferKind): TransferTicket | null;
   handle(request: Request): Promise<Response>;
+  available(sessionId: string, asset: string): boolean;
   close(sessionId: string): void;
   dispose(): void;
 };
@@ -45,10 +48,8 @@ type Transfer = {
 class BodyReadError extends Schema.TaggedError<BodyReadError>()('BodyReadError', {}) {}
 
 export const transferPrefix = '/v1/transfer/';
-const portraitMaxBytes = 2 * 1024 * 1024;
-const previewMaxBytes = 1024 * 1024;
 const maxLiveTransfers = 8;
-const expiryMs = 60_000;
+
 const sweepIntervalMs = 1000;
 
 const noStore = {
@@ -224,8 +225,8 @@ export function makeTransfers(): AgentTransfers {
       asset,
       uploadToken,
       downloadToken,
-      expiresAt: now + expiryMs,
-      maxBytes: kind === 'portrait' ? portraitMaxBytes : previewMaxBytes,
+      expiresAt: now + agentPolicy.transferMs,
+      maxBytes: kind === 'portrait' ? agentPolicy.maxPortraitBytes : agentPolicy.maxPreviewBytes,
       completed,
       uploadClaimed: false,
       downloadClaimed: false,
@@ -241,6 +242,12 @@ export function makeTransfers(): AgentTransfers {
     uploads.set(uploadToken, transfer);
     downloads.set(downloadToken, transfer);
     return { asset, uploadToken, downloadToken };
+  }
+
+  function available(sessionId: string, asset: string) {
+    const current = transfers.get(sessionId);
+    return current?.asset === asset && current.expiresAt > Effect.runSync(Clock.currentTimeMillis)
+      && !(current.kind === 'portrait' ? current.uploadClaimed : current.downloadClaimed);
   }
 
   function close(sessionId: string) {
@@ -478,5 +485,5 @@ export function makeTransfers(): AgentTransfers {
   ).pipe(Effect.ignore);
   Effect.runSync(Effect.provideService(Effect.forkScoped(sweep), Scope.Scope, scope));
 
-  return { open, handle, close, dispose };
+  return { open, handle, available, close, dispose };
 }

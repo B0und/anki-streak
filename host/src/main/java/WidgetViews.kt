@@ -82,9 +82,13 @@ private suspend fun Context.composeCard(size: SizeF, data: JSONObject, sample: M
   val happy = sample?.get("happy") as? Boolean ?: (data.optInt("today") > 0)
   val layout = sample?.get("layout") as? String ?: layoutFor(sizeClass(size.width,size.height))
   val opacity = sample?.get("opacity")?.toString()?.toIntOrNull() ?: widgetPrefs.getInt("backgroundTransparency",0)
-  fun target(key: String, fallback: Int) = (sample?.get(key) as? String ?: settings.getString(key,null))?.toIntOrNull()?.takeIf { it in 1..9999 } ?: fallback
+  fun target(key: String, fallback: Int) = (sample?.get(key) as? String ?: settings.getString(key,null))?.toIntOrNull()?.takeIf { it in 1..MAX_GOAL } ?: fallback
   val palette = themePalette(theme)
-  val portrait = if (theme.id != theme.palette) CustomCharacters.portrait(this, theme.id, happy) else null
+  val portrait = when {
+    theme.id == theme.palette -> null
+    sample == null -> CustomCharacters.widgetPortrait(this, theme.id, happy)
+    else -> withContext(Dispatchers.IO) { CustomCharacters.portrait(this@composeCard, theme.id, happy) }
+  }
   val card = WidgetCard(size.width,size.height,layout,data,palette,
     sample?.get("language")?.let { Catalog.load(this).getJSONObject(it.toString()) } ?: widgetLabels(),happy,opacity.coerceIn(0,100),target("reviewTarget",DEFAULT_REVIEW_GOAL),target("newTarget",DEFAULT_NEW_GOAL))
   return GlanceRemoteViews().compose(this, DpSize(size.width.dp,size.height.dp)) {
@@ -155,41 +159,24 @@ private suspend fun Context.drawCard(size: SizeF, data: JSONObject, sample: Map<
   return bitmap
 }
 
-private const val AGENT_PREVIEW_WIDTH = 360f
-private const val AGENT_PREVIEW_HEIGHT = 120f
-private const val AGENT_PREVIEW_MAX_BYTES = 1 shl 20
-
-private fun syntheticActivity(): JSONObject {
-  val counts = JSONArray()
-  repeat(HISTORY_DAYS) { index -> counts.put(if (index == HISTORY_DAYS - 1) 12 else 8 + index % 5) }
-  return JSONObject()
-    .put("kind", "ready")
-    .put("today", 12)
-    .put("newToday", 3)
-    .put("dueReviews", 0)
-    .put("streak", 5)
-    .put("queueCleared", true)
-    .put("dailyReviewed", 12)
-    .put("dailyLearned", 3)
-    .put("history", JSONObject().put("counts", counts).put("todayRow", 5))
-}
-
 private fun encodePreviewPng(source: Bitmap): ByteArray {
   var bitmap = source
-  while (true) {
-    val output = ByteArrayOutputStream()
-    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
-    val bytes = output.toByteArray()
-    if (bytes.size <= AGENT_PREVIEW_MAX_BYTES || (bitmap.width <= 1 && bitmap.height <= 1)) return bytes
-    val scaled = Bitmap.createScaledBitmap(bitmap, max(1, bitmap.width / 2), max(1, bitmap.height / 2), true)
-    if (scaled !== bitmap) bitmap.recycle()
-    bitmap = scaled
-  }
+  try {
+    while (true) {
+      val output = ByteArrayOutputStream()
+      check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+      if (output.size() <= PREVIEW_BYTES) return output.toByteArray()
+      check(bitmap.width > 1 || bitmap.height > 1)
+      val scaled = Bitmap.createScaledBitmap(bitmap, max(1, bitmap.width / 2), max(1, bitmap.height / 2), true)
+      bitmap.recycle()
+      bitmap = scaled
+    }
+  } finally { bitmap.recycle() }
 }
 
 internal suspend fun Context.renderAgentPreview(theme: String, transparency: Int, happy: Boolean): ByteArray {
   val app = applicationContext
-  val size = SizeF(AGENT_PREVIEW_WIDTH, AGENT_PREVIEW_HEIGHT)
+  val size = SizeF(PREVIEW_WIDTH, PREVIEW_HEIGHT)
   val sample = mapOf(
     "width" to size.width,
     "height" to size.height,
@@ -201,7 +188,7 @@ internal suspend fun Context.renderAgentPreview(theme: String, transparency: Int
     "newTarget" to DEFAULT_NEW_GOAL.toString(),
   )
   val bitmap = withContext(Dispatchers.Main.immediate) {
-    app.drawCard(size, syntheticActivity(), sample)
+    app.drawCard(size, JSONObject(PREVIEW_ACTIVITY), sample)
   }
   return withContext(Dispatchers.Default) { encodePreviewPng(bitmap) }
 }

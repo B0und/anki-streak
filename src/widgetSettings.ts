@@ -17,7 +17,11 @@ export function updateWidgetSettings(input: unknown, write: (settings: typeof pa
   return Effect.runPromise(saveWidgetSettings(input, write));
 }
 
-const count = Schema.String.check(Schema.isPattern(/^[1-9]\d{0,3}$/u));
+export const maxGoal = 9999;
+const count = Schema.String.check(
+  Schema.isPattern(/^[1-9]\d*$/u),
+  Schema.makeFilter((value) => Number(value) <= maxGoal),
+);
 const goals = Schema.Struct({ reviewTarget: count, newTarget: count });
 export const validGoal = Schema.is(count);
 
@@ -43,6 +47,7 @@ const preferences = {
   'layout-compact': Schema.Literals(widgetLayouts.compact),
   'layout-tall': Schema.Literals(widgetLayouts.tall),
 };
+export const preferenceKeys = Object.keys(preferences).filter((key) => key !== 'autoDownload');
 const rules = new Map(Object.entries(preferences));
 const deckIds = Schema.Array(Schema.String.check(Schema.isPattern(/^\d+$/u)));
 

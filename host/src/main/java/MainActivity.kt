@@ -28,7 +28,7 @@ class MainActivity : ComponentActivity() {
     agentEpoch++
     val previous = agentSession
     agentSession = null
-    if (previous != null) scope.launch(Dispatchers.IO) { CustomCharacters.clear(applicationContext, previous) }
+    if (previous != null) CustomCharacters.clear(applicationContext, previous)
   }
   private var invite: String? = null
   private var awaitingInstallPermission = false
@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     invite = inviteFrom(intent)
-    scope.launch(Dispatchers.IO) { CustomCharacters.clear(applicationContext, null) }
+    CustomCharacters.clear(applicationContext, null)
     schedule(this)
     updates.schedule()
     scope.launch(Dispatchers.IO) {
@@ -88,7 +88,7 @@ class MainActivity : ComponentActivity() {
             val session = request["value"] as? String
             if (session == null) { if (epoch == agentEpoch) endAgent() }
             else {
-              check(foreground && epoch == agentEpoch && agentSession == null && session.isNotBlank())
+              check(foreground && epoch == agentEpoch && agentSession == null && CustomCharacters.validSession(session))
               agentSession = session
             }
             null
@@ -193,9 +193,7 @@ class MainActivity : ComponentActivity() {
   private fun snapshot(): JSONObject {
     val app = packageManager.getPackageInfo(packageName, 0)
     val p = JSONObject()
-    val keys = listOf("appearance","language","milestone","notifications","animate","reviewTarget","newTarget","streakTarget",
-      "layout-compact","layout-tall","earned-achievements","onboarding")
-    for (key in keys) p.put(key,settings.getString(key,null))
+    for (key in PREFERENCE_KEYS + listOf("reviewTarget", "newTarget")) p.put(key,settings.getString(key,null))
     for (size in listOf("compact","tall")) p.put("layout-$size",layoutFor(size))
     p.put("theme",WidgetTheme.selected(this).id).put("transparency",widgetPrefs.getInt("backgroundTransparency",0).toString())
     p.put("autoDownload", if (updates.automatic) "on" else "off")
@@ -314,7 +312,7 @@ class MainActivity : ComponentActivity() {
         val goals = value as Map<*, *>
         val reviews = (goals["reviewTarget"] as String).toInt()
         val newCards = (goals["newTarget"] as String).toInt()
-        require(reviews in 1..9999 && newCards in 1..9999)
+        require(reviews in 1..MAX_GOAL && newCards in 1..MAX_GOAL)
         redrawWidgets {
           settings.edit().putString("reviewTarget", reviews.toString())
             .putString("newTarget", newCards.toString()).apply()
@@ -326,8 +324,7 @@ class MainActivity : ComponentActivity() {
       }
       "theme", "transparency" -> saveWidgetSettings(mapOf(key to value))
       else -> {
-        require(key in setOf("appearance","language","milestone","notifications","animate","reviewTarget","newTarget","streakTarget",
-          "layout-compact","layout-tall","earned-achievements","onboarding"))
+        require(key in PREFERENCE_KEYS)
         if (key.startsWith("layout-") || key == "language" || key.endsWith("Target")) {
           redrawWidgets { settings.edit().putString(key,value as String).apply() }
         } else settings.edit().putString(key,value as String).apply()

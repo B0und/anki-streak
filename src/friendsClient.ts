@@ -99,7 +99,8 @@ const afterSignIn = Effect.fnUntraced(function*(call: Transport, activity: Activ
   const board = yield* read(call, 'GET', friendsRoutes.board, friendsBoard).pipe(
     Effect.catch(() => Effect.succeed<Fetched<typeof friendsBoard>>({ failure: unavailable })),
   );
-  return 'failure' in board ? { signedIn: true, failure: 'friendsUnavailable' } as const : board.body;
+  if ('body' in board) return board.body;
+  return 'signedOut' in board.failure ? board.failure : { signedIn: true, failure: 'friendsUnavailable' } as const;
 });
 
 const signin = Effect.fnUntraced(function*(call: Transport, activity: Activity) {
@@ -126,7 +127,8 @@ const operation = Effect.fnUntraced(function*(call: Transport, id: string, value
       const payload = yield* Schema.decodeUnknownEffect(profileUpdate)({ name: value.trim(), sharing: true });
       const saved = yield* read(call, 'PUT', friendsRoutes.profile, friendsBoard, payload);
       if ('failure' in saved) return saved.failure;
-      return yield* afterSignIn(call, activity);
+      const expired = yield* report(call, activity).pipe(Effect.catch(() => Effect.succeed(undefined)));
+      return expired ?? saved.body;
     }
     case 'preview': {
       const payload = yield* Schema.decodeUnknownEffect(createdInvite)({ code: value });
@@ -171,7 +173,8 @@ const operation = Effect.fnUntraced(function*(call: Transport, id: string, value
 /** Transport failures keep the account state the native adapter reports. */
 const recover = Effect.fnUntraced(function*(call: Transport, id: string, error: TransportFailure) {
   const status = yield* host(call, 'status', account).pipe(Effect.catch(() => Effect.succeed(undefined)));
-  if (status?.signedIn) {
+  if (!status) return unavailable;
+  if (status.signedIn) {
     return id === 'signin' ? { signedIn: true, failure: 'friendsUnavailable' } as const : unavailable;
   }
   if (id !== 'signin') return { signedOut: true } as const;

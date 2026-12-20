@@ -1,5 +1,5 @@
 import { Effect, Schema } from 'effect';
-import { agentRoutes, agentSessionId as sessionId } from './agentProtocol';
+import { agentRoutes, agentSessionId as sessionId, connectRequest } from './agentProtocol';
 import { friendsRoutes } from './friendsProtocol';
 
 /** Calls one host function with the shared `{ id, value }` shape. */
@@ -139,7 +139,12 @@ export function agentRequest(
     const session = sessionIdValue === undefined
       ? undefined
       : yield* Schema.decodeUnknownEffect(sessionId)(sessionIdValue);
-    const reply = yield* send(call, { method, path, sessionId: session, body });
+    let reply = yield* send(call, { method, path, sessionId: session, body });
+    if (path === agentRoutes.connect && reply.status === 400) {
+      // The first relay rejects unrecognized capabilities before creating a session.
+      const legacy = yield* Schema.decodeUnknownEffect(connectRequest)(body);
+      if (legacy.images) reply = yield* send(call, { method, path, body: { version: legacy.version, device: legacy.device } });
+    }
     if (reply.status === 204) return null;
     if (reply.status < 200 || reply.status > 299) {
       return yield* new AgentRequestFailure({ message: `Agent request failed with status ${reply.status}` });

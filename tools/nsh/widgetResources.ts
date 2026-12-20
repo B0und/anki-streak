@@ -1,3 +1,5 @@
+import { agentPolicy, previewSample } from '../../src/agentPolicy';
+import { maxGoal, preferenceKeys } from '../../src/widgetSettings';
 import { dailyGoals, defaultLayout, studyPolicy, widgetLayouts } from '../../src/studyPolicy';
 import { themes } from '../../src/themes';
 import { widgetLayout } from '../../src/widgetLayout';
@@ -23,6 +25,20 @@ internal const val NEW_TODAY_SEARCH = "${studyPolicy.newTodaySearch}"
 internal const val RATED_TODAY = "${studyPolicy.ratedTodaySearch}"
 internal const val RATED_DAYS_AGO_PREFIX = "${studyPolicy.ratedDaysAgoPrefix}"
 internal val REDRAW_READ_KINDS = setOf(${studyPolicy.redrawReadKinds.map(id => `"${id}"`).join(', ')})
+
+internal const val MAX_GOAL = ${maxGoal}
+internal val PREFERENCE_KEYS = setOf(${preferenceKeys.map(key => `"${key}"`).join(', ')})
+internal const val PORTRAIT_BYTES = ${agentPolicy.maxPortraitBytes}
+internal const val PREVIEW_BYTES = ${agentPolicy.maxPreviewBytes}
+internal const val PORTRAIT_MIN_EDGE = ${agentPolicy.minEdge}
+internal const val PORTRAIT_MAX_EDGE = ${agentPolicy.maxEdge}
+internal const val PORTRAIT_STORED_EDGE = ${agentPolicy.storedEdge}
+internal const val PORTRAIT_TRANSFER_MS = ${agentPolicy.transferMs}
+internal const val CHARACTER_LIMIT = ${agentPolicy.maxCharacters}
+internal const val CHARACTER_NAME_LIMIT = ${agentPolicy.maxCharacterName}
+internal const val PREVIEW_WIDTH = ${previewSample.width}f
+internal const val PREVIEW_HEIGHT = ${previewSample.height}f
+internal const val PREVIEW_ACTIVITY = """${JSON.stringify(previewSample.activity)}"""
 
 internal const val DEFAULT_LAYOUT = "${defaultLayout}"
 internal const val DEFAULT_REVIEW_GOAL = ${dailyGoals.reviewTarget}

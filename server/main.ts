@@ -3,6 +3,7 @@ import { BunHttpServer, BunRuntime } from '@effect/platform-bun';
 import { Config, Effect, Layer, Redacted, Schema } from 'effect';
 import { HttpRouter } from 'effect/http';
 
+import { agentPolicy } from '../src/agentPolicy';
 import { makeFriendsServer } from './friendsServer';
 
 class InvalidLeaderboardUrl extends Schema.TaggedError<InvalidLeaderboardUrl>()('InvalidLeaderboardUrl', {
@@ -27,7 +28,7 @@ const server = Effect.gen(function*() {
     googleClientSecret: Redacted.value(googleClientSecret),
   })), (app) => Effect.orDie(Effect.tryPromise(app.close)));
   yield* Effect.acquireRelease(Effect.sync(() => Bun.serve({
-    hostname, port: transferPort, maxRequestBodySize: 2_097_152, idleTimeout: 75, fetch: transfer,
+    hostname, port: transferPort, maxRequestBodySize: agentPolicy.maxPortraitBytes, idleTimeout: 75, fetch: transfer,
   })), (listener) => Effect.promise(() => listener.stop(true)));
   return yield* Layer.launch(HttpRouter.serve(routes, { disableLogger: true }).pipe(
     Layer.provide(BunHttpServer.layer({ port, hostname, idleTimeout: 45, maxRequestBodySize: 32_768 })),

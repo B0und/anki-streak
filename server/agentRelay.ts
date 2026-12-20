@@ -25,6 +25,7 @@ import {
   type UpdateWidgetSettingsArgs,
   type WidgetPatch,
 } from '../src/agentProtocol';
+import { agentPolicy } from '../src/agentPolicy';
 import { transferPrefix, type AgentTransfers, type TransferKind } from './agentTransfers';
 
 type Command = typeof agentCommand.Type;
@@ -101,11 +102,12 @@ type CreateRecord = {
   result?: PhoneResult;
 };
 
-type UploadRecord = { readonly kind: 'upload'; readonly response: UploadResponse };
+type TransferResult = { status: 'ok' | 'failed'; asset: string; message?: string };
+type UploadRecord = { readonly kind: 'upload'; response: UploadResponse | TransferResult };
 type PreviewRecord = {
   readonly kind: 'preview';
   readonly params: Pick<PreviewWidgetArgs, 'theme' | 'transparency' | 'happy'>;
-  readonly response: PreviewResponse;
+  response: PreviewResponse | TransferResult;
 };
 type RequestRecord = UpdateRecord | CreateRecord | UploadRecord | PreviewRecord;
 
@@ -156,6 +158,7 @@ export type AgentToolResult =
   | { status: 'unknown'; message: string }
   | UploadResponse
   | PreviewResponse
+  | TransferResult
   | PhoneResult;
 
 export type AgentRelayOptions = {
@@ -261,9 +264,9 @@ export function makeAgentRelay(options: AgentRelayOptions) {
   const approvalTimeoutMs = positive(options.approvalTimeoutMs, 5 * 60_000);
   const probeTimeoutMs = positive(options.probeTimeoutMs, 5000);
   const replyTimeoutMs = positive(options.replyTimeoutMs, 10_000);
-  const transferTimeoutMs = positive(options.transferTimeoutMs, 65_000);
-  const maxStages = positive(options.maxStages, 4);
-  const inactivityMs = positive(options.inactivityMs, 15 * 60_000);
+  const transferTimeoutMs = positive(options.transferTimeoutMs, agentPolicy.transferMs + agentPolicy.acknowledgementMs);
+  const maxStages = positive(options.maxStages, agentPolicy.maxUploadsPerSession);
+  const inactivityMs = positive(options.inactivityMs, agentPolicy.inactivityMs);
   const sweepIntervalMs = positive(options.sweepIntervalMs, 5000);
   const maxSessions = positive(options.maxSessions, 1024);
   const maxRequests = positive(options.maxRequests, 128);
@@ -312,6 +315,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
     const flight = session.inFlight;
     if (!flight || !flight.transfer || now < flight.deadline) return;
     session.inFlight = null;
+    session.lastSeen = now;
     settleTransfer(session, flight, false, 'The phone did not finish the transfer in time.');
     resolve(flight.deferred, { ok: false, reason: 'expired' });
   }
@@ -334,6 +338,10 @@ export function makeAgentRelay(options: AgentRelayOptions) {
     const transfer = flight.transfer;
     if (!transfer) return;
     if (!ok) transfers.close(session.id);
+    const record = session.requests.get(flight.requestId);
+    if (record?.kind === 'upload' || record?.kind === 'preview') {
+      record.response = { status: ok ? 'ok' : 'failed', asset: transfer.asset, ...(message ? { message } : null) };
+    }
     session.lastTransfer = {
       asset: transfer.asset,
       kind: transfer.kind,
@@ -342,6 +350,13 @@ export function makeAgentRelay(options: AgentRelayOptions) {
     };
     if (flight.kind === 'stage' && ok) session.assets.add(transfer.asset);
     if (flight.kind === 'stage' && !ok) session.assets.delete(transfer.asset);
+  }
+
+  function transferReplay(session: Session, record: UploadRecord | PreviewRecord) {
+    const result = record.response;
+    if (result.status === 'ok' || result.status === 'failed') return result;
+    const asset = session.inFlight?.transfer?.asset;
+    return asset && transfers.available(session.id, asset) ? result : { status: 'pending' as const };
   }
 
   function deliverWaiting(session: Session, command: Command) {
@@ -416,7 +431,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
     return waiter;
   }
 
-  function consumeReadiness(session: Session, grant: Grant, token: string, now: number) {
+  function hasReadiness(session: Session, grant: Grant, token: string, now: number) {
     const waiter = liveWaiter(session, now);
     const ready = session.ready;
     if (
@@ -430,7 +445,6 @@ export function makeAgentRelay(options: AgentRelayOptions) {
       if (ready && (ready.waiter !== session.waitingPoll || now >= ready.expiresAt)) session.ready = null;
       return false;
     }
-    session.ready = null;
     return true;
   }
 
@@ -644,6 +658,9 @@ export function makeAgentRelay(options: AgentRelayOptions) {
       return 204;
     }
 
+    const previous = session.requests.get(requestId);
+    if ((previous?.kind === 'upload' || previous?.kind === 'preview')
+      && (previous.response.status === 'failed' || previous.response.status === 'ok')) return 204;
     return 404;
   }
 
@@ -883,7 +900,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
       if (session.requests.size >= maxRequests) {
         return { kind: 'result' as const, result: { status: 'rejected' as const, message: 'Session edit limit reached. Reconnect to continue.' } };
       }
-      if (!consumeReadiness(session, grant, input.readinessToken, now)) {
+      if (!hasReadiness(session, grant, input.readinessToken, now)) {
         return {
           kind: 'result' as const,
           result: { status: 'recheck_required' as const, message: 'Call get_connection_status again before editing.' },
@@ -948,7 +965,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
             },
           };
         }
-        return { kind: 'result' as const, result: previous.response };
+        return { kind: 'result' as const, result: transferReplay(session, previous) };
       }
       if (session.inFlight) {
         return { kind: 'result' as const, result: { status: 'busy' as const } };
@@ -965,7 +982,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
       if (session.requests.size >= maxRequests) {
         return { kind: 'result' as const, result: { status: 'rejected' as const, message: 'Session limit reached. Reconnect to continue.' } };
       }
-      if (!consumeReadiness(session, grant, input.readinessToken, now)) {
+      if (!hasReadiness(session, grant, input.readinessToken, now)) {
         return {
           kind: 'result' as const,
           result: { status: 'recheck_required' as const, message: 'Call get_connection_status again before uploading.' },
@@ -1072,7 +1089,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
           },
         };
       }
-      if (!consumeReadiness(session, grant, input.readinessToken, now)) {
+      if (!hasReadiness(session, grant, input.readinessToken, now)) {
         return {
           kind: 'result' as const,
           result: { status: 'recheck_required' as const, message: 'Call get_connection_status again before creating the character.' },
@@ -1151,7 +1168,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
             },
           };
         }
-        return { kind: 'result' as const, result: previous.response };
+        return { kind: 'result' as const, result: transferReplay(session, previous) };
       }
       if (session.inFlight) {
         return { kind: 'result' as const, result: { status: 'busy' as const } };
@@ -1159,7 +1176,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
       if (session.requests.size >= maxRequests) {
         return { kind: 'result' as const, result: { status: 'rejected' as const, message: 'Session limit reached. Reconnect to continue.' } };
       }
-      if (!consumeReadiness(session, grant, input.readinessToken, now)) {
+      if (!hasReadiness(session, grant, input.readinessToken, now)) {
         return {
           kind: 'result' as const,
           result: { status: 'recheck_required' as const, message: 'Call get_connection_status again before rendering a preview.' },

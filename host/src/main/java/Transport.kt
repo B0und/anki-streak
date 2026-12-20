@@ -3,6 +3,7 @@ package com.ankistreak.anime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -52,16 +53,18 @@ internal class Transport(private val origin: String, private val session: Sessio
     val credential = if (allowed.anonymous) null else session.current ?: return reply(401, null)
     val job = currentCoroutineContext()[Job] ?: return rejected()
     val call = Call(job)
-    calls[requestId] = call
+    if (calls.putIfAbsent(requestId, call) != null) return rejected()
     try {
       return withContext(Dispatchers.IO) {
         val connection = URL(origin + path).openConnection() as HttpURLConnection
         call.connection = connection
         try {
+          job.ensureActive()
           configure(connection, method, path)
           if (credential != null) connection.setRequestProperty("Authorization", "Bearer " + session.read(credential))
           (header as? String)?.let { connection.setRequestProperty("X-Agent-Session", it) }
           if (body != null) write(connection, body)
+          job.ensureActive()
           val status = connection.responseCode
           if (status == 401 && credential != null) session.clear(credential)
           reply(status, read(connection, status))
@@ -70,7 +73,7 @@ internal class Transport(private val origin: String, private val session: Sessio
         }
       }
     } finally {
-      calls.remove(requestId)
+      calls.remove(requestId, call)
     }
   }
 
@@ -138,10 +141,10 @@ internal class Transport(private val origin: String, private val session: Sessio
     )
 
     /** Ends an in-flight request and closes its connection. Safe from any thread. */
-    fun cancel(requestId: String) {
+    suspend fun cancel(requestId: String) {
       val call = calls.remove(requestId) ?: return
-      runCatching { call.connection?.disconnect() }
       call.job.cancel()
+      withContext(Dispatchers.IO) { runCatching { call.connection?.disconnect() } }
     }
   }
 }

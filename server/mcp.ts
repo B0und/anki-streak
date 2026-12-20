@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
 
+import { agentPolicy } from '../src/agentPolicy';
 import { themeOrder } from '../src/themes';
 
 type Invoke<Result> = (name: string, args: unknown) => Promise<Result>;
@@ -11,6 +12,7 @@ const instructions = [
   'If unavailable, ask the user to open Anki Streak → Settings → Agent mode, enable it and keep the app open. Wait for them.',
   'If awaiting approval, ask them to approve your client on the phone and wait. Never ask for their pairing code.',
   'Check again after approval and after each read. Use a fresh readiness token for each edit.',
+  'If the ready phone lacks create_character, ask the user to update Anki Streak before importing images.',
   'For custom portraits read get_character_requirements. Check ready before each upload, preview, creation and widget update.',
   'PUT the raw image immediately to each uploadUrl. GET each preview downloadUrl immediately. Never print transfer URLs.',
   'Creating a character saves it privately. Use update_widget_settings separately to activate it only with user permission.',
@@ -36,8 +38,8 @@ export async function serveMcp<Result>(request: Request, invoke: Invoke<Result>)
     description: 'Learn how to prepare a portrait and import it into an approved phone.',
     inputSchema: z.strictObject({}), annotations: { readOnlyHint: true },
   }, () => ({ content: [{ type: 'text', text: JSON.stringify({
-    formats: ['PNG', 'JPEG', 'WebP'], edgePixels: [64, 2048], maxBytesPerImage: 2_097_152,
-    palettes: themeOrder, maxUploadsPerSession: 4, maxCharacters: 20,
+    formats: ['PNG', 'JPEG', 'WebP'], edgePixels: [agentPolicy.minEdge, agentPolicy.maxEdge], maxBytesPerImage: agentPolicy.maxPortraitBytes,
+    palettes: themeOrder, maxUploadsPerSession: agentPolicy.maxUploadsPerSession, maxCharacters: agentPolicy.maxCharacters,
     instructions: 'Prepare one image or two moods. Use begin_character_upload once per image, then PUT raw bytes with Content-Length within 60 seconds. Keep the returned asset ID. Check status again after each transfer. Create with waiting and optionally happy asset IDs. Preview uses fictional study data.',
   }) }] }));
   server.registerTool('begin_character_upload', {
@@ -46,7 +48,7 @@ export async function serveMcp<Result>(request: Request, invoke: Invoke<Result>)
   }, (args) => call('begin_character_upload', args));
   server.registerTool('create_character', {
     description: 'Save a character using staged asset IDs. Omit happy to reuse waiting. Returns the new theme ID without activating it.',
-    inputSchema: z.strictObject({ ...mutation, name: z.string().trim().min(1).max(40), palette: z.enum(themeOrder), waiting: asset, happy: asset.optional() }),
+    inputSchema: z.strictObject({ ...mutation, name: z.string().trim().min(1).max(agentPolicy.maxCharacterName), palette: z.enum(themeOrder), waiting: asset, happy: asset.optional() }),
   }, (args) => call('create_character', args));
   server.registerTool('preview_widget', {
     description: 'Render the proposed theme with sample statistics. GET the single-use PNG URL immediately.',

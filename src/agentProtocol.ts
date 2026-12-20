@@ -1,5 +1,6 @@
 import { Schema } from 'effect';
 
+import { agentPolicy } from './agentPolicy';
 import { themeOrder } from './themes';
 
 export const agentProtocolVersion = 1;
@@ -33,7 +34,7 @@ export const agentDevice = Schema.String.check(
 export const palette = Schema.Literals(themeOrder);
 export const customId = Schema.String.check(Schema.isPattern(/^custom-[a-f0-9]{32}$/u));
 export const theme = Schema.Union([palette, customId]);
-const name = Schema.Trimmed.check(Schema.isNonEmpty(), Schema.isMaxLength(40), Schema.isPattern(/^[^\p{Cc}\p{Cf}]+$/u));
+const name = Schema.Trimmed.check(Schema.isNonEmpty(), Schema.isMaxLength(agentPolicy.maxCharacterName), Schema.isPattern(/^[^\p{Cc}\p{Cf}]+$/u));
 const aspect = Schema.Number.check(Schema.isBetween({ minimum: 1 / 32, maximum: 32 }));
 export const customCharacter = Schema.Struct({ id: customId, name, palette, waitingAspect: aspect, happyAspect: aspect });
 export type CustomCharacter = typeof customCharacter.Type;

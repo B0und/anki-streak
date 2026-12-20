@@ -3,7 +3,8 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Option, Schema } from 'effect';
 import { type Kysely, sql } from 'kysely';
 
-const PAIR_CODE_TTL = 5 * 60_000;
+import { agentPolicy } from '../src/agentPolicy';
+
 const AUTH_CODE_TTL = 5 * 60_000;
 const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
 const ACCESS_TOKEN_TTL = ACCESS_TOKEN_TTL_SECONDS * 1000;
@@ -411,7 +412,7 @@ export async function makeAgentOAuth(
       pairCodes.delete(oldest.value);
     }
     const code = randomBytes(8).toString('hex').toUpperCase();
-    pairCodes.set(hash(code), { sessionId, accountId, expiresAt: now + PAIR_CODE_TTL });
+    pairCodes.set(hash(code), { sessionId, accountId, expiresAt: now + agentPolicy.pairingMs });
     return code;
   }
 

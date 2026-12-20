@@ -1,12 +1,13 @@
 import { Clock, Deferred, Effect, Schema } from 'effect';
 import { createActor, setup, types } from 'xstate';
-import { AgentCommand, customCharacter, type CustomCharacter, agentProtocolVersion as protocolVersion, agentRoutes as routes, theme, transparency, widgetPatch as agentPatch } from './agentProtocol';
+import { agentPolicy } from './agentPolicy';
+import { AgentCommand, agentSessionId, customCharacter, type CustomCharacter, agentProtocolVersion as protocolVersion, agentRoutes as routes, theme, transparency, widgetPatch as agentPatch } from './agentProtocol';
 import { themeOrder } from './themes';
 
-const inactivity = 900_000;
+const inactivity = agentPolicy.inactivityMs;
 const history = 12;
 const appearance = Schema.Struct({ theme, transparency });
-const connection = Schema.Struct({ sessionId: Schema.NonEmptyString, code: Schema.NonEmptyString });
+const connection = Schema.Struct({ sessionId: agentSessionId, code: Schema.NonEmptyString });
 
 export type AgentPatch = typeof agentPatch.Type;
 export type AgentView = typeof appearance.Type;

@@ -4,7 +4,7 @@ import { Clock, Deferred, Duration, Effect, Option, Result, Schema } from 'effec
 
 import {
   agentCapabilities,
-  type agentCommand,
+  type phoneMessage,
   agentRoutes,
   agentSessionHeader,
   agentSessionId,
@@ -28,7 +28,7 @@ import {
 import { agentPolicy } from '../src/agentPolicy';
 import { transferPrefix, type AgentTransfers, type TransferKind } from './agentTransfers';
 
-type Command = typeof agentCommand.Type;
+type Command = typeof phoneMessage.Type;
 type Grant = { accountId: string; id: string; name: string };
 
 /** Capabilities reported by a phone that accepts image transfers. */
@@ -124,6 +124,7 @@ type Session = {
   readonly loginId: string;
   readonly device: string;
   readonly version: number;
+  pairingNotice: boolean;
   readonly capabilities: readonly string[];
   lastSeen: number;
   lastActivity: number;
@@ -164,6 +165,7 @@ export type AgentToolResult =
 export type AgentRelayOptions = {
   readonly origin: string;
   readonly transfers: AgentTransfers;
+  readonly pair: (accountId: string, sessionId: string) => { code: string; serverTime: number; pairingExpiresAt: number };
 } & Partial<{
   onClose: (sessionId: string) => void;
   pollHoldMs: number;
@@ -497,7 +499,11 @@ export function makeAgentRelay(options: AgentRelayOptions) {
     return yield* Effect.sync(() => {
       if (disposed) return empty(503);
       const existing = accounts.get(accountId);
-      if (existing && !expireSession(existing, now)) return empty(409);
+      if (existing && !expireSession(existing, now)) {
+        if (existing.loginId !== loginId) return empty(409);
+        // A lost connect reply or DELETE can strand this login's previous session.
+        closeSession(existing);
+      }
       if (sessions.size >= maxSessions) {
         for (const session of sessions.values()) expireSession(session, now);
         if (sessions.size >= maxSessions) return empty(503);
@@ -509,6 +515,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
         loginId,
         device: body.device,
         version: body.version,
+        pairingNotice: false,
         capabilities: body.images === true
           ? [...agentCapabilities, ...imageCapabilities]
           : [...agentCapabilities],
@@ -526,11 +533,18 @@ export function makeAgentRelay(options: AgentRelayOptions) {
         stages: 0,
         closed: false,
       };
+      const pairing = options.pair(accountId, sessionId);
       sessions.set(sessionId, session);
       accounts.set(accountId, session);
-      return reply({ sessionId });
+      return reply({ sessionId, ...pairing });
     });
   });
+
+  function paired(sessionId: string) {
+    const session = sessions.get(sessionId);
+    if (!session || session.version === 1 || session.grantId || session.approval) return;
+    session.pairingNotice = !deliverWaiting(session, { kind: 'paired' });
+  }
 
   const nextPhone = Effect.fnUntraced(function*(request: Request, accountId: string, loginId: string) {
     const raw = request.headers.get(agentSessionHeader);
@@ -553,8 +567,12 @@ export function makeAgentRelay(options: AgentRelayOptions) {
       };
       session.waitingPoll = waiter;
       if (session.approval && !session.approval.delivered) {
+        session.pairingNotice = false;
         session.approval.delivered = true;
         deliverWaiting(session, approvalCommand(session.approval));
+      } else if (session.pairingNotice) {
+        session.pairingNotice = false;
+        deliverWaiting(session, { kind: 'paired' });
       } else if (session.probe && !session.probe.delivered) {
         session.probe.delivered = true;
         deliverWaiting(session, probeCommand(session.probe));
@@ -1310,5 +1328,5 @@ export function makeAgentRelay(options: AgentRelayOptions) {
     accounts.clear();
   }
 
-  return { phone, tool, revoke, disconnect, dispose };
+  return { phone, tool, revoke, disconnect, paired, dispose };
 }

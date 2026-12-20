@@ -56,6 +56,7 @@ class AgentRequestFailure extends Schema.TaggedError<AgentRequestFailure>()('Age
 }) {}
 
 export class AgentLoginExpired extends Schema.TaggedError<AgentLoginExpired>()('AgentLoginExpired', {}) {}
+export class AgentSessionConflict extends Schema.TaggedError<AgentSessionConflict>()('AgentSessionConflict', {}) {}
 
 function isAgentRoute(method: Method, path: string) {
   switch (path) {
@@ -143,10 +144,14 @@ export function agentRequest(
       : yield* Schema.decodeUnknownEffect(sessionId)(sessionIdValue);
     let reply = yield* send(call, { method, path, sessionId: session, body });
     if (path === agentRoutes.connect && reply.status === 400) {
-      // The first relay rejects unrecognized capabilities before creating a session.
+      // Older relays reject unknown versions or image support before allocating a session.
       const legacy = yield* Schema.decodeUnknownEffect(connectRequest)(body);
-      if (legacy.images) reply = yield* send(call, { method, path, body: { version: legacy.version, device: legacy.device } });
+      if (legacy.version !== 1) reply = yield* send(call, { method, path, body: { ...legacy, version: 1 } });
+      if (reply.status === 400 && legacy.images) {
+        reply = yield* send(call, { method, path, body: { version: 1, device: legacy.device } });
+      }
     }
+    if (path === agentRoutes.connect && reply.status === 409) return yield* new AgentSessionConflict();
     if (reply.status === 204) return null;
     if (reply.status === 401) return yield* new AgentLoginExpired();
     if (reply.status < 200 || reply.status > 299) {

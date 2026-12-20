@@ -1,6 +1,6 @@
 // @effect-diagnostics unstableApiUsage:off -- Uses the same pinned HttpRouter as the account API.
 import { createHash } from 'node:crypto';
-import { Effect, Layer, Schema } from 'effect';
+import { Effect, Layer } from 'effect';
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import type { Kysely } from 'kysely';
 
@@ -11,16 +11,15 @@ import type { FriendsAuthError } from './friendsAuth';
 import { serveMcp } from './mcp';
 
 const loginId = (token: string) => createHash('sha256').update(token).digest('hex');
-const connected = Schema.fromJsonString(Schema.Struct({ sessionId: Schema.String }));
 
 export async function makeAgentRoutes(
   origin: string,
   db: Kysely<unknown>,
   account: (token: string) => Effect.Effect<{ readonly id: string } | null, FriendsAuthError>,
 ) {
-  const oauth = await makeAgentOAuth(db, origin, (id) => relay.revoke(id));
+  const oauth = await makeAgentOAuth(db, origin, (id) => relay.revoke(id), (sessionId) => relay.paired(sessionId));
   const transfers = makeTransfers();
-  const relay = makeAgentRelay({ onClose: oauth.unpair, origin, transfers });
+  const relay = makeAgentRelay({ pair: oauth.pair, onClose: oauth.unpair, origin, transfers });
 
   const handle = Effect.fnUntraced(function*(incoming: HttpServerRequest.HttpServerRequest) {
     const request = yield* HttpServerRequest.toWeb(incoming);
@@ -52,11 +51,7 @@ export async function makeAgentRoutes(
       relay.disconnect(login);
       return new Response(null, { status: 401 });
     }
-    const response = yield* Effect.tryPromise(() => relay.phone(request, user.id, login));
-    if (path !== '/v1/agent/connect' || !response.ok) return response;
-    const body = yield* Effect.tryPromise(() => response.text());
-    const session = yield* Schema.decodeUnknownEffect(connected)(body);
-    return Response.json({ ...session, code: oauth.pair(user.id, session.sessionId) });
+    return yield* Effect.tryPromise(() => relay.phone(request, user.id, login));
   });
   const route = (incoming: HttpServerRequest.HttpServerRequest) => handle(incoming).pipe(
     Effect.map(HttpServerResponse.fromWeb),

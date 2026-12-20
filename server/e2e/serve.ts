@@ -3,6 +3,7 @@ import { Option, Predicate, Schema } from 'effect';
 import { getResponse, http, HttpResponse } from 'msw';
 
 import { connectHarness } from './agent';
+import { agentRoutes } from '../../src/agentProtocol';
 import { appSession, createdInvite, friendsRoutes } from '../../src/friendsProtocol';
 import {
   createFriendsBackend, fixtureGoogleToken, fixtureIdentities, installGoogleFixtureFetch, type FixtureIdentity,
@@ -15,9 +16,10 @@ const origin = `http://127.0.0.1:${port}`;
 const restoreFetch = installGoogleFixtureFetch();
 
 let idlePolls = 0;
-let failNextBoard = false;
-let failNextSignOut = false;
-let loseAcceptance = false;
+const failures = [
+  'board-unavailable', 'signout-unavailable', 'deletion-unavailable', 'lose-acceptance', 'lose-connect', 'expire-poll',
+] as const;
+let nextFailure: typeof failures[number] | undefined;
 let harness: Awaited<ReturnType<typeof connectHarness>> | undefined;
 let backend = await createFriendsBackend(origin);
 let activeIdentity: FixtureIdentity = 'alice';
@@ -39,15 +41,21 @@ function sessionSubject(request: Request) {
 
 async function handleApi(request: Request) {
   const { pathname } = new URL(request.url);
-  if (failNextSignOut && pathname === friendsRoutes.signOut && request.method === 'POST') {
-    failNextSignOut = false;
-    const unavailable = http.post(request.url, () => new HttpResponse(null, { status: 503 }));
-    return await getResponse([unavailable], request) ?? backend.handler(request);
+  if (nextFailure === 'expire-poll' && pathname === agentRoutes.next) {
+    nextFailure = undefined;
+    const expired = await backend.handler(new Request(new URL(friendsRoutes.signOut, origin), {
+      method: 'POST', headers: { authorization: request.headers.get('authorization') ?? '' },
+    }));
+    if (!expired.ok) throw new Error('Could not expire disposable account');
   }
-  if (failNextBoard && pathname === friendsRoutes.board && request.method === 'GET') {
-    failNextBoard = false;
-    const unavailable = http.get(request.url, () => new HttpResponse(null, { status: 503 }));
-    return await getResponse([unavailable], request) ?? backend.handler(request);
+  if (
+    (nextFailure === 'board-unavailable' && pathname === friendsRoutes.board) ||
+    (nextFailure === 'signout-unavailable' && pathname === friendsRoutes.signOut) ||
+    (nextFailure === 'deletion-unavailable' && pathname === friendsRoutes.deleteAccount)
+  ) {
+    nextFailure = undefined;
+    const unavailable = http.all(request.url, () => new HttpResponse(null, { status: 503 }));
+    return await getResponse([unavailable], request) ?? new Response(null, { status: 500 });
   }
   if (pathname === '/v1/auth/google' && request.method === 'POST') {
     const body = await request.text();
@@ -79,17 +87,20 @@ async function handleApi(request: Request) {
     }
     return response;
   }
-  if (loseAcceptance && pathname === friendsRoutes.accept && request.method === 'POST') {
+  if (
+    (nextFailure === 'lose-acceptance' && pathname === friendsRoutes.accept) ||
+    (nextFailure === 'lose-connect' && pathname === agentRoutes.connect)
+  ) {
+    nextFailure = undefined;
     const lost = http.post(request.url, async () => {
       const saved = await backend.handler(request);
-      if (!saved.ok) throw new Error('Expected the real invite redemption to succeed');
+      if (!saved.ok) throw new Error(`Expected the real ${pathname} to succeed`);
       return new HttpResponse(null, { status: 503 });
     });
     return await getResponse([lost], request.clone()) ?? new Response(null, { status: 500 });
   }
-  if (pathname === friendsRoutes.preview) loseAcceptance = false;
   const response = await backend.handler(request);
-  if (pathname === '/v1/agent/next' && response.status === 204) idlePolls++;
+  if (pathname === agentRoutes.next && response.status === 204) idlePolls++;
   return response;
 }
 
@@ -107,9 +118,7 @@ const server = Bun.serve({
       const previous = backend;
       backend = next;
       idlePolls = 0;
-      failNextBoard = false;
-      failNextSignOut = false;
-      loseAcceptance = false;
+      nextFailure = undefined;
       activeIdentity = 'alice';
       sessionIdentities.clear();
       invites.clear();
@@ -125,6 +134,7 @@ const server = Bun.serve({
       if (action === 'pair') {
         await harness?.close();
         harness = await connectHarness(origin, await request.text());
+        return Response.json({ status: 'paired' });
       }
       if (!harness) return new Response(null, { status: 409 });
       if (action === 'revoke') return Response.json(await harness.revoke());
@@ -135,16 +145,9 @@ const server = Bun.serve({
       return Response.json(action === 'edit' ? await harness.edit() : await harness.status());
     }
     if (url.pathname === '/fixture/health' && request.method === 'GET') return Response.json({ fixture: true });
-    if (url.pathname === '/fixture/lose-acceptance' && request.method === 'POST') {
-      loseAcceptance = true;
-      return new Response(null, { status: 204 });
-    }
-    if (url.pathname === '/fixture/signout-unavailable' && request.method === 'POST') {
-      failNextSignOut = true;
-      return new Response(null, { status: 204 });
-    }
-    if (url.pathname === '/fixture/board-unavailable' && request.method === 'POST') {
-      failNextBoard = true;
+    const failure = failures.find((id) => url.pathname === `/fixture/${id}`);
+    if (failure && request.method === 'POST') {
+      nextFailure = failure;
       return new Response(null, { status: 204 });
     }
     if (url.pathname === '/fixture/identity' && request.method === 'POST') {

@@ -6,11 +6,15 @@ Let a user ask OpenCode or another remote MCP client to edit Anki Streak while t
 
 The [MCP SDK](../server/mcp.ts), [live relay](../server/agentRelay.ts), [OAuth service](../server/agentOAuth.ts) and [phone actor](../src/agentClient.ts) support appearance changes, private portrait imports and previews. See [desktop setup](../README.md#agent-mode). Desktop OAuth uses a single-use five-minute code from the authenticated Android session. The user confirms the client and callback on the server’s consent page. This avoids needing a second Google sign-in. Registration accepts public clients with HTTP loopback callbacks. Hosted clients with remote callback URLs need a separate registration policy.
 
-The backend accepts one phone per account and up to 128 distinct writes per session. A closed phone session returns HTTP 410, preserving the account login. A lost phone can take up to 50 seconds to expire between polls. An approval prompt has a separate five-minute deadline. HTTP 401 is reserved for invalid account or MCP credentials. Signing out revokes the account’s MCP grants.
+The backend accepts one phone per account and up to 128 distinct writes per session. Explicitly enabling Agent mode again from the same login replaces the previous session, including its pairing code, approval, requests and transfer URLs. The new session needs a new approval. Another login on the same account receives HTTP 409 while the first phone is active. A lost phone can take up to 50 seconds to expire between polls. An approval prompt has a separate five-minute deadline.
+
+HTTP 410 ends the editing session and keeps the account signed in. HTTP 401 sends the phone back to sign-in. A database outage during MCP authentication returns HTTP 500 so the client can reuse its token when service resumes. Successful online sign-out revokes the account’s MCP grants. If revocation cannot be confirmed, the phone ends editing and offers a retry or an explicit local sign-out that leaves the grants intact.
 
 Run a single Bun process with [two internal listeners behind Caddy](turso-oauth.md#route-agent-mode-through-caddy). Only `/v1/transfer/*` accepts more than 32 KiB. The existing Friends database stores hashed OAuth credentials. Restarting the process discards outstanding requests, pairing codes and transfer links. Characters and settings already saved on the phone survive.
 
-The phone advertises image support on connect. If the first release rejects that capability with HTTP 400, the phone retries the original connect format. The agent checks the ready phone’s capabilities before using image tools. A client can always read the static image requirements.
+Protocol 2 sends the phone the server time and pairing expiry on connect. The phone hides the code after five minutes, allowing for the connection round trip. The server sends a `paired` notice on the existing long poll when the browser consumes the code. That notice only clears the code. After pairing, the desktop client must still check readiness and the user must approve the client on the phone.
+
+Protocol 1 phones can still connect and receive only commands they understand. If an older relay rejects the new version with HTTP 400, the phone tries version 1 with image support, then the original version 1 format if needed. The agent checks the ready phone’s capabilities before using image tools. A client can always read the static image requirements.
 
 ## Effect TypeScript architecture
 

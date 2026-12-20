@@ -194,8 +194,8 @@ function scopeAllowed(requested: string, allowed: string) {
 
 function scopeLabels(scope: string) {
   return scope.split(/\s+/).filter(Boolean).map((item) => {
-    if (item === SCOPE_READ) return 'View widget appearance';
-    if (item === SCOPE_WRITE) return 'Change widget appearance';
+    if (item === SCOPE_READ) return 'View widget settings and previews of saved portraits with sample statistics';
+    if (item === SCOPE_WRITE) return 'Change widget appearance and import portraits';
     return item;
   });
 }
@@ -306,6 +306,7 @@ export async function makeAgentOAuth(
   db: Kysely<unknown>,
   origin: string,
   revoke: (grantId: string) => void,
+  paired: (sessionId: string) => void,
 ) {
   const parsedOrigin = new URL(origin);
   if (
@@ -412,8 +413,9 @@ export async function makeAgentOAuth(
       pairCodes.delete(oldest.value);
     }
     const code = randomBytes(8).toString('hex').toUpperCase();
-    pairCodes.set(hash(code), { sessionId, accountId, expiresAt: now + agentPolicy.pairingMs });
-    return code;
+    const pairingExpiresAt = now + agentPolicy.pairingMs;
+    pairCodes.set(hash(code), { sessionId, accountId, expiresAt: pairingExpiresAt });
+    return { code, serverTime: now, pairingExpiresAt };
   }
 
   async function findClient(clientId: string): Promise<{ id: string; name: string; redirectUris: string[] } | null> {
@@ -574,17 +576,18 @@ ${stateInput}
       return authorizePage(auth, { error: 'Enter the pairing code shown in Agent mode on your phone.', status: 400 });
     }
     const now = Date.now();
-    prunePairCodes(now);
     const codeHash = hash(pairingCode.toUpperCase());
     const pairing = pairCodes.get(codeHash);
+    prunePairCodes(now);
     if (pairing === undefined) {
-      return authorizePage(auth, { error: 'The pairing code is invalid or was already used.', status: 400 });
+      return authorizePage(auth, { error: 'This code is invalid, expired or already used. Check the code in Agent mode or start a new session.', status: 400 });
     }
     pairCodes.delete(codeHash);
     if (pairing.expiresAt <= now) {
       return authorizePage(auth, { error: 'The pairing code expired. Start Agent mode again on your phone.', status: 400 });
     }
 
+    paired(pairing.sessionId);
     const authCode = opaqueToken();
     await cleanupExpired(now);
     await sql`
@@ -874,40 +877,36 @@ ${stateInput}
   }
 
   async function authenticate(request: Request): Promise<{ accountId: string; id: string; name: string; scope: string } | null> {
-    try {
-      const authorization = request.headers.get('authorization');
-      if (authorization === null) return null;
-      const match = /^Bearer[ \t]+(\S+)$/i.exec(authorization.trim());
-      const token = match?.[1];
-      if (token === undefined || token.length > 512) return null;
-      const now = Date.now();
-      const { rows } = await sql<{
-        id: string;
-        accountId: string;
-        clientName: string;
-        scope: string;
-        accessExpiresAt: number;
-        refreshExpiresAt: number;
-      }>`
-        SELECT id, accountId, clientName, scope, accessExpiresAt, refreshExpiresAt
-        FROM agent_oauth_grant
-        WHERE accessTokenHash = ${hash(token)}
-      `.execute(db);
-      const row = rows[0];
-      if (row === undefined) return null;
-      if (row.accessExpiresAt <= now) {
-        if (row.refreshExpiresAt <= now) {
-          const { rows: deleted } = await sql<{ id: string }>`
-            DELETE FROM agent_oauth_grant WHERE id = ${row.id} RETURNING id
-          `.execute(db);
-          if (deleted.length > 0) notifyRevoke(row.id);
-        }
-        return null;
+    const authorization = request.headers.get('authorization');
+    if (authorization === null) return null;
+    const match = /^Bearer[ \t]+(\S+)$/i.exec(authorization.trim());
+    const token = match?.[1];
+    if (token === undefined || token.length > 512) return null;
+    const now = Date.now();
+    const { rows } = await sql<{
+      id: string;
+      accountId: string;
+      clientName: string;
+      scope: string;
+      accessExpiresAt: number;
+      refreshExpiresAt: number;
+    }>`
+      SELECT id, accountId, clientName, scope, accessExpiresAt, refreshExpiresAt
+      FROM agent_oauth_grant
+      WHERE accessTokenHash = ${hash(token)}
+    `.execute(db);
+    const row = rows[0];
+    if (row === undefined) return null;
+    if (row.accessExpiresAt <= now) {
+      if (row.refreshExpiresAt <= now) {
+        const { rows: deleted } = await sql<{ id: string }>`
+          DELETE FROM agent_oauth_grant WHERE id = ${row.id} RETURNING id
+        `.execute(db);
+        if (deleted.length > 0) notifyRevoke(row.id);
       }
-      return { accountId: row.accountId, id: row.id, name: row.clientName, scope: row.scope };
-    } catch {
       return null;
     }
+    return { accountId: row.accountId, id: row.id, name: row.clientName, scope: row.scope };
   }
 
   async function disconnect(accountId: string) {

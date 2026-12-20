@@ -3,7 +3,7 @@ import { Schema } from 'effect';
 import { agentPolicy } from './agentPolicy';
 import { themeOrder } from './themes';
 
-export const agentProtocolVersion = 1;
+export const agentProtocolVersion = 2;
 export const agentSessionHeader = 'x-agent-session';
 export const agentRoutes = {
   connect: '/v1/agent/connect',
@@ -12,7 +12,7 @@ export const agentRoutes = {
   session: '/v1/agent/session',
 } as const;
 
-/** Capabilities advertised for protocol version 1. */
+/** Capabilities available on every phone. */
 export const agentCapabilities = ['get_widget_settings', 'update_widget_settings'] as const;
 
 const boundedId = Schema.NonEmptyString.check(
@@ -68,7 +68,7 @@ export const phoneResult = Schema.Struct({
 });
 
 export const connectRequest = Schema.Struct({
-  version: Schema.Literal(agentProtocolVersion),
+  version: Schema.Literals([1, agentProtocolVersion]),
   device: agentDevice,
   images: Schema.optionalKey(Schema.Literal(true)),
 });
@@ -112,6 +112,7 @@ export const agentCommand = Schema.Union([
 ]);
 export const AgentCommand = agentCommand;
 export type AgentCommand = typeof agentCommand.Type;
+export const phoneMessage = Schema.Union([agentCommand, Schema.Struct({ kind: Schema.Literal('paired') })]);
 
 export const resultRequest = Schema.Struct({
   requestId: agentRequestId,

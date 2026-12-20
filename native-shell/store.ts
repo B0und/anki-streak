@@ -344,7 +344,7 @@ export function connect() {
 }
 
 type AgentStatus = 'off' | 'connecting' | 'waiting' | 'approval' | 'ready' | 'disconnected';
-const agentOff = { status: 'off' as AgentStatus, code: '', recent: '', client: '' };
+const agentOff = { status: 'off' as AgentStatus, code: '', recent: '', client: '', reason: '' };
 export const agentView = signal(agentOff);
 export const agentActive = computed(() => !['off', 'disconnected'].includes(agentView().status));
 let agent: ReturnType<typeof makeAgentClient> | undefined;

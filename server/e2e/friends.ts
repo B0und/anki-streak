@@ -6,6 +6,7 @@ import { FetchHttpClient } from 'effect/http';
 import { HttpApiClient } from 'effect/http-api';
 
 import { FriendsApi } from '../friendsApi';
+import { agentProtocolVersion, agentRoutes, agentSessionHeader, agentSessionId } from '../../src/agentProtocol';
 import { appSession, createdInvite, friendInviteLink, friendsBoard, googleChallenge, invitePreview } from '../../src/friendsProtocol';
 import { createFriendsBackend, fixtureGoogleToken, installGoogleFixtureFetch } from './backend';
 
@@ -43,6 +44,28 @@ async function readBoard(token: string) {
   return Schema.decodeUnknownSync(friendsBoard)(await response.json());
 }
 
+function closePhone(token: string, sessionId: string) {
+  return plainFetch(new URL(agentRoutes.session, listener.url), {
+    method: 'DELETE', headers: { authorization: `Bearer ${token}`, [agentSessionHeader]: sessionId },
+  });
+}
+
+async function checkReconnect(login: string) {
+  const secondLogin = await logIn('alice');
+  const session = Schema.Struct({ sessionId: agentSessionId, code: Schema.NonEmptyString });
+  const legacy = { version: 1, device: 'android' };
+  const current = { ...legacy, version: agentProtocolVersion, images: true };
+  const first = await request(agentRoutes.connect, 'POST', 200, login, legacy);
+  const previous = Schema.decodeUnknownSync(session)(await first.json());
+  await request(agentRoutes.connect, 'POST', 409, secondLogin, current);
+  const again = await request(agentRoutes.connect, 'POST', 200, login, current);
+  const replacement = Schema.decodeUnknownSync(session)(await again.json());
+  ok(previous.sessionId !== replacement.sessionId && previous.code !== replacement.code);
+  equal((await closePhone(login, previous.sessionId)).status, 410);
+  equal((await closePhone(secondLogin, replacement.sessionId)).status, 410);
+  equal((await closePhone(login, replacement.sessionId)).status, 204);
+}
+
 async function checkInviteLink(inviter: string, recipient: string) {
   const response = await request('/v1/friends/invite', 'POST', 200, inviter);
   const { code } = Schema.decodeUnknownSync(createdInvite)(await response.json());
@@ -73,6 +96,7 @@ try {
   });
 
   const alice = await logIn('alice');
+  await checkReconnect(alice);
   const bob = await logIn('bob');
   const carol = await logIn('carol');
   const now = Date.now();

@@ -53,12 +53,30 @@ function detail() {
     case 'connecting':
       return local('Keep Anki Streak open while the session starts.', 'Держите Anki Streak открытым, пока начинается сеанс.');
     case 'waiting':
+      if (agentView().reason === 'paired') {
+        return local(
+          'Code accepted. Ask your agent to connect, then approve its request here.',
+          'Код принят. Попросите агента подключиться и подтвердите его запрос здесь.',
+        );
+      }
+      if (agentView().reason === 'expired') {
+        return local(
+          'Code expired. Linked agents can still connect. End the session and enable Agent mode again for a new code.',
+          'Срок действия кода истёк. Привязанные агенты могут подключаться. Для нового кода завершите сеанс и включите режим агента снова.',
+        );
+      }
       return local('The session is open on this phone. Your agent can ask for one change at a time.', 'Сеанс открыт на этом телефоне. Агент может попросить об одном изменении за раз.');
     case 'approval':
       return local('A client is waiting for your decision.', 'Клиент ждёт вашего решения.');
     case 'ready':
       return local('Changes from your agent apply to the widget right away.', 'Изменения агента сразу применяются к виджету.');
     case 'disconnected':
+      if (agentView().reason === 'conflict') {
+        return local(
+          'Another session is open on this account. End it on the other phone and try again.',
+          'В этом аккаунте уже открыт сеанс. Завершите его на другом телефоне и повторите попытку.',
+        );
+      }
       return local('The session is closed. Turn agent mode on again to reconnect.', 'Сеанс закрыт. Включите режим агента снова, чтобы подключиться.');
     default:
       return local('Turn it on, then ask your agent to make a change. Nothing is shared until you turn it on.', 'Включите режим, затем попросите агента внести изменения. Пока режим выключен, ничего не передаётся.');
@@ -141,7 +159,7 @@ function Approval() {
           <Text style={{ fontWeight: '700', fontSize: 16, color: c().text }}>
             {client() || local('Unknown client', 'Неизвестный клиент')}
           </Text>
-          <Label value={local('Can change your widget, import images and request previews with sample data', 'Может менять виджет, добавлять изображения и запрашивать примеры с вымышленными данными')} />
+          <Label value={local('Can change your widget, import images and preview your saved portraits with sample statistics.', 'Может менять виджет, добавлять изображения и просматривать сохранённые портреты с вымышленной статистикой.')} />
         </View>
       </View>
       <Label

@@ -27,6 +27,23 @@ appId: com.ankistreak.anime
     visible: "Your session expired. Sign in again."
     timeout: 10000
 - tapOn: "Sign in with Google"
+# Invalidate the account between a successful connection and the first long poll.
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: expire-poll
+- tapOn: "Enable agent mode"
+- extendedWaitUntil:
+    visible: "Your session expired. Sign in again."
+    timeout: 10000
+- tapOn: "Sign in with Google"
+# Lose the connect response after the server allocates the session. Reconnect immediately.
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: lose-connect
+- tapOn: "Enable agent mode"
+- assertVisible: "Session ended"
 - tapOn: "Enable agent mode"
 - extendedWaitUntil:
     visible: "Waiting for your agent"
@@ -43,11 +60,32 @@ appId: com.ankistreak.anime
           env:
             ACTION: idle
 - assertTrue: ${output.agentStatus === 'renew'}
+# Exercise the full five-minute expiry on demand, using the real relay and phone clocks.
+- runFlow:
+    when:
+      true: ${typeof MAESTRO_VERIFY_PAIR_EXPIRY !== 'undefined' && MAESTRO_VERIFY_PAIR_EXPIRY === '1'}
+    commands:
+      - assertVisible: "Copy code"
+      - extendedWaitUntil:
+          visible: "Code expired.*"
+          timeout: 310000
+      - assertNotVisible: "Copy code"
+      - assertNotVisible: "[0-9A-F]{16}"
+      - tapOn: "End session"
+      - tapOn: "Enable agent mode"
+      - assertVisible: "Copy code"
 - copyTextFrom: "[0-9A-F]{16}"
 - runScript:
     file: agent.js
     env:
       ACTION: pair
+- assertTrue: ${output.agentStatus === 'paired'}
+- assertVisible: "Code accepted.*"
+- assertNotVisible: "Copy code"
+- runScript:
+    file: agent.js
+    env:
+      ACTION: status
 - assertTrue: ${output.agentStatus === 'awaiting_approval'}
 - assertVisible: "Maestro MCP"
 - tapOn: "Approve"
@@ -133,6 +171,11 @@ appId: com.ankistreak.anime
     file: agent.js
     env:
       ACTION: pair
+- assertTrue: ${output.agentStatus === 'paired'}
+- runScript:
+    file: agent.js
+    env:
+      ACTION: status
 - assertTrue: ${output.agentStatus === 'awaiting_approval'}
 - tapOn: "Approve"
 - assertVisible: "Session active"

@@ -1,14 +1,20 @@
 import { Clock, Deferred, Effect, Schema } from 'effect';
 import { createActor, setup, types } from 'xstate';
 import { agentPolicy } from './agentPolicy';
-import { AgentLoginExpired } from './friendsTransport';
-import { AgentCommand, agentSessionId, customCharacter, type CustomCharacter, agentProtocolVersion as protocolVersion, agentRoutes as routes, theme, transparency, widgetPatch as agentPatch } from './agentProtocol';
+import { AgentLoginExpired, AgentSessionConflict } from './friendsTransport';
+import {
+  type AgentCommand, agentSessionId, customCharacter, type CustomCharacter, phoneMessage,
+  agentProtocolVersion as protocolVersion, agentRoutes as routes, theme, transparency, widgetPatch as agentPatch,
+} from './agentProtocol';
 import { themeOrder } from './themes';
 
 const inactivity = agentPolicy.inactivityMs;
 const history = 12;
 const appearance = Schema.Struct({ theme, transparency });
-const connection = Schema.Struct({ sessionId: agentSessionId, code: Schema.NonEmptyString });
+const connection = Schema.Struct({
+  sessionId: agentSessionId, code: Schema.NonEmptyString,
+  serverTime: Schema.optionalKey(Schema.Int), pairingExpiresAt: Schema.optionalKey(Schema.Int),
+});
 
 export type AgentPatch = typeof agentPatch.Type;
 export type AgentView = typeof appearance.Type;
@@ -27,17 +33,21 @@ export type AgentClientOptions = {
   characters: () => string[];
   read: () => { theme: string; transparency: number };
   write: (patch: AgentPatch, sessionId: string, deadline: number) => Promise<AgentView>;
-  changed: (view: { status: 'off' | 'connecting' | 'waiting' | 'approval' | 'ready' | 'disconnected'; client: string; code: string; recent: string }) => void;
+  changed: (view: {
+    status: 'off' | 'connecting' | 'waiting' | 'approval' | 'ready' | 'disconnected';
+    client: string; code: string; recent: string; reason: 'expired' | 'paired' | 'conflict' | '';
+  }) => void;
   device?: string;
 };
 
 type Decision = 'approved' | 'denied';
 type Phase = 'off' | 'connecting' | 'awaitingApproval' | 'ready' | 'disconnected';
 type EntryKind =
-  | 'connected' | 'approval' | 'approved' | 'denied' | 'expired'
+  | 'connected' | 'approval' | 'approved' | 'denied' | 'expired' | 'conflict'
   | 'read' | 'applied' | 'failed' | 'stage' | 'create' | 'preview';
 type Entry = { kind: EntryKind; detail?: string };
-type Context = { client: string | null; entries: Entry[] };
+type Context = { client: string | null; entries: Entry[]; code: string; pairingMs: number; paired: boolean };
+const initialContext = (): Context => ({ client: null, entries: [], code: '', pairingMs: agentPolicy.pairingMs, paired: false });
 type Result = {
   status: 'approved' | 'denied' | 'ready' | 'ok' | 'applied' | 'failed';
   theme?: string;
@@ -56,7 +66,8 @@ const machine = setup({
     context: types<Context>(),
     events: {
       enable: types<void>(),
-      connected: types<void>(),
+      connected: types<{ code: string; pairingMs: number }>(),
+      paired: types<void>(),
       failed: types<void>(),
       prompt: types<{ client: string | null }>(),
       active: types<void>(),
@@ -66,9 +77,9 @@ const machine = setup({
       end: types<void>(),
     },
   },
-  delays: { inactivity },
+  delays: { inactivity, pairing: ({ context }) => context.pairingMs },
 }).createMachine({
-  context: { client: null, entries: [] },
+  context: initialContext,
   initial: 'off',
   on: {
     entry: ({ context, event }) => ({
@@ -78,12 +89,15 @@ const machine = setup({
   states: {
     off: {
       on: {
-        enable: { target: 'connecting', context: () => ({ client: null, entries: [] }) },
+        enable: { target: 'connecting', context: initialContext },
       },
     },
     connecting: {
       on: {
-        connected: { target: 'ready' },
+        connected: {
+          target: 'ready',
+          context: ({ context, event }) => ({ ...context, code: event.code, pairingMs: event.pairingMs }),
+        },
         failed: { target: 'disconnected' },
         end: { target: 'disconnected' },
       },
@@ -97,11 +111,15 @@ const machine = setup({
       },
     },
     ready: {
-      after: { inactivity: { target: 'disconnected' } },
+      after: {
+        inactivity: { target: 'disconnected' },
+        pairing: ({ context }) => ({ context: { ...context, code: '' } }),
+      },
       on: {
+        paired: ({ context }) => ({ context: { ...context, code: '', paired: true } }),
         prompt: {
           target: 'awaitingApproval',
-          context: ({ context, event }) => ({ ...context, client: event.client }),
+          context: ({ context, event }) => ({ ...context, client: event.client, code: '' }),
         },
         active: { target: 'ready', reenter: true },
         end: { target: 'disconnected' },
@@ -109,7 +127,7 @@ const machine = setup({
     },
     disconnected: {
       on: {
-        enable: { target: 'connecting', context: () => ({ client: null, entries: [] }) },
+        enable: { target: 'connecting', context: initialContext },
       },
     },
   },
@@ -125,7 +143,6 @@ export function makeAgentClient(options: AgentClientOptions) {
   let generation = 0;
   let fiber: ReturnType<typeof Effect.runFork> | undefined;
   let approval: Deferred.Deferred<Decision> | undefined;
-  let code = '';
   let approved = false;
 
   const record = (kind: EntryKind, detail?: string) => {
@@ -163,11 +180,14 @@ export function makeAgentClient(options: AgentClientOptions) {
   actor.subscribe(({ value, context }) => {
     if (value === 'disconnected') release();
     const status = value === 'awaitingApproval' ? 'approval' : value === 'ready' && !approved ? 'waiting' : value;
+    const recent = context.entries.at(-1)?.kind ?? '';
     changed({
       status,
       client: context.client ?? '',
-      code: status === 'waiting' ? code : '',
-      recent: context.entries.at(-1)?.kind ?? '',
+      code: status === 'waiting' ? context.code : '',
+      reason: status === 'waiting' && !context.code ? (context.paired ? 'paired' : 'expired')
+        : status === 'disconnected' && recent === 'conflict' ? 'conflict' : '',
+      recent,
     });
   });
   actor.start();
@@ -176,7 +196,7 @@ export function makeAgentClient(options: AgentClientOptions) {
     yield* request('POST', routes.result, sessionId, { requestId, result });
   });
 
-  const dispatch = Effect.fnUntraced(function*(command: typeof AgentCommand.Type, sessionId: string, current: number) {
+  const dispatch = Effect.fnUntraced(function*(command: AgentCommand, sessionId: string, current: number) {
     if (approved === (command.kind === 'approve')) return yield* Effect.fail('unexpected-command' as const);
     if (command.deadline <= (yield* Clock.currentTimeMillis)) return yield* Effect.fail('expired-command' as const);
     switch (command.kind) {
@@ -274,22 +294,30 @@ export function makeAgentClient(options: AgentClientOptions) {
       const reply = yield* request('GET', routes.next, sessionId);
       if (!active || current !== generation) return;
       if (reply === null || reply === undefined) continue;
-      const command = yield* Schema.decodeUnknownEffect(AgentCommand)(reply);
+      const command = yield* Schema.decodeUnknownEffect(phoneMessage)(reply);
+      if (command.kind === 'paired') {
+        actor.send({ type: 'paired' });
+        continue;
+      }
       yield* dispatch(command, sessionId, current);
     }
   });
 
   const cycle = Effect.fnUntraced(function*(current: number) {
+    const started = yield* Clock.currentTimeMillis;
     const reply = yield* request('POST', routes.connect, undefined, { version: protocolVersion, device, images: true });
-    const { sessionId, code: pairing } = yield* Schema.decodeUnknownEffect(connection)(reply);
-    code = pairing;
+    const { sessionId, code, pairingExpiresAt, serverTime } = yield* Schema.decodeUnknownEffect(connection)(reply);
     if (!active || current !== generation) {
       yield* request('DELETE', routes.session, sessionId).pipe(Effect.ignore);
       return;
     }
     session = sessionId;
     record('connected');
-    actor.send({ type: 'connected' });
+    const lifetime = pairingExpiresAt !== undefined && serverTime !== undefined
+      ? pairingExpiresAt - serverTime : agentPolicy.pairingMs;
+    const elapsed = Math.max(0, (yield* Clock.currentTimeMillis) - started);
+    const pairingMs = Math.max(0, Math.min(agentPolicy.pairingMs, lifetime) - elapsed);
+    actor.send({ type: 'connected', code: pairingMs ? code : '', pairingMs });
     yield* poll(sessionId, current);
   });
 
@@ -311,7 +339,7 @@ export function makeAgentClient(options: AgentClientOptions) {
           return;
         }
         abandon();
-        record('failed', describe(error));
+        record(Schema.is(AgentSessionConflict)(error) ? 'conflict' : 'failed', describe(error));
         actor.send({ type: 'end' });
       })),
     ));

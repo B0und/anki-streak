@@ -78,6 +78,8 @@ const server = Bun.serve({
     const url = new URL(request.url);
     if (url.pathname === '/__e2e/ready' && request.method === 'GET') return Response.json({ pid: process.pid });
     if (url.pathname === '/__e2e/reset/friends' && request.method === 'POST') {
+      await harness?.close();
+      harness = undefined;
       const next = await createFriendsBackend(origin);
       const previous = backend;
       backend = next;
@@ -99,6 +101,7 @@ const server = Bun.serve({
         harness = await connectHarness(origin, await request.text());
       }
       if (!harness) return new Response(null, { status: 409 });
+      if (action === 'revoke') return Response.json(await harness.revoke());
       if (action === 'unfinished') return Response.json(await harness.beginUnfinishedUpload());
       if (action === 'disconnected') return Response.json(await harness.verifyDisconnected());
       if (action === 'portrait') return Response.json(await harness.importPortrait());

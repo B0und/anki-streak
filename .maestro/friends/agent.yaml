@@ -77,3 +77,39 @@ appId: com.ankistreak.anime
 - tapOn: Settings
 - scrollUntilVisible:
     element: "Agent mode, Off"
+- tapOn: "Agent mode, Off"
+- runScript:
+    file: agent.js
+    env:
+      ACTION: status
+- assertTrue: ${output.agentStatus === 'unavailable'}
+- tapOn: "Enable agent mode"
+- assertVisible: "Waiting for your agent"
+- runScript:
+    file: agent.js
+    env:
+      ACTION: status
+- assertTrue: ${output.agentStatus === 'awaiting_approval'}
+- tapOn: "Deny"
+- assertVisible: "Session ended"
+- runScript:
+    file: agent.js
+    env:
+      ACTION: status
+- assertTrue: ${output.agentStatus === 'unavailable'}
+- tapOn: "Enable agent mode"
+- assertVisible: "Waiting for your agent"
+- runScript:
+    file: agent.js
+    env:
+      ACTION: status
+- assertTrue: ${output.agentStatus === 'awaiting_approval'}
+- tapOn: "Approve"
+- assertVisible: "Session active"
+- runScript:
+    file: agent.js
+    env:
+      ACTION: revoke
+- assertTrue: ${output.agentStatus === 'revoked'}
+- assertVisible: "Session ended"
+- assertVisible: "Enable agent mode"

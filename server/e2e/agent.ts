@@ -116,6 +116,16 @@ export async function connectHarness(origin: string, pairingCode: string) {
 
   let pendingUpload: string | undefined;
   return {
+    async revoke() {
+      equal((await status()).status, 'ready');
+      ok(tokens && registration);
+      const request = new URLSearchParams({ client_id: registration.client_id, token: tokens.access_token });
+      const revoked = await fetch(new URL('/oauth/revoke', origin), { method: 'POST', body: request });
+      ok(revoked.ok);
+      const denied = await fetch(serverUrl, { headers: { authorization: `Bearer ${tokens.access_token}` } });
+      equal(denied.status, 401);
+      return { status: 'revoked' };
+    },
     async importPortrait() {
       const bad = await call('begin_character_upload', await ticket());
       ok(bad.uploadUrl);
@@ -183,13 +193,18 @@ export async function connectHarness(origin: string, pairingCode: string) {
       const fresh = await status();
       equal(fresh.status, 'ready');
       edit.readinessToken = fresh.readinessToken;
-      const saved = await call('update_widget_settings', edit);
+      const attempts = [edit, { ...edit, requestId: crypto.randomUUID() }];
+      const results = await Promise.all(attempts.map((attempt) => call('update_widget_settings', attempt)));
+      equal(results.filter((result) => result.status === 'applied').length, 1);
+      ok(results.some((result) => result.status === 'busy' || result.status === 'recheck_required'));
+      const accepted = attempts.find((_, index) => results[index]?.status === 'applied');
+      ok(accepted);
+      const saved = await call('update_widget_settings', accepted);
       equal(saved.status, 'applied');
       equal(saved.theme, 'emilia');
       equal(saved.transparency, 50);
-      equal((await call('update_widget_settings', edit)).status, 'applied');
       equal((await call('update_widget_settings', { ...edit, requestId: crypto.randomUUID() })).status, 'recheck_required');
-      equal((await call('update_widget_settings', { ...edit, patch: { theme: '2b' } })).status, 'rejected');
+      equal((await call('update_widget_settings', { ...accepted, patch: { theme: '2b' } })).status, 'rejected');
       return saved;
     },
   };

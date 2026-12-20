@@ -29,6 +29,23 @@ appId: com.ankistreak.anime
 - assertTrue: ${output.identityOk}
 - tapOn: "Leaderboards"
 - assertVisible: "Sign in with Google"
+# A failed leaderboard read after a successful login must allow a read-only retry.
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: board-unavailable
+- tapOn: "Sign in with Google"
+- assertVisible: "Couldn’t reach Leaderboards. Try again."
+- assertNotVisible: "Sign in with Google"
+- tapOn: "Refresh"
+- assertVisible: "Invite a friend to compare your Anki streaks."
+# Reset the disposable database to invalidate the real Better Auth session.
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: reset
+- tapOn: "Refresh"
+- assertVisible: "Your session expired. Sign in again."
 - tapOn: "Sign in with Google"
 - assertVisible: "Add friends"
 - tapOn: "Add friends"

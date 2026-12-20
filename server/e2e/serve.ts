@@ -1,8 +1,9 @@
 // Local E2E-only Friends backend: the real Effect HttpApi and Better Auth with disposable SQLite and synthetic Google tokens.
 import { Option, Predicate, Schema } from 'effect';
+import { getResponse, http, HttpResponse } from 'msw';
 
 import { connectHarness } from './agent';
-import { appSession, createdInvite } from '../../src/friendsProtocol';
+import { appSession, createdInvite, friendsRoutes } from '../../src/friendsProtocol';
 import {
   createFriendsBackend, fixtureGoogleToken, fixtureIdentities, installGoogleFixtureFetch, type FixtureIdentity,
 } from './backend';
@@ -14,6 +15,7 @@ const origin = `http://127.0.0.1:${port}`;
 const restoreFetch = installGoogleFixtureFetch();
 
 let idlePolls = 0;
+let failNextBoard = false;
 let harness: Awaited<ReturnType<typeof connectHarness>> | undefined;
 let backend = await createFriendsBackend(origin);
 let activeIdentity: FixtureIdentity = 'alice';
@@ -35,6 +37,11 @@ function sessionSubject(request: Request) {
 
 async function handleApi(request: Request) {
   const { pathname } = new URL(request.url);
+  if (failNextBoard && pathname === friendsRoutes.board && request.method === 'GET') {
+    failNextBoard = false;
+    const unavailable = http.get(request.url, () => new HttpResponse(null, { status: 503 }));
+    return await getResponse([unavailable], request) ?? backend.handler(request);
+  }
   if (pathname === '/v1/auth/google' && request.method === 'POST') {
     const body = await request.text();
     const payload = Schema.decodeUnknownOption(Schema.fromJsonString(signInPayload))(body);
@@ -84,6 +91,7 @@ const server = Bun.serve({
       const previous = backend;
       backend = next;
       idlePolls = 0;
+      failNextBoard = false;
       activeIdentity = 'alice';
       sessionIdentities.clear();
       invites.clear();
@@ -108,6 +116,10 @@ const server = Bun.serve({
       return Response.json(action === 'edit' ? await harness.edit() : await harness.status());
     }
     if (url.pathname === '/fixture/health' && request.method === 'GET') return Response.json({ fixture: true });
+    if (url.pathname === '/fixture/board-unavailable' && request.method === 'POST') {
+      failNextBoard = true;
+      return new Response(null, { status: 204 });
+    }
     if (url.pathname === '/fixture/identity' && request.method === 'POST') {
       const body: unknown = await request.json();
       const subject = Predicate.isObject(body) ? fixtureIdentities.find((id) => id === body.subject) : undefined;

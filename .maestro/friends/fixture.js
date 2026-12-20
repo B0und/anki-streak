@@ -7,6 +7,10 @@ if (ACTION === 'health') {
   const response = http.get(base + '/fixture/health');
   const body = json(response.body);
   output.fixtureOk = response.ok && body.fixture === true;
+} else if (ACTION === 'board-unavailable' || ACTION === 'reset') {
+  const path = ACTION === 'reset' ? '/__e2e/reset/friends' : '/fixture/board-unavailable';
+  const response = http.post(base + path, { body: '' });
+  if (!response.ok) throw new Error('Friends fixture failed to apply ' + ACTION);
 } else if (ACTION === 'identity') {
   const response = http.post(base + '/fixture/identity', {
     headers: { 'Content-Type': 'application/json' },

@@ -41,6 +41,17 @@ appId: com.ankistreak.anime
 - assertVisible: "Sign out"
 - tapOn: "Delete account"
 - assertVisible: "This removes your profile, friends, and shared streak. Your AnkiDroid data stays on your phone."
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: deletion-unavailable
+- tapOn:
+    text: "^Delete account$"
+    below: "This removes your profile, friends, and shared streak.*"
+- assertVisible: "Couldn’t confirm account deletion.*"
+- tapOn: "Done"
+- assertVisible: "Carol"
+- tapOn: "Delete account"
 - tapOn:
     text: "^Delete account$"
     below: "This removes your profile, friends, and shared streak. Your AnkiDroid data stays on your phone."
@@ -48,3 +59,12 @@ appId: com.ankistreak.anime
 - tapOn: "Sign in with Google"
 - assertVisible: "Create profile"
 - assertNotVisible: "Carol"
+
+# An expired login cannot confirm that sign-out revoked any linked clients.
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: reset
+- tapOn: "Sign out"
+- assertVisible: "Your login expired.*"
+- assertVisible: "Sign in with Google"

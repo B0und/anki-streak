@@ -15,7 +15,7 @@ import {
 import { send, TransportFailure, type Method, type Transport, type TransportReply } from './friendsTransport';
 
 const failure = Schema.Struct({ failure: Schema.String, signedIn: Schema.optionalKey(Schema.Boolean) });
-const signedOut = Schema.Struct({ signedOut: Schema.Literal(true) });
+const signedOut = Schema.Struct({ signedOut: Schema.Literal(true), expired: Schema.optionalKey(Schema.Literal(true)) });
 const cancelled = Schema.Struct({ cancelled: Schema.Literal(true) });
 const ok = Schema.Struct({ ok: Schema.Literal(true) });
 const response = Schema.Union([failure, signedOut, cancelled, friendsBoard, createdInvite, invitePreview, ok]);
@@ -42,7 +42,7 @@ function host<S extends Schema.ConstraintDecoder<unknown>>(call: Transport, id: 
 type Fetched<S extends Schema.ConstraintDecoder<unknown>> = { readonly body: S['Type'] } | { readonly failure: FriendsReply };
 
 function failureFor(reply: TransportReply, path: string): FriendsReply {
-  if (reply.status === 401) return { signedOut: true };
+  if (reply.status === 401) return { signedOut: true, expired: true };
   if (reply.status === 429) return { failure: 'rateLimited' };
   if (reply.status === 409 && path === friendsRoutes.deleteAccount) return { failure: 'deleteFailed' };
   if (path.startsWith('/v1/friends/') && (reply.status === 404 || reply.status === 409)) {
@@ -172,10 +172,10 @@ const operation = Effect.fnUntraced(function*(call: Transport, id: string, value
     case 'forget':
       return yield* host(call, 'forget', signedOut);
     case 'delete': {
-      const deleted = yield* write(call, 'DELETE', friendsRoutes.deleteAccount);
-      if ('failure' in deleted) return deleted.failure;
-      yield* host(call, 'forget', signedOut);
-      return { signedOut: true } as const;
+      const deleted = yield* write(call, 'DELETE', friendsRoutes.deleteAccount).pipe(Effect.catch(() => Effect.succeed(unavailable)));
+      if ('failure' in deleted && deleted.failure === 'friendsUnavailable') return { failure: 'deleteUnconfirmed' } as const;
+      if (!('ok' in deleted)) return deleted;
+      return yield* host(call, 'forget', signedOut);
     }
     case 'invite': {
       const invited = yield* read(call, 'POST', friendsRoutes.invite, createdInvite);
@@ -201,7 +201,7 @@ const recover = Effect.fnUntraced(function*(call: Transport, id: string, error: 
   return yield* Effect.fail(error);
 });
 
-export function runFriends(call: Transport, id: string, value: string, activity: Activity) {
+export function runFriends(call: Transport, id: string, value: string, activity: Activity): Promise<FriendsReply> {
   return Effect.runPromise(
     operation(call, id, value, activity).pipe(
       Effect.catchTag('TransportFailure', (error) => recover(call, id, error)),

@@ -67,6 +67,18 @@ export function socialMessage() {
       'Не удалось подтвердить выход. Повторите попытку в сети, чтобы отключить агентов. При выходе только на этом устройстве они останутся привязаны.',
     );
   }
+  if (socialStatus === 'signoutExpired') {
+    return local(
+      'Your login expired. To make sure your agents are unlinked, sign in again and sign out online.',
+      'Срок действия сеанса истёк. Чтобы отключить агентов, войдите в аккаунт снова и выйдите при подключении к сети.',
+    );
+  }
+  if (socialStatus === 'deleteUnconfirmed') {
+    return local(
+      'Couldn’t confirm account deletion. Check your connection and try again.',
+      'Не удалось подтвердить удаление аккаунта. Проверьте подключение и повторите попытку.',
+    );
+  }
   return socialStatus ? t(socialStatus) : status;
 }
 
@@ -415,13 +427,15 @@ export async function friends(id: string, value = '') {
   change({ busy: true, socialStatus: undefined, status: '', confirm: undefined });
   try {
     const result = await runFriends(callFriends, id, value, state().activity);
-    if (session !== current || typeof result !== 'object' || 'cancelled' in result) return;
+    if (session !== current || 'cancelled' in result) return;
     if ('failure' in result) {
       change({ socialStatus: result.failure, signedIn: ('signedIn' in result && result.signedIn) || state().signedIn });
       return;
     }
     if ('signedOut' in result) {
-      signOut(leaving ? undefined : 'unauthorized');
+      const notice = result.expired && id === 'signout' ? 'signoutExpired'
+        : result.expired || !leaving ? 'unauthorized' : undefined;
+      signOut(notice);
       return;
     }
     if ('code' in result) {

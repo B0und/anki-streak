@@ -20,6 +20,14 @@ class MainActivity : ComponentActivity() {
   private lateinit var shell: NshView
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
   private var connected = false
+  private var foreground = false
+  private var agentEpoch = 0
+  private var agentSession: String? = null
+
+  private fun endAgent() {
+    agentEpoch++
+    agentSession = null
+  }
   private var invite: String? = null
   private var awaitingInstallPermission = false
   private var restarting = false
@@ -65,8 +73,25 @@ class MainActivity : ComponentActivity() {
     shell.handle("action") { data, reply ->
       runCatching {
         val request = data as Map<*, *>
-        if (request["id"] == "widgetSettings") saveWidgetSettings(request["value"] as Map<*, *>)
-        else { action(request); null }
+        when (request["id"]) {
+          "agentBegin" -> {
+            check(foreground)
+            endAgent()
+            agentEpoch
+          }
+          "agentGuard" -> {
+            val epoch = (request["epoch"] as Number).toInt()
+            val session = request["value"] as? String
+            if (session == null) { if (epoch == agentEpoch) endAgent() }
+            else {
+              check(foreground && epoch == agentEpoch && agentSession == null && session.isNotBlank())
+              agentSession = session
+            }
+            null
+          }
+          "widgetSettings" -> saveWidgetSettings(request["value"] as Map<*, *>, request)
+          else -> { action(request); null }
+        }
       }.onSuccess { reply.resolve(it) }.onFailure {
           val key=(data as? Map<*,*>)?.get("id")
           Reporting.failure("android.action",it)
@@ -205,7 +230,7 @@ class MainActivity : ComponentActivity() {
     } }
   }
 
-  private fun saveWidgetSettings(patch: Map<*, *>): JSONObject {
+  private fun saveWidgetSettings(patch: Map<*, *>, request: Map<*, *> = emptyMap<String, Any>()): JSONObject {
     require(patch.isNotEmpty() && patch.keys.all { it == "theme" || it == "transparency" })
     val theme = if ("theme" in patch) WidgetTheme.entries.single { it.id == patch["theme"] } else null
     val transparency = if ("transparency" in patch) {
@@ -214,6 +239,10 @@ class MainActivity : ComponentActivity() {
       value.toInt()
     } else null
     redrawWidgets {
+      if ("sessionId" in request) {
+        check(foreground && agentSession != null && request["sessionId"] == agentSession)
+        check(System.currentTimeMillis() < (request["deadline"] as Number).toLong())
+      }
       val edit = widgetPrefs.edit()
       theme?.let { edit.putString("theme", it.id) }
       transparency?.let { edit.putInt("backgroundTransparency", it) }
@@ -277,6 +306,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
+    foreground = true
     if (awaitingInstallPermission) {
       awaitingInstallPermission = false
       if (connected) shell.send("installAllowed", packageManager.canRequestPackageInstalls())
@@ -291,7 +321,12 @@ class MainActivity : ComponentActivity() {
     super.onPostResume()
     deliverCelebration()
   }
-  override fun onPause() { if(connected) shell.send("active",false); super.onPause() }
+  override fun onPause() {
+    foreground = false
+    endAgent()
+    if (connected) shell.send("active", false)
+    super.onPause()
+  }
   override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
     super.onRequestPermissionsResult(code,permissions,results)
     if (code == 1) refresh()
@@ -299,6 +334,7 @@ class MainActivity : ComponentActivity() {
   }
   override fun onDestroy() {
     runCatching { unregisterReceiver(accessibilityReceiver) }
+    endAgent()
     scope.cancel(); shell.destroy(); super.onDestroy()
   }
 }

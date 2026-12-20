@@ -1,6 +1,6 @@
 import { host, signal, computed, cleanup } from 'nsh';
 import { checkForPackage, downloadPackage, runningPackage, shellInfo } from 'nsh/updater';
-import { runFriends, reportActivity, friendInviteLink, saveGoals, updateWidgetSettings, start, watchReleases } from './generated/actor';
+import { runFriends, reportActivity, friendInviteLink, saveGoals, savePreference, saveExclusions, updateWidgetSettings, start, watchReleases } from './generated/actor';
 import { dailyGoals, characters, labels, palettes, themeIds, version, bundledBuild, installedChannel } from './generated/data';
 import type { FriendsReply } from './generated/actor';
 import type { State, Snapshot, Goals, DownloadSample } from './state';
@@ -42,18 +42,27 @@ export function post(id: string, value?: unknown) {
   if (id === 'refresh') change({ refreshing: true, syncStatus: 'refreshing', status: '' });
   host.post('action', { id, value });
 }
+function appearance(patch: object, guard?: { sessionId: string; deadline: number }) {
+  return updateWidgetSettings(patch, (settings) => host.call('action', { id: 'widgetSettings', value: settings, ...guard }))
+    .then((saved) => {
+      change({ prefs: { ...state().prefs, theme: saved.theme, transparency: String(saved.transparency) } });
+      return saved;
+    });
+}
 export function save(id: string, value: string) {
   if (id === 'theme' || id === 'transparency') {
     const patch = id === 'theme' ? { theme: value } : { transparency: Number(value) };
-    void updateWidgetSettings(patch, (settings) => host.call('action', { id: 'widgetSettings', value: settings }))
-      .then(({ theme, transparency }) => {
-        change({ prefs: { ...state().prefs, theme, transparency: String(transparency) } });
-      })
-      .catch(() => change({ status: t('widgetAppearanceFailed') }));
+    void appearance(patch).catch(() => change({ status: t('widgetAppearanceFailed') }));
     return;
   }
-  change({ prefs: { ...state().prefs, [id]: value } });
-  post(id, value);
+  void savePreference(id, value, (key, valid) => host.call<void>('action', { id: key, value: valid }))
+    .then((saved) => change({ prefs: { ...state().prefs, [id]: saved } }))
+    .catch(() => change({ status: t('settingsError') }));
+}
+export function exclude(ids: string[]) {
+  void saveExclusions(ids, (value) => host.call<void>('action', { id: 'excluded', value }))
+    .then((excluded) => change({ excluded }))
+    .catch(() => change({ status: t('settingsError') }));
 }
 export function excludedCount() {
   const { decks, excluded, activity, deckStatus } = state();

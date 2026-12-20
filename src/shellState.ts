@@ -93,7 +93,7 @@ export function watchReleases(check: () => void, refresh: () => void) {
   };
 }
 
-export { updateWidgetSettings, validGoal, saveGoals } from './widgetSettings';
+export { updateWidgetSettings, validGoal, saveGoals, savePreference, saveExclusions } from './widgetSettings';
 export { runUpdater } from './updater';
-export { runFriends, reportActivity, friendInviteLink } from './friendsClient';
+export { runFriends, reportActivity, friendInviteLink, agentRequest } from './friendsClient';
 export { calculateStudy } from './study';

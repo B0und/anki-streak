@@ -40,6 +40,31 @@ Sign in with Google from **Leaderboards** to compare Anki streaks. In **Settings
 
 See [Google sign-in with Turso](docs/turso-oauth.md#run-the-leaderboard-server) for the API setup.
 
+## Agent mode
+
+A desktop MCP client can read the available characters and change your widget’s character and background transparency. Study data, friends and account controls stay private. The phone must be open and connected for every edit.
+
+1. Open **Settings → Agent mode** and sign in. You can skip creating a Friends profile.
+2. Enable Agent mode. Keep Anki Streak in the foreground.
+3. Add `https://192.145.45.73/mcp` to a Streamable HTTP client with OAuth and a loopback callback. For OpenCode, merge this entry into your configuration and run `opencode mcp auth anki-streak`.
+
+```json
+{
+  "mcp": {
+    "anki-streak": {
+      "type": "remote",
+      "url": "https://192.145.45.73/mcp",
+      "enabled": true
+    }
+  }
+}
+```
+
+4. On your computer, check the page address starts with `https://192.145.45.73/`. Enter your phone’s one-time code there within five minutes. Never send the code to a chat.
+5. Ask your agent to “Set my character to Emilia and background transparency to 50%.” Approve the named client on your phone, then have the agent check readiness again.
+
+End the session at any time or switch away from the app. A new session requires approval again. Signing out revokes linked MCP grants. See the [protocol and verification notes](docs/agent-mode.md).
+
 ## Update the app
 
 Install the [latest stable APK](https://github.com/B0und/anki-streak/releases/latest/download/Anki-Streak.apk) on an arm64 phone running Android 8 or later. Install it over the previous app to keep your settings, achievements and pinned widgets. If you used Google sign-in in the old Expo app, you may need to sign in again. The native beta and the new stable app share encrypted sign-in storage.

@@ -77,12 +77,24 @@ export async function connectHarness(origin: string, pairingCode: string) {
         sessionId, requestId: crypto.randomUUID(), readinessToken: ready.readinessToken,
         patch: { theme: 'emilia', transparency: 50 },
       };
+      const invalid = await client.callTool({
+        name: 'update_widget_settings',
+        arguments: { ...edit, patch: { theme: '2b', transparency: 101 } },
+      });
+      equal(invalid.isError, true);
+      const unchanged = await call('get_widget_settings', { sessionId });
+      equal(unchanged.theme, previous.theme);
+      equal(unchanged.transparency, previous.transparency);
+      const fresh = await status();
+      equal(fresh.status, 'ready');
+      edit.readinessToken = fresh.readinessToken;
       const saved = await call('update_widget_settings', edit);
       equal(saved.status, 'applied');
       equal(saved.theme, 'emilia');
       equal(saved.transparency, 50);
       equal((await call('update_widget_settings', edit)).status, 'applied');
       equal((await call('update_widget_settings', { ...edit, requestId: crypto.randomUUID() })).status, 'recheck_required');
+      equal((await call('update_widget_settings', { ...edit, patch: { theme: '2b' } })).status, 'rejected');
       return saved;
     },
   };

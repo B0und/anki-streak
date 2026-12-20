@@ -13,6 +13,7 @@ const port = Number(portText);
 const origin = `http://127.0.0.1:${port}`;
 const restoreFetch = installGoogleFixtureFetch();
 
+let idlePolls = 0;
 let harness: Awaited<ReturnType<typeof connectHarness>> | undefined;
 let backend = await createFriendsBackend(origin);
 let activeIdentity: FixtureIdentity = 'alice';
@@ -64,7 +65,9 @@ async function handleApi(request: Request) {
     }
     return response;
   }
-  return backend.handler(request);
+  const response = await backend.handler(request);
+  if (pathname === '/v1/agent/next' && response.status === 204) idlePolls++;
+  return response;
 }
 
 const server = Bun.serve({
@@ -78,6 +81,7 @@ const server = Bun.serve({
       const next = await createFriendsBackend(origin);
       const previous = backend;
       backend = next;
+      idlePolls = 0;
       activeIdentity = 'alice';
       sessionIdentities.clear();
       invites.clear();
@@ -86,6 +90,10 @@ const server = Bun.serve({
     }
     if (url.pathname === '/fixture/agent' && request.method === 'POST') {
       const action = url.searchParams.get('action');
+      if (action === 'idle') {
+        if (idlePolls === 0) await Bun.sleep(1000);
+        return Response.json({ status: idlePolls > 0 ? 'renew' : 'waiting' });
+      }
       if (action === 'pair') {
         await harness?.close();
         harness = await connectHarness(origin, await request.text());

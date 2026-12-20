@@ -20,6 +20,18 @@ appId: com.ankistreak.anime
 - extendedWaitUntil:
     visible: "Waiting for your agent"
     timeout: 15000
+# Wait for the real 30-second phone poll to expire. Pairing must reach its replacement.
+- evalScript: ${output.agentStatus = 'waiting'}
+- repeat:
+    times: 40
+    while:
+      true: ${output.agentStatus === 'waiting'}
+    commands:
+      - runScript:
+          file: agent.js
+          env:
+            ACTION: idle
+- assertTrue: ${output.agentStatus === 'renew'}
 - copyTextFrom: "[0-9A-F]{16}"
 - runScript:
     file: agent.js

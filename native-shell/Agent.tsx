@@ -140,7 +140,7 @@ function Approval() {
           <Text style={{ fontWeight: '700', fontSize: 16, color: c().text }}>
             {client() || local('Unknown client', 'Неизвестный клиент')}
           </Text>
-          <Label value={local('Wants to change your widget appearance', 'Хочет изменить оформление виджета')} />
+          <Label value={local('Wants to read and change your widget appearance', 'Хочет просматривать и менять оформление виджета')} />
         </View>
       </View>
       <Label
@@ -178,8 +178,8 @@ function Code() {
       <Button label={local('Copy code', 'Скопировать код')} tap={() => post('copy', agentView().code)} />
       <Label
         value={local(
-          'Type it only into the signed-in Anki Streak page that your agent opens. Never give it to the agent or paste it into a chat: anyone with the code can act for you.',
-          'Вводите его только на открытой агентом странице входа Anki Streak. Никогда не передавайте код агенту и не вставляйте в чат: любой, у кого есть код, сможет действовать от вашего имени.',
+          'Enter this code only on https://192.145.45.73 within five minutes. Never paste it into chat. To get a new code, end the session and enable Agent mode again.',
+          'Введите код только на https://192.145.45.73 в течение пяти минут. Не отправляйте его в чат. Чтобы получить новый код, завершите сеанс и включите режим агента снова.',
         )}
       />
     </Card>
@@ -193,8 +193,8 @@ function Connection() {
       <Button label={local('Copy URL', 'Скопировать адрес')} tap={() => post('copy', mcpUrl)} />
       <Label
         value={local(
-          'Add this address to your agent, then sign in there with the same Anki Streak account as this phone.',
-          'Добавьте этот адрес в агент и войдите там с тем же аккаунтом Anki Streak, что и на телефоне.',
+          'Add this URL to your desktop MCP client. Follow its sign-in link on your computer and keep this screen open.',
+          'Добавьте адрес в MCP-клиент на компьютере и откройте ссылку для входа. Оставьте этот экран открытым.',
         )}
       />
     </Card>

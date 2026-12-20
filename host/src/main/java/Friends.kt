@@ -7,85 +7,79 @@ import androidx.credentials.exceptions.GetCredentialProviderConfigurationExcepti
 import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.*
-import kotlinx.coroutines.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
+/**
+ * Native adapter for Friends and Agent mode. Credential prompts, token storage and the shared
+ * HTTP transport stay here; workflow decisions live in [src/friendsClient.ts].
+ */
 class Friends(private val activity: Activity) {
   private val session = Session(activity.getSharedPreferences(if (BuildConfig.BUILD_TYPE == "e2e") "fixture-friends" else "nsh-friends", 0))
   private val origin = if (BuildConfig.BUILD_TYPE == "e2e") "http://127.0.0.1:8787" else "https://192.145.45.73"
+  private val transport = Transport(origin, session)
+  private var pending: Pair<String, String>? = null
   val signedIn get() = session.current != null
 
-  private suspend fun request(method: String, path: String, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
-    val connection = URL("$origin/v1/$path").openConnection() as HttpURLConnection
-    try {
-      connection.instanceFollowRedirects = false
-      connection.connectTimeout = 10000
-      connection.readTimeout = 12000
-      connection.requestMethod = method
-      val anonymous = path == "auth/challenge" || path == "auth/google"
-      val credential = if (anonymous) null else requireNotNull(session.current)
-      credential?.let { connection.setRequestProperty("Authorization", "Bearer " + session.read(it)) }
-      if (body != null) {
-        connection.doOutput = true
-        connection.setRequestProperty("Content-Type","application/json")
-        connection.outputStream.use { it.write(body.toString().toByteArray()) }
-      }
-      if (connection.responseCode == 401 && credential != null) session.clear(credential)
-      if (connection.responseCode == 429) return@withContext JSONObject().put("failure","rateLimited")
-      if (connection.responseCode in listOf(404,409) && path.startsWith("friends/")) return@withContext JSONObject().put("failure","invalidCode")
-      if (connection.responseCode == 409 && path=="account") return@withContext JSONObject().put("failure","deleteFailed")
-      check(connection.responseCode in 200..299)
-      val text = connection.inputStream.bufferedReader().use { it.readText() }
-      if (text.isBlank()) JSONObject() else JSONObject(text)
-    } finally { connection.disconnect() }
+  suspend fun run(data: Map<*, *>): Any? = when (data["id"]) {
+    "request" -> transport.request(requireNotNull(data["value"]) as Map<*, *>)
+    "abort" -> {
+      ((data["value"] as? Map<*, *>)?.get("requestId") as? String)?.let { Transport.cancel(it) }
+      null
+    }
+    "credential" -> credential(requireNotNull(data["value"]) as Map<*, *>)
+    "exchange" -> exchange(requireNotNull(data["value"]) as Map<*, *>)
+    "forget" -> forget()
+    "status" -> JSONObject().put("signedIn", signedIn)
+    else -> error("Unknown operation")
   }
 
-  suspend fun run(data: Map<*,*>): JSONObject {
-    val value = data["value"] as? Map<*, *>
-    return when (data["id"]) {
-      "signin" -> {
-        val challenge = runCatching { request("POST","auth/challenge") }.onFailure { Reporting.failure("friends.challenge",it) }.getOrThrow()
-        if(challenge.has("failure")) return challenge
-        val nonce = challenge.getString("nonce")
-        val token = if (BuildConfig.BUILD_TYPE == "e2e") "fixture" else {
-          val google = GetSignInWithGoogleOption.Builder(challenge.getString("webClientId")).setNonce(nonce).build()
-          val result = try {
-            CredentialManager.create(activity).getCredential(activity,
-              GetCredentialRequest.Builder().addCredentialOption(google).build())
-          } catch (_: GetCredentialCancellationException) {
-            return JSONObject().put("cancelled", true)
-          } catch (_: NoCredentialException) {
-            return JSONObject().put("failure", "noGoogleAccount")
-          } catch (_: GetCredentialProviderConfigurationException) {
-            return JSONObject().put("failure", "noGoogleProvider")
-          } catch (_: GetCredentialUnsupportedException) {
-            return JSONObject().put("failure", "noGoogleProvider")
-          }
-          GoogleIdTokenCredential.createFrom(result.credential.data).idToken
-        }
-        val resultToken = runCatching { request("POST","auth/google",JSONObject().put("nonce",nonce).put("token",token)) }.onFailure { Reporting.failure("friends.exchange",it) }.getOrThrow()
-        if(resultToken.has("failure")) return resultToken
-        withContext(Dispatchers.IO) { session.save(resultToken.getString("token")) }
-        JSONObject().put("ok", true)
+  private fun forget(): JSONObject {
+    session.current?.let { session.clear(it) }
+    return JSONObject().put("signedOut", true)
+  }
+
+  private fun remember(nonce: String, token: String): JSONObject {
+    pending = nonce to token
+    return JSONObject().put("ok", true)
+  }
+
+  suspend fun credential(value: Map<*, *>): JSONObject {
+    val nonce = value["nonce"] as? String ?: return JSONObject().put("failure", "noGoogleAccount")
+    val clientId = value["webClientId"] as? String ?: return JSONObject().put("failure", "noGoogleAccount")
+    if (BuildConfig.BUILD_TYPE == "e2e") return remember(nonce, "fixture")
+    val google = GetSignInWithGoogleOption.Builder(clientId).setNonce(nonce).build()
+    return withContext(Dispatchers.Main) {
+      try {
+        val response = CredentialManager.create(activity).getCredential(activity,
+          GetCredentialRequest.Builder().addCredentialOption(google).build())
+        remember(nonce, GoogleIdTokenCredential.createFrom(response.credential.data).idToken)
+      } catch (_: GetCredentialCancellationException) {
+        JSONObject().put("cancelled", true)
+      } catch (_: NoCredentialException) {
+        JSONObject().put("failure", "noGoogleAccount")
+      } catch (_: GetCredentialProviderConfigurationException) {
+        JSONObject().put("failure", "noGoogleProvider")
+      } catch (_: GetCredentialUnsupportedException) {
+        JSONObject().put("failure", "noGoogleProvider")
       }
-      "signout","delete" -> {
-        val previous = session.current
-        if (data["id"] == "delete") {
-          val result=request("DELETE","account")
-          if(result.has("failure")) return result
-        } else runCatching { request("POST","auth/sign-out") }
-        previous?.let { session.clear(it) }
-        return JSONObject().put("signedOut",true)
-      }
-      "profile" -> request("PUT", "profile", JSONObject(requireNotNull(value)))
-      "report" -> request("PUT", "streak", JSONObject(requireNotNull(value))).put("ok", true)
-      "invite" -> request("POST", "friends/invite")
-      "preview", "accept" -> request("POST", "friends/${data["id"]}", JSONObject(requireNotNull(value)))
-      "remove" -> request("DELETE", "friends/" + android.net.Uri.encode(value?.get("id") as String))
-      "load" -> request("GET", "leaderboard")
-      else -> error("Unknown operation")
     }
   }
+
+  /** Exchanges the Google ID token and stores the app session token natively. */
+  suspend fun exchange(value: Map<*, *>): JSONObject {
+    val nonce = value["nonce"] as? String ?: return JSONObject().put("failure", "friendsUnavailable")
+    val token = pending?.takeIf { it.first == nonce }?.second ?: error("Expired sign-in")
+    pending = null
+    val reply = transport.exchange(nonce, token)
+    val status = reply.optInt("status")
+    if (status == 429) return JSONObject().put("failure", "rateLimited")
+    if (status !in 200..299) return JSONObject().put("failure", "friendsUnavailable")
+    val saved = runCatching { JSONObject(reply.optString("body")).getString("token") }.getOrNull()
+      ?: return JSONObject().put("failure", "friendsUnavailable")
+    withContext(Dispatchers.IO) { session.save(saved) }
+    return JSONObject().put("ok", true)
+  }
+
 }

@@ -1,13 +1,7 @@
 import { Effect, Schema } from 'effect';
 import { widgetLayouts } from './studyPolicy';
-import { themeOrder } from './themes';
+import { theme, transparency, widgetPatch as patch } from './agentProtocol';
 
-const theme = Schema.Literals(themeOrder);
-const transparency = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
-const patch = Schema.Struct({
-  theme: Schema.optionalKey(theme),
-  transparency: Schema.optionalKey(transparency),
-}).check(Schema.makeFilter((value) => value.theme !== undefined || value.transparency !== undefined));
 const saved = Schema.Struct({ theme, transparency });
 
 export const saveWidgetSettings = Effect.fnUntraced(function*(

@@ -1,62 +1,194 @@
-import { Effect, Schema } from 'effect';
+import { Clock, Effect, Option, Schema } from 'effect';
 import type { Activity } from '../native-shell/state';
-import { createdInvite, friendInviteLink, friendsBoard, invitePreview, profileUpdate, streakReport, userId } from './friendsProtocol';
+import {
+  createdInvite,
+  friendInviteLink,
+  friendsBoard,
+  friendsRoutes,
+  googleChallenge,
+  invitePreview,
+  profileUpdate,
+  streakReport,
+  userId,
+} from './friendsProtocol';
+import { send, TransportFailure, type Method, type Transport, type TransportReply } from './friendsTransport';
 
 const failure = Schema.Struct({ failure: Schema.String, signedIn: Schema.optionalKey(Schema.Boolean) });
 const signedOut = Schema.Struct({ signedOut: Schema.Literal(true) });
 const cancelled = Schema.Struct({ cancelled: Schema.Literal(true) });
-const response = Schema.Union([failure, signedOut, cancelled, friendsBoard, createdInvite, invitePreview, Schema.Struct({ ok: Schema.Literal(true) })]);
+const ok = Schema.Struct({ ok: Schema.Literal(true) });
+const response = Schema.Union([failure, signedOut, cancelled, friendsBoard, createdInvite, invitePreview, ok]);
 export type FriendsReply = typeof response.Type;
-type Transport = (id: string, value?: object) => Promise<FriendsReply>;
 
-function request(call: Transport, id: string, value?: object) {
-  return Effect.tryPromise(() => call(id, value)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(response)));
+/** Native replies. Credential prompts and token storage stay inside the Android adapter. */
+const account = Schema.Struct({ signedIn: Schema.Boolean });
+const credential = Schema.Union([
+  ok,
+  cancelled,
+  Schema.Struct({ failure: Schema.String }),
+]);
+const exchange = Schema.Union([ok, Schema.Struct({ failure: Schema.String })]);
+
+const unavailable: FriendsReply = { failure: 'friendsUnavailable' };
+
+function host<S extends Schema.ConstraintDecoder<unknown>>(call: Transport, id: string, schema: S, value?: object) {
+  return Effect.tryPromise({
+    try: () => call(id, value),
+    catch: (cause) => new TransportFailure({ message: `Host call ${id} failed: ${String(cause)}` }),
+  }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(schema)));
+}
+
+type Fetched<S extends Schema.ConstraintDecoder<unknown>> = { readonly body: S['Type'] } | { readonly failure: FriendsReply };
+
+function failureFor(reply: TransportReply, path: string): FriendsReply {
+  if (reply.status === 401) return { signedOut: true };
+  if (reply.status === 429) return { failure: 'rateLimited' };
+  if (reply.status === 409 && path === friendsRoutes.deleteAccount) return { failure: 'deleteFailed' };
+  if (path.startsWith('/v1/friends/') && (reply.status === 404 || reply.status === 409)) {
+    return { failure: 'invalidCode' };
+  }
+  return unavailable;
+}
+
+function read<S extends Schema.ConstraintDecoder<unknown>>(
+  call: Transport,
+  method: Method,
+  path: string,
+  schema: S,
+  body?: unknown,
+): Effect.Effect<Fetched<S>, TransportFailure> {
+  return Effect.gen(function*() {
+    const reply = yield* send(call, { method, path, body });
+    if (reply.status < 200 || reply.status > 299) return { failure: failureFor(reply, path) };
+    const text = reply.body === null || reply.body.trim() === '' ? '{}' : reply.body;
+    const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(schema))(text);
+    return Option.isNone(decoded) ? { failure: unavailable } : { body: decoded.value };
+  });
+}
+
+function write(
+  call: Transport,
+  method: Method,
+  path: string,
+  body?: unknown,
+): Effect.Effect<FriendsReply, TransportFailure> {
+  return send(call, { method, path, body }).pipe(
+    Effect.map((reply) =>
+      reply.status >= 200 && reply.status <= 299 ? { ok: true } : failureFor(reply, path),
+    ),
+  );
 }
 
 const report = Effect.fnUntraced(function*(call: Transport, activity: Activity) {
-  if (activity.kind !== 'ready' || !activity.clock) return;
+  if (activity.kind !== 'ready' || !activity.clock) return undefined;
+  const now = yield* Clock.currentTimeMillis;
+  const { offset } = activity.clock;
+  const hour = (at: number) => Math.floor((at + offset) / 3_600_000);
+  if (hour(now) !== hour(activity.clock.at)) return undefined;
   const payload = yield* Schema.decodeUnknownEffect(streakReport)({
     streak: activity.streak, observedAt: activity.clock.at,
   });
-  const result = yield* request(call, 'report', payload);
-  return 'signedOut' in result ? result : undefined;
+  const written = yield* write(call, 'PUT', friendsRoutes.report, payload);
+  return 'signedOut' in written ? written : undefined;
 });
 
-export function reportActivity(call: Transport, activity: Activity) {
-  return Effect.runPromise(report(call, activity).pipe(Effect.catch(() => Effect.succeed(undefined))));
-}
+/** Sign-in stays successful even when the board read afterwards fails. */
+const afterSignIn = Effect.fnUntraced(function*(call: Transport, activity: Activity) {
+  const expired = yield* report(call, activity).pipe(Effect.catch(() => Effect.succeed(undefined)));
+  if (expired) return expired;
+  const board = yield* read(call, 'GET', friendsRoutes.board, friendsBoard).pipe(
+    Effect.catch(() => Effect.succeed<Fetched<typeof friendsBoard>>({ failure: unavailable })),
+  );
+  return 'failure' in board ? { signedIn: true, failure: 'friendsUnavailable' } as const : board.body;
+});
+
+const signin = Effect.fnUntraced(function*(call: Transport, activity: Activity) {
+  const challenge = yield* read(call, 'POST', friendsRoutes.challenge, googleChallenge);
+  if ('failure' in challenge) return challenge.failure;
+  const prompt = yield* host(call, 'credential', credential, {
+    nonce: challenge.body.nonce,
+    webClientId: challenge.body.webClientId,
+  });
+  if ('cancelled' in prompt) return { cancelled: true } as const;
+  if ('failure' in prompt) return { failure: prompt.failure };
+  const exchanged = yield* host(call, 'exchange', exchange, {
+    nonce: challenge.body.nonce,
+  });
+  if ('failure' in exchanged) return exchanged;
+  return yield* afterSignIn(call, activity);
+});
 
 const operation = Effect.fnUntraced(function*(call: Transport, id: string, value: string, activity: Activity) {
   switch (id) {
     case 'signin':
+      return yield* signin(call, activity);
     case 'profile': {
-      const payload = id === 'profile'
-        ? yield* Schema.decodeUnknownEffect(profileUpdate)({ name: value.trim(), sharing: true })
-        : undefined;
-      const result = yield* request(call, id, payload);
-      if ('failure' in result || 'cancelled' in result || 'signedOut' in result) return result;
-      const expired = yield* report(call, activity).pipe(Effect.catch(() => Effect.succeed(undefined)));
-      if (expired) return expired;
-      return yield* request(call, 'load').pipe(Effect.catch(() => Effect.succeed({ signedIn: true, failure: 'friendsUnavailable' })));
+      const payload = yield* Schema.decodeUnknownEffect(profileUpdate)({ name: value.trim(), sharing: true });
+      const saved = yield* read(call, 'PUT', friendsRoutes.profile, friendsBoard, payload);
+      if ('failure' in saved) return saved.failure;
+      return yield* afterSignIn(call, activity);
     }
-    case 'preview':
+    case 'preview': {
+      const payload = yield* Schema.decodeUnknownEffect(createdInvite)({ code: value });
+      const preview = yield* read(call, 'POST', friendsRoutes.preview, invitePreview, payload);
+      return 'failure' in preview ? preview.failure : preview.body;
+    }
     case 'accept': {
       const payload = yield* Schema.decodeUnknownEffect(createdInvite)({ code: value });
-      return yield* request(call, id, payload);
+      const accepted = yield* read(call, 'POST', friendsRoutes.accept, friendsBoard, payload);
+      return 'failure' in accepted ? accepted.failure : accepted.body;
     }
-    case 'remove':
-      return yield* request(call, id, { id: yield* Schema.decodeUnknownEffect(userId)(value) });
-    case 'signout':
-    case 'delete':
-    case 'invite':
-    case 'load':
-      return yield* request(call, id);
+    case 'remove': {
+      const friend = yield* Schema.decodeUnknownEffect(userId)(value);
+      const path = friendsRoutes.remove.replace(':id', encodeURIComponent(friend));
+      const removed = yield* read(call, 'DELETE', path, friendsBoard);
+      return 'failure' in removed ? removed.failure : removed.body;
+    }
+    case 'signout': {
+      yield* write(call, 'POST', friendsRoutes.signOut).pipe(Effect.catch(() => Effect.succeed({ ok: true })));
+      yield* host(call, 'forget', signedOut);
+      return { signedOut: true } as const;
+    }
+    case 'delete': {
+      const deleted = yield* write(call, 'DELETE', friendsRoutes.deleteAccount);
+      if ('failure' in deleted) return deleted.failure;
+      yield* host(call, 'forget', signedOut);
+      return { signedOut: true } as const;
+    }
+    case 'invite': {
+      const invited = yield* read(call, 'POST', friendsRoutes.invite, createdInvite);
+      return 'failure' in invited ? invited.failure : invited.body;
+    }
+    case 'load': {
+      const board = yield* read(call, 'GET', friendsRoutes.board, friendsBoard);
+      return 'failure' in board ? board.failure : board.body;
+    }
     default:
       return yield* Effect.fail('Unknown Friends operation');
   }
 });
 
+/** Transport failures keep the account state the native adapter reports. */
+const recover = Effect.fnUntraced(function*(call: Transport, id: string, error: TransportFailure) {
+  const status = yield* host(call, 'status', account).pipe(Effect.catch(() => Effect.succeed(undefined)));
+  if (status?.signedIn) {
+    return id === 'signin' ? { signedIn: true, failure: 'friendsUnavailable' } as const : unavailable;
+  }
+  if (id !== 'signin') return { signedOut: true } as const;
+  return yield* Effect.fail(error);
+});
+
 export function runFriends(call: Transport, id: string, value: string, activity: Activity) {
-  return Effect.runPromise(operation(call, id, value, activity));
+  return Effect.runPromise(
+    operation(call, id, value, activity).pipe(
+      Effect.catchTag('TransportFailure', (error) => recover(call, id, error)),
+    ),
+  );
 }
+
+export function reportActivity(call: Transport, activity: Activity) {
+  return Effect.runPromise(report(call, activity).pipe(Effect.catch(() => Effect.succeed(undefined))));
+}
+
+export { agentRequest } from './friendsTransport';
 export { friendInviteLink };

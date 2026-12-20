@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
   private var invite: String? = null
   private var awaitingInstallPermission = false
   private var restarting = false
+  private val friends by lazy { Friends(this) }
   private val updates by lazy { Updates(applicationContext) }
   private val accessibilityReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
@@ -107,16 +108,11 @@ class MainActivity : ComponentActivity() {
     }
     shell.handle("friends") { data, reply ->
       scope.launch {
-        val friends = Friends(this@MainActivity)
-        val signingIn = (data as? Map<*, *>)?.get("id") == "signin"
         runCatching { friends.run(data as Map<*,*>) }
-          .onSuccess { reply.resolve(it) }.onFailure {
-            when {
-              !friends.signedIn && !signingIn -> reply.resolve(JSONObject().put("signedOut", true))
-              friends.signedIn && signingIn ->
-                reply.resolve(JSONObject().put("signedIn", true).put("failure", "friendsUnavailable"))
-              else -> { Reporting.failure("friends.request",it); reply.reject("Request failed") }
-            }
+          .onSuccess { reply.resolve(it) }
+          .onFailure {
+            if (it !is CancellationException) Reporting.failure("friends.request", it)
+            reply.reject("Request failed")
           }
       }
     }
@@ -200,7 +196,7 @@ class MainActivity : ComponentActivity() {
       .put("accessibilityConnected",AnkiAccessibilityService.isConnected)
       .put("apiLevel",Build.VERSION.SDK_INT)
       .put("lastCheck",settings.getLong("lastCheck",0).takeIf { it>0 }?.let { android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(it)) })
-      .put("signedIn",Friends(this).signedIn)
+      .put("signedIn",friends.signedIn)
   }
 
   private fun deliverCelebration() {

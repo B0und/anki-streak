@@ -4,17 +4,17 @@ A change to a product rule should normally require editing TypeScript once. Keep
 
 ## Implementation status
 
-The app and server use the existing HTTP protocol. The client can ship independently of the server refactor. The following boundaries describe the implementation and the remaining work.
+The app and backend share Effect Schema contracts and preserve the Friends HTTP API. The migration covers startup, Friends, widget controls, study and rewards, and updates. [Agent mode](agent-mode.md) uses the same account transport and appearance operation.
 
 | Area | Implemented | Remaining native work or verification |
 | --- | --- | --- |
-| App startup | [Shell state](../src/shellState.ts) exports the browser bundle. Only mounting the app starts its XState actor. [PolicyEngine.kt](../host/src/main/java/PolicyEngine.kt) runs a restricted view for background calls. | Measure background latency and cancellation under a stalled network. |
+| App startup | [Shell state](../src/shellState.ts) exports the browser bundle. Only mounting the app starts its XState actor. [PolicyEngine.kt](../host/src/main/java/PolicyEngine.kt) runs a restricted view for background calls. | Android creates the NSH view, grants just the result capability and destroys the view on completion or timeout. |
 | Friends | [Client workflows](../src/friendsClient.ts) validate replies and coordinate profile, invite, streak and board operations through the restricted [shared transport](../src/friendsTransport.ts). [Server workflows](../server/friendsWorkflows.ts) use scoped auth and database services. [Transport.kt](../host/src/main/java/Transport.kt) owns fixed-origin routes, credentials, body limits, timeouts and cancellation from Agent mode polls. | [Friends.kt](../host/src/main/java/Friends.kt) runs Credential Manager and exchanges a pending credential without exposing tokens to the shell. The old operation dispatcher has been removed. |
 | Preferences | [Effect operations](../src/widgetSettings.ts) validate settings, deck exclusions, goals and shared appearance patches. [Widget layout](../src/widgetLayout.ts) supplies static rendering values. | Android checks the active session and deadline at the write, saves both fields, changes icons and schedules publication. Failures after saving appear separately. |
-| Study | [Study rules](../src/study.ts) produce the ready snapshot, history rows, reward date, cache eligibility, deck inclusion, stale-data fallback and reward-day decisions through a two-phase bridge (`read` and `fallback`). [Shared policy](../src/studyPolicy.ts) supplies query constants and redraw kinds to Android at build time. | The provider read, per-cursor deck filtering and failure recovery remain native. Android also owns Glance geometry and publication ordering. |
+| Study | [Study rules](../src/study.ts) produce the ready snapshot, history rows, reward date, cache eligibility, deck inclusion, stale-data fallback and reward-day decisions through a two-phase bridge (`read` and `fallback`). [Shared policy](../src/studyPolicy.ts) supplies query constants and redraw kinds to Android at build time. | Android opens provider cursors and filters current and original deck IDs next to each row. When TypeScript rejects history, Android refills only the history cursors. The native publication lock protects Glance output at handoff. |
 | Updates | [Updater policy](../src/updater.ts) handles channel selection, foreground state, cache retention, staging, download source and job retry decisions. Background calls use the trusted APK bundle. | Android validates the downloaded APK, follows restricted redirects, measures transfer progress and owns the installer and jobs. |
 
-The checkboxes below track whole acceptance criteria. Partial work stays open.
+The checkboxes below track implementation and verification separately. Field checks that still need a device or production identity are listed with the relevant stage.
 
 ## Ownership
 
@@ -27,22 +27,26 @@ The checkboxes below track whole acceptance criteria. Partial work stays open.
 
 Use pure functions for deterministic calculations. Run effects at actor, server or host entry points and propagate cancellation. Follow the [engineering guide](engineering.md) and read the installed Effect instructions before writing code.
 
-## Migration order
-
-Start with the leaderboard read. Once it works, move Friends writes one journey at a time and migrate the appearance controls. Agent mode needs the authenticated client, cancellable long polling and the shared appearance operation. It can ship before the study and updater migrations. The backend already serves Effect HTTP routes, so extract services incrementally behind the existing API.
-
 ## 1. Prove the runtime with the existing leaderboard
 
-- [ ] Record the current installed app's cold start, bundle size, foreground memory and background refresh latency on one disposable emulator. Verify a signed-in leaderboard load, expired login and an offline refresh before migration.
-- [x] Use the browser-targeted bundle in [prepare.ts](../tools/nsh/prepare.ts) that already packages [XState](../src/shellState.ts). Bundle a minimal Effect service that decodes the real leaderboard response with [friendsProtocol.ts](../src/friendsProtocol.ts). Exercise it inside the installed NSH app. A successful Bun build alone cannot establish runtime compatibility.
-- [ ] Verify Effect scheduling, interruption, timers, Schema decoding and cleanup on shell restart. Check the actual host capabilities for network access. NSH declares fetch and AbortController, but the current [manifest](../native-shell/nsh.json) declares only host calls. Verify cancellation reaches the underlying request.
-- [ ] Isolate foreground startup before adding Effect services. [App.tsx](../native-shell/App.tsx) checks the study parameter after static imports, and [store.ts](../native-shell/store.ts) starts an actor at module load. Initialize foreground services only on the UI path. Cold-start both the accepted package and bundled fallback with only `studyResult` granted. Verify each returns within four seconds without starting account requests or polls.
-- [ ] Prefer NSH networking where supported and safe. For authenticated calls, keep the account token in [Session.kt](../host/src/main/java/Session.kt). If NSH cannot attach credentials privately, expose a cancellable, fixed-origin request operation with restricted routes, methods, body sizes and timeouts. Return status and payload to Effect for ordinary requests. Exclude credential exchanges from that interface. Test an interrupted read followed by a successful retry. Separately verify a 30-second idle poll and immediate cancellation before enabling Agent mode.
+- [x] Bundle the browser-targeted [Effect workflows and XState actors](../tools/nsh/prepare.ts). Exercise Schema decoding and the real leaderboard API inside the installed NSH app with disposable credentials.
+- [x] Start the foreground actor only when [the app mounts](../native-shell/App.tsx). Background study and updater calls see only their own result capability. The updater always runs the trusted APK bundle so a broken interface cannot control its recovery.
+- [x] Keep the account token inside [Session.kt](../host/src/main/java/Session.kt). [Transport.kt](../host/src/main/java/Transport.kt) restricts origins, methods, routes and request sizes. The credential exchange has a separate native path. [Effect interruption](../src/friendsTransport.ts) cancels the native job and disconnects the request. Ordinary reads have a 12-second timeout and agent polls have 45 seconds. The installed phone renewed a 30-second idle poll and cancelled a transfer on backgrounding.
+- [x] Compare the same baseline and candidate on one disposable emulator. The Android launcher crop matched the same reference exactly after both sets of background refreshes.
 
-  Implemented: [Transport.kt](../host/src/main/java/Transport.kt) restricts routes, methods, 32 KiB bodies and 12-second reads (45-second reads on `/v1/agent/next`), attaches the account token natively and lets an interrupted Effect abort its request. [friendsTransport.ts](../src/friendsTransport.ts) mirrors the restriction and exports `agentRequest` from [friendsClient.ts](../src/friendsClient.ts). Interrupted reads, 30-second idle polls and Agent mode cancellation still need installed-device verification.
-- [ ] Compare the same measurements after the change, including the separate background study runtime. If a runtime feature is missing, isolate the failing dependency. Use a smaller bundle or platform adapter and keep portable rules in TypeScript. Document any remaining native exception before proceeding with dependent work.
+### Runtime measurements
 
-**Exit condition** — The installed app loads the real leaderboard through Effect, handles failure and cancellation, and preserves existing sign-in. Agent mode can reuse this client once its long-poll cancellation is verified. If the runtime cannot run Effect, keep the current client working and record the missing primitive and the smallest host change needed. Continue backend extraction independently.
+The Android 16 x86_64 emulator used the same saved AnkiDroid collection and pinned Compact widget. The candidate was built from the v1.14.1 source before the release metadata bump. These samples describe that emulator only.
+
+| Measurement | v1.13.4 baseline | v1.14.1 candidate |
+| --- | ---: | ---: |
+| NSH bytecode in the E2E APK | 266,678 bytes | 457,223 bytes |
+| Median cold activity start, three launches | 452 ms | 390 ms |
+| Median foreground PSS three seconds after start | 110,110 KiB | 116,721 KiB |
+| First background refresh after process death | 397 ms | 475 ms |
+| Three warm background refreshes | 120–124 ms | 121–125 ms |
+
+Cold starts use Android's `am start -W` after force-stop. For background measurements, Android's scheduler ran the actual WorkManager job after advancing the disposable emulator clock past its next due time. Timing ends when the persisted `lastCheck` changes. It includes ADB and polling overhead and excludes any later launcher drawing. The first run starts with no app process. The bundle and memory footprint grew. The timing samples are too small to establish a startup speed improvement.
 
 ## 2. Replace the Friends workflow end to end
 
@@ -51,10 +55,10 @@ Start with the leaderboard read. Once it works, move Friends writes one journey 
   The installed Friends and account-deletion journeys run with disposable credentials. The app uses the same fixed-origin transport for Agent mode.
 - [x] Keep Google Credential Manager and Keystore access native. Let Effect coordinate the sign-in challenge, credential prompt, exchange and session transitions. Store sensitive token responses inside the native adapter. A late unauthorized response from an old login must never clear a newer login.
 - [x] Keep [Friends HTTP handlers](../server/friendsServer.ts) responsible for decoding, authentication and HTTP error mapping. Move workflows such as accepting an invite and returning the refreshed board into Effect services. Adapt [store](../server/friendsStore.ts) calls inside a scoped repository layer. Preserve atomic invite redemption, rate limits, privacy, existing response shapes and database cleanup on startup failure or shutdown.
-- [ ] Reuse the route definitions and response schemas from the shared protocol. Decode native and HTTP failures separately. Verify sign-in can succeed even when the subsequent board load fails. Never automatically replay a one-time sign-in exchange or invite redemption. If an invite was accepted but refreshing the board failed, retry the read without resubmitting the acceptance.
-- [ ] Migrate every caller, including deep links and backgrounded sign-in returns. Retire the old Friends dispatcher and obsolete host capability once supported packages no longer require them. Avoid a second Kotlin client for Agent mode.
+- [x] Reuse the route definitions and response schemas from the shared protocol. Decode native and HTTP failures separately. Verify sign-in can succeed even when the subsequent board load fails. Never automatically replay a one-time sign-in exchange or invite redemption. If an invite was accepted but refreshing the board failed, retry the read without resubmitting the acceptance.
+- [x] Migrate every caller, including deep links and backgrounded sign-in returns. Retire the old Friends dispatcher and obsolete host capability once supported packages no longer require them. Avoid a second Kotlin client for Agent mode.
 
-**Verify** with [Friends E2E](maestro-friends.md), the existing real API checks and the installed app's sign-in journey. Cover cancellation, expired credentials and relaunch.
+The [installed Friends journey](maestro-friends.md) recovers from a failed first board load without repeating sign-in, then handles an invalidated session by returning to sign-in. The real API exercises invite retries. Production Google account selection and a return from a real credential picker remain field checks.
 
 ## 3. Move settings and widget decisions
 
@@ -68,10 +72,12 @@ Start with the leaderboard read. Once it works, move Friends writes one journey 
 ## 4. Move background study and reward policy
 
 - [x] Extend the existing [TypeScript study calculation](../src/study.ts) used by [StudyEngine.kt](../host/src/main/java/StudyEngine.kt). Move cache eligibility, deck inclusion, stale-data fallback and reward-day decisions out of [StudyReader.kt](../host/src/main/java/StudyReader.kt), [Widgets.kt](../host/src/main/java/Widgets.kt) and [Rewards.kt](../host/src/main/java/Rewards.kt). Keep AnkiDroid provider queries and cursor handling native. Pass bounded inputs across the bridge.
-- [ ] Account for query order. The current study engine runs after the provider reads and only exposes `studyResult`. Cache eligibility and deck filtering affect those earlier reads. Define the read plan before opening cursors, or generate native query parameters from shared rules at build time. Keep filtering next to the cursor if moving it would require transferring card rows or starting a runtime per card.
-- [ ] Preserve forced refresh, timezone and clock invalidation, history beyond the visible heatmap, and exclusions for both current and original decks. Recheck the hour, clock change counter, zone, offset, deck exclusions and milestone settings after reading. Discard results if the snapshot is stale. Track notification and animation delivery independently.
-- [ ] Separate refresh decisions from accessibility callbacks, clock changes and WorkManager entry points. Run portable policy in the background-capable package, independent of an open activity. Keep OS scheduling, event capture, durable deduplication and notification delivery native. Avoid starting a JS runtime for each accessibility event.
-- [ ] Preserve the accepted-package and bundled fallback paths, the existing four-second study timeout and background capability restrictions. Verify refresh without opening the app, after process death, at rollover and after failed reads. Keep the last valid launcher state on automatic failure.
+- [x] Generate search strings, the history window, redraw decisions and refresh intervals from [studyPolicy.ts](../src/studyPolicy.ts). Read settings before provider I/O. Use a single policy call on a valid cache hit or forced live read. A rejected cache proposal triggers a second call with fresh history and the original counters.
+- [x] Preserve forced refresh, timezone and clock invalidation, history beyond the visible heatmap, and exclusions for both current and original decks. Recheck the hour, clock change counter, zone, offset, deck exclusions and milestone settings after reading. Discard results if the snapshot is stale. Track notification and animation delivery independently.
+- [x] Separate refresh decisions from accessibility callbacks, clock changes and WorkManager entry points. Run portable policy in the background-capable package, independent of an open activity. Keep OS scheduling, event capture, durable deduplication and notification delivery native. Avoid starting a JS runtime for each accessibility event.
+- [x] Keep the accepted-package and bundled fallback paths, the four-second study timeout and background capability restrictions. Persist the expiry with the ready snapshot so a failed automatic read can reuse a still-current snapshot. The foreground shell alone decides onboarding and presents newly earned achievements.
+- [x] Verify study-day rollover. After a real review and process exit, the Android WorkManager refresh at 04:01 showed zero cards today and a one-day streak before reopening the app. The [rollover journey](../.maestro/review-rollover.yaml) then found the review under Yesterday. Other installed journeys covered permission loss and recovery, goal and deck changes and launcher refresh after a review.
+- [x] Exercise a provider outage during an automatic read. AnkiDroid returned a SQLite open error on accessibility service reconnection. The launcher crop matched the saved reference exactly and the successful-check timestamp stayed unchanged. After restoring the disposable collection, the next service connection advanced that timestamp and the launcher still matched.
 
 **Verify** with the [widget verification guide](../.agents/skills/verify-widget-refresh/SKILL.md), formal model and [launcher journeys](maestro-widget.md). Check that manual and scheduled refreshes agree and celebrations occur once.
 
@@ -79,9 +85,9 @@ Start with the leaderboard read. Once it works, move Friends writes one journey 
 
 - [x] Move release selection, channel policy, retry decisions, cache retention rules and progress orchestration from [Updates.kt](../host/src/main/java/Updates.kt) and the shell store into shared TypeScript. Give the Android update job a restricted TypeScript entry point bundled with the APK. It must work with the UI closed and a broken OTA installed. Retain the native recovery path until a signed recovery journey proves this works.
 - [x] Keep APK identity, signature, digest and downgrade enforcement in the trusted host along with installation, file access and Android jobs. Preserve the ability to recover from a broken interface package.
-- [ ] Audit remaining host branches for product decisions. Move portable decisions to TypeScript and remove unused bridge methods, generated declarations and duplicate implementations together. Document why each remaining native responsibility needs Android.
+- [x] Audit the host boundary. The build [generates](../tools/nsh/widgetResources.ts) preference keys and goal bounds, layout and typography parameters, study queries, image limits and synthetic preview data. Android keeps launcher size discovery, font measurement, bitmap decoding, private files, Glance rendering, credentials, permission enforcement and the session check at the atomic write. The network adapters enforce the fixed origin, stream bytes and report progress without starting a JavaScript engine per chunk.
 
-**Verify** with the [signed upgrade journeys](maestro-upgrades.md), recovery flow and signed artifact validation. The upgrade fixture skips GitHub APK lookup, so validate real release selection and downloads separately. Check offline startup, channel switching, interrupted downloads and rollback. When both an APK and OTA are available, verify the foreground offers the APK first.
+The [signed upgrade journeys](maestro-upgrades.md) exercised a corrupted package, manual and automatic staging, channel selection, failed launch rollback and APK replacement with saved appearance and a pinned widget. The fixture skips GitHub APK lookup. Real interrupted downloads and simultaneous APK and interface offers remain field checks.
 
 ## Delivery rules for each stage
 

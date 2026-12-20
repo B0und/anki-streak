@@ -1,0 +1,16 @@
+appId: com.ankistreak.anime
+---
+# After review-result and the next study day’s background refresh.
+- runFlow: helpers/widget-ready.yaml
+- extendedWaitUntil:
+    visible: "1-day streak"
+    timeout: 30000
+- assertVisible:
+    text: "0"
+    above: "Cards today"
+- runFlow: helpers/home.yaml
+- scrollUntilVisible:
+    element: "Today, 0 cards reviewed"
+    direction: DOWN
+    centerElement: true
+- assertVisible: "Yesterday, 1 card reviewed"

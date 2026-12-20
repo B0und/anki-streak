@@ -1,6 +1,7 @@
 import { Clock, Deferred, Effect, Schema } from 'effect';
 import { createActor, setup, types } from 'xstate';
 import { agentPolicy } from './agentPolicy';
+import { AgentLoginExpired } from './friendsTransport';
 import { AgentCommand, agentSessionId, customCharacter, type CustomCharacter, agentProtocolVersion as protocolVersion, agentRoutes as routes, theme, transparency, widgetPatch as agentPatch } from './agentProtocol';
 import { themeOrder } from './themes';
 
@@ -19,6 +20,7 @@ export type AgentRequest = (
 ) => Effect.Effect<unknown, Error>;
 export type AgentClientOptions = {
   request: AgentRequest;
+  loginExpired: () => void;
   guard: (sessionId: string | null) => Promise<void>;
   images: (command: Extract<AgentCommand, { kind: 'stage' | 'create' | 'preview' }>, sessionId: string) => Promise<object | null>;
   created: (character: CustomCharacter) => void;
@@ -302,6 +304,12 @@ export function makeAgentClient(options: AgentClientOptions) {
     fiber = Effect.runFork(cycle(current).pipe(
       Effect.catch((error) => Effect.sync(() => {
         if (current !== generation) return;
+        if (Schema.is(AgentLoginExpired)(error)) {
+          invalidate();
+          actor.send({ type: 'end' });
+          options.loginExpired();
+          return;
+        }
         abandon();
         record('failed', describe(error));
         actor.send({ type: 'end' });

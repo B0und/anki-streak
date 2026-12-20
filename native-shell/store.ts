@@ -344,6 +344,7 @@ export function agentAction(action: 'start' | 'stop' | 'approve' | 'deny') {
     if (run !== current) return;
     agent = makeAgentClient({
       request: (method, path, sessionId, body) => agentRequest(callFriends, method, path, sessionId, body),
+      loginExpired: () => { if (run === current) signOut('unauthorized'); },
       guard: (value) => host.call<void>('action', { id: 'agentGuard', epoch, value }),
       images: (command, sessionId) => host.call<object | null>('characterAsset', { command, sessionId }, { timeout: 70_000 }),
       created: (entry) => custom.set([entry, ...custom().filter((item) => item.id !== entry.id)]),

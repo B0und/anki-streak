@@ -55,6 +55,8 @@ class AgentRequestFailure extends Schema.TaggedError<AgentRequestFailure>()('Age
   message: Schema.String,
 }) {}
 
+export class AgentLoginExpired extends Schema.TaggedError<AgentLoginExpired>()('AgentLoginExpired', {}) {}
+
 function isAgentRoute(method: Method, path: string) {
   switch (path) {
     case agentRoutes.connect:
@@ -146,6 +148,7 @@ export function agentRequest(
       if (legacy.images) reply = yield* send(call, { method, path, body: { version: legacy.version, device: legacy.device } });
     }
     if (reply.status === 204) return null;
+    if (reply.status === 401) return yield* new AgentLoginExpired();
     if (reply.status < 200 || reply.status > 299) {
       return yield* new AgentRequestFailure({ message: `Agent request failed with status ${reply.status}` });
     }

@@ -16,6 +16,17 @@ appId: com.ankistreak.anime
     element: "Agent mode, Off"
 - tapOn: "Agent mode, Off"
 - tapOn: "Sign in with Google"
+- assertVisible: "Enable agent mode"
+# Expire the actual account session before connecting the relay.
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: reset
+- tapOn: "Enable agent mode"
+- extendedWaitUntil:
+    visible: "Your session expired. Sign in again."
+    timeout: 10000
+- tapOn: "Sign in with Google"
 - tapOn: "Enable agent mode"
 - extendedWaitUntil:
     visible: "Waiting for your agent"

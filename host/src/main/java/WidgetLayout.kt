@@ -53,21 +53,21 @@ internal fun WidgetCard.content(portrait: Int, preview: Boolean) {
   Column {
     if (pulse) pulseCard(root, image) else {
       val background = surface(palette.getString(if (ready) "card" else "shade"))
-      Box(root.background(background).cornerRadius(20.dp), contentAlignment = Alignment.Center) {
+      Box(root.background(background).cornerRadius(WidgetLayoutModel.cardRadius.dp), contentAlignment = Alignment.Center) {
         if (!ready) {
-          Row(base.width(min(260f,w-16).dp), verticalAlignment = Alignment.CenterVertically) {
-            Image(image, null, base.size((if (narrow) 49 else 65).dp,48.dp), contentScale = ContentScale.Fit)
+          Row(base.width(min(WidgetLayoutModel.unreadyRowMaxWidth,w-16).dp), verticalAlignment = Alignment.CenterVertically) {
+            Image(image, null, base.size((if (narrow) WidgetLayoutModel.unreadyNarrowImageWidth else WidgetLayoutModel.unreadyImageWidth).dp,WidgetLayoutModel.unreadyImageHeight.dp), contentScale = ContentScale.Fit)
             val status = when (data.optString("kind")) {
               "loading" -> "refreshing"
               "unavailable" -> "reviewsUnavailable"
               else -> "connectWidget"
             }
             val message = if (data.has("streak")) label("widgetStreak").replace("{count}", streak.toString()) + "\n" + label(status) else label(status)
-            metric(message, ivory, 13f, base.padding(start=8.dp), lines=3)
+            metric(message, ivory, WidgetLayoutModel.unreadyMessageSize, base.padding(start=WidgetLayoutModel.unreadyMessageStart.dp), lines=WidgetLayoutModel.unreadyMessageLines)
           }
         } else Column {
           Box(base.size(w.frameDp,available.frameDp)) {
-            Box(base.fillMaxSize().padding(end=(if (week) margin else 6f).dp), contentAlignment=Alignment.BottomEnd) {
+            Box(base.fillMaxSize().padding(end=(if (week) margin else WidgetLayoutModel.portraitEndPadding).dp), contentAlignment=Alignment.BottomEnd) {
               Image(image, null, base.size((imageHeight*aspect).frameDp,imageHeight.frameDp), contentScale=ContentScale.Fit)
             }
             if (week) weekSummary() else summary()
@@ -87,20 +87,20 @@ private fun WidgetCard.summary() {
       metric(value, ivory, valueSize, bold=true)
       metric(caption, gray, labelSize, lines=if (narrow && !short) 2 else 1)
       if (quests) {
-        val segment = (floor(textWidth/4)-4).coerceIn(6f,24f)
-        Row(base.padding(top=(if(short) 4 else 7).dp)) {
+        val segment = (floor(textWidth/4)-4).coerceIn(WidgetLayoutModel.questSegmentMin,WidgetLayoutModel.questSegmentMax)
+        Row(base.padding(top=(if(short) WidgetLayoutModel.questRowTopShort else WidgetLayoutModel.questRowTop).dp)) {
           repeat(4) { i ->
-            Box(base.padding(end=4.dp)) {
-              Box(base.size(segment.dp,(if(short) 4 else 5).dp)
-                .background(if (i < completed) accent else accent.copy(alpha=0x37/255f)).cornerRadius(2.dp)) {}
+            Box(base.padding(end=WidgetLayoutModel.questSegmentEnd.dp)) {
+              Box(base.size(segment.dp,(if(short) WidgetLayoutModel.questSegmentHeightShort else WidgetLayoutModel.questSegmentHeight).dp)
+                .background(if (i < completed) accent else accent.copy(alpha=WidgetLayoutModel.questSegmentAlpha/255f)).cornerRadius(WidgetLayoutModel.questSegmentRadius.dp)) {}
             }
           }
         }
       } else {
-        metric(secondary, accent, when { short -> 11f; narrow -> 14f; else -> 18f },
-          base.padding(top=(if(short) 4 else 12).dp), bold=true, lines=if(short) 1 else 2)
+        metric(secondary, accent, when { short -> WidgetLayoutModel.secondarySizeShort; narrow -> WidgetLayoutModel.secondarySizeNarrow; else -> WidgetLayoutModel.secondarySize },
+          base.padding(top=(if(short) WidgetLayoutModel.secondaryTopShort else WidgetLayoutModel.secondaryTop).dp), bold=true, lines=if(short) 1 else 2)
       }
-      if (layout == "current") metric(averages, gray, 10f, base.padding(top=(if(short) 0 else 4).dp))
+      if (layout == "current") metric(averages, gray, WidgetLayoutModel.averagesSize, base.padding(top=(if(short) WidgetLayoutModel.averagesTopShort else WidgetLayoutModel.averagesTop).dp))
     }
   }
 }
@@ -108,24 +108,24 @@ private fun WidgetCard.summary() {
 @Composable
 private fun WidgetCard.questBars() {
   val width = floor((w-2*margin)/2)
-  val track = width-12
-  val font = if (narrow) 10f else 13f
+  val track = width-WidgetLayoutModel.questTrackInset
+  val font = if (narrow) WidgetLayoutModel.questFontNarrow else WidgetLayoutModel.questFont
   Column {
-    Box(base.size(w.frameDp,1.dp).background(accent.copy(alpha=.2f))) {}
+    Box(base.size(w.frameDp,1.dp).background(accent.copy(alpha=WidgetLayoutModel.questDividerOpacity))) {}
     Row(base.size(w.frameDp,(questFooter-1).dp), horizontalAlignment=Alignment.CenterHorizontally,
       verticalAlignment=Alignment.CenterVertically) {
       for ((name,count,target) in listOf(Triple("shortReviews",today,reviewGoal), Triple("newCards",learned,newGoal))) {
         val done = min(count,target)
         val fill = (track*done/target).roundToInt()
-        Column(base.width(width.dp).padding(horizontal=6.dp)) {
+        Column(base.width(width.dp).padding(horizontal=WidgetLayoutModel.questColumnPadding.dp)) {
           Row(base.width(track.dp), verticalAlignment=Alignment.CenterVertically) {
             metric(label(name),gray,font)
-            metric("$done/$target",accent,font,base.padding(start=6.dp),bold=true)
+            metric("$done/$target",accent,font,base.padding(start=WidgetLayoutModel.questLabelGap.dp),bold=true)
           }
-          Box(base.padding(top=5.dp)) {
-            Box(base.size(track.dp,4.dp).background(accent.copy(alpha=0x37/255f)).cornerRadius(2.dp),
+          Box(base.padding(top=WidgetLayoutModel.questBarTop.dp)) {
+            Box(base.size(track.dp,WidgetLayoutModel.questBarHeight.dp).background(accent.copy(alpha=WidgetLayoutModel.questTrackAlpha/255f)).cornerRadius(WidgetLayoutModel.questBarRadius.dp),
               contentAlignment=Alignment.CenterStart) {
-              if (fill>0) Box(base.size(fill.dp,4.dp).background(accent).cornerRadius(2.dp)) {}
+              if (fill>0) Box(base.size(fill.dp,WidgetLayoutModel.questBarHeight.dp).background(accent).cornerRadius(WidgetLayoutModel.questBarRadius.dp)) {}
             }
           }
         }
@@ -143,7 +143,7 @@ private fun WidgetCard.weekSummary() {
   val top = ceil(font)
   Box(base.fillMaxSize()) {
     Box(base.size(w.frameDp,area.frameDp), contentAlignment=Alignment.CenterStart) {
-      Box(base.size((weekWidth+margin).dp,(top+ceil(captionSize*1.3f)).dp)) {
+      Box(base.size((weekWidth+margin).dp,(top+ceil(captionSize*WidgetLayoutModel.weekCaptionHeightFactor)).dp)) {
         metric(value,ivory,font,bold=true,rail=margin)
         metric(caption,muted,captionSize,base.padding(top=top.dp),rail=margin)
       }
@@ -156,23 +156,23 @@ private fun WidgetCard.weekSummary() {
 
 @Composable
 private fun WidgetCard.weekBars(background: Color) {
-  val gap = if (narrow) 5 else 6
+  val gap = if (narrow) WidgetLayoutModel.weekBarGapNarrow else WidgetLayoutModel.weekBarGap
   val pitch = (w.roundToInt() - 2*margin + gap)/7
   Column {
-    Box(base.size(w.frameDp,1.dp).background(accent.copy(alpha=.2f))) {}
-    Row(base.size(w.frameDp,(weekFooter-1).dp).padding(start=margin.dp,end=margin.dp,top=(if(narrow) 7 else 10).dp)) {
+    Box(base.size(w.frameDp,1.dp).background(accent.copy(alpha=WidgetLayoutModel.weekDividerOpacity))) {}
+    Row(base.size(w.frameDp,(weekFooter-1).dp).padding(start=margin.dp,end=margin.dp,top=(if(narrow) WidgetLayoutModel.weekRowTopNarrow else WidgetLayoutModel.weekRowTop).dp)) {
       listOf("Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday").forEachIndexed { index, name ->
         val width = ((index+1)*pitch).roundToInt() - (index*pitch).roundToInt() - gap
         val state = day(index)
         val current = state.startsWith("today")
-        val fill = when (state) { "future" -> accent.copy(alpha=0x1A/255f); "missed" -> accent.copy(alpha=0x44/255f); else -> accent }
-        Box(base.padding(end=(if(index==6) 0 else gap).dp)) {
+        val fill = when (state) { "future" -> accent.copy(alpha=WidgetLayoutModel.weekFutureAlpha/255f); "missed" -> accent.copy(alpha=WidgetLayoutModel.weekMissedAlpha/255f); else -> accent }
+        Box(base.padding(end=(if(index==6) 0f else gap).dp)) {
           Column(base.width(width.dp), horizontalAlignment=Alignment.CenterHorizontally) {
-            Box(base.size(width.dp,5.dp).background(fill), contentAlignment=Alignment.Center) {
-              if (state=="today") Box(base.size((width-2).dp,3.dp).background(background)) {}
+            Box(base.size(width.dp,WidgetLayoutModel.weekBarHeight.dp).background(fill), contentAlignment=Alignment.Center) {
+              if (state=="today") Box(base.size((width-WidgetLayoutModel.weekTodayInset).dp,WidgetLayoutModel.weekTodayHeight.dp).background(background)) {}
             }
-            metric(label("widget$name"), if(current) Color(0xFFD4CCC0) else muted, if(narrow) 9f else 11f,
-              base.padding(top=4.dp), bold=current)
+            metric(label("widget$name"), if(current) Color(0xFFD4CCC0) else muted, if(narrow) WidgetLayoutModel.weekLabelSizeNarrow else WidgetLayoutModel.weekLabelSize,
+              base.padding(top=WidgetLayoutModel.weekLabelTop.dp), bold=current)
           }
         }
       }
@@ -193,21 +193,21 @@ private fun WidgetCard.pulseCard(root: GlanceModifier, image: ImageProvider) {
   val width = w-rail-inset
   val footer = pulseFooter
   val header = h-footer
-  val cell = min(70f,width/3)
-  val icon = minOf(10f,footer*.34f,cell*.29f)
-  val small = minOf(9f,footer*.30f,(cell-5)/(metrics.maxOf { it.first.length }*.65f))
-  val number = minOf(12.5f,footer*.42f,(cell-icon-7)/(metrics.maxOf { it.second.length }*.74f))
+  val cell = min(WidgetLayoutModel.pulseCellMax,width/3)
+  val icon = minOf(WidgetLayoutModel.pulseIconMax,footer*WidgetLayoutModel.pulseIconFooterFactor,cell*WidgetLayoutModel.pulseIconCellFactor)
+  val small = minOf(WidgetLayoutModel.pulseLabelMax,footer*WidgetLayoutModel.pulseLabelFooterFactor,(cell-WidgetLayoutModel.pulseLabelCellInset)/(metrics.maxOf { it.first.length }*WidgetLayoutModel.pulseLabelCharFactor))
+  val number = minOf(WidgetLayoutModel.pulseNumberMax,footer*WidgetLayoutModel.pulseNumberFooterFactor,(cell-icon-WidgetLayoutModel.pulseNumberCellInset)/(metrics.maxOf { it.second.length }*WidgetLayoutModel.pulseNumberCharFactor))
   val portrait = pulsePortrait
   val font = pulseFont
-  val captionWidth = width-ceil(font*value.length*.65f)-6
-  Box(root.appWidgetBackground().cornerRadius(11.dp), contentAlignment=Alignment.BottomStart) {
+  val captionWidth = width-ceil(font*value.length*WidgetLayoutModel.pulseValueCharFactor)-WidgetLayoutModel.pulseValueGap
+  Box(root.appWidgetBackground().cornerRadius(WidgetLayoutModel.pulseRadius.dp), contentAlignment=Alignment.BottomStart) {
     Column {
-      Box(base.size(w.frameDp,header.frameDp).background(surface(colors.getString("surface"))).padding(top=2.dp,end=inset.dp),
+      Box(base.size(w.frameDp,header.frameDp).background(surface(colors.getString("surface"))).padding(top=WidgetLayoutModel.pulseHeaderTop.dp,end=inset.dp),
         contentAlignment=Alignment.CenterStart) {
         Row(verticalAlignment=Alignment.Bottom) {
           metric(value,color(colors.getString("hero")),font,bold=true,rail=rail)
-          metric(caption,labelColor,minOf(7f,header*.16f,(captionWidth-5)/(caption.length*.65f)),
-            base.width(captionWidth.frameDp).padding(start=5.dp,bottom=floor(font*.16f).dp))
+          metric(caption,labelColor,minOf(WidgetLayoutModel.pulseCaptionMax,header*WidgetLayoutModel.pulseCaptionHeaderFactor,(captionWidth-WidgetLayoutModel.pulseCaptionInset)/(caption.length*WidgetLayoutModel.pulseCaptionCharFactor)),
+            base.width(captionWidth.frameDp).padding(start=WidgetLayoutModel.pulseCaptionStart.dp,bottom=floor(font*WidgetLayoutModel.pulseCaptionBottomFactor).dp))
         }
       }
       Row(base.size(w.frameDp,footer.frameDp).background(surface(colors.getString("footer"))).padding(start=rail.dp,end=inset.dp),
@@ -218,7 +218,7 @@ private fun WidgetCard.pulseCard(root: GlanceModifier, image: ImageProvider) {
               metric(name,labelColor,small)
               Row(verticalAlignment=Alignment.CenterVertically) {
                 Image(ImageProvider(drawable),null,base.size(icon.frameDp),colorFilter=ColorFilter.tint(ColorProvider(detail)))
-                metric(count,detail,number,rail=3f)
+                metric(count,detail,number,rail=WidgetLayoutModel.pulseNumberRail)
               }
             }
           }

@@ -1,8 +1,14 @@
 import { dailyGoals, defaultLayout, studyPolicy, widgetLayouts } from '../../src/studyPolicy';
 import { themes } from '../../src/themes';
+import { widgetLayout } from '../../src/widgetLayout';
 
 const entries = Object.entries(themes).map(([id, art]) =>
   `  WidgetTheme("${id}", R.drawable.${art.happy}, R.drawable.${art.waiting}),`
+);
+// Alpha bytes and line counts stay Int; every other layout value is a Float dp,
+// sp, ratio or factor. See src/widgetLayout.ts for the naming rule.
+const layoutConstants = Object.entries(widgetLayout).map(([name, value]) =>
+  `  const val ${name} = ${name.endsWith('Alpha') || name.endsWith('Lines') ? value : `${value}f`}`
 );
 await Bun.write('.nsh-build/kotlin/WidgetResources.kt', `package com.ankistreak.anime
 
@@ -19,6 +25,11 @@ ${Object.entries(widgetLayouts).map(([size, layouts]) =>
   `  "${size}" to setOf(${layouts.map(id => `"${id}"`).join(', ')}),`
 ).join('\n')}
 )
+
+// Generated from src/widgetLayout.ts. Keep the launcher geometry there.
+internal object WidgetLayoutModel {
+${layoutConstants.join('\n')}
+}
 
 internal val widgetResources = listOf(
 ${entries.join('\n')}

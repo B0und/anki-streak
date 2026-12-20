@@ -55,11 +55,17 @@ appId: com.ankistreak.anime
       ACTION: portrait
 - assertTrue: ${output.agentStatus === 'applied'}
 - assertVisible: "Maestro portrait"
+# Leave a live portrait transfer waiting and check that backgrounding revokes its URL.
+- runScript:
+    file: agent.js
+    env:
+      ACTION: unfinished
+- assertTrue: ${output.agentStatus === 'upload'}
 - pressKey: Home
 - runScript:
     file: agent.js
     env:
-      ACTION: status
+      ACTION: disconnected
 - assertTrue: ${output.agentStatus === 'unavailable'}
 - launchApp
 - tapOn:

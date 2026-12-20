@@ -13,6 +13,7 @@ const response = Schema.fromJsonString(Schema.Struct({
   lastTransfer: Schema.optional(Schema.Struct({ ok: Schema.Boolean, asset: Schema.String })),
   sessionId: Schema.optional(Schema.String),
   readinessToken: Schema.optional(Schema.String),
+  characters: Schema.optional(Schema.Array(Schema.String)),
   theme: Schema.optional(Schema.String),
   transparency: Schema.optional(Schema.Number),
 }));
@@ -65,11 +66,11 @@ export async function connectHarness(origin: string, pairingCode: string) {
     return Schema.decodeUnknownSync(response)(text);
   };
   const status = () => call('get_connection_status');
-  async function ticket() {
+  async function ticket(lastOk = true) {
     for (let n = 0; n < 20; n++) {
       const current = await status();
       if (current.status === 'ready') {
-        if (current.lastTransfer) ok(current.lastTransfer.ok);
+        if (current.lastTransfer) equal(current.lastTransfer.ok, lastOk);
         return { requestId: crypto.randomUUID(), sessionId: current.sessionId, readinessToken: current.readinessToken };
       }
       equal(current.status, 'busy');
@@ -77,36 +78,84 @@ export async function connectHarness(origin: string, pairingCode: string) {
     }
     throw new Error('Phone did not finish transfer');
   }
+  async function uploadPortrait(mood: 'waiting' | 'happy', lastOk = true) {
+    const params = await ticket(lastOk);
+    const upload = await call('begin_character_upload', params);
+    equal(upload.status, 'upload');
+    ok(upload.uploadUrl && upload.asset);
+    equal(new URL(upload.uploadUrl).origin, origin);
+    const file = Bun.file(`modules/anki-activity/android/src/main/res/drawable-nodpi/roxy_${mood}.webp`);
+    ok(file.size > 32_768);
+    const put = await fetch(upload.uploadUrl, { method: 'PUT', body: await file.arrayBuffer() });
+    equal(put.ok, true, 'Portrait upload');
+    await ticket();
+    const replay = await call('begin_character_upload', params);
+    equal(replay.status, 'ok');
+    equal(replay.asset, upload.asset);
+    equal(replay.uploadUrl, undefined);
+    return upload.asset;
+  }
+
+  async function preview(theme: string, happy: boolean) {
+    const params = { ...await ticket(), theme, transparency: 50, happy };
+    const result = await call('preview_widget', params);
+    equal(result.status, 'preview');
+    ok(result.downloadUrl);
+    equal(new URL(result.downloadUrl).origin, origin);
+    const get = await fetch(result.downloadUrl);
+    equal(get.ok, true, 'Preview download');
+    const image = Buffer.from(await get.arrayBuffer());
+    equal(image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    ok(image.length > 1024 && image.length <= 1_048_576);
+    equal((await fetch(result.downloadUrl)).ok, false);
+    await ticket();
+    equal((await call('preview_widget', { ...params, happy: !happy })).status, 'rejected');
+    equal((await call('preview_widget', params)).status, 'ok');
+    return image;
+  }
+
+  let pendingUpload: string | undefined;
   return {
     async importPortrait() {
-      const upload = await call('begin_character_upload', await ticket());
-      equal(upload.status, 'upload');
-      ok(upload.uploadUrl && upload.asset);
-      equal(new URL(upload.uploadUrl).origin, origin);
-      const file = Bun.file('modules/anki-activity/android/src/main/res/drawable-nodpi/roxy_waiting.webp');
-      ok(file.size > 32_768);
-      const put = await fetch(upload.uploadUrl, { method: 'PUT', body: await file.arrayBuffer() });
-      equal(put.ok, true, 'Portrait upload');
-      const created = await call('create_character', {
-        ...await ticket(), name: 'Maestro portrait', palette: 'miku', waiting: upload.asset,
+      const bad = await call('begin_character_upload', await ticket());
+      ok(bad.uploadUrl);
+      equal(new URL(bad.uploadUrl).origin, origin);
+      await fetch(bad.uploadUrl, { method: 'PUT', body: 'invalid portrait' });
+      const invalid = await call('create_character', {
+        ...await ticket(false), name: 'Invalid portrait', palette: 'miku', waiting: bad.asset,
       });
+      equal(invalid.status, 'rejected');
+      const waiting = await uploadPortrait('waiting', false);
+      const happy = await uploadPortrait('happy');
+      const create = { ...await ticket(), name: 'Maestro portrait', palette: 'miku', waiting, happy };
+      const created = await call('create_character', create);
       equal(created.status, 'applied');
-      ok(created.theme?.startsWith('custom-'));
-      const preview = await call('preview_widget', {
-        ...await ticket(), theme: created.theme, transparency: 50, happy: true,
-      });
-      equal(preview.status, 'preview');
-      ok(preview.downloadUrl);
-      equal(new URL(preview.downloadUrl).origin, origin);
-      const get = await fetch(preview.downloadUrl);
-      equal(get.ok, true, 'Preview download');
-      const image = Buffer.from(await get.arrayBuffer());
-      equal(image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
-      ok(image.length > 1024 && image.length <= 1_048_576);
-      equal((await fetch(preview.downloadUrl)).ok, false);
+      ok(created.theme && created.theme.startsWith('custom-'));
+      equal((await call('create_character', create)).theme, created.theme);
+      const before = await call('get_widget_settings', { sessionId: (await ticket()).sessionId });
+      equal(before.theme, 'emilia');
+      equal(before.characters?.filter((item) => item.startsWith('custom-')).length, 1);
+      const first = await preview(created.theme, false);
+      const second = await preview(created.theme, true);
+      ok(!first.equals(second), 'The two moods should render different portraits');
       const saved = await call('update_widget_settings', { ...await ticket(), patch: { theme: created.theme } });
       equal(saved.theme, created.theme);
       return saved;
+    },
+    async beginUnfinishedUpload() {
+      const result = await call('begin_character_upload', await ticket());
+      ok(result.uploadUrl);
+      equal(new URL(result.uploadUrl).origin, origin);
+      pendingUpload = result.uploadUrl;
+      return { status: result.status };
+    },
+    async verifyDisconnected() {
+      const disconnected = await status();
+      equal(disconnected.status, 'unavailable');
+      ok(pendingUpload);
+      const late = await fetch(pendingUpload, { method: 'PUT', body: 'late' });
+      equal(late.ok, false);
+      return disconnected;
     },
     close: () => client.close(),
     status,

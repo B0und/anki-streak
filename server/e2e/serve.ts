@@ -99,6 +99,8 @@ const server = Bun.serve({
         harness = await connectHarness(origin, await request.text());
       }
       if (!harness) return new Response(null, { status: 409 });
+      if (action === 'unfinished') return Response.json(await harness.beginUnfinishedUpload());
+      if (action === 'disconnected') return Response.json(await harness.verifyDisconnected());
       if (action === 'portrait') return Response.json(await harness.importPortrait());
       return Response.json(action === 'edit' ? await harness.edit() : await harness.status());
     }

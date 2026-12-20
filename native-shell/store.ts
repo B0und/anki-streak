@@ -47,6 +47,29 @@ export function t(id: string) {
 export function local(en: string, ru: string) {
   return russian() ? ru : en;
 }
+export function socialMessage() {
+  const { socialStatus, status } = state();
+  if (socialStatus === 'noGoogleAccount') {
+    return local(
+      'No Google account is available. Check your account and Google Play services in Android settings.',
+      'Нет доступного аккаунта Google. Проверьте аккаунт и сервисы Google Play в настройках Android.',
+    );
+  }
+  if (socialStatus === 'noGoogleProvider') {
+    return local(
+      'Google sign-in is unavailable. Check that Google Play services are enabled and up to date.',
+      'Вход через Google недоступен. Проверьте, включены ли сервисы Google Play и установлены ли обновления.',
+    );
+  }
+  if (socialStatus === 'signoutFailed') {
+    return local(
+      'Couldn’t confirm sign-out. Retry online to unlink your agents. Signing out on this device only leaves them linked.',
+      'Не удалось подтвердить выход. Повторите попытку в сети, чтобы отключить агентов. При выходе только на этом устройстве они останутся привязаны.',
+    );
+  }
+  return socialStatus ? t(socialStatus) : status;
+}
+
 export function post(id: string, value?: unknown) {
   if (id === 'studyTick') change({ checkingStudy: true });
   if (id === 'decks') change({ deckStatus: 'loadingDueDecks' });
@@ -385,7 +408,9 @@ function callFriends(id: string, value?: object) {
 }
 export async function friends(id: string, value = '') {
   if (state().busy) return;
-  if (id === 'signout' || id === 'delete') agentAction('stop');
+  if (id === 'forget' && state().socialStatus !== 'signoutFailed') return;
+  const leaving = id === 'signout' || id === 'forget' || id === 'delete';
+  if (leaving) agentAction('stop');
   const current = session;
   change({ busy: true, socialStatus: undefined, status: '', confirm: undefined });
   try {
@@ -396,7 +421,7 @@ export async function friends(id: string, value = '') {
       return;
     }
     if ('signedOut' in result) {
-      signOut(id === 'signout' || id === 'delete' ? undefined : 'unauthorized');
+      signOut(leaving ? undefined : 'unauthorized');
       return;
     }
     if ('code' in result) {

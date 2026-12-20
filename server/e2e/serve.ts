@@ -16,6 +16,7 @@ const restoreFetch = installGoogleFixtureFetch();
 
 let idlePolls = 0;
 let failNextBoard = false;
+let failNextSignOut = false;
 let harness: Awaited<ReturnType<typeof connectHarness>> | undefined;
 let backend = await createFriendsBackend(origin);
 let activeIdentity: FixtureIdentity = 'alice';
@@ -37,6 +38,11 @@ function sessionSubject(request: Request) {
 
 async function handleApi(request: Request) {
   const { pathname } = new URL(request.url);
+  if (failNextSignOut && pathname === friendsRoutes.signOut && request.method === 'POST') {
+    failNextSignOut = false;
+    const unavailable = http.post(request.url, () => new HttpResponse(null, { status: 503 }));
+    return await getResponse([unavailable], request) ?? backend.handler(request);
+  }
   if (failNextBoard && pathname === friendsRoutes.board && request.method === 'GET') {
     failNextBoard = false;
     const unavailable = http.get(request.url, () => new HttpResponse(null, { status: 503 }));
@@ -92,6 +98,7 @@ const server = Bun.serve({
       backend = next;
       idlePolls = 0;
       failNextBoard = false;
+      failNextSignOut = false;
       activeIdentity = 'alice';
       sessionIdentities.clear();
       invites.clear();
@@ -110,12 +117,17 @@ const server = Bun.serve({
       }
       if (!harness) return new Response(null, { status: 409 });
       if (action === 'revoke') return Response.json(await harness.revoke());
+      if (action === 'verify-revoked') return Response.json(await harness.verifyRevoked());
       if (action === 'unfinished') return Response.json(await harness.beginUnfinishedUpload());
       if (action === 'disconnected') return Response.json(await harness.verifyDisconnected());
       if (action === 'portrait') return Response.json(await harness.importPortrait());
       return Response.json(action === 'edit' ? await harness.edit() : await harness.status());
     }
     if (url.pathname === '/fixture/health' && request.method === 'GET') return Response.json({ fixture: true });
+    if (url.pathname === '/fixture/signout-unavailable' && request.method === 'POST') {
+      failNextSignOut = true;
+      return new Response(null, { status: 204 });
+    }
     if (url.pathname === '/fixture/board-unavailable' && request.method === 'POST') {
       failNextBoard = true;
       return new Response(null, { status: 204 });

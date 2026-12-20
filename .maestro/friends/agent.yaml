@@ -124,3 +124,36 @@ appId: com.ankistreak.anime
 - assertTrue: ${output.agentStatus === 'revoked'}
 - assertVisible: "Session ended"
 - assertVisible: "Enable agent mode"
+
+# A failed sign-out ends phone access and keeps the login available to retry revocation.
+- tapOn: "Enable agent mode"
+- assertVisible: "Waiting for your agent"
+- copyTextFrom: "[0-9A-F]{16}"
+- runScript:
+    file: agent.js
+    env:
+      ACTION: pair
+- assertTrue: ${output.agentStatus === 'awaiting_approval'}
+- tapOn: "Approve"
+- assertVisible: "Session active"
+- tapOn: "Leaderboards"
+- tapOn: "Add friends"
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: signout-unavailable
+- tapOn: "Sign out"
+- assertVisible: "Couldn’t confirm sign-out.*"
+- assertVisible: "Sign out on this device only"
+- runScript:
+    file: agent.js
+    env:
+      ACTION: status
+- assertTrue: ${output.agentStatus === 'unavailable'}
+- tapOn: "Sign out"
+- assertVisible: "Sign in with Google"
+- runScript:
+    file: agent.js
+    env:
+      ACTION: verify-revoked
+- assertTrue: ${output.agentStatus === 'revoked'}

@@ -5,6 +5,7 @@ import {
   state,
   colors as c,
   local,
+  socialMessage,
   t,
   friends,
   post,
@@ -237,10 +238,6 @@ function Recent() {
   );
 }
 
-function message() {
-  const { socialStatus, status } = state();
-  return socialStatus ? t(socialStatus) : status;
-}
 
 function SignIn() {
   return (
@@ -258,9 +255,9 @@ function SignIn() {
         tap={() => void friends('signin')}
       />
       <Button label={local('Open Friends', 'Открыть «Друзья»')} tap={() => go('friends')} />
-      <If when={message()}>
+      <If when={socialMessage()}>
         <Text accessibilityLiveRegion="polite" style={{ fontSize: 14, lineHeight: 20, color: c().text }}>
-          {message()}
+          {socialMessage()}
         </Text>
       </If>
     </Card>
@@ -300,9 +297,9 @@ export function Agent() {
             'Сеанс завершается при выходе из приложения, выходе из аккаунта, потере связи или после 15 минут без действий. При каждом запуске Anki Streak режим агента выключен.',
           )}
         />
-        <If when={message()}>
+        <If when={socialMessage()}>
           <Text accessibilityLiveRegion="polite" style={{ fontSize: 14, lineHeight: 20, color: c().text }}>
-            {message()}
+            {socialMessage()}
           </Text>
         </If>
       </If>

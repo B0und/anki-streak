@@ -114,17 +114,23 @@ export async function connectHarness(origin: string, pairingCode: string) {
     return image;
   }
 
+  async function verifyRevoked() {
+    ok(tokens);
+    const denied = await fetch(serverUrl, { headers: { authorization: `Bearer ${tokens.access_token}` } });
+    equal(denied.status, 401);
+    return { status: 'revoked' };
+  }
+
   let pendingUpload: string | undefined;
   return {
+    verifyRevoked,
     async revoke() {
       equal((await status()).status, 'ready');
       ok(tokens && registration);
       const request = new URLSearchParams({ client_id: registration.client_id, token: tokens.access_token });
       const revoked = await fetch(new URL('/oauth/revoke', origin), { method: 'POST', body: request });
       ok(revoked.ok);
-      const denied = await fetch(serverUrl, { headers: { authorization: `Bearer ${tokens.access_token}` } });
-      equal(denied.status, 401);
-      return { status: 'revoked' };
+      return verifyRevoked();
     },
     async importPortrait() {
       const bad = await call('begin_character_upload', await ticket());

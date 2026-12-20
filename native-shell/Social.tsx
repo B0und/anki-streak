@@ -1,7 +1,7 @@
 import { scores } from './scores';
 import { View, Text, computed, safeAreaInsets, windowSize } from 'nsh';
 import { Input, Sheet } from 'nsh/base';
-import { state, change, go, colors as c, t, friends, post, russian, local, displayName, dismissConfirmation } from './store';
+import { state, change, go, colors as c, t, friends, post, russian, local, displayName, socialMessage, dismissConfirmation } from './store';
 import { Button, Card, Label, row } from './ui';
 
 const style = () => ({
@@ -30,28 +30,11 @@ function days(n: number) {
 }
 
 const board = computed(() => state().board);
-function message() {
-  const { socialStatus, status } = state();
-  if (socialStatus === 'noGoogleAccount') {
-    return local(
-      'No Google account is available. Check your account and Google Play services in Android settings.',
-      'Нет доступного аккаунта Google. Проверьте аккаунт и сервисы Google Play в настройках Android.',
-    );
-  }
-  if (socialStatus === 'noGoogleProvider') {
-    return local(
-      'Google sign-in is unavailable. Check that Google Play services are enabled and up to date.',
-      'Вход через Google недоступен. Проверьте, включены ли сервисы Google Play и установлены ли обновления.',
-    );
-  }
-  return socialStatus ? t(socialStatus) : status;
-}
-
 function SocialNotice() {
   return (
-    <If when={message()}>
+    <If when={socialMessage()}>
       <Text accessibilityLiveRegion="polite" style={{ fontSize: 14, lineHeight: 20, color: c().text }}>
-        {message()}
+        {socialMessage()}
       </Text>
     </If>
   );
@@ -59,7 +42,7 @@ function SocialNotice() {
 
 export function SocialFeedback() {
   return (
-    <If when={board() && message()}>
+    <If when={board() && socialMessage()}>
       <View style={{ ...row, backgroundColor: c().surface, paddingVertical: 6, paddingHorizontal: 16 }}>
         <View style={{ flex: 1 }}><SocialNotice /></View>
         <Button label={t('done')} tap={() => change({ socialStatus: undefined, status: '' })} />
@@ -136,6 +119,13 @@ function Friends() {
         </If>
       </If>
       <Button disabled={state().busy} label={t('signOut')} tap={() => void friends('signout')} />
+      <If when={state().socialStatus === 'signoutFailed'}>
+        <Button
+          disabled={state().busy}
+          label={local('Sign out on this device only', 'Выйти только на этом устройстве')}
+          tap={() => void friends('forget')}
+        />
+      </If>
       <Button
         disabled={state().busy}
         label={t('deleteAccount')}

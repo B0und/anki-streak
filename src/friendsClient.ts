@@ -147,10 +147,13 @@ const operation = Effect.fnUntraced(function*(call: Transport, id: string, value
       return 'failure' in removed ? removed.failure : removed.body;
     }
     case 'signout': {
-      yield* write(call, 'POST', friendsRoutes.signOut).pipe(Effect.catch(() => Effect.succeed({ ok: true })));
-      yield* host(call, 'forget', signedOut);
-      return { signedOut: true } as const;
+      const result = yield* write(call, 'POST', friendsRoutes.signOut).pipe(Effect.catch(() => Effect.succeed(unavailable)));
+      if ('signedOut' in result) return result;
+      if (!('ok' in result)) return { failure: 'signoutFailed' } as const;
+      return yield* host(call, 'forget', signedOut);
     }
+    case 'forget':
+      return yield* host(call, 'forget', signedOut);
     case 'delete': {
       const deleted = yield* write(call, 'DELETE', friendsRoutes.deleteAccount);
       if ('failure' in deleted) return deleted.failure;

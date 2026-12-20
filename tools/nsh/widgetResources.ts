@@ -16,6 +16,8 @@ internal const val STUDY_ROLLOVER_HOUR = ${studyPolicy.rolloverHour}
 internal const val HISTORY_DAYS = ${studyPolicy.historyWeeks * 7}
 internal const val AVERAGE_DAYS = ${studyPolicy.averageDays}
 internal const val DUE_REVIEWS = "${studyPolicy.dueSearch}"
+internal const val RATED_TODAY = "${studyPolicy.ratedTodaySearch}"
+internal val REDRAW_READ_KINDS = setOf(${studyPolicy.redrawReadKinds.map(id => `"${id}"`).join(', ')})
 
 internal const val DEFAULT_LAYOUT = "${defaultLayout}"
 internal const val DEFAULT_REVIEW_GOAL = ${dailyGoals.reviewTarget}

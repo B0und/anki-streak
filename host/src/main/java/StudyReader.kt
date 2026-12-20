@@ -9,66 +9,31 @@ import org.json.JSONObject
 internal const val ANKI_PERMISSION = "com.ichi2.anki.permission.READ_WRITE_DATABASE"
 private const val PROVIDER = "com.ichi2.anki.flashcards"
 internal const val DUE_REVIEW_EXCLUDED_DECKS = "dueReviewExcludedDecks"
-private const val HOUR_MS = 3_600_000L
 
-internal data class HistoryKey(val hour: Long, val zone: String, val offset: Int, val changes: Long)
-
-internal fun sameHour(clock: JSONObject, now: Long, zone: java.util.TimeZone): Boolean {
-  val at = clock.getLong("at")
-  val offset = zone.getOffset(now)
-  return now >= at && zone.id == clock.getString("zone") &&
-    offset == clock.getInt("offset") && (now + offset) / HOUR_MS == (at + offset) / HOUR_MS
+internal data class Clock(val at: Long, val zone: String, val offset: Int, val changes: Long) {
+  val map: Map<String, Any?> get() = mapOf("at" to at, "zone" to zone, "offset" to offset, "changes" to changes)
 }
 
+// The reader proposes bounded inputs; Effect study rules decide whether a cached proposal is trusted.
 internal class HistoryCache {
-  private var previous: Pair<HistoryKey, List<Int>>? = null
+  private var previous: Pair<Map<String, Any?>, List<Int>>? = null
 
   fun clear() { previous = null }
 
-  fun snapshot(data: JSONObject): String {
-    val older = previous?.second?.drop(HISTORY_DAYS - 1)
-    if (older.isNullOrEmpty()) return data.toString()
-    return JSONObject(data.toString()).put("olderDays", org.json.JSONArray(older)).toString()
+  fun proposal(force: Boolean, saved: String?): Map<String, Any?>? {
+    if (force) return null
+    previous?.let { (clock, days) -> return mapOf("source" to "memo", "clock" to clock, "days" to days) }
+    return saved?.let { mapOf("source" to "saved", "saved" to it) }
   }
 
-  // Restore only completed days. Today's counters and queue always come from a live read.
-  fun restore(saved: JSONObject?, now: Long, zone: java.util.TimeZone) {
-    if (saved == null) return
-    runCatching {
-      val clock = saved.getJSONObject("clock")
-      if (!sameHour(clock, now, zone)) return
-      val key = HistoryKey((now + zone.getOffset(now)) / HOUR_MS, zone.id, zone.getOffset(now), clock.getLong("changes"))
-      val counts = saved.getJSONObject("history").getJSONArray("counts")
-      if (counts.length() != HISTORY_DAYS) return
-      val days = (HISTORY_DAYS - 2 downTo 0).mapTo(mutableListOf()) { counts.getInt(it) }
-      saved.optJSONArray("olderDays")?.let { older ->
-        for (i in 0 until older.length()) days.add(older.getInt(i))
-      }
-      // A full heatmap can hide older days. Re-read instead of truncating the run.
-      if (0 in days) previous = key to days
-    }
-  }
-
-  fun read(key: HistoryKey, force: Boolean, count: (Int) -> Int): List<Int> {
-    if (!force) previous?.takeIf { it.first == key }?.let { return it.second }
-    val days = (1 until HISTORY_DAYS).mapTo(mutableListOf(), count)
-    if (0 !in days) {
-      do {
-        days.add(count(days.size + 1))
-      } while (days.last() > 0)
-    }
-    previous = key to days
-    return days
-  }
+  fun remember(clock: Map<String, Any?>, days: List<Int>) { previous = clock to days }
 }
-
-internal fun includedDeck(deck: String?, original: String?, excluded: Set<String>) =
-  deck !in excluded && original !in excluded
 
 class StudyReader(private val context: Context) {
   private val cardsUri = Uri.parse("content://$PROVIDER/cards")
   private val decksUri = Uri.parse("content://$PROVIDER/decks")
   private val widgetPreferences get() = WidgetTheme.preferences(context)
+
   internal fun readActivity(context: Context, cache: HistoryCache, force: Boolean): Map<String, Any?> {
     if (context.packageManager.resolveContentProvider(PROVIDER, 0) == null) {
       return mapOf("kind" to "missing")
@@ -78,50 +43,106 @@ class StudyReader(private val context: Context) {
     }
 
     return try {
-      val studyDate = Calendar.getInstance()
-      val observedAt = studyDate.timeInMillis
-      val zone = studyDate.timeZone
-      val offset = zone.getOffset(observedAt)
-      val zonePrefs = studyZonePreferences(context)
-      val changes = zonePrefs.getLong("changes", 0)
-      val excluded = excludedDeckIds()
-      val active = if (excluded.isEmpty()) emptySet() else
-        readDecks(context).mapNotNull { it["id"] }.toSet().intersect(excluded)
-      val key = HistoryKey((observedAt + offset) / HOUR_MS, zone.id, offset, changes)
-      val history = cache.read(key, force) { reviewedCards(context, it) }
-      val today = reviewedCards(context, 0)
-      val introduced = countCards(context, "introduced:${AVERAGE_DAYS + 1} -introduced:1")
-      val newToday = countCards(context, "introduced:1")
-      val dueReviews = countIncluded(context, DUE_REVIEWS, active)
-      val included = active.isEmpty() || (today > 0 && dueReviews == 0 &&
-        countIncluded(context, "prop:rated=0", active) > 0)
-      val settings = context.settings
-      val milestone = settings.getString("milestone","firstReview")!!
-      val target = settings.getString(milestone, null)
-      val metrics = calculateStudy(context, JSONObject(mapOf(
-        "days" to history, "today" to today, "newToday" to newToday,
-        "introduced" to introduced, "activeExclusions" to active.toList(),
-        "clock" to mapOf("at" to observedAt, "zone" to zone.id, "offset" to offset, "changes" to changes),
-        "dueReviews" to dueReviews, "includedReview" to included,
-        "milestone" to milestone, "target" to target?.toIntOrNull()?.coerceAtLeast(1)
-      )))
-      if (excludedDeckIds() != excluded || settings.getString("milestone", "firstReview") != milestone ||
-        settings.getString(milestone, null) != target) return mapOf("kind" to "loading")
-      val finished = Calendar.getInstance()
-      val finishedOffset = finished.timeZone.getOffset(finished.timeInMillis)
-      check(finished.timeZone.id == zone.id && finishedOffset == offset &&
-        finished.timeInMillis >= observedAt &&
-        (finished.timeInMillis + offset) / HOUR_MS == (observedAt + offset) / HOUR_MS &&
-        zonePrefs.getLong("changes", 0) == changes) {
-        "Study-day timing changed during the AnkiDroid read"
-      }
+      val saved = context.settings.getString("last-review-activity", null)
+      var rereadLive = false
+      var answer: Map<String, Any?>? = null
+      while (answer == null) {
+        val observed = Calendar.getInstance()
+        val observedAt = observed.timeInMillis
+        val zone = observed.timeZone
+        val offset = zone.getOffset(observedAt)
+        val changes = studyZonePreferences(context).getLong("changes", 0)
+        val clock = Clock(observedAt, zone.id, offset, changes)
+        val excluded = excludedDeckIds()
+        val decks = if (excluded.isEmpty()) emptyList() else readDecks(context)
+        val active = decks.mapNotNull { it["id"] }.toSet().intersect(excluded)
+        val proposed = if (rereadLive) liveProposal(context)
+          else cache.proposal(force, saved) ?: liveProposal(context)
 
-      metrics
+        val today = reviewedCards(context, 0)
+        val introduced = countCards(context, "introduced:${AVERAGE_DAYS + 1} -introduced:1")
+        val newToday = countCards(context, "introduced:1")
+        val dueReviews = countIncluded(context, DUE_REVIEWS, active)
+        val includedToday = if (active.isNotEmpty() && today > 0 && dueReviews == 0) countIncluded(context, RATED_TODAY, active) else null
+
+        val settings = context.settings
+        val milestone = settings.getString("milestone", "firstReview")!!
+        val target = targetFor(settings, milestone)
+        val finished = Calendar.getInstance()
+        val finishedZone = finished.timeZone
+        val finishedClock = Clock(finished.timeInMillis, finishedZone.id,
+          finishedZone.getOffset(finished.timeInMillis), studyZonePreferences(context).getLong("changes", 0))
+        val finishedMilestone = settings.getString("milestone", "firstReview")!!
+        @Suppress("DEPRECATION")
+        val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+        val observedCounts = buildMap<String, Any?> {
+          put("today", today)
+          put("newToday", newToday)
+          put("introduced", introduced)
+          put("dueReviews", dueReviews)
+          if (includedToday != null) put("includedToday", includedToday)
+        }
+        val input = mapOf(
+          "phase" to "read",
+          "force" to force,
+          "clock" to clock.map,
+          "finished" to mapOf(
+            "clock" to finishedClock.map,
+            "excluded" to excludedDeckIds().toList(),
+            "milestone" to finishedMilestone,
+            "target" to (targetFor(settings, finishedMilestone) ?: 0),
+          ),
+          "prefs" to mapOf(
+            "milestone" to milestone,
+            "target" to (target ?: 0),
+            "animate" to (settings.getString("animate", null) != "off"),
+            "notifications" to (settings.getString("notifications", null) == "on"),
+            "onboarding" to (settings.getString("onboarding", null) ?: ""),
+            "firstInstall" to packageInfo.firstInstallTime,
+            "lastUpdate" to packageInfo.lastUpdateTime,
+            "lastCelebrationDay" to (settings.getString("lastCelebrationDay", null) ?: ""),
+            "lastNotificationDay" to (settings.getString("lastNotificationDay", null) ?: ""),
+          ),
+          "decks" to mapOf(
+            "excluded" to excluded.toList(),
+            "known" to decks.mapNotNull { it["id"] },
+          ),
+          "observed" to observedCounts,
+          "proposed" to proposed,
+        )
+        val result = calculateStudy(context, JSONObject(input))
+        val plan = result["plan"] as? Map<*, *>
+        if (!rereadLive && result["kind"] == "loading" && plan?.get("reread") == "liveHistory") {
+          rereadLive = true
+          continue
+        }
+        if (result["kind"] == "ready") {
+          val policy = result["policy"] as Map<*, *>
+          val days = (policy["historyDays"] as? List<*>)?.map { (it as Number).toInt() }
+            ?: error("Study policy omitted history days")
+          cache.remember(clock.map, days)
+        }
+        answer = result
+      }
+      answer ?: error("Study read produced no result")
     } catch (_: SecurityException) {
       mapOf("kind" to "permission")
     } catch (_: IllegalArgumentException) {
       mapOf("kind" to "unsupported")
     }
+  }
+
+  private fun targetFor(settings: android.content.SharedPreferences, milestone: String): Int? =
+    settings.getString(milestone, null)?.toIntOrNull()?.coerceAtLeast(1)
+
+  private fun liveProposal(context: Context): Map<String, Any?> {
+    val days = (1 until HISTORY_DAYS).mapTo(mutableListOf()) { reviewedCards(context, it) }
+    if (0 !in days) {
+      do {
+        days.add(reviewedCards(context, days.size + 1))
+      } while (days.last() > 0)
+    }
+    return mapOf("source" to "live", "days" to days)
   }
 
   private fun reviewedCards(context: Context, daysAgo: Int): Int =
@@ -150,7 +171,7 @@ class StudyReader(private val context: Context) {
     return cursor.use {
       var count = 0
       while (it.moveToNext()) {
-        if (includedDeck(it.getString(0), it.getString(1), excluded)) count++
+        if (it.getString(0) !in excluded && it.getString(1) !in excluded) count++
       }
       count
     }
@@ -162,12 +183,4 @@ class StudyReader(private val context: Context) {
       ?.use { it.count }
       ?: error("AnkiDroid did not return a card cursor")
   }
-}
-
-internal fun unavailableActivity(saved: JSONObject?): JSONObject {
-  val data = JSONObject().put("kind", "unavailable")
-  if (saved != null && !saved.has("streakPending") && saved.has("streak")) {
-    data.put("streak", saved.optInt("streak"))
-  }
-  return data
 }

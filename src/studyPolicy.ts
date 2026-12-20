@@ -3,6 +3,8 @@ export const studyPolicy = {
   historyWeeks: 17,
   averageDays: 30,
   dueSearch: 'is:due -is:suspended -is:buried',
+  ratedTodaySearch: 'prop:rated=0',
+  redrawReadKinds: ['loading', 'unavailable'],
 } as const;
 
 export const dailyGoals = { reviewTarget: '20', newTarget: '5' } as const;

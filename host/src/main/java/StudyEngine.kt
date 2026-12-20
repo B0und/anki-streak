@@ -27,14 +27,34 @@ private fun acceptedPackage(app: Context): NshPackage? {
 
 private fun studySnapshot(value: Any?): Map<String, Any?> {
   val data = (value as Map<*, *>).mapKeys { it.key as String }
-  require(data["kind"] == "ready" && data["celebrate"] is Boolean && data["queueCleared"] is Boolean)
-  require(data["clock"] is Map<*, *> && data["rewardDay"] is String)
-  val history = data["history"] as Map<*, *>
-  require((history["counts"] as List<*>).size == HISTORY_DAYS)
-  require((history["todayRow"] as Number).toInt() in 0..6)
-  for (key in listOf("today", "newToday", "dueReviews", "streak", "dailyReviewed", "dailyLearned")) {
-    val n = data[key] as Number
-    require(n.toInt() >= 0 && n.toDouble() == n.toInt().toDouble())
+  when (data["kind"]) {
+    "ready" -> {
+      require(data["celebrate"] is Boolean && data["queueCleared"] is Boolean)
+      require(data["clock"] is Map<*, *> && data["rewardDay"] is String)
+      val history = data["history"] as Map<*, *>
+      require((history["counts"] as List<*>).size == HISTORY_DAYS)
+      require((history["todayRow"] as Number).toInt() in 0..6)
+      for (key in listOf("today", "newToday", "dueReviews", "streak", "dailyReviewed", "dailyLearned")) {
+        val n = data[key] as Number
+        require(n.toInt() >= 0 && n.toDouble() == n.toInt().toDouble())
+      }
+      val policy = data["policy"] as Map<*, *>
+      require(policy["onboard"] is Boolean && policy["snapshot"] is String)
+      require(policy["expiresAt"] is Number)
+      val days = policy["historyDays"] as List<*>
+      require(days.isNotEmpty() && days.all { it is Number && it.toInt() >= 0 })
+      val reward = policy["reward"]
+      require(reward == null || reward is Map<*, *>)
+    }
+    "loading" -> {
+      val plan = data["plan"] as Map<*, *>
+      require(plan["reread"] == "fresh" || plan["reread"] == "liveHistory")
+    }
+    "unavailable" -> {
+      val streak = data["streak"]
+      require(streak == null || (streak is Number && streak.toInt() >= 0))
+    }
+    else -> error("Unexpected study result kind")
   }
   return data
 }
@@ -48,4 +68,20 @@ internal fun calculateStudy(app: Context, input: JSONObject): Map<String, Any?> 
     Reporting.failure("study.package", failure)
   }
   return run(null)
+}
+
+// Provider failures fall back through the policy so streak retention stays in Effect.
+internal fun unavailableStudy(app: Context): JSONObject {
+  val zone = java.util.TimeZone.getDefault()
+  val now = System.currentTimeMillis()
+  val input = JSONObject(mapOf(
+    "phase" to "fallback",
+    "saved" to (app.settings.getString("last-review-activity", null) ?: ""),
+    "clock" to mapOf(
+      "at" to now, "zone" to zone.id, "offset" to zone.getOffset(now),
+      "changes" to studyZonePreferences(app).getLong("changes", 0),
+    ),
+  ))
+  return runCatching { JSONObject(calculateStudy(app, input)) }
+    .getOrElse { JSONObject().put("kind", "unavailable") }
 }

@@ -12,7 +12,6 @@ import android.appwidget.*
 import android.content.*
 import android.os.Bundle
 import org.json.JSONObject
-import java.time.LocalDateTime
 import java.util.concurrent.Executors
 
 internal val Context.settings get() = getSharedPreferences("anki-streak-settings", Context.MODE_PRIVATE)
@@ -26,11 +25,14 @@ internal fun Context.ru() = when (settings.getString("language","system")) {
 }
 
 internal fun celebrationDay(): String {
-  val day = LocalDateTime.now().minusHours(STUDY_ROLLOVER_HOUR.toLong()).toLocalDate()
-  return "${day.year}-${day.monthValue}-${day.dayOfMonth}"
+  val current = Study.current()
+  return when (current.optString("kind")) {
+    "ready", "unavailable" -> current.optString("rewardDay")
+    else -> ""
+  }
 }
 
-internal fun redrawNeedsRead(kind: String) = kind == "loading" || kind == "unavailable"
+internal fun redrawNeedsRead(kind: String) = kind in REDRAW_READ_KINDS
 
 internal object Study {
   private val publication = Publication()
@@ -41,7 +43,11 @@ internal object Study {
   fun current(): JSONObject {
     val data = last ?: return JSONObject().put("kind","loading")
     if (data.optString("kind") != "ready") return data
-    return if (sameHour(data.getJSONObject("clock"), System.currentTimeMillis(), java.util.TimeZone.getDefault())) data
+    val clock = data.getJSONObject("clock")
+    val zone = java.util.TimeZone.getDefault()
+    val now = System.currentTimeMillis()
+    return if (now >= clock.getLong("at") && now < data.optLong("expiresAt", 0) &&
+      zone.id == clock.getString("zone") && zone.getOffset(now) == clock.getInt("offset")) data
     else JSONObject().put("kind","loading")
   }
   private val callbacks = mutableListOf<(JSONObject,Boolean) -> Unit>()
@@ -85,8 +91,6 @@ internal object Study {
         }
         val ticket = publication.begin()
         val fresh = runCatching {
-          val saved = app.cached
-          if (last == null && !full) history.restore(saved, System.currentTimeMillis(), java.util.TimeZone.getDefault())
           JSONObject(StudyReader(app).readActivity(app, history, full))
         }.onFailure { Reporting.failure("ankidroid.read",it) }.getOrNull()
         if (fresh == null && eventOnly) {
@@ -97,7 +101,7 @@ internal object Study {
             return@execute
           }
         }
-        val data = fresh ?: unavailableActivity(app.cached)
+        val data = fresh ?: unavailableStudy(app)
         if (data.optString("kind") == "loading") {
           // Deck or reward settings changed while the study rules were running.
           refreshInternal(app, full, eventOnly) { latest, success ->
@@ -106,12 +110,15 @@ internal object Study {
           return@execute
         }
         if (data.optString("kind") != "ready") history.clear()
+        val policy = data.remove("policy") as? JSONObject
+        if (policy != null) data.put("expiresAt", policy.getLong("expiresAt"))
         last = data
-        if (data.optString("kind") == "ready") {
+        if (policy != null) {
           runCatching {
-            app.settings.edit().putString("last-review-activity", history.snapshot(data))
+            app.settings.edit().putString("last-review-activity", policy.getString("snapshot"))
               .putLong("lastCheck",System.currentTimeMillis()).apply()
-            reward(app, data)
+            Rewards.rememberOnboard(app, policy.getBoolean("onboard"))
+            reward(app, policy)
           }.onFailure { Reporting.failure("ankidroid.save",it) }
         }
         val success = runCatching { publish(app, data, ticket) }.getOrDefault(false) && fresh != null
@@ -121,11 +128,10 @@ internal object Study {
       }
     }
   }
-  private fun reward(app: Context, data: JSONObject) {
-    val p = app.settings
-    if (data.getBoolean("celebrate")) Rewards(app).record(data.getString("rewardDay"),
-      p.getString("animate",null) != "off", p.getString("notifications",null) == "on",
-      app.widgetLabels().getString("rewardToast"), app.widgetLabels().getString("cheers"), app.widgetLabels().getString("rewards"))
+  private fun reward(app: Context, policy: JSONObject) {
+    val decision = policy.optJSONObject("reward") ?: return
+    val labels = app.widgetLabels()
+    Rewards(app).record(decision, labels.getString("rewardToast"), labels.getString("cheers"), labels.getString("rewards"))
   }
 
   fun setExcluded(context: Context, ids: Set<String>) {

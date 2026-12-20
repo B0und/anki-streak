@@ -32,4 +32,6 @@ Study settings starts with the default goals of 20 reviews and 5 new cards. It e
 
 Preferences changes Compact to Study Pulse, checks Tall remains Daily Progress, selects Emilia and switches to Russian. After relaunch it checks the saved choices, the 17-week label and the Russian launcher widget. Recovery denies database access, verifies the reconnect state in the app and launcher, restores access and verifies both recover.
 
+Run the [Agent mode journey](maestro-friends.md) separately. It checks imports and both preview moods on the phone, then confirms the custom character survives relaunch. For a launcher comparison, keep a pinned widget, import a new character, check that the original stays active until the agent explicitly switches, then press Home. Inspect the artwork before reopening the app. A successful save or a sample preview alone cannot confirm launcher publication.
+
 Use the [widget guide](../.agents/skills/verify-widget-refresh/SKILL.md) for manual resize, opacity, artwork, preview comparison and continuous accessibility checks. Permission denial does not demonstrate cached data during provider outages. The formal model covers publication ordering independently.

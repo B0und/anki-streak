@@ -3,10 +3,10 @@ CONSTANT SkipFreshnessCheck
 
 VARIABLES current, queued, submitted, expectedAtHandoff
 
-NoSnapshot == [reviews |-> "none", metrics |-> "none", theme |-> "none", language |-> "none", questTarget |-> "none", size |-> "none"]
+NoSnapshot == [reviews |-> "none", metrics |-> "none", theme |-> "none", transparency |-> "none", language |-> "none", questTarget |-> "none", size |-> "none"]
 
 Init ==
-    /\ current \in [reviews: {"none", "earlier"}, metrics: {"bundled"}, theme: {"miku"}, language: {"en"}, questTarget: {"initial"}, size: {"compact"}]
+    /\ current \in [reviews: {"none", "earlier"}, metrics: {"bundled"}, theme: {"miku"}, transparency: {"opaque"}, language: {"en"}, questTarget: {"initial"}, size: {"compact"}]
     /\ queued = NoSnapshot
     /\ submitted = NoSnapshot
     /\ expectedAtHandoff = NoSnapshot
@@ -22,8 +22,19 @@ ReadFailed ==
     /\ UNCHANGED <<queued, submitted, expectedAtHandoff>>
 
 ChangeTheme ==
-    /\ current.theme = "miku"
+    /\ current.theme # "emilia"
     /\ current' = [current EXCEPT !.theme = "emilia"]
+    /\ UNCHANGED <<queued, submitted, expectedAtHandoff>>
+
+ChangeTransparency ==
+    /\ current.transparency = "opaque"
+    /\ current' = [current EXCEPT !.transparency = "half"]
+    /\ UNCHANGED <<queued, submitted, expectedAtHandoff>>
+
+\* The phone commits both fields under the publication lock after approval.
+ApplyAgentPatch ==
+    /\ current.theme # "custom" \/ current.transparency # "half"
+    /\ current' = [current EXCEPT !.theme = "custom", !.transparency = "half"]
     /\ UNCHANGED <<queued, submitted, expectedAtHandoff>>
 
 RecalculateMetrics ==
@@ -65,7 +76,10 @@ SubmitSnapshot ==
     /\ queued' = NoSnapshot
     /\ UNCHANGED current
 
-Next == ReadFailed \/ ChangeReviews \/ RecalculateMetrics \/ ChangeTheme \/ ChangeLanguage \/ ChangeQuestTarget \/ Resize \/ ChangeQueue \/ QueuePublication \/ SubmitSnapshot
+Next == ReadFailed \/ ChangeReviews \/ RecalculateMetrics
+        \/ ChangeTheme \/ ChangeTransparency \/ ApplyAgentPatch
+        \/ ChangeLanguage \/ ChangeQuestTarget \/ Resize \/ ChangeQueue
+        \/ QueuePublication \/ SubmitSnapshot
 
 NoStalePublication == submitted = expectedAtHandoff /\ (submitted = NoSnapshot \/ submitted.reviews # "none")
 

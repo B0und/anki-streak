@@ -1,6 +1,6 @@
 # AnkiDroid and launcher journeys
 
-Follow the [Maestro setup](maestro.md). Verified with Maestro 2.14.0, Android 16 AOSP API 36 x86_64, Launcher3, English, font scale 1, 1080 × 2400 at 420 dpi, and AnkiDroid 2.25.3. Use a disposable emulator.
+Follow the [Maestro setup](maestro.md) on a disposable emulator. To match the screenshot baseline, use Maestro 2.14.0, Android 16 AOSP API 36 x86_64, Launcher3, and AnkiDroid 2.25.3. Set the language to English, the font scale to 1, and the display to 1080 × 2400 at 420 dpi.
 
 ## Prepare a reusable baseline
 

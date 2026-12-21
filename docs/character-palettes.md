@@ -1,15 +1,13 @@
-# Add a character palette
+# Add a built-in character palette
 
-Choose one six-digit sRGB seed from the character art. Add the character and its position in the picker to [themes.ts](../src/themes.ts). Choose a hue that reads as the character even when the art is absent.
+For a personal character that uses an existing palette, see [Add a custom character](../README.md#add-a-custom-character).
 
-Add the portrait assets and register the character and launcher icon. [WidgetTheme.kt](../modules/anki-activity/android/src/main/java/expo/modules/ankiactivity/WidgetTheme.kt) · [Launcher themes plugin](../plugins/withLauncherThemes.ts)
+1. Add the character to `themes` and `themeOrder` in [themes.ts](../src/themes.ts). Choose a six-digit sRGB seed from the artwork. Set each portrait's aspect ratio to its width divided by its height.
+2. Put the waiting and happy portraits in [drawable-nodpi](../modules/anki-activity/android/src/main/res/drawable-nodpi/). Use unique lossless WebP files up to 800,000 bytes each. Match the resource names in `themes`. [Gradle generates the portrait bindings](../tools/nsh/widgetResources.ts).
+3. Add the launcher and foreground PNGs to the same directory. Use [Emilia's adaptive icon](../modules/anki-activity/android/src/main/res/drawable-anydpi-v26/launcher_emilia.xml) as a template. Define the new [background color](../modules/anki-activity/android/src/main/res/values/launcher_colors.xml).
+4. Register a disabled `.Launcher_<id>` alias in the [Android manifest](../host/src/main/AndroidManifest.xml). [WidgetTheme.kt](../host/src/main/java/WidgetTheme.kt) enables the alias when the user selects that palette.
+5. Run `bun run palettes:generate` and `bun run check:portraits`. Commit the [generated palettes](../src/character-palettes.ts) with the artwork and theme.
 
-Run `bun run palettes:generate` and commit the generated palette with the character. Every character gets light and dark app themes, review-history colors, and widget colors from the same generator.
+The [palette generator](../tools/widget/palettes.ts) keeps each color's OKLCH lightness, applies the seed's hue, and scales chroma to fit sRGB. It checks text contrast and the order of review-history colors in both app modes.
 
-## How the generator works
-
-Evil Martians' dynamic-theme work holds perceptual lightness steady while varying hue and controlling chroma. That lets the same role stay quiet or prominent across different themes. The shared role colors define lightness and relative chroma. Each character's seed sets the hue and scales chroma, with a cap that keeps surfaces muted. Color.js reduces chroma when a color falls outside sRGB and writes plain hex colors for Android. The library runs locally during generation and validation. [Dynamic themes with OKLCH](https://evilmartians.com/chronicles/better-dynamic-themes-in-tailwind-with-oklch-color-magic) · [Color.js gamut mapping](https://colorjs.io/docs/gamut-mapping)
-
-Harmonizer checks foreground and background as pairs because OKLCH lightness alone gives no contrast guarantee. This project uses WCAG contrast as the local pass criterion and OKLCH lightness to check the hierarchy. Study Pulse keeps the count above the values and icons, and the values above their labels. The app checks body text, muted text, accents, and button labels in both modes, plus the order of the review-history ramp. Validation covers the shipped palettes and generated seeds around the hue wheel. [Evil Martians Harmonizer](https://evilmartians.com/opensource/harmonizer) · [WCAG minimum contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)
-
-The contrast checks use opaque surfaces. At high widget transparency, the wallpaper also affects contrast. Review both moods using the [Android screenshot workflow](widget-screenshots.md) before publishing a character.
+The checks assume opaque backgrounds. [Compare both moods on the launcher](widget-screenshots.md) with the intended wallpaper and transparency.

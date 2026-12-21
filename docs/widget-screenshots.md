@@ -7,7 +7,7 @@
 
 ## Regression check
 
-Maestro 2.14 crops screenshots on the launcher element labelled `Anki Streak`, which bounds the pinned widget card. Both flows run the [widget-ready helper](../.maestro/helpers/widget-ready.yaml) and use the documented English, Compact, Daily Progress baseline from [the Maestro widget guide](maestro-widget.md#prepare-a-reusable-baseline). They do not change widget state.
+[Maestro 2.14](https://docs.maestro.dev/api-reference/commands/assertscreenshot) crops screenshots on the launcher element labelled `Anki Streak`, which bounds the pinned widget card. Both flows run the [widget-ready helper](../.maestro/helpers/widget-ready.yaml) and use the documented English, Compact, Daily Progress baseline from [the Maestro widget guide](maestro-widget.md#prepare-a-reusable-baseline). They do not change widget state.
 
 Capture the current widget to the run's `takeScreenshot/baselines/compact-daily-progress.png` artifact:
 
@@ -42,10 +42,3 @@ bun tools/widget/screenshot.ts rail tall.png \
 ```
 
 The rail check samples pixels close to each text color, prints both visible edges and their vertical gap, and fails when the horizontal offset exceeds the limit. Use the colors, regions and tolerance for the actual capture.
-
-## Tools evaluated
-
-- Android's screenshot-testing guide describes using reference images and controlling for render differences. Capturing a pinned widget exercises the Android launcher host and the app's RemoteViews handoff. [Android screenshot testing](https://developer.android.com/training/testing/ui-tests/screenshot)
-- Maestro's `takeScreenshot` and `assertScreenshot` commands provide cropped capture and comparison on the real launcher, with reference images resolved relative to the flow file and diff artifacts on failure. [Maestro screenshots](https://docs.maestro.dev/api-reference/commands/assertscreenshot)
-- Paparazzi and Roborazzi offer host-side snapshot suites. They suit isolated view or Compose components. The preview and the launcher for this project also depend on worklet data, Glance-generated RemoteViews and real launcher bounds, so the emulator remains the capture source for parity. [Paparazzi](https://shot.cashapp.dev/) · [Roborazzi](https://github.com/takahirom/roborazzi)
-- Pixelmatch provides configurable image comparison and anti-alias detection. For this repository, the screenshot script handles crops, comparison sheets and the glyph measurements with one local dependency. [Pixelmatch](https://github.com/mapbox/pixelmatch)

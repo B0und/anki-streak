@@ -34,3 +34,11 @@ With no arguments the runner changes Appearance to Dark, relaunches, checks the 
 - Automatic refresh setup (`.maestro/refresh-setup.yaml`) requires automatic refresh off and restricted settings enforced with `adb shell cmd appops set com.ankistreak.anime ACCESS_RESTRICTED_SETTINGS ignore`. It covers the launch prompt, restricted-setting warning, App info menu, enabling the service and the blocked fallback. Android unbinds the service while Maestro is attached, so verify the final success view after the session releases UI automation.
 
 Only the Friends API (8787) and the signed OTA feed served by `@msw/serve` (9443) need loopback servers. Keep `bun run check` separate for local build, protocol, catalog, formal and artifact validation.
+
+## Write or replace a flow
+
+1. Start from a repeatable emulator snapshot. Inspect selectors with `maestro --device "$ANDROID_SERIAL" hierarchy`. Prefer stable IDs for actions and visible text for wording checks.
+2. Exercise one user journey through the installed app. Wait for visible changes with bounded timeouts. Check saved state after relaunch when relevant. For launcher refreshes, inspect the widget before reopening Anki Streak because opening the app triggers a refresh.
+3. Use MSW only at the HTTP boundary. Use ADB for setup, environment changes, and evidence the UI cannot provide. Keep test credentials and fixtures out of release builds.
+4. Verify that an incorrect expected result fails. Restore the expectation and rerun from the same baseline. On failure, inspect the hierarchy, screenshot, and device logs in Maestro's debug directory.
+5. Once the flow covers an existing script, remove that script and its callers. Keep the [real API check](../server/e2e/friends.ts), [signed artifact checks](../release/), and [formal widget model](../verification/widget-refresh/WidgetRefresh.tla).

@@ -75,11 +75,11 @@ Give your agent access to the artwork, or ask it to generate the images if it ha
 
 You can use one image for both moods. Use a PNG, JPEG or WebP up to 2 MiB with each side between 64 and 2048 pixels. The client needs to be able to upload files and download previews. The phone renders previews with sample numbers. Creating a character saves it in **Widget → Character** without changing the active widget.
 
-The phone stores up to 20 custom characters privately, with the longest edge scaled to at most 384 pixels. Choose a built-in palette for the colors and launcher icon. The relay streams the images without saving them. Each session allows four portrait uploads. See the [protocol and verification notes](docs/agent-mode.md).
+The phone stores up to 20 custom characters privately, with the longest edge scaled to at most 384 pixels. Choose a built-in palette for the colors and launcher icon. The relay streams the images without saving them. Each session allows four portrait uploads. See the [Agent mode protocol](docs/agent-mode.md).
 
 ## Update the app
 
-Install the [latest stable APK](https://github.com/B0und/anki-streak/releases/latest/download/Anki-Streak.apk) on an arm64 phone running Android 8 or later. Install it over the previous app to keep your settings, achievements and pinned widgets. If you used Google sign-in in the old Expo app, you may need to sign in again. The native beta and the new stable app share encrypted sign-in storage.
+Install the [latest stable APK](https://github.com/B0und/anki-streak/releases/latest/download/Anki-Streak.apk) on an arm64 phone running Android 8 or later. Install it over the existing app to keep your settings, achievements, and pinned widgets. Beta and stable builds share encrypted sign-in storage.
 
 To move from the beta to stable, open **Settings → App updates**, select **Stable**, then tap **Switch to Stable** and confirm in Android. To try a compatible prerelease, select **Beta** and tap **Switch to Beta**. The app keeps checking its installed channel when you leave this page.
 
@@ -87,7 +87,7 @@ Anki Streak checks the installed channel at launch and every five minutes while 
 
 Tap **Update** above the tabs to install a new APK. When automatic downloads are on, the app quietly prepares signed interface updates on unmetered networks and applies them on the next launch. It never interrupts an active session to restart. NSH can roll back a failed launch. Android host, widget renderer, permission and runtime changes require an APK and Android’s install confirmation.
 
-The launcher and the in-app preview share the same AndroidX Glance layout. The Android tests compare the layout with 67 reference cases from stable v1.5.0 and cover fractional launcher bounds.
+The launcher and the in-app preview share the same AndroidX Glance layout. Use the [widget screenshot guide](docs/widget-screenshots.md) to compare them.
 
 Release builds report selected Android failures to the existing Anki Streak Sentry project. Set SENTRY_DSN to use a separate project. Events include the operation, error category, version, Android API level and device model. Reports omit raw exceptions, credentials and request bodies.
 
@@ -102,7 +102,9 @@ bun install --frozen-lockfile
 bun run check
 ```
 
-Gradle's `prepareShell` task installs the pinned NSH 0.9.0 tools and bundles the XState actor, Effect services, interface data and widget catalog. The `widgetResources` task generates Android portrait bindings and shared policy constants from TypeScript. See the [migration status](docs/effect-migration.md#implementation-status) for the remaining Android responsibilities. Then `nsh check` generates the NSH types and checks the interface. Bun runs the NSH tests, TypeScript checks, lint, widget checks and Android build in parallel.
+Gradle's `prepareShell` task installs the pinned NSH 0.9.0 tools and bundles the XState actor, Effect services, interface data, and widget catalog. The `widgetResources` task generates Android portrait bindings and shared policy constants from TypeScript. The [engineering guide](docs/engineering.md#typescript-and-android-responsibilities) describes which rules run in TypeScript and which operations Android handles.
+
+`bun run check` prepares the shell and checks the NSH interface. It then runs TypeScript checks, lint, the Friends API journey, locale and widget checks, and the Android build in parallel.
 
 Use `bun run android` to build the unsigned release APK without the full test suite. Gradle runs `bundleNsh` when the interface or its inputs change and packages the compiled interface, updater configuration, licenses and widget catalog as Android assets. A direct `assembleRelease` also handles preparation and bundling.
 
@@ -112,7 +114,7 @@ For a stable release on `main` that cannot ship as an OTA interface update (see 
 
 ```sh
 bun run release -- patch --dry-run
-bun run release -- v1.13.0 --notes /tmp/notes.md --publish
+bun run release -- patch --notes /tmp/notes.md --publish
 ```
 
 Targets are `patch`, `minor`, `major`, an explicit `vX.Y.Z`, `beta`, or an explicit `vX.Y.Z-beta.N`. `--track ID` selects a track from `release-tracks.json`; `--dry-run` prints the derived version without changing files; `--skip-checks` skips the track check command for a local build and cannot be combined with `--publish`. `--notes FILE` is required with `--publish`.
@@ -155,10 +157,10 @@ bun run release -- ota --publish
 
 The command bumps only `build` in the track's metadata, prepares generated interface sources, runs the track's checks, rebuilds the release APK with the bumped metadata so it bundles the matching interface, signs the APK with the release certificate, and verifies its certificate, application ID, `versionName`, `versionCode`, size and embedded updater configuration. It also signs `interface-<build>.nshpkg` and verifies package trust and manifest integrity; the APK and `SHA256SUMS.txt` are prepared in the same directory. Publication uploads the package without overwriting existing assets and verifies its public bytes, then replaces the stable APK and checksum on the same tag and verifies them publicly before replacing `latest.json` and `latest.json.sig`. Finally it downloads the package, manifests, APK and checksum without authentication, compares them with the prepared files, and verifies the public package signature, manifest signature, APK certificate and embedded configuration, checksum, digest, size, version and build. Installed users keep using the signed OTA feed; new installs download the refreshed APK with the same version and `versionCode`, bundling the matching interface. A successful command means publication and public verification both completed. Check the new build on the phone and commit the metadata build change afterwards.
 
-To prepare without uploading, omit `--publish`. Signed artifacts, the refreshed APK and checksum, the metadata snapshot, source commit, check result and previous manifests stay in `dist/ota-<tag>-<build>/`. Publish those exact artifacts, or retry after an interrupted upload, with:
+To prepare without uploading, omit `--publish`. The command saves the signed artifacts, metadata, source commit, check result, and previous manifests in `dist/ota-<tag>-<build>/`. To publish those files or resume an interrupted upload, set `prepared_dir` to the path printed by the command.
 
 ```sh
-bun run release -- ota --resume dist/ota-v1.13.0-113000001 --publish
+bun run release -- ota --resume "$prepared_dir" --publish
 ```
 
 Resume requires the same source commit and metadata and a preparation whose checks passed. It accepts an existing package only when the public bytes match, repairs a partially replaced APK, checksum or manifest/signature pair, and refuses to replace a feed that another publication has advanced. Failures before preparation completes restore the metadata build; failures afterwards preserve it and the artifacts for retry. `--skip-checks` is available only for local inspection: those artifacts cannot be published with `--resume`.

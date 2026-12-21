@@ -1,10 +1,26 @@
 # Engineering guide
 
+## TypeScript and Android responsibilities
+
+Keep product rules in TypeScript. Use XState actors for app state and lifecycle transitions. Use Effect for requests, cancellation, and scheduled work. Keep platform access, permissions, and credential storage in Android.
+
+| Area | TypeScript | Android |
+| --- | --- | --- |
+| Friends and [Agent mode](agent-mode.md) | [Client workflows](../src/friendsClient.ts), [phone sessions](../src/agentClient.ts), and [server workflows](../server/friendsWorkflows.ts) | [Credential Manager](../host/src/main/java/Friends.kt), [token storage](../host/src/main/java/Session.kt), and [restricted HTTP requests](../host/src/main/java/Transport.kt) |
+| Widget | [Shared settings](../src/widgetSettings.ts) and [layout constants](../src/widgetLayout.ts) | [Session checks and atomic writes](../host/src/main/java/MainActivity.kt), [Glance rendering](../host/src/main/java/WidgetViews.kt), and [publication order](../host/src/main/java/Publication.kt) |
+| Study | [Queries and refresh intervals](../src/studyPolicy.ts), [history, cache, and reward decisions](../src/study.ts) | [AnkiDroid cursors](../host/src/main/java/StudyReader.kt), [scheduling](../host/src/main/java/Widgets.kt), and [notifications](../host/src/main/java/Rewards.kt) |
+| Updates | [Release selection, staging, and retries](../src/updater.ts) | [APK verification, downloads, installation, and jobs](../host/src/main/java/Updates.kt) |
+
+Only mounting the app starts the [foreground actor](../src/shellState.ts). [Background calls](../host/src/main/java/PolicyEngine.kt) have access only to their result callback. [Study calculations](../host/src/main/java/StudyEngine.kt) can use an accepted interface update and fall back to the APK bundle. The updater always uses the APK bundle so it can recover from a broken interface.
+
+The study reader checks the clock, goals, and deck exclusions before the final asynchronous calculation. A change during that calculation can still affect saved history or rewards. The publication check protects the launcher only.
+
 ## Effect boundaries
 
 - Decode provider, network, and native responses with Effect Schema at their boundary. Derive domain types from the schemas and pass those types through callers. [Friends protocol](../src/friendsProtocol.ts) · [Android study reader](../host/src/main/java/StudyReader.kt)
 - Run Effect at actor or native entry points and pass through the caller's cancellation signal. Use scoped acquisition for resources that need cleanup. Keep frame callbacks and Android background jobs in their platform lifecycle. [Widget refresh](../host/src/main/java/Widgets.kt)
-- Verify behavior through end-to-end flows at the normal entry point with disposable data. For retryable writes, exercise a real failure followed by a retry. Use MSW only at the HTTP boundary of installed-app [Maestro flows](maestro.md). Keep real API and signed artifact validation. Do not add unit tests, simulated app logic, or custom `check-*` scripts; keep direct validation only for properties a UI cannot prove, such as release integrity and formal widget invariants. [Maestro migration plan](maestro-migration.md)
+- Keep one-time credential exchanges and invite redemption out of automatic retries. If a reply is lost, check the resulting state before attempting another write.
+- Exercise failures and recovery through [installed-app journeys](maestro.md#write-or-replace-a-flow) with disposable data. Keep direct checks for the real API, release integrity, and formal widget invariants.
 
 ## Lint changes
 

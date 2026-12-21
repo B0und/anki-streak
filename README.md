@@ -63,7 +63,9 @@ Use OpenCode or another desktop MCP client to add a character, preview both mood
 4. On your computer, check the page address starts with `https://192.145.45.73/`. Enter your phone’s one-time code there within five minutes. Never send the code to a chat.
 5. Ask your agent to “Set my character to Emilia and background transparency to 50%.” Approve the named client on your phone. The agent checks that your phone is ready before each change.
 
-End the session at any time or switch away from the app. There’s no queue for later. On your next session the linked client needs your approval again. Signing out online revokes access for all linked clients. If sign-out fails, retry when connected. Choosing **Sign out on this device only** clears the phone’s login and leaves clients linked. Hosted clients that require a public OAuth callback aren't supported yet.
+End the session at any time or switch away from the app. There’s no queue for later. On your next session the linked client needs your approval again. Hosted clients that require a public OAuth callback aren't supported yet.
+
+Signing out online unlinks all clients. If the phone can’t confirm sign-out, retry when connected. Choosing **Sign out on this device only** clears the phone’s login, but clients may stay linked.
 
 ### Add a custom character
 

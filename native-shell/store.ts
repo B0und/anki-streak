@@ -63,8 +63,8 @@ export function socialMessage() {
   }
   if (socialStatus === 'signoutFailed') {
     return local(
-      'Couldn’t confirm sign-out. Retry online to unlink your agents. Signing out on this device only leaves them linked.',
-      'Не удалось подтвердить выход. Повторите попытку в сети, чтобы отключить агентов. При выходе только на этом устройстве они останутся привязаны.',
+      'Couldn’t confirm sign-out. Retry online to unlink your agents. If you sign out only on this device, agents may stay linked.',
+      'Не удалось подтвердить выход. Повторите попытку в сети, чтобы отключить агентов. Если выйти только на этом устройстве, агенты могут остаться привязанными.',
     );
   }
   if (socialStatus === 'signoutExpired') {

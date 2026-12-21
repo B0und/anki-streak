@@ -8,7 +8,9 @@ The [MCP SDK](../server/mcp.ts), [live relay](../server/agentRelay.ts), [OAuth s
 
 The backend accepts one phone per account and up to 128 distinct writes per session. Explicitly enabling Agent mode again from the same login replaces the previous session, including its pairing code, approval, requests and transfer URLs. The new session needs a new approval. Another login on the same account receives HTTP 409 while the first phone is active. A lost phone can take up to 50 seconds to expire between polls. An approval prompt has a separate five-minute deadline.
 
-HTTP 410 ends the editing session and keeps the account signed in. HTTP 401 sends the phone back to sign-in. A database outage during MCP authentication returns HTTP 500 so the client can reuse its token when service resumes. Successful online sign-out revokes the account’s MCP grants. If revocation cannot be confirmed, the phone ends editing and offers a retry or an explicit local sign-out that leaves the grants intact.
+HTTP 410 ends the editing session and keeps the account signed in. HTTP 401 sends the phone back to sign-in. A database outage during MCP authentication returns HTTP 500 so the client can reuse its token when service resumes.
+
+Online sign-out revokes the account’s MCP grants before ending the account session. If the phone loses the reply, it ends editing and offers a retry or an explicit local sign-out. Local sign-out clears the phone’s login. The server may already have revoked the grants, but the phone cannot confirm that.
 
 Run a single Bun process with [two internal listeners behind Caddy](turso-oauth.md#route-agent-mode-through-caddy). Only `/v1/transfer/*` accepts more than 32 KiB. The existing Friends database stores hashed OAuth credentials. Restarting the process discards outstanding requests, pairing codes and transfer links. Characters and settings already saved on the phone survive.
 
@@ -35,7 +37,7 @@ This path shipped in v1.14.0. Image import and preview require v1.14.1 or later.
 
 ## Session rules
 
-- For the first release, allow one active phone session per account and one approved MCP client grant per session. Show the client name and requested access on the phone for approval. Reject a second connection instead of silently switching targets.
+- Allow one active phone session per account and one approved MCP client grant per session. Show the client name and requested access on the phone for approval. Only the same login can replace its session. Always require fresh approval after reconnecting.
 - Keep the session active while the app is in the foreground, including navigation between screens. End on explicit disconnect, backgrounding, sign-out, authorization revocation, network loss or 15 minutes without user or tool activity. Poll renewals and readiness probes do not extend the session. Require fresh enablement after termination.
 - Use an XState actor for the app lifecycle. Model off, connecting, awaiting approval, ready and disconnected. Use actor delays for inactivity and Effect schedules for server-side liveness checks. Show connection state, recent actions and an always accessible **End session** control.
 - Limit the first grant to reading and editing widget appearance. Keep study history, friends, account management and arbitrary preference writes outside the interface.

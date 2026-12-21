@@ -7,7 +7,7 @@ if (ACTION === 'health') {
   const response = http.get(base + '/fixture/health');
   const body = json(response.body);
   output.fixtureOk = response.ok && body.fixture === true;
-} else if (['board-unavailable', 'signout-unavailable', 'lose-acceptance', 'lose-connect', 'expire-poll', 'deletion-unavailable', 'reset'].includes(ACTION)) {
+} else if (['board-unavailable', 'signout-unavailable', 'lose-signout', 'lose-acceptance', 'lose-connect', 'expire-poll', 'deletion-unavailable', 'reset'].includes(ACTION)) {
   const path = ACTION === 'reset' ? '/__e2e/reset/friends' : '/fixture/' + ACTION;
   const response = http.post(base + path, { body: '' });
   if (!response.ok) throw new Error('Friends fixture failed to apply ' + ACTION);

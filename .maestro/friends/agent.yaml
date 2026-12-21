@@ -193,10 +193,18 @@ appId: com.ankistreak.anime
     env:
       ACTION: status
 - assertTrue: ${output.agentStatus === 'unavailable'}
+# On retry the server revokes the grant, but the phone never receives confirmation.
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: lose-signout
 - tapOn: "Try again"
-- assertVisible: "Sign in with Google"
 - runScript:
     file: agent.js
     env:
       ACTION: verify-revoked
 - assertTrue: ${output.agentStatus === 'revoked'}
+- assertVisible: "Couldn’t confirm sign-out.*may stay linked.*"
+- tapOn: "Try again"
+- assertVisible: "Your login expired.*"
+- assertVisible: "Sign in with Google"

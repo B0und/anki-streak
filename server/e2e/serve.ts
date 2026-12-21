@@ -17,7 +17,7 @@ const restoreFetch = installGoogleFixtureFetch();
 
 let idlePolls = 0;
 const failures = [
-  'board-unavailable', 'signout-unavailable', 'deletion-unavailable', 'lose-acceptance', 'lose-connect', 'expire-poll',
+  'board-unavailable', 'signout-unavailable', 'deletion-unavailable', 'lose-acceptance', 'lose-connect', 'lose-signout', 'expire-poll',
 ] as const;
 let nextFailure: typeof failures[number] | undefined;
 let harness: Awaited<ReturnType<typeof connectHarness>> | undefined;
@@ -89,6 +89,7 @@ async function handleApi(request: Request) {
   }
   if (
     (nextFailure === 'lose-acceptance' && pathname === friendsRoutes.accept) ||
+    (nextFailure === 'lose-signout' && pathname === friendsRoutes.signOut) ||
     (nextFailure === 'lose-connect' && pathname === agentRoutes.connect)
   ) {
     nextFailure = undefined;

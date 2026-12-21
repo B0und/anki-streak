@@ -54,8 +54,8 @@ Keep MCP over Streamable HTTP at `/mcp`. The phone initiates all device traffic 
 
 | Phone request | Relay behavior |
 | --- | --- |
-| `POST /v1/agent/connect` | Create a foreground session and record the phone's protocol version and capabilities. Return a fresh session ID. |
-| `GET /v1/agent/next` | Hold one request per session for up to 30 seconds. Return one approval request, readiness probe or command, or HTTP 204 on idle timeout. |
+| `POST /v1/agent/connect` | Start a foreground session with the phone's protocol version and capabilities. Return a fresh session ID, one-time code, server time and code expiry. |
+| `GET /v1/agent/next` | Hold one request per session for up to 30 seconds. Return a pairing notice, approval request, readiness probe or command, or HTTP 204 on idle timeout. |
 | `POST /v1/agent/result` | Match the phone's reply to the session and request ID. Reject expired or mismatched replies. |
 | `DELETE /v1/agent/session` | End the session, cancel the waiting poll and resolve outstanding calls according to whether dispatch occurred. |
 

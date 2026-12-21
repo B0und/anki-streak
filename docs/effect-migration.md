@@ -4,7 +4,7 @@ A change to a product rule should normally require editing TypeScript once. Keep
 
 ## Implementation status
 
-The app and backend share Effect Schema contracts and preserve the Friends HTTP API. The migration covers startup, Friends, widget controls, study and rewards, and updates. [Agent mode](agent-mode.md) uses the same account transport and appearance operation.
+The app and backend share Effect Schema contracts and preserve the Friends HTTP API. The migration covers startup, Friends, widget controls, study and rewards, and updates. [Agent mode](agent-mode.md) uses the same account transport and appearance operation. The [v1.14.1 review](v1.14.1-review.md) records issue frequency, fixes, verification and remaining risks.
 
 | Area | Implemented | Remaining native work or verification |
 | --- | --- | --- |

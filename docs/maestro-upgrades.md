@@ -26,4 +26,6 @@ The preparation script generates disposable NSH and Android keys and builds from
 
 The manual success journey taps **Restart now** and waits for the app to reopen itself. To check a fresh download, install `refreshed.apk` on a clean disposable device and run `bun run e2e .maestro/upgrades/ota-bundled.yaml` with the same fixture directory. This APK embeds the signed feed’s interface build at the original Android version. The first update check must report that the app is current.
 
+NSH 0.9.0 accepts a new interface after it runs for 10 seconds without a fatal error. Seeing its build number immediately after restart confirms only that the trial started. For a persistence check, use the app through that interval, then stop it, relaunch it and verify the build again. Force-stopping a trial too early triggers rollback and can cause the phone to offer the same update again.
+
 For rollback, start with a clean `old.apk` and run `OTA_FIXTURE_DIR="$OTA_FIXTURE_DIR/rollback" bun run e2e .maestro/upgrades/ota-rollback.yaml`. The package has a valid signature and fails while mounting the app. The next launch must recover the bundled interface.

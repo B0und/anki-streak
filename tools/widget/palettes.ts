@@ -1,5 +1,8 @@
+// @effect-diagnostics unstableApiUsage:off -- Pinned Bun platform services for local tooling.
+import { BunFileSystem } from '@effect/platform-bun';
+import { Effect, FileSystem } from 'effect';
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import Color from 'colorjs.io';
 
 import { themes } from '../../src/themes';
@@ -45,7 +48,7 @@ const roleColors = {
   },
 };
 type PaletteSet = typeof roleColors;
-const output = new URL('../../src/character-palettes.ts', import.meta.url);
+const output = fileURLToPath(new URL('../../src/character-palettes.ts', import.meta.url));
 const modes = ['light', 'dark'] as const;
 const readableContrast = 4.5;
 
@@ -144,10 +147,14 @@ ${themeKeys.join('\n')}
 }
 `;
 
-if (process.argv.includes('--check')) {
-  assert.equal(await readFile(output, 'utf8'), generated, 'Regenerate character palettes with bun run palettes:generate');
-} else {
-  await writeFile(output, generated);
-}
+const update = Effect.gen(function*() {
+  const fs = yield* FileSystem.FileSystem;
+  if (process.argv.includes('--check')) {
+    assert.equal(yield* fs.readFileString(output), generated, 'Regenerate character palettes with bun run palettes:generate');
+  } else {
+    yield* fs.writeFileString(output, generated);
+  }
+});
+await Effect.runPromise(update.pipe(Effect.provide(BunFileSystem.layer)));
 
 process.stdout.write(`Validated ${Object.keys(palettes).length} character palettes and 75 generated seed colors.\n`);

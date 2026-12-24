@@ -1,10 +1,12 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+// @effect-diagnostics unstableApiUsage:off -- Pinned Bun platform services for release commands.
+import { BunRuntime, BunServices } from '@effect/platform-bun';
+import { releaseOta } from './ota';
+import { capture, ReleaseError, run } from './command';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { Schema } from 'effect';
+import { Cause, Effect, FileSystem, Schema } from 'effect';
 import { releaseEnvironment, signingDirectory, signApk, verifySigningFiles, type Environment } from './apk';
 import { verifyInterface } from './manifest';
 import { nshMetadataSchema, resolveRelease, updatedMetadataText, type ReleaseMetadata } from './metadata';
@@ -15,14 +17,7 @@ const tracksPath = join(root, 'release-tracks.json');
 const nshCli = join(root, '.nsh-build', '0.9.0', 'nsh', 'bin', 'nsh');
 const releaseRepo = 'B0und/anki-streak';
 
-function git(args: string[], env: Environment = process.env): string {
-  return execFileSync('git', args, { cwd: root, env, encoding: 'utf8' }).trim();
-}
-
-function run(command: string[], env: Environment = process.env) {
-  const result = Bun.spawnSync(command, { cwd: root, env, stdout: 'inherit', stderr: 'inherit' });
-  if (result.exitCode !== 0) throw new Error(`${command[0]} exited with status ${result.exitCode}`);
-}
+const git = (args: string[], env?: Environment) => capture(['git', ...args], env);
 
 function readReleaseNotes(file: string | undefined): string {
   if (!file || !existsSync(file)) {
@@ -51,29 +46,29 @@ Options:
 `);
 }
 
-function signAndPackage(track: ReleaseTrack, metadata: ReleaseMetadata, env: Environment): string {
+const signAndPackage = Effect.fn('Release.signAndPackage')(function*(track: ReleaseTrack, metadata: ReleaseMetadata, env: Environment) {
   const trust = join(signingDirectory(), 'nsh');
   verifySigningFiles(track);
   if (track.updater === 'nsh' && !existsSync(nshCli)) {
-    throw new Error(`Build the NSH tools first: ${nshCli}`);
+    return yield* new ReleaseError({ message: `Build the NSH tools first: ${nshCli}` });
   }
 
   const out = join(root, 'dist', metadata.tag);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  signApk(track, metadata, env, out);
+  yield* signApk(track, metadata, env, out);
 
   if (track.updater === 'nsh') {
     const bundle = join(out, 'interface.nshpkg');
-    run([
+    yield* run([
       nshCli, 'publish', dirname(track.metadata),
       '--key', join(trust, 'release.secret'),
       '--cert', join(trust, 'release.cert'),
       '--source-map', 'none',
       '-o', bundle,
     ], env);
-    run([nshCli, 'verify', bundle, '--root', join(trust, 'root.pub')], env);
-    run([
+    yield* run([nshCli, 'verify', bundle, '--root', join(trust, 'root.pub')], env);
+    yield* run([
       nshCli, 'update-manifest',
       '--entry', dirname(track.metadata),
       '--key', join(trust, 'update.secret'),
@@ -82,34 +77,31 @@ function signAndPackage(track: ReleaseTrack, metadata: ReleaseMetadata, env: Env
       '-o', out,
     ], env);
     const app = Schema.decodeUnknownSync(Schema.fromJsonString(nshMetadataSchema))(readFileSync(join(root, track.metadata), 'utf8'));
-    verifyInterface(out, app, track.apk);
+    yield* verifyInterface(out, app, track.apk);
   }
   return out;
-}
+});
 
-function tagCommit(track: ReleaseTrack, metadata: ReleaseMetadata, temporary: boolean) {
+const tagCommit = Effect.fn('Release.tagCommit')(function*(track: ReleaseTrack, metadata: ReleaseMetadata, temporary: boolean) {
   if (!temporary) {
-    git(['add', '--', track.metadata]);
-    if (git(['status', '--porcelain', '--', track.metadata])) {
-      git(['commit', '-m', `Release ${metadata.tag}`, '--', track.metadata]);
+    yield* git(['add', '--', track.metadata]);
+    if (yield* git(['status', '--porcelain', '--', track.metadata])) {
+      yield* git(['commit', '-m', `Release ${metadata.tag}`, '--', track.metadata]);
     }
-    git(['tag', metadata.tag]);
+    yield* git(['tag', metadata.tag]);
     return;
   }
-  const blob = git(['hash-object', '-w', track.metadata]);
-  const directory = mkdtempSync(join(tmpdir(), 'anki-release-'));
-  try {
-    const env: Environment = { ...process.env, GIT_INDEX_FILE: join(directory, 'index') };
-    git(['read-tree', 'HEAD'], env);
-    git(['update-index', '--add', '--cacheinfo', `100644,${blob},${track.metadata}`], env);
-    const tree = git(['write-tree'], env);
-    const parent = git(['rev-parse', 'HEAD']);
-    const commit = git(['commit-tree', tree, '-p', parent, '-m', `Release ${metadata.tag}`]);
-    git(['tag', metadata.tag, commit]);
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-}
+  const blob = yield* git(['hash-object', '-w', track.metadata]);
+  const fs = yield* FileSystem.FileSystem;
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'anki-release-' });
+  const env: Environment = { ...process.env, GIT_INDEX_FILE: join(directory, 'index') };
+  yield* git(['read-tree', 'HEAD'], env);
+  yield* git(['update-index', '--add', '--cacheinfo', `100644,${blob},${track.metadata}`], env);
+  const tree = yield* git(['write-tree'], env);
+  const parent = yield* git(['rev-parse', 'HEAD']);
+  const commit = yield* git(['commit-tree', tree, '-p', parent, '-m', `Release ${metadata.tag}`]);
+  yield* git(['tag', metadata.tag, commit]);
+}, Effect.scoped);
 
 const config = parseTracksConfigText(readFileSync(tracksPath, 'utf8'));
 const { values, positionals } = parseArgs({
@@ -125,7 +117,7 @@ const { values, positionals } = parseArgs({
   },
 });
 
-try {
+const release = Effect.gen(function*() {
   const [target] = positionals;
   if (positionals.length !== 1 || !target) {
     usage();
@@ -137,33 +129,32 @@ try {
   const notes = values.notes ? resolve(process.cwd(), values.notes) : undefined;
   const track = trackById(config, values.track ?? config.defaultTrack);
   if (target === 'ota') {
-    if (notes) throw new Error('OTA keeps the existing release notes; --notes is only for APK releases.');
-    const { releaseOta } = await import('./ota');
-    releaseOta(track, { publish, dryRun, skipChecks, resume: values.resume });
-    process.exit(0);
+    if (notes) return yield* new ReleaseError({ message: 'OTA keeps the existing release notes; --notes is only for APK releases.' });
+    yield* releaseOta(track, { publish, dryRun, skipChecks, resume: values.resume });
+    return;
   }
-  if (values.resume) throw new Error('--resume is only supported for OTA releases.');
+  if (values.resume) return yield* new ReleaseError({ message: '--resume is only supported for OTA releases.' });
   if (publish && skipChecks) {
-    throw new Error('--skip-checks cannot be used with --publish.');
+    return yield* new ReleaseError({ message: '--skip-checks cannot be used with --publish.' });
   }
 
-  if (git(['rev-parse', '--abbrev-ref', 'HEAD']) !== 'main') {
-    throw new Error('Release from the main branch; beta releases are built from main without a separate branch.');
+  if ((yield* git(['rev-parse', '--abbrev-ref', 'HEAD'])) !== 'main') {
+    return yield* new ReleaseError({ message: 'Release from the main branch; beta releases are built from main without a separate branch.' });
   }
-  const tags = git(['tag', '--list']).split('\n').filter(Boolean);
+  const tags = (yield* git(['tag', '--list'])).split('\n').filter(Boolean);
   const metadata = resolveRelease(track.tagPrefix, target, tags);
   if (dryRun) {
     process.stdout.write(`${JSON.stringify({ track: track.id, ...metadata }, null, 2)}\n`);
-    process.exit(0);
+    return;
   }
   const releaseNotesText = publish ? readReleaseNotes(notes) : '';
-  const status = git(['status', '--porcelain', '--untracked-files=all']);
+  const status = yield* git(['status', '--porcelain', '--untracked-files=all']);
   if (status) {
-    throw new Error(`Commit, stash, or remove uncommitted changes before releasing:\n${status}`);
+    return yield* new ReleaseError({ message: `Commit, stash, or remove uncommitted changes before releasing:\n${status}` });
   }
 
   const metadataPath = join(root, track.metadata);
-  if (!existsSync(metadataPath)) throw new Error(`Missing release metadata file: ${metadataPath}`);
+  if (!existsSync(metadataPath)) return yield* new ReleaseError({ message: `Missing release metadata file: ${metadataPath}` });
   const originalMetadata = readFileSync(metadataPath, 'utf8');
   const updatedMetadata = updatedMetadataText(
     originalMetadata,
@@ -174,19 +165,19 @@ try {
   const env = releaseEnvironment(track, metadata);
   const stable = metadata.channel === 'stable';
   let tagged = false;
-  try {
+  yield* Effect.gen(function*() {
     writeFileSync(metadataPath, updatedMetadata);
-    if (!skipChecks) run(track.checkCommand, env);
-    for (const command of track.buildCommands) run(command, env);
-    const out = signAndPackage(track, metadata, env);
+    if (!skipChecks) yield* run(track.checkCommand, env);
+    for (const command of track.buildCommands) yield* run(command, env);
+    const out = yield* signAndPackage(track, metadata, env);
 
-    tagCommit(track, metadata, !stable);
+    yield* tagCommit(track, metadata, !stable);
     tagged = true;
 
     if (publish) {
       const releaseNotes = join(out, 'notes.md');
       writeFileSync(releaseNotes, releaseNotesText);
-      run(['bash', 'release/publish.sh', metadata.tag, releaseNotes], env);
+      yield* run(['bash', 'release/publish.sh', metadata.tag, releaseNotes], env);
       process.stdout.write(
         `Staged ${metadata.tag} for ${track.id}. Publication is pending.\n` +
         `Check progress with gh run list --workflow publish-release.yml --branch release-assets/${metadata.tag}\n` +
@@ -198,10 +189,15 @@ try {
         `Prepared ${metadata.tag} for track ${track.id} in ${out}. Run release/publish.sh ${metadata.tag} <notes-file> to publish it.\n`,
       );
     }
-  } finally {
+  }).pipe(Effect.ensuring(Effect.sync(() => {
     if (!stable || !tagged) writeFileSync(metadataPath, originalMetadata);
-  }
-} catch (error) {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exit(1);
-}
+  })));
+});
+
+BunRuntime.runMain(release.pipe(
+  Effect.provide(BunServices.layer),
+  Effect.tapCause((cause) => Effect.sync(() => {
+    const error = Cause.squash(cause);
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  })),
+), { disableErrorReporting: true });

@@ -1,14 +1,13 @@
-import { host, signal, computed, cleanup } from 'nsh';
+import { Storage, host, signal, computed, cleanup } from 'nsh';
 import { checkForPackage, downloadPackage, runningPackage, shellInfo } from 'nsh/updater';
-import { agentRequest, makeAgentClient, runFriends, reportActivity, friendInviteLink, saveGoals, savePreference, saveExclusions, updateWidgetSettings, start, watchReleases } from './generated/actor';
+import { agentRequest, makeAgentClient, runFriends, reportActivity, friendInviteLink, start, watchReleases } from './generated/actor';
 import { dailyGoals, characters, labels, palettes, themeIds, version, bundledBuild, installedChannel } from './generated/data';
-import { runUpdater, type CustomCharacter } from './generated/actor';
+import { makeUpdates, makeShellWork, native, type CustomCharacter } from './generated/actor';
 import type { State, Snapshot, Goals, DownloadSample } from './state';
-
-import { readHome, rememberHome } from './homeCache';
 import { initialState } from './state';
 const initial = initialState(installedChannel);
 export const state = signal(initial);
+let work: ReturnType<typeof makeShellWork>;
 let actor: ReturnType<typeof start>;
 export function change(patch: Partial<State>) {
   actor.change(patch);
@@ -89,26 +88,25 @@ export function post(id: string, value?: unknown) {
   host.post('action', { id, value });
 }
 function appearance(patch: object, guard?: { sessionId: string; deadline: number }) {
-  return updateWidgetSettings(patch, (settings) => host.call('action', { id: 'widgetSettings', value: settings, ...guard }))
-    .then((saved) => {
-      change({ prefs: { ...state().prefs, theme: saved.theme, transparency: String(saved.transparency) } });
-      return saved;
-    });
+  return work.appearance(patch, guard, (saved) => {
+    change({ prefs: { ...state().prefs, theme: saved.theme, transparency: String(saved.transparency) } });
+  });
+}
+function settingsError() {
+  change({ status: t('settingsError') });
 }
 export function save(id: string, value: string) {
   if (id === 'theme' || id === 'transparency') {
     const patch = id === 'theme' ? { theme: value } : { transparency: Number(value) };
-    void appearance(patch).catch(() => change({ status: t('widgetAppearanceFailed') }));
+    work.submit(appearance(patch), () => {}, () => change({ status: t('widgetAppearanceFailed') }));
     return;
   }
-  void savePreference(id, value, (key, valid) => host.call<void>('action', { id: key, value: valid }))
-    .then((saved) => change({ prefs: { ...state().prefs, [id]: saved } }))
-    .catch(() => change({ status: t('settingsError') }));
+  work.submit(work.preference(id, value), (saved) => {
+    change({ prefs: { ...state().prefs, [id]: saved } });
+  }, settingsError);
 }
 export function exclude(ids: string[]) {
-  void saveExclusions(ids, (value) => host.call<void>('action', { id: 'excluded', value }))
-    .then((excluded) => change({ excluded }))
-    .catch(() => change({ status: t('settingsError') }));
+  work.submit(work.exclusions(ids), (excluded) => change({ excluded }), settingsError);
 }
 export function excludedCount() {
   const { decks, excluded, activity, deckStatus } = state();
@@ -125,13 +123,11 @@ export function targets(): Goals {
 export function applyGoals(goals: Goals, undo = false) {
   const previous = targets();
   const page = state().page;
-  void saveGoals(goals, (value) => host.call<void>('action', { id: 'goals', value }))
-    .then((saved) => {
-      change({ prefs: { ...state().prefs, ...saved }, goals: undefined });
-      actor.saved(undo ? undefined : previous);
-      if (!undo && state().page === page) go(state().returnTo || 'settings');
-    })
-    .catch(() => change({ status: t('settingsError') }));
+  work.submit(work.goals(goals), (saved) => {
+    change({ prefs: { ...state().prefs, ...saved }, goals: undefined });
+    actor.saved(undo ? undefined : previous);
+    if (!undo && state().page === page) go(state().returnTo || 'settings');
+  }, settingsError);
 }
 export function go(page: string) {
   if (page === 'appearance' || page === 'language') {
@@ -249,7 +245,7 @@ function snapshot(data: Snapshot, first: boolean, previous = state().savedHome) 
   if (!signedIn && state().signedIn) signOut('unauthorized');
   change({
     connected: true,
-    savedHome: rememberHome(activity, previous),
+    savedHome: work.rememberHome(activity, previous),
     checkingStudy: activity.kind === 'loading',
     prefs: settings,
     deckStatus: state().page === 'excludedDueDecks' ? state().deckStatus : undefined,
@@ -303,13 +299,10 @@ function invite(code: string) {
 }
 export function readSnapshot() {
   change({ status: '' });
-  void readHome().then(async (saved) => {
-    const data = await host.call<Snapshot>('connect');
-    snapshot(data, true, saved);
-  })
-    .catch(() => change({ status: 'Offline' }));
+  work.submit(work.connect(), ({ data, saved }) => snapshot(data, true, saved), () => change({ status: 'Offline' }));
 }
 export function connect() {
+  work = makeShellWork(host, Storage);
   actor = start(initial, (next) => state.set(next));
   const watcher = watchReleases(() => void checkRelease(false), () => post('studyTick'));
   watcher.active(true);
@@ -331,13 +324,13 @@ export function connect() {
       apkStatus: p.received === p.size ? 'verifyingUpdate' : p,
     }),
   );
-  cleanup(() => { agentAction('stop'); actor.stop(); });
+  cleanup(() => { agentAction('stop'); work.stop(); actor.stop(); });
   host.on<Snapshot>('snapshot', (s) => snapshot(s, false));
   host.on('back', back);
   host.on<State['activity']>('studyRead', (activity) => {
     if (!state().signedIn) return;
     const current = session;
-    void reportActivity(callFriends, activity).then((expired) => {
+    work.submit(reportActivity(callFriends, activity), (expired) => {
       if (expired && current === session) signOut('unauthorized');
     });
   });
@@ -375,7 +368,7 @@ export function agentAction(action: 'start' | 'stop' | 'approve' | 'deny') {
   if (!state().signedIn || !state().foreground || agentActive()) return;
   const current = ++run;
   agentView.set({ ...agentOff, status: 'connecting' });
-  void host.call<number>('action', { id: 'agentBegin' }).then((epoch) => {
+  work.submit(native('agentBegin', () => host.call<number>('action', { id: 'agentBegin' })), (epoch) => {
     if (run !== current) return;
     agent = makeAgentClient({
       request: (method, path, sessionId, body) => agentRequest(callFriends, method, path, sessionId, body),
@@ -399,7 +392,7 @@ export function agentAction(action: 'start' | 'stop' | 'approve' | 'deny') {
       },
     });
     agent.start();
-  }).catch(() => {
+  }, () => {
     if (run === current) agentView.set({ ...agentOff, status: 'disconnected' });
   });
 }
@@ -418,23 +411,24 @@ export const displayName = () => state().draft ?? state().board?.me?.name ?? '';
 function callFriends(id: string, value?: object) {
   return host.call<unknown>('friends', { id, value }, { timeout: id === 'credential' ? 0 : 90_000 });
 }
-export async function friends(id: string, value = '') {
+export function friends(id: string, value = '') {
   if (state().busy) return;
   if (id === 'forget' && state().socialStatus !== 'signoutFailed') return;
   const leaving = id === 'signout' || id === 'forget' || id === 'delete';
   if (leaving) agentAction('stop');
   const current = session;
   change({ busy: true, socialStatus: undefined, status: '', confirm: undefined });
-  try {
-    const result = await runFriends(callFriends, id, value, state().activity);
+  work.submit(runFriends(callFriends, id, value, state().activity), (result) => {
+    if (session === current) change({ busy: false });
     if (session !== current || 'cancelled' in result) return;
     if ('failure' in result) {
       change({ socialStatus: result.failure, signedIn: ('signedIn' in result && result.signedIn) || state().signedIn });
       return;
     }
     if ('signedOut' in result) {
-      const notice = result.expired && id === 'signout' ? 'signoutExpired'
-        : result.expired || !leaving ? 'unauthorized' : undefined;
+      const expired = 'expired' in result && result.expired;
+      const notice = expired && id === 'signout' ? 'signoutExpired'
+        : expired || !leaving ? 'unauthorized' : undefined;
       signOut(notice);
       return;
     }
@@ -450,7 +444,7 @@ export async function friends(id: string, value = '') {
       }
       return;
     }
-    if (!('friends' in result)) throw new Error('Missing leaderboard');
+    if (!('friends' in result)) return change({ socialStatus: 'friendsUnavailable' });
     const saved = id === 'profile' && displayName() === value;
     change({ signedIn: true, board: result, draft: saved ? undefined : state().draft });
     if ((id === 'accept' || id === 'preview') && state().code === value) {
@@ -462,144 +456,19 @@ export async function friends(id: string, value = '') {
       state().page === 'friends' &&
       /^[\w-]{22}$/.test(state().code)
     ) {
-      change({ busy: false });
-      await friends('preview', state().code);
+      friends('preview', state().code);
     }
-  } catch {
-    if (current === session) change({ socialStatus: id === 'signin' ? 'signInFailed' : 'friendsUnavailable' });
-  } finally {
-    if (current === session) change({ busy: false });
-  }
+  }, () => {
+    if (current === session) change({ busy: false, socialStatus: id === 'signin' ? 'signInFailed' : 'friendsUnavailable' });
+  });
 }
 export const build = () => runningPackage()?.build ?? shellInfo().build ?? bundledBuild;
 const mb = (bytes: number) => (bytes / 1_000_000).toFixed(1).replace('.', russian() ? ',' : '.');
-let lastCheck = 0;
-let sequence = 0;
-
-const canPrefetch = () => host.call<boolean>('canPrefetch', null).catch(() => false);
-const autoDownload = () => state().prefs.autoDownload !== 'off';
-
-async function stageInterface(ticket: number, manual: boolean) {
-  const permitted = async () => manual || (autoDownload() && await canPrefetch());
-  if (!(await permitted()) || ticket !== sequence) return;
-  const pkg = await checkForPackage();
-  if (!pkg || ticket !== sequence) return;
-  const plan = runUpdater({
-    op: 'stagePlan',
-    manual,
-    autoDownloadEnabled: autoDownload(),
-    prefetchAllowed: await permitted(),
-    packageBuild: pkg.build,
-    bundledBuild,
-    runningBuild: build(),
-    stagedBuild: state().stagedBuild ?? null,
-  });
-  if (!plan.stage || ticket !== sequence) return;
-  change({ downloadingBuild: pkg.build });
-  try {
-    await downloadPackage();
-    change({ stagedBuild: pkg.build, restartPrompt: true, otaFailure: undefined });
-  } catch {
-    if (manual && ticket === sequence) change({ otaFailure: 'download' });
-  } finally {
-    change({ downloadingBuild: undefined });
-  }
-}
-
-export async function checkRelease(manual = true) {
-  const { channel, updating, checking, ready, update: previous, apkStatus } = state();
-  const gate = runUpdater({
-    op: 'checkGate',
-    manual,
-    channel,
-    installedChannel,
-    now: Date.now(),
-    lastCheck,
-    updating: !!updating,
-    checking: !!checking,
-  });
-  if (!gate.run) return;
-  lastCheck = gate.lastCheck;
-  const ticket = ++sequence;
-  change({ checking: true, otaFailure: undefined, apkStatus: manual ? 'checking' : state().apkStatus });
-  try {
-    let apkFailed = false;
-    const update = await host.call<State['update'] | null>('check', channel, { timeout: 35_000 }).catch(() => {
-      apkFailed = true;
-      return null;
-    });
-    if (ticket !== sequence) return;
-    if (!update && channel === installedChannel && !ready) {
-      await stageInterface(ticket, manual).catch(() => {
-        if (manual && ticket === sequence) change({ otaFailure: 'check' });
-      });
-      if (ticket !== sequence) return;
-    }
-    const prefetchAllowed = !!update && channel === installedChannel && autoDownload() && (await canPrefetch());
-    if (ticket !== sequence) return;
-    const outcome = runUpdater({
-      op: 'checkOutcome',
-      manual,
-      channel,
-      installedChannel,
-      update: update ?? null,
-      previous: previous ?? null,
-      ready: !!ready,
-      prompt: !!state().prompt,
-      apkFailed,
-      autoDownloadEnabled: autoDownload(),
-      prefetchAllowed,
-      otaFailure: state().otaFailure ?? null,
-      stagedBuild: state().stagedBuild ?? null,
-    });
-    if (outcome.action === 'fail') throw new Error('Release check failed');
-    if (outcome.action === 'keep') {
-      change({ apkStatus });
-      return;
-    }
-    const next = outcome.update === null
-      ? undefined
-      : { ...outcome.update, notes: outcome.update.notes ?? undefined };
-    change({
-      update: next,
-      ready: outcome.ready,
-      prompt: outcome.prompt,
-      retry: outcome.retry,
-      apkStatus: outcome.apkStatus ?? undefined,
-    });
-    if (outcome.installAutomatic) await install(true);
-  } catch {
-    if (ticket === sequence && manual) change({ apkStatus: 'checkFailed' });
-  } finally {
-    if (ticket === sequence) change({ checking: false });
-  }
-}
-export function selectChannel(id: string) {
-  const decision = runUpdater({
-    op: 'channelSelect',
-    requested: id,
-    installed: installedChannel,
-    current: state().channel,
-    updating: !!state().updating,
-    downloadingBuild: state().downloadingBuild ?? null,
-    lastCheck,
-  });
-  if (!decision.run) return;
-  lastCheck = decision.lastCheck;
-  change({
-    channel: decision.channel,
-    update: undefined,
-    prompt: false,
-    ready: false,
-    checking: false,
-    retry: false,
-    apkStatus: undefined,
-  });
-  void checkRelease();
-}
-function restoreChannel() {
-  if (state().channel !== installedChannel && !state().updating) selectChannel(installedChannel);
-}
+const updates = makeUpdates({
+  host, state, change, installedChannel, bundledBuild, build, checkForPackage, downloadPackage,
+  launch: (job) => work.run(job),
+});
+export const { checkRelease, install, selectChannel, restoreChannel } = updates;
 export function releaseDetail() {
   const item = state().update;
   if (!item) return '';
@@ -634,15 +503,12 @@ export function apkMessage() {
       return t(status);
   }
 }
-export async function restartUpdate() {
+export function restartUpdate() {
   const { restarting, stagedBuild } = state();
   if (restarting || !stagedBuild) return;
   change({ restarting: true });
-  try {
-    await host.call('action', { id: 'restart' });
-  } catch {
-    change({ restarting: false, status: t('restartError') });
-  }
+  work.submit(native('restart', () => host.call('action', { id: 'restart' })), () => {},
+    () => change({ restarting: false, status: t('restartError') }));
 }
 export function updateLabel() {
   if (state().updating) return apkMessage() || t('downloading');
@@ -654,48 +520,4 @@ export function updateLabel() {
       : local('Switch to Beta', 'Перейти на бета-версию');
   }
   return local('Update', 'Обновить');
-}
-export async function install(prepare = false) {
-  const { update, updating, ready, channel } = state();
-  if (!update || updating) return;
-  sequence++;
-  const start = runUpdater({ op: 'installStart', ready: !!ready });
-  change({
-    updating: start.updating,
-    checking: start.checking,
-    progress: start.progress,
-    retry: start.retry,
-    apkStatus: start.apkStatus,
-  });
-  const finish = (outcome: 'prepared' | 'current' | 'permission' | 'downloaded' | 'failed') =>
-    runUpdater({ op: 'installOutcome', outcome, prepare, pageIsUpdates: state().page === 'updates' });
-  let done: ReturnType<typeof finish>;
-  try {
-    const result = await host.call<'prepared' | 'current' | 'permission' | 'ready'>(
-      'install',
-      { channel, version: update.version, prepare },
-      { timeout: 300_000 },
-    );
-    done = finish(
-      result === 'prepared' ? 'prepared'
-        : result === 'current' ? 'current'
-        : result === 'permission' ? 'permission'
-        : 'downloaded',
-    );
-    change({
-      ready: done.ready,
-      apkStatus: done.apkStatus ?? undefined,
-      retry: done.retry,
-      update: done.clearUpdate ? undefined : update,
-      prompt: done.clearPrompt ? false : state().prompt,
-    });
-    if (done.recheck) void Promise.resolve().then(() => checkRelease());
-  } catch {
-    done = finish('failed');
-    change({ ready: done.ready, apkStatus: done.apkStatus ?? undefined, retry: done.retry });
-  } finally {
-    change({ updating: false, progress: undefined });
-  }
-  // Keep the requested APK until Android returns from the install-permission screen.
-  if (done.restoreChannel) restoreChannel();
 }

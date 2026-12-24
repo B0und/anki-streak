@@ -6,6 +6,7 @@ import {
   type AgentCommand, agentSessionId, customCharacter, type CustomCharacter, phoneMessage,
   agentProtocolVersion as protocolVersion, agentRoutes as routes, theme, transparency, widgetPatch as agentPatch,
 } from './agentProtocol';
+import type { NativeFailure } from './native';
 import { themeOrder } from './themes';
 
 const inactivity = agentPolicy.inactivityMs;
@@ -32,7 +33,7 @@ export type AgentClientOptions = {
   created: (character: CustomCharacter) => void;
   characters: () => string[];
   read: () => { theme: string; transparency: number };
-  write: (patch: AgentPatch, sessionId: string, deadline: number) => Promise<AgentView>;
+  write: (patch: AgentPatch, sessionId: string, deadline: number) => Effect.Effect<AgentView, NativeFailure | Schema.SchemaError>;
   changed: (view: {
     status: 'off' | 'connecting' | 'waiting' | 'approval' | 'ready' | 'disconnected';
     client: string; code: string; recent: string; reason: 'expired' | 'paired' | 'conflict' | '';
@@ -272,7 +273,7 @@ export function makeAgentClient(options: AgentClientOptions) {
           return;
         }
         actor.send({ type: 'active' });
-        const written = yield* Effect.tryPromise(() => write(decoded.patch, sessionId, command.deadline)).pipe(
+        const written = yield* write(decoded.patch, sessionId, command.deadline).pipe(
           Effect.map((view) => ({ ok: true as const, view })),
           Effect.catch((error) => Effect.succeed({ ok: false as const, message: describe(error) })),
         );

@@ -12,14 +12,14 @@ import { serveMcp } from './mcp';
 
 const loginId = (token: string) => createHash('sha256').update(token).digest('hex');
 
-export async function makeAgentRoutes(
+export const makeAgentRoutes = Effect.fn('makeAgentRoutes')(function*(
   origin: string,
   db: Kysely<unknown>,
   account: (token: string) => Effect.Effect<{ readonly id: string } | null, FriendsAuthError>,
 ) {
-  const oauth = await makeAgentOAuth(db, origin, (id) => relay.revoke(id), (sessionId) => relay.paired(sessionId));
-  const transfers = makeTransfers();
-  const relay = makeAgentRelay({ pair: oauth.pair, onClose: oauth.unpair, origin, transfers });
+  const oauth = yield* makeAgentOAuth(db, origin, (id) => relay.revoke(id), (sessionId) => relay.paired(sessionId));
+  const transfers = yield* makeTransfers();
+  const relay = yield* makeAgentRelay({ pair: oauth.pair, onClose: oauth.unpair, origin, transfers });
 
   const handle = Effect.fnUntraced(function*(incoming: HttpServerRequest.HttpServerRequest) {
     const request = yield* HttpServerRequest.toWeb(incoming);
@@ -27,21 +27,21 @@ export async function makeAgentRoutes(
     if (path === '/mcp') {
       const source = request.headers.get('origin');
       if (source && source !== origin) return new Response(null, { status: 403 });
-      const grant = yield* Effect.tryPromise(() => oauth.authenticate(request));
+      const grant = yield* oauth.authenticate(request);
       if (!grant) {
         return new Response(null, { status: 401, headers: {
           'WWW-Authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`,
         } });
       }
-      return yield* Effect.tryPromise(() => serveMcp(request, (name, args) => {
+      return yield* serveMcp(request, (name, args) => {
         const scope = ['update_widget_settings', 'create_character', 'begin_character_upload'].includes(name) ? 'widget:write' : 'widget:read';
         if (name !== 'get_connection_status' && !grant.scope.split(' ').includes(scope)) {
-          return Promise.resolve({ status: 'insufficient_scope' });
+          return Effect.succeed({ status: 'insufficient_scope' });
         }
         return relay.tool(grant, name, args);
-      }));
+      });
     }
-    if (!path.startsWith('/v1/agent/')) return yield* Effect.tryPromise(() => oauth.handle(request));
+    if (!path.startsWith('/v1/agent/')) return yield* oauth.handle(request);
 
     const token = /^Bearer (\S+)$/iu.exec(request.headers.get('authorization') ?? '')?.[1];
     if (!token) return new Response(null, { status: 401 });
@@ -51,7 +51,7 @@ export async function makeAgentRoutes(
       relay.disconnect(login);
       return new Response(null, { status: 401 });
     }
-    return yield* Effect.tryPromise(() => relay.phone(request, user.id, login));
+    return yield* relay.phone(request, user.id, login);
   });
   const route = (incoming: HttpServerRequest.HttpServerRequest) => handle(incoming).pipe(
     Effect.map(HttpServerResponse.fromWeb),
@@ -66,9 +66,8 @@ export async function makeAgentRoutes(
     ),
     disconnect(token: string, id: string) {
       relay.disconnect(loginId(token));
-      return Effect.tryPromise(() => oauth.disconnect(id));
+      return oauth.disconnect(id);
     },
     transfer: transfers.handle,
-    close: () => { relay.dispose(); transfers.dispose(); },
   };
-}
+});

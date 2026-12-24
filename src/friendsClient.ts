@@ -201,16 +201,14 @@ const recover = Effect.fnUntraced(function*(call: Transport, id: string, error: 
   return yield* Effect.fail(error);
 });
 
-export function runFriends(call: Transport, id: string, value: string, activity: Activity): Promise<FriendsReply> {
-  return Effect.runPromise(
-    operation(call, id, value, activity).pipe(
-      Effect.catchTag('TransportFailure', (error) => recover(call, id, error)),
-    ),
+export function runFriends(call: Transport, id: string, value: string, activity: Activity) {
+  return operation(call, id, value, activity).pipe(
+    Effect.catchTag('TransportFailure', (error) => recover(call, id, error)),
   );
 }
 
 export function reportActivity(call: Transport, activity: Activity) {
-  return Effect.runPromise(report(call, activity).pipe(Effect.catch(() => Effect.succeed(undefined))));
+  return report(call, activity).pipe(Effect.catch(() => Effect.succeed(undefined)));
 }
 
 export { agentRequest } from './friendsTransport';

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
-import { Clock, Deferred, Duration, Effect, Exit, Result, Schema, Scope } from 'effect';
+import { Clock, Deferred, Effect, Result, Schedule, Schema } from 'effect';
 
 import { agentPolicy } from '../src/agentPolicy';
 
@@ -13,11 +13,10 @@ export type TransferTicket = {
 };
 
 export type AgentTransfers = {
-  open(sessionId: string, kind: TransferKind): TransferTicket | null;
+  open(sessionId: string, kind: TransferKind, now: number): TransferTicket | null;
   handle(request: Request): Promise<Response>;
-  available(sessionId: string, asset: string): boolean;
+  available(sessionId: string, asset: string, now: number): boolean;
   close(sessionId: string): void;
-  dispose(): void;
 };
 
 type StreamEvent =
@@ -73,11 +72,10 @@ function newToken() {
   return randomBytes(32).toString('base64url');
 }
 
-export function makeTransfers(): AgentTransfers {
+export const makeTransfers = Effect.fn('makeTransfers')(function*() {
   const transfers = new Map<string, Transfer>();
   const uploads = new Map<string, Transfer>();
   const downloads = new Map<string, Transfer>();
-  const scope = Scope.makeUnsafe();
   let disposed = false;
 
   function wakeConsumer(transfer: Transfer) {
@@ -143,31 +141,31 @@ export function makeTransfers(): AgentTransfers {
     settle(transfer, true);
   }
 
-  async function writeChunk(transfer: Transfer, chunk: Uint8Array): Promise<boolean> {
+  const writeChunk = Effect.fnUntraced(function*(transfer: Transfer, chunk: Uint8Array) {
     while (!transfer.aborted && transfer.slot !== null) {
       const waiter = Deferred.makeUnsafe<void, never>();
       transfer.producerWaiter = waiter;
-      await Effect.runPromise(Deferred.await(waiter));
+      yield* Deferred.await(waiter);
     }
     if (transfer.aborted || transfer.settled) return false;
     transfer.slot = chunk;
     wakeConsumer(transfer);
     return true;
-  }
+  });
 
-  function readChunk(transfer: Transfer): Promise<StreamEvent> {
-    if (transfer.aborted) return Promise.resolve({ kind: 'aborted' });
+  const readChunk = Effect.fnUntraced(function*(transfer: Transfer): Effect.fn.Return<StreamEvent> {
+    if (transfer.aborted) return { kind: 'aborted' };
     if (transfer.slot !== null) {
       const chunk = transfer.slot;
       transfer.slot = null;
       wakeProducer(transfer);
-      return Promise.resolve({ kind: 'chunk', chunk });
+      return { kind: 'chunk', chunk };
     }
-    if (transfer.producerDone) return Promise.resolve({ kind: 'end' });
+    if (transfer.producerDone) return { kind: 'end' };
     const waiter = Deferred.makeUnsafe<StreamEvent, never>();
     transfer.consumerWaiter = waiter;
-    return Effect.runPromise(Deferred.await(waiter));
-  }
+    return yield* Deferred.await(waiter);
+  });
 
   function watchAbort(transfer: Transfer, signal: AbortSignal) {
     if (signal.aborted) {
@@ -208,10 +206,9 @@ export function makeTransfers(): AgentTransfers {
     }
   }
 
-  function open(sessionId: string, kind: TransferKind): TransferTicket | null {
+  function open(sessionId: string, kind: TransferKind, now: number): TransferTicket | null {
     if (disposed || typeof sessionId !== 'string' || sessionId.length === 0) return null;
     if (kind !== 'portrait' && kind !== 'preview') return null;
-    const now = Effect.runSync(Clock.currentTimeMillis);
     sweepExpired(now);
     if (transfers.has(sessionId)) return null;
     if (transfers.size >= maxLiveTransfers) return null;
@@ -244,9 +241,9 @@ export function makeTransfers(): AgentTransfers {
     return { asset, uploadToken, downloadToken };
   }
 
-  function available(sessionId: string, asset: string) {
+  function available(sessionId: string, asset: string, now: number) {
     const current = transfers.get(sessionId);
-    return current?.asset === asset && current.expiresAt > Effect.runSync(Clock.currentTimeMillis)
+    return current?.asset === asset && current.expiresAt > now
       && !(current.kind === 'portrait' ? current.uploadClaimed : current.downloadClaimed);
   }
 
@@ -340,16 +337,13 @@ export function makeTransfers(): AgentTransfers {
           total += value.byteLength;
           if (total > transfer.maxBytes || total > length) {
             abortTransfer(transfer);
-            void reader.cancel().catch(() => undefined);
             return empty(total > transfer.maxBytes ? 413 : 400);
           }
           if (transfer.aborted) {
-            void reader.cancel().catch(() => undefined);
             return empty(410);
           }
-          const accepted = yield* Effect.promise(() => writeChunk(transfer, value));
+          const accepted = yield* writeChunk(transfer, value);
           if (!accepted) {
-            void reader.cancel().catch(() => undefined);
             return empty(410);
           }
         }
@@ -361,9 +355,9 @@ export function makeTransfers(): AgentTransfers {
         finishUpload(transfer);
         const success = yield* Deferred.await(transfer.completed);
         return empty(success ? 204 : 410);
-      }).pipe(Effect.ensuring(Effect.sync(() => {
+      }).pipe(Effect.ensuring(Effect.gen(function*() {
         cleanup();
-        void reader.cancel().catch(() => undefined);
+        yield* Effect.tryPromise(() => reader.cancel()).pipe(Effect.ignore);
       })));
     });
   });
@@ -399,7 +393,7 @@ export function makeTransfers(): AgentTransfers {
     if (transfer.aborted) return empty(410);
     const stream = new ReadableStream<Uint8Array>({
       async pull(controller) {
-        const event = await readChunk(transfer);
+        const event = await Effect.runPromise(readChunk(transfer));
         if (event.kind === 'chunk') {
           try {
             controller.enqueue(event.chunk);
@@ -466,24 +460,12 @@ export function makeTransfers(): AgentTransfers {
     transfers.clear();
     uploads.clear();
     downloads.clear();
-    try {
-      Effect.runSync(Scope.close(scope, Exit.void));
-    } catch {
-      // Finalizers run synchronously; a defect must not leak out of dispose.
-    }
   }
 
-  const sweep = Effect.forever(
-    Effect.gen(function*() {
-      yield* Effect.sleep(Duration.millis(sweepIntervalMs));
-      const now = yield* Clock.currentTimeMillis;
-      yield* Effect.sync(() => {
-        if (disposed) return;
-        sweepExpired(now);
-      });
-    }),
-  ).pipe(Effect.ignore);
-  Effect.runSync(Effect.provideService(Effect.forkScoped(sweep), Scope.Scope, scope));
-
-  return { open, handle, available, close, dispose };
-}
+  yield* Effect.addFinalizer(() => Effect.sync(dispose));
+  yield* Effect.forkScoped(Clock.currentTimeMillis.pipe(
+    Effect.tap((now) => Effect.sync(() => sweepExpired(now))),
+    Effect.repeat(Schedule.spaced(sweepIntervalMs)),
+  ));
+  return { open, handle, available, close } satisfies AgentTransfers;
+});

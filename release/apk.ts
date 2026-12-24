@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { capture, ReleaseError, run } from './command';
+import { Effect } from 'effect';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -15,11 +16,6 @@ interface ApkMetadata {
 }
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-
-function run(command: string[], env: Environment = process.env) {
-  const result = Bun.spawnSync(command, { cwd: root, env, stdout: 'inherit', stderr: 'inherit' });
-  if (result.exitCode !== 0) throw new Error(`${command[0]} exited with status ${result.exitCode}`);
-}
 
 export function releaseEnvironment(track: ReleaseTrack, metadata: ReleaseMetadata): Environment {
   const env: Environment = { ...process.env };
@@ -77,8 +73,8 @@ export function buildTools(env: Environment): string {
   return join(directory, newest);
 }
 
-export function inspectApk(tools: string, apk: string) {
-  const output = execFileSync(join(tools, 'aapt2'), ['dump', 'badging', apk], { encoding: 'utf8' });
+export const inspectApk = Effect.fn('Release.inspectApk')(function*(tools: string, apk: string) {
+  const output = yield* capture([join(tools, 'aapt2'), 'dump', 'badging', apk]);
   const line = output.split('\n', 1)[0] ?? '';
   const field = (name: string) => {
     const match = new RegExp(`(?:^| )${name}='([^']*)'`).exec(line);
@@ -91,48 +87,46 @@ export function inspectApk(tools: string, apk: string) {
     versionCode: Number(field('versionCode')),
     versionName: field('versionName'),
   };
-}
+});
 
-export function verifyApk(track: ReleaseTrack, metadata: ApkMetadata, env: Environment, apk: string) {
+export const verifyApk = Effect.fn('Release.verifyApk')(function*(track: ReleaseTrack, metadata: ApkMetadata, env: Environment, apk: string) {
   const tools = buildTools(env);
-  const certificates = execFileSync(join(tools, 'apksigner'), ['verify', '--print-certs', apk], {
-    cwd: root, env, encoding: 'utf8',
-  });
+  const certificates = yield* capture([join(tools, 'apksigner'), 'verify', '--print-certs', apk], env);
   const fingerprints = new Set(
     Array.from(certificates.matchAll(/certificate SHA-256 digest: ([0-9a-f]{64})/gi), (match) => match[1]?.toLowerCase()),
   );
   if (fingerprints.size !== 1 || !fingerprints.has(track.certificateSha256)) {
-    throw new Error(`APK certificate does not match the ${track.id} release key.`);
+    return yield* new ReleaseError({ message: `APK certificate does not match the ${track.id} release key.` });
   }
-  const actual = inspectApk(tools, apk);
+  const actual = yield* inspectApk(tools, apk);
   if (actual.applicationId !== track.applicationId) {
-    throw new Error(`APK applicationId ${actual.applicationId} does not match track ${track.id}: ${track.applicationId}`);
+    return yield* new ReleaseError({ message: `APK applicationId ${actual.applicationId} does not match track ${track.id}: ${track.applicationId}` });
   }
   if (actual.versionName !== metadata.version) {
-    throw new Error(`APK versionName ${actual.versionName} does not match release ${metadata.version}`);
+    return yield* new ReleaseError({ message: `APK versionName ${actual.versionName} does not match release ${metadata.version}` });
   }
   if (actual.versionCode !== metadata.versionCode) {
-    throw new Error(`APK versionCode ${actual.versionCode} does not match expected ${metadata.versionCode}`);
+    return yield* new ReleaseError({ message: `APK versionCode ${actual.versionCode} does not match expected ${metadata.versionCode}` });
   }
-  if (track.apkSizeCheck) run(['bun', track.apkSizeCheck, apk], env);
+  if (track.apkSizeCheck) yield* run(['bun', track.apkSizeCheck, apk], env);
   return actual;
-}
+});
 
-export function signApk(track: ReleaseTrack, metadata: ApkMetadata, env: Environment, out: string): string {
+export const signApk = Effect.fn('Release.signApk')(function*(track: ReleaseTrack, metadata: ApkMetadata, env: Environment, out: string) {
   const signing = signingDirectory();
   const unsignedApk = join(root, track.unsignedApk);
-  if (!existsSync(unsignedApk)) throw new Error(`Build the unsigned APK first: ${unsignedApk}`);
+  if (!existsSync(unsignedApk)) return yield* new ReleaseError({ message: `Build the unsigned APK first: ${unsignedApk}` });
   const apk = join(out, track.apk);
-  run([
+  yield* run([
     join(buildTools(env), 'apksigner'), 'sign',
     '--ks', join(signing, track.keystore),
     '--ks-pass', `file:${join(signing, track.keystorePassword)}`,
     '--out', apk,
     unsignedApk,
   ], env);
-  verifyApk(track, metadata, env, apk);
+  yield* verifyApk(track, metadata, env, apk);
   return apk;
-}
+});
 
 export function checksumText(apk: string, name: string): string {
   const digest = createHash('sha256').update(readFileSync(apk)).digest('hex');

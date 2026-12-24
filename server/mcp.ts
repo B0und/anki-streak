@@ -1,3 +1,4 @@
+import { Effect } from 'effect';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
@@ -5,7 +6,7 @@ import { z } from 'zod';
 import { agentPolicy } from '../src/agentPolicy';
 import { themeOrder } from '../src/themes';
 
-type Invoke<Result> = (name: string, args: unknown) => Promise<Result>;
+type Invoke<Result> = (name: string, args: unknown) => Effect.Effect<Result>;
 
 const instructions = [
   'Check get_connection_status before any operation.',
@@ -19,16 +20,18 @@ const instructions = [
   'Only report saved values confirmed by the phone. For an unknown outcome reconnect and read back before proposing another edit.',
 ].join(' ');
 
-export async function serveMcp<Result>(request: Request, invoke: Invoke<Result>) {
+export const serveMcp = Effect.fn('serveMcp')(function*<Result>(request: Request, invoke: Invoke<Result>) {
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
   const server = new McpServer({ name: 'anki-streak', version: '1.0.0' }, { instructions });
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined, enableJsonResponse: true,
   });
-  const call = async (name: string, args: unknown) => {
-    const result = await invoke(name, args);
-    return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
-  };
+  const call = (name: string, args: unknown) => Effect.runPromise(
+    invoke(name, args).pipe(Effect.map((result) => ({
+      content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+    }))),
+    { signal: request.signal },
+  );
   const id = z.string().min(1).max(128);
   const theme = z.union([z.enum(themeOrder), z.string().regex(/^custom-[0-9a-f]{32}$/u)]);
   const transparency = z.number().int().min(0).max(100);
@@ -73,10 +76,7 @@ export async function serveMcp<Result>(request: Request, invoke: Invoke<Result>)
       }).refine((value) => Object.keys(value).length > 0),
     }),
   }, (args) => call('update_widget_settings', args));
-  try {
-    await server.connect(transport);
-    return await transport.handleRequest(request);
-  } finally {
-    await server.close();
-  }
-}
+  yield* Effect.addFinalizer(() => Effect.tryPromise(() => server.close()).pipe(Effect.orDie));
+  yield* Effect.tryPromise(() => server.connect(transport));
+  return yield* Effect.tryPromise(() => transport.handleRequest(request));
+}, Effect.scoped);

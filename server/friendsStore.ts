@@ -59,28 +59,26 @@ export const makeFriendsRepositoryLayer = Layer.effect(
     // Better Auth migrations create the user table referenced by profile.
     yield* FriendsAuth;
 
-    yield* attempt(async () => {
-      await sql`PRAGMA foreign_keys = ON`.execute(db);
-      await sql`CREATE TABLE IF NOT EXISTS profile (
-        id TEXT PRIMARY KEY NOT NULL REFERENCES user(id) ON DELETE CASCADE,
-        name TEXT NOT NULL, sharing INTEGER NOT NULL CHECK (sharing IN (0, 1)),
-        streak INTEGER, observedAt INTEGER
-      )`.execute(db);
-      await sql`CREATE TABLE IF NOT EXISTS friendship (
-        firstId TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
-        secondId TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
-        PRIMARY KEY (firstId, secondId), CHECK (firstId < secondId)
-      )`.execute(db);
-      await sql`CREATE INDEX IF NOT EXISTS friendship_second ON friendship(secondId)`.execute(db);
-      await sql`CREATE TABLE IF NOT EXISTS friend_invite (
-        codeHash TEXT PRIMARY KEY NOT NULL, expiresAt INTEGER NOT NULL,
-        issuer TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
-        redeemedBy TEXT REFERENCES profile(id) ON DELETE CASCADE
-      )`.execute(db);
-      await sql`CREATE TABLE IF NOT EXISTS google_challenge (
-        nonceHash TEXT PRIMARY KEY NOT NULL, expiresAt INTEGER NOT NULL
-      )`.execute(db);
-    });
+    yield* attempt(() => sql`PRAGMA foreign_keys = ON`.execute(db));
+    yield* attempt(() => sql`CREATE TABLE IF NOT EXISTS profile (
+      id TEXT PRIMARY KEY NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, sharing INTEGER NOT NULL CHECK (sharing IN (0, 1)),
+      streak INTEGER, observedAt INTEGER
+    )`.execute(db));
+    yield* attempt(() => sql`CREATE TABLE IF NOT EXISTS friendship (
+      firstId TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
+      secondId TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
+      PRIMARY KEY (firstId, secondId), CHECK (firstId < secondId)
+    )`.execute(db));
+    yield* attempt(() => sql`CREATE INDEX IF NOT EXISTS friendship_second ON friendship(secondId)`.execute(db));
+    yield* attempt(() => sql`CREATE TABLE IF NOT EXISTS friend_invite (
+      codeHash TEXT PRIMARY KEY NOT NULL, expiresAt INTEGER NOT NULL,
+      issuer TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
+      redeemedBy TEXT REFERENCES profile(id) ON DELETE CASCADE
+    )`.execute(db));
+    yield* attempt(() => sql`CREATE TABLE IF NOT EXISTS google_challenge (
+      nonceHash TEXT PRIMARY KEY NOT NULL, expiresAt INTEGER NOT NULL
+    )`.execute(db));
 
     const board = Effect.fnUntraced(function*(id: string, asOf: number) {
       const { rows } = yield* attempt(() => sql<FriendRow>`

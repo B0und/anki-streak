@@ -1,9 +1,9 @@
+import { capture } from './command';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import { interfaceRevisionForBuild, type nshMetadataSchema } from './metadata';
 
 export const otaManifestSchema = Schema.StructWithRest(
@@ -43,16 +43,16 @@ export function readOtaManifest(dir: string, metadata: typeof nshMetadataSchema.
   return update;
 }
 
-export function verifyApkUpdaterConfig(apk: string, metadata: typeof nshMetadataSchema.Type) {
-  const embedded = execFileSync('unzip', ['-p', apk, 'assets/nsh/assets/nsh-updater.json'], { encoding: 'utf8' });
+export const verifyApkUpdaterConfig = Effect.fn('Release.verifyApkUpdaterConfig')(function*(apk: string, metadata: typeof nshMetadataSchema.Type) {
+  const embedded = yield* capture(['unzip', '-p', apk, 'assets/nsh/assets/nsh-updater.json']);
   assert.deepEqual(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(embedded), {
     id: metadata.id, version: metadata.version, build: metadata.build, ...metadata.updater,
   }, 'The APK embeds a different updater configuration.');
-}
+});
 
-export function verifyInterface(dir: string, metadata: typeof nshMetadataSchema.Type, apk?: string) {
+export const verifyInterface = Effect.fn('Release.verifyInterface')(function*(dir: string, metadata: typeof nshMetadataSchema.Type, apk?: string) {
   if (apk) {
-    verifyApkUpdaterConfig(join(dir, apk), metadata);
+    yield* verifyApkUpdaterConfig(join(dir, apk), metadata);
   }
   const { package: pkg } = readOtaManifest(dir, metadata);
   const name = apk ? 'interface.nshpkg' : `interface-${metadata.build}.nshpkg`;
@@ -61,4 +61,4 @@ export function verifyInterface(dir: string, metadata: typeof nshMetadataSchema.
   const bytes = readFileSync(join(dir, name));
   assert.equal(bytes.length, pkg.size, 'Package size differs from the signed manifest.');
   assert.equal(createHash('sha256').update(bytes).digest('hex'), pkg.sha256, 'Package digest differs from the signed manifest.');
-}
+});

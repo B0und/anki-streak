@@ -47,11 +47,12 @@ export function makeFriendsAuthLayer(config: {
         try: () => betterAuth(authOptions),
         catch: (cause) => new FriendsDatabaseError({ cause }),
       });
+      const migrations = yield* Effect.tryPromise({
+        try: () => getMigrations(authOptions),
+        catch: (cause) => new FriendsDatabaseError({ cause }),
+      });
       yield* Effect.tryPromise({
-        try: async () => {
-          const migrations = await getMigrations(authOptions);
-          await migrations.runMigrations();
-        },
+        try: () => migrations.runMigrations(),
         catch: (cause) => new FriendsDatabaseError({ cause }),
       });
 

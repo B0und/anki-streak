@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
-import { Option, Schema } from 'effect';
+import { Clock, Effect, Option, Schema, type Scope } from 'effect';
 import { type Kysely, sql } from 'kysely';
 
 import { agentPolicy } from '../src/agentPolicy';
@@ -217,27 +217,46 @@ function constantTimeEqual(left: string, right: string) {
   return leftBytes.length === rightBytes.length && timingSafeEqual(leftBytes, rightBytes);
 }
 
-async function readBoundedText(request: Request, limit: number): Promise<ReadText> {
+class InvalidOAuthOrigin extends Schema.TaggedError<InvalidOAuthOrigin>()('InvalidOAuthOrigin', {}) {}
+
+class OAuthStorageError extends Schema.TaggedError<OAuthStorageError>()('OAuthStorageError', {
+  cause: Schema.Defect(),
+}) {}
+
+const queryDatabase = <A>(query: () => Promise<A>) => Effect.tryPromise({
+  try: query,
+  catch: (cause) => new OAuthStorageError({ cause }),
+});
+
+class OAuthBodyError extends Schema.TaggedError<OAuthBodyError>()('OAuthBodyError', {
+  cause: Schema.Defect(),
+}) {}
+
+const readBody = <A>(read: () => Promise<A>) => Effect.tryPromise({
+  try: read,
+  catch: (cause) => new OAuthBodyError({ cause }),
+});
+
+const readBoundedText = Effect.fn('OAuth.readBoundedText')(function*(request: Request, limit: number): Effect.fn.Return<ReadText, OAuthBodyError, Scope.Scope> {
   const declared = request.headers.get('content-length');
   if (declared !== null && Number(declared) > limit) return { ok: false };
-  const reader = request.body?.getReader();
-  if (reader === undefined) return { ok: true, text: '' };
+  if (!request.body) return { ok: true, text: '' };
+  const body = request.body;
+  const reader = yield* Effect.acquireRelease(
+    Effect.try({ try: () => body.getReader(), catch: (cause) => new OAuthBodyError({ cause }) }),
+    (stream) => Effect.sync(() => stream.releaseLock()),
+  );
   const chunks: Uint8Array[] = [];
   let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value === undefined) continue;
-      total += value.byteLength;
-      if (total > limit) {
-        await reader.cancel();
-        return { ok: false };
-      }
-      chunks.push(value);
+  for (;;) {
+    const { done, value } = yield* readBody(() => reader.read());
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      yield* readBody(() => reader.cancel());
+      return { ok: false };
     }
-  } finally {
-    reader.releaseLock();
+    chunks.push(value);
   }
   const bytes = new Uint8Array(total);
   let offset = 0;
@@ -246,7 +265,7 @@ async function readBoundedText(request: Request, limit: number): Promise<ReadTex
     offset += chunk.byteLength;
   }
   return { ok: true, text: new TextDecoder().decode(bytes) };
-}
+}, Effect.scoped);
 
 function searchParamsToParameters(source: URLSearchParams) {
   const params: Parameters = new Map();
@@ -264,8 +283,8 @@ function parseFormBody(text: string) {
   return params;
 }
 
-async function readParameters(request: Request): Promise<BodyParameters> {
-  const text = await readBoundedText(request, MAX_BODY_BYTES);
+const readParameters = Effect.fn('OAuth.readParameters')(function*(request: Request): Effect.fn.Return<BodyParameters, OAuthBodyError> {
+  const text = yield* readBoundedText(request, MAX_BODY_BYTES);
   if (!text.ok) return { ok: false, response: oauthError('invalid_request', 'Request body is too large.') };
   const contentType = (request.headers.get('content-type') ?? '').split(';', 1)[0]?.trim().toLowerCase();
   if (contentType === 'application/json') {
@@ -281,7 +300,7 @@ async function readParameters(request: Request): Promise<BodyParameters> {
     return { ok: false, response: oauthError('invalid_request', 'Unsupported request content type.') };
   }
   return { ok: true, params: parseFormBody(text.text) };
-}
+});
 
 function metadataResponse(request: Request, body: unknown) {
   if (request.method === 'HEAD') {
@@ -302,13 +321,13 @@ function tokenResponse(accessToken: string, refreshToken: string, scope: string)
   });
 }
 
-export async function makeAgentOAuth(
+export const makeAgentOAuth = Effect.fn('makeAgentOAuth')(function*(
   db: Kysely<unknown>,
   origin: string,
   revoke: (grantId: string) => void,
   paired: (sessionId: string) => void,
 ) {
-  const parsedOrigin = new URL(origin);
+  const parsedOrigin = yield* Effect.try({ try: () => new URL(origin), catch: () => new InvalidOAuthOrigin() });
   if (
     (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:')
     || parsedOrigin.username !== ''
@@ -316,21 +335,21 @@ export async function makeAgentOAuth(
     || parsedOrigin.search !== ''
     || parsedOrigin.hash !== ''
   ) {
-    throw new Error('Agent OAuth origin must be an HTTP or HTTPS origin');
+    return yield* new InvalidOAuthOrigin();
   }
   const issuer = parsedOrigin.origin;
   const resource = `${issuer}/mcp`;
   const pairCodes = new Map<string, PairEntry>();
 
-  await sql`
+  yield* queryDatabase(() => sql`
     CREATE TABLE IF NOT EXISTS agent_oauth_client (
       id TEXT PRIMARY KEY NOT NULL,
       name TEXT NOT NULL,
       redirectUris TEXT NOT NULL,
       createdAt INTEGER NOT NULL
     )
-  `.execute(db);
-  await sql`
+  `.execute(db));
+  yield* queryDatabase(() => sql`
     CREATE TABLE IF NOT EXISTS agent_oauth_code (
       codeHash TEXT PRIMARY KEY NOT NULL,
       accountId TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
@@ -341,8 +360,8 @@ export async function makeAgentOAuth(
       resource TEXT NOT NULL,
       expiresAt INTEGER NOT NULL
     )
-  `.execute(db);
-  await sql`
+  `.execute(db));
+  yield* queryDatabase(() => sql`
     CREATE TABLE IF NOT EXISTS agent_oauth_grant (
       id TEXT PRIMARY KEY NOT NULL,
       accountId TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
@@ -355,32 +374,32 @@ export async function makeAgentOAuth(
       refreshExpiresAt INTEGER NOT NULL,
       createdAt INTEGER NOT NULL
     )
-  `.execute(db);
-  await sql`CREATE INDEX IF NOT EXISTS agent_oauth_code_account ON agent_oauth_code(accountId)`.execute(db);
-  await sql`CREATE INDEX IF NOT EXISTS agent_oauth_grant_account ON agent_oauth_grant(accountId)`.execute(db);
+  `.execute(db));
+  yield* queryDatabase(() => sql`CREATE INDEX IF NOT EXISTS agent_oauth_code_account ON agent_oauth_code(accountId)`.execute(db));
+  yield* queryDatabase(() => sql`CREATE INDEX IF NOT EXISTS agent_oauth_grant_account ON agent_oauth_grant(accountId)`.execute(db));
 
   function notifyRevoke(grantId: string) {
     safeRevoke(revoke, grantId);
   }
 
-  async function cleanupExpired(now: number) {
-    await sql`DELETE FROM agent_oauth_code WHERE expiresAt <= ${now}`.execute(db);
-    const { rows } = await sql<{ id: string }>`
+  const cleanupExpired = Effect.fn('OAuth.cleanupExpired')(function*(now: number) {
+    yield* queryDatabase(() => sql`DELETE FROM agent_oauth_code WHERE expiresAt <= ${now}`.execute(db));
+    const { rows } = yield* queryDatabase(() => sql<{ id: string }>`
       DELETE FROM agent_oauth_grant
       WHERE accessExpiresAt <= ${now} AND refreshExpiresAt <= ${now}
       RETURNING id
-    `.execute(db);
+    `.execute(db));
     for (const row of rows) notifyRevoke(row.id);
-  }
+  });
 
-  async function cleanupClients(now: number) {
-    await sql`
+  const cleanupClients = Effect.fn('OAuth.cleanupClients')(function*(now: number) {
+    yield* queryDatabase(() => sql`
       DELETE FROM agent_oauth_client
       WHERE createdAt <= ${now - CLIENT_TTL}
         AND NOT EXISTS (SELECT 1 FROM agent_oauth_grant WHERE clientId = agent_oauth_client.id)
         AND NOT EXISTS (SELECT 1 FROM agent_oauth_code WHERE clientId = agent_oauth_client.id)
-    `.execute(db);
-    await sql`
+    `.execute(db));
+    yield* queryDatabase(() => sql`
       DELETE FROM agent_oauth_client
       WHERE id IN (
         SELECT id FROM agent_oauth_client
@@ -389,8 +408,8 @@ export async function makeAgentOAuth(
         ORDER BY createdAt DESC
         LIMIT -1 OFFSET ${MAX_CLIENTS}
       )
-    `.execute(db);
-  }
+    `.execute(db));
+  });
 
   function prunePairCodes(now: number) {
     for (const [key, entry] of pairCodes) {
@@ -398,11 +417,10 @@ export async function makeAgentOAuth(
     }
   }
 
-  function pair(accountId: string, sessionId: string) {
+  function pair(accountId: string, sessionId: string, now: number) {
     if (typeof accountId !== 'string' || accountId.length === 0 || accountId.length > 256) {
       throw new Error('Invalid account id');
     }
-    const now = Date.now();
     prunePairCodes(now);
     for (const [key, entry] of pairCodes) {
       if (entry.accountId === accountId) pairCodes.delete(key);
@@ -418,16 +436,16 @@ export async function makeAgentOAuth(
     return { code, serverTime: now, pairingExpiresAt };
   }
 
-  async function findClient(clientId: string): Promise<{ id: string; name: string; redirectUris: string[] } | null> {
-    const { rows } = await sql<ClientRow>`
+  const findClient = Effect.fn('OAuth.findClient')(function*(clientId: string): Effect.fn.Return<{ id: string; name: string; redirectUris: string[] } | null, OAuthStorageError> {
+    const { rows } = yield* queryDatabase(() => sql<ClientRow>`
       SELECT id, name, redirectUris, createdAt FROM agent_oauth_client WHERE id = ${clientId}
-    `.execute(db);
+    `.execute(db));
     const row = rows[0];
     if (row === undefined) return null;
     const decoded = Schema.decodeUnknownOption(redirectUrisSchema)(row.redirectUris);
     if (Option.isNone(decoded)) return null;
     return { id: row.id, name: row.name, redirectUris: [...decoded.value] };
-  }
+  });
 
   type AuthorizeRequest = {
     clientId: string;
@@ -438,12 +456,12 @@ export async function makeAgentOAuth(
     scope: string;
   };
 
-  async function resolveAuthorize(params: Parameters): Promise<{ ok: true; value: AuthorizeRequest } | { ok: false; message: string }> {
+  const resolveAuthorize = Effect.fn('OAuth.resolveAuthorize')(function*(params: Parameters): Effect.fn.Return<{ ok: true; value: AuthorizeRequest } | { ok: false; message: string }, OAuthStorageError> {
     const clientId = params.get('client_id');
     if (clientId === undefined || clientId.length === 0 || clientId.length > 256) {
       return { ok: false, message: 'Missing or invalid client_id.' };
     }
-    const client = await findClient(clientId);
+    const client = yield* findClient(clientId);
     if (client === null) return { ok: false, message: 'Unknown OAuth client.' };
 
     const redirectUri = params.get('redirect_uri');
@@ -485,7 +503,7 @@ export async function makeAgentOAuth(
         scope,
       },
     };
-  }
+  });
 
   function authorizePage(
     request: AuthorizeRequest,
@@ -541,19 +559,19 @@ ${stateInput}
     });
   }
 
-  async function handleAuthorize(request: Request, url: URL) {
+  const handleAuthorize = Effect.fn('OAuth.handleAuthorize')(function*(request: Request, url: URL) {
     const query = searchParamsToParameters(url.searchParams);
     if (request.method === 'GET') {
-      const resolved = await resolveAuthorize(query);
+      const resolved = yield* resolveAuthorize(query);
       if (!resolved.ok) return errorPage(resolved.message, 400);
       return authorizePage(resolved.value);
     }
 
-    const body = await readParameters(request);
+    const body = yield* readParameters(request);
     if (!body.ok) return errorPage('Invalid authorization request.', 400);
     const params: Parameters = new Map(query);
     for (const [key, value] of body.params) params.set(key, value);
-    const resolved = await resolveAuthorize(params);
+    const resolved = yield* resolveAuthorize(params);
     if (!resolved.ok) return errorPage(resolved.message, 400);
     const auth = resolved.value;
 
@@ -575,7 +593,7 @@ ${stateInput}
     if (pairingCode.length === 0 || pairingCode.length > 256) {
       return authorizePage(auth, { error: 'Enter the pairing code shown in Agent mode on your phone.', status: 400 });
     }
-    const now = Date.now();
+    const now = yield* Clock.currentTimeMillis;
     const codeHash = hash(pairingCode.toUpperCase());
     const pairing = pairCodes.get(codeHash);
     prunePairCodes(now);
@@ -589,23 +607,23 @@ ${stateInput}
 
     paired(pairing.sessionId);
     const authCode = opaqueToken();
-    await cleanupExpired(now);
-    await sql`
+    yield* cleanupExpired(now);
+    yield* queryDatabase(() => sql`
       INSERT INTO agent_oauth_code (
         codeHash, accountId, clientId, redirectUri, codeChallenge, scope, resource, expiresAt
       ) VALUES (
         ${hash(authCode)}, ${pairing.accountId}, ${auth.clientId}, ${auth.redirectUri},
         ${auth.codeChallenge}, ${auth.scope}, ${resource}, ${now + AUTH_CODE_TTL}
       )
-    `.execute(db);
+    `.execute(db));
     return authorizationRedirect(auth, {
       code: authCode,
       ...(auth.state === null ? null : { state: auth.state }),
     });
-  }
+  });
 
-  async function handleRegister(request: Request) {
-    const text = await readBoundedText(request, MAX_BODY_BYTES);
+  const handleRegister = Effect.fn('OAuth.handleRegister')(function*(request: Request) {
+    const text = yield* readBoundedText(request, MAX_BODY_BYTES);
     if (!text.ok) return oauthError('invalid_client_metadata', 'Registration body is too large.');
     const decoded = Schema.decodeUnknownOption(registrationSchema, { onExcessProperty: 'ignore' })(text.text);
     if (Option.isNone(decoded)) {
@@ -643,15 +661,15 @@ ${stateInput}
       if (!redirectUris.includes(redirectUri)) redirectUris.push(redirectUri);
     }
 
-    const now = Date.now();
-    await cleanupExpired(now);
-    await cleanupClients(now);
+    const now = yield* Clock.currentTimeMillis;
+    yield* cleanupExpired(now);
+    yield* cleanupClients(now);
     const clientId = `client_${randomBytes(16).toString('base64url')}`;
     const clientName = sanitizeClientName(metadata.client_name);
-    await sql`
+    yield* queryDatabase(() => sql`
       INSERT INTO agent_oauth_client (id, name, redirectUris, createdAt)
       VALUES (${clientId}, ${clientName}, ${JSON.stringify(redirectUris)}, ${now})
-    `.execute(db);
+    `.execute(db));
     return respond({
       client_id: clientId,
       client_id_issued_at: Math.floor(now / 1000),
@@ -662,9 +680,9 @@ ${stateInput}
       response_types: responseTypes,
       ...(metadata.scope === undefined ? null : { scope: canonicalScope(metadata.scope) }),
     }, 201);
-  }
+  });
 
-  async function handleAuthorizationCode(params: Parameters, now: number) {
+  const handleAuthorizationCode = Effect.fn('OAuth.handleAuthorizationCode')(function*(params: Parameters, now: number) {
     const code = params.get('code');
     const redirectUri = params.get('redirect_uri');
     const clientId = params.get('client_id');
@@ -681,11 +699,11 @@ ${stateInput}
     if (requestedResource !== undefined && requestedResource !== resource) {
       return oauthError('invalid_target', 'Invalid resource.');
     }
-    const { rows } = await sql<CodeRow>`
+    const { rows } = yield* queryDatabase(() => sql<CodeRow>`
       DELETE FROM agent_oauth_code
       WHERE codeHash = ${hash(code)} AND expiresAt > ${now}
       RETURNING accountId, clientId, redirectUri, codeChallenge, scope, resource
-    `.execute(db);
+    `.execute(db));
     const row = rows[0];
     if (row === undefined) return oauthError('invalid_grant', 'Authorization code is invalid or expired.');
     if (row.clientId !== clientId || row.redirectUri !== redirectUri || row.resource !== resource) {
@@ -695,14 +713,14 @@ ${stateInput}
     if (!constantTimeEqual(computedChallenge, row.codeChallenge)) {
       return oauthError('invalid_grant', 'PKCE verification failed.');
     }
-    const client = await findClient(row.clientId);
+    const client = yield* findClient(row.clientId);
     if (client === null) return oauthError('invalid_grant', 'OAuth client no longer exists.');
 
-    await cleanupExpired(now);
+    yield* cleanupExpired(now);
     const accessToken = opaqueToken();
     const refreshToken = opaqueToken();
     const grantId = `grant_${randomBytes(16).toString('base64url')}`;
-    await sql`
+    yield* queryDatabase(() => sql`
       INSERT INTO agent_oauth_grant (
         id, accountId, clientId, clientName, scope,
         accessTokenHash, accessExpiresAt, refreshTokenHash, refreshExpiresAt, createdAt
@@ -711,21 +729,21 @@ ${stateInput}
         ${hash(accessToken)}, ${now + ACCESS_TOKEN_TTL},
         ${hash(refreshToken)}, ${now + REFRESH_TOKEN_TTL}, ${now}
       )
-    `.execute(db);
-    const { rows: excess } = await sql<{ id: string }>`
+    `.execute(db));
+    const { rows: excess } = yield* queryDatabase(() => sql<{ id: string }>`
       SELECT id FROM agent_oauth_grant
       WHERE accountId = ${row.accountId}
       ORDER BY createdAt DESC
       LIMIT -1 OFFSET ${MAX_GRANTS_PER_ACCOUNT}
-    `.execute(db);
+    `.execute(db));
     for (const old of excess) {
-      await sql`DELETE FROM agent_oauth_grant WHERE id = ${old.id}`.execute(db);
+      yield* queryDatabase(() => sql`DELETE FROM agent_oauth_grant WHERE id = ${old.id}`.execute(db));
       notifyRevoke(old.id);
     }
     return tokenResponse(accessToken, refreshToken, row.scope);
-  }
+  });
 
-  async function handleRefreshToken(params: Parameters, now: number) {
+  const handleRefreshToken = Effect.fn('OAuth.handleRefreshToken')(function*(params: Parameters, now: number) {
     const refreshToken = params.get('refresh_token');
     const clientId = params.get('client_id');
     const requestedResource = params.get('resource');
@@ -739,10 +757,10 @@ ${stateInput}
       return oauthError('invalid_target', 'Invalid resource.');
     }
     const oldRefreshHash = hash(refreshToken);
-    const { rows } = await sql<{ id: string; clientId: string; scope: string }>`
+    const { rows } = yield* queryDatabase(() => sql<{ id: string; clientId: string; scope: string }>`
       SELECT id, clientId, scope FROM agent_oauth_grant
       WHERE refreshTokenHash = ${oldRefreshHash} AND refreshExpiresAt > ${now}
-    `.execute(db);
+    `.execute(db));
     const row = rows[0];
     if (row === undefined || row.clientId !== clientId) {
       return oauthError('invalid_grant', 'Refresh token is invalid, expired or revoked.');
@@ -754,7 +772,7 @@ ${stateInput}
     }
     const accessToken = opaqueToken();
     const newRefreshToken = opaqueToken();
-    const { rows: updated } = await sql<{ id: string }>`
+    const { rows: updated } = yield* queryDatabase(() => sql<{ id: string }>`
       UPDATE agent_oauth_grant
       SET accessTokenHash = ${hash(accessToken)},
           accessExpiresAt = ${now + ACCESS_TOKEN_TTL},
@@ -764,46 +782,46 @@ ${stateInput}
       WHERE id = ${row.id} AND clientId = ${clientId}
         AND refreshTokenHash = ${oldRefreshHash} AND refreshExpiresAt > ${now}
       RETURNING id
-    `.execute(db);
+    `.execute(db));
     if (updated.length === 0) return oauthError('invalid_grant', 'Refresh token was already used or revoked.');
     return tokenResponse(accessToken, newRefreshToken, scope);
-  }
+  });
 
-  async function handleToken(request: Request) {
-    const body = await readParameters(request);
+  const handleToken = Effect.fn('OAuth.handleToken')(function*(request: Request) {
+    const body = yield* readParameters(request);
     if (!body.ok) return body.response;
     const grantType = body.params.get('grant_type');
-    const now = Date.now();
-    await cleanupExpired(now);
-    if (grantType === 'authorization_code') return handleAuthorizationCode(body.params, now);
-    if (grantType === 'refresh_token') return handleRefreshToken(body.params, now);
+    const now = yield* Clock.currentTimeMillis;
+    yield* cleanupExpired(now);
+    if (grantType === 'authorization_code') return yield* handleAuthorizationCode(body.params, now);
+    if (grantType === 'refresh_token') return yield* handleRefreshToken(body.params, now);
     return oauthError('unsupported_grant_type', 'Unsupported grant_type.');
-  }
+  });
 
-  async function handleRevoke(request: Request) {
-    const body = await readParameters(request);
+  const handleRevoke = Effect.fn('OAuth.handleRevoke')(function*(request: Request) {
+    const body = yield* readParameters(request);
     if (!body.ok) return body.response;
     const token = body.params.get('token');
     if (token === undefined || !TOKEN_PATTERN.test(token)) {
       return oauthError('invalid_request', 'Missing or invalid token.');
     }
     const clientId = body.params.get('client_id');
-    const { rows } = await sql<{ id: string; clientId: string }>`
+    const { rows } = yield* queryDatabase(() => sql<{ id: string; clientId: string }>`
       SELECT id, clientId FROM agent_oauth_grant
       WHERE accessTokenHash = ${hash(token)} OR refreshTokenHash = ${hash(token)}
       LIMIT 1
-    `.execute(db);
+    `.execute(db));
     const row = rows[0];
     if (row === undefined) return emptyResponse();
     if (clientId !== undefined && clientId !== row.clientId) {
       return oauthError('invalid_client', 'Token does not belong to this client.', 400);
     }
-    const { rows: deleted } = await sql<{ id: string }>`
+    const { rows: deleted } = yield* queryDatabase(() => sql<{ id: string }>`
       DELETE FROM agent_oauth_grant WHERE id = ${row.id} RETURNING id
-    `.execute(db);
+    `.execute(db));
     if (deleted.length > 0) notifyRevoke(row.id);
     return emptyResponse();
-  }
+  });
 
   function protectedResourceMetadata() {
     return {
@@ -831,59 +849,57 @@ ${stateInput}
     };
   }
 
-  async function handle(request: Request): Promise<Response> {
-    try {
-      const url = new URL(request.url);
-      let path = url.pathname;
-      if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1);
-      const method = request.method.toUpperCase();
+  const handle = Effect.fn('OAuth.handle')(function*(request: Request): Effect.fn.Return<Response, OAuthStorageError | OAuthBodyError> {
+    const url = new URL(request.url);
+    let path = url.pathname;
+    if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1);
+    const method = request.method.toUpperCase();
 
-      if (
-        path === '/.well-known/oauth-protected-resource'
-        || path === '/.well-known/oauth-protected-resource/mcp'
-      ) {
-        if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed('GET, HEAD');
-        return metadataResponse(request, protectedResourceMetadata());
-      }
-      if (
-        path === '/.well-known/oauth-authorization-server'
-        || path === '/.well-known/oauth-authorization-server/mcp'
-        || path === '/.well-known/openid-configuration'
-        || path === '/.well-known/openid-configuration/mcp'
-      ) {
-        if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed('GET, HEAD');
-        return metadataResponse(request, authorizationServerMetadata());
-      }
-      if (path === '/oauth/register') {
-        if (method !== 'POST') return methodNotAllowed('POST');
-        return await handleRegister(request);
-      }
-      if (path === '/oauth/authorize') {
-        if (method !== 'GET' && method !== 'POST') return methodNotAllowed('GET, POST');
-        return await handleAuthorize(request, url);
-      }
-      if (path === '/oauth/token') {
-        if (method !== 'POST') return methodNotAllowed('POST');
-        return await handleToken(request);
-      }
-      if (path === '/oauth/revoke') {
-        if (method !== 'POST') return methodNotAllowed('POST');
-        return await handleRevoke(request);
-      }
-      return respond({ error: 'not_found', error_description: 'Not found.' }, 404);
-    } catch {
-      return oauthError('server_error', 'The authorization server could not complete the request.', 500);
+    if (
+      path === '/.well-known/oauth-protected-resource'
+      || path === '/.well-known/oauth-protected-resource/mcp'
+    ) {
+      if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed('GET, HEAD');
+      return metadataResponse(request, protectedResourceMetadata());
     }
-  }
+    if (
+      path === '/.well-known/oauth-authorization-server'
+      || path === '/.well-known/oauth-authorization-server/mcp'
+      || path === '/.well-known/openid-configuration'
+      || path === '/.well-known/openid-configuration/mcp'
+    ) {
+      if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed('GET, HEAD');
+      return metadataResponse(request, authorizationServerMetadata());
+    }
+    if (path === '/oauth/register') {
+      if (method !== 'POST') return methodNotAllowed('POST');
+      return yield* handleRegister(request);
+    }
+    if (path === '/oauth/authorize') {
+      if (method !== 'GET' && method !== 'POST') return methodNotAllowed('GET, POST');
+      return yield* handleAuthorize(request, url);
+    }
+    if (path === '/oauth/token') {
+      if (method !== 'POST') return methodNotAllowed('POST');
+      return yield* handleToken(request);
+    }
+    if (path === '/oauth/revoke') {
+      if (method !== 'POST') return methodNotAllowed('POST');
+      return yield* handleRevoke(request);
+    }
+    return respond({ error: 'not_found', error_description: 'Not found.' }, 404);
+  }, Effect.catchTag(['OAuthStorageError', 'OAuthBodyError'], () => Effect.succeed(
+    oauthError('server_error', 'The authorization server could not complete the request.', 500),
+  )));
 
-  async function authenticate(request: Request): Promise<{ accountId: string; id: string; name: string; scope: string } | null> {
+  const authenticate = Effect.fn('OAuth.authenticate')(function*(request: Request): Effect.fn.Return<{ accountId: string; id: string; name: string; scope: string } | null, OAuthStorageError> {
     const authorization = request.headers.get('authorization');
     if (authorization === null) return null;
     const match = /^Bearer[ \t]+(\S+)$/i.exec(authorization.trim());
     const token = match?.[1];
     if (token === undefined || token.length > 512) return null;
-    const now = Date.now();
-    const { rows } = await sql<{
+    const now = yield* Clock.currentTimeMillis;
+    const { rows } = yield* queryDatabase(() => sql<{
       id: string;
       accountId: string;
       clientName: string;
@@ -894,31 +910,31 @@ ${stateInput}
       SELECT id, accountId, clientName, scope, accessExpiresAt, refreshExpiresAt
       FROM agent_oauth_grant
       WHERE accessTokenHash = ${hash(token)}
-    `.execute(db);
+    `.execute(db));
     const row = rows[0];
     if (row === undefined) return null;
     if (row.accessExpiresAt <= now) {
       if (row.refreshExpiresAt <= now) {
-        const { rows: deleted } = await sql<{ id: string }>`
+        const { rows: deleted } = yield* queryDatabase(() => sql<{ id: string }>`
           DELETE FROM agent_oauth_grant WHERE id = ${row.id} RETURNING id
-        `.execute(db);
+        `.execute(db));
         if (deleted.length > 0) notifyRevoke(row.id);
       }
       return null;
     }
     return { accountId: row.accountId, id: row.id, name: row.clientName, scope: row.scope };
-  }
+  });
 
-  async function disconnect(accountId: string) {
+  const disconnect = Effect.fn('OAuth.disconnect')(function*(accountId: string) {
     for (const [key, entry] of pairCodes) {
       if (entry.accountId === accountId) pairCodes.delete(key);
     }
-    const { rows: grants } = await sql<{ id: string }>`
+    const { rows: grants } = yield* queryDatabase(() => sql<{ id: string }>`
       DELETE FROM agent_oauth_grant WHERE accountId = ${accountId} RETURNING id
-    `.execute(db);
-    await sql`DELETE FROM agent_oauth_code WHERE accountId = ${accountId}`.execute(db);
+    `.execute(db));
+    yield* queryDatabase(() => sql`DELETE FROM agent_oauth_code WHERE accountId = ${accountId}`.execute(db));
     for (const grant of grants) notifyRevoke(grant.id);
-  }
+  });
 
   function unpair(sessionId: string | null) {
     for (const [key, entry] of pairCodes) {
@@ -927,4 +943,4 @@ ${stateInput}
   }
 
   return { pair, unpair, handle, authenticate, disconnect };
-}
+});

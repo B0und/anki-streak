@@ -23,10 +23,10 @@ const server = Effect.gen(function*() {
     return yield* new InvalidLeaderboardUrl({ message: 'LEADERBOARD_URL must be an HTTPS origin or a local HTTP origin' });
   }
   const transferPort = yield* Config.Port('TRANSFER_PORT').pipe(Config.withDefault(3001));
-  const { routes, transfer } = yield* Effect.acquireRelease(Effect.tryPromise(() => makeFriendsServer({
+  const { routes, transfer } = yield* makeFriendsServer({
     databasePath, url: url.origin, secret: Redacted.value(secret), googleClientId,
     googleClientSecret: Redacted.value(googleClientSecret),
-  })), (app) => Effect.orDie(Effect.tryPromise(app.close)));
+  });
   yield* Effect.acquireRelease(Effect.sync(() => Bun.serve({
     hostname, port: transferPort, maxRequestBodySize: agentPolicy.maxPortraitBytes, idleTimeout: 75, fetch: transfer,
   })), (listener) => Effect.promise(() => listener.stop(true)));

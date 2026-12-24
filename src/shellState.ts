@@ -93,9 +93,12 @@ export function watchReleases(check: () => void, refresh: () => void) {
   };
 }
 
-export { updateWidgetSettings, validGoal, saveGoals, savePreference, saveExclusions } from './widgetSettings';
+export { validGoal } from './widgetSettings';
 export { runUpdater } from './updater';
 export { agentRequest, runFriends, reportActivity, friendInviteLink } from './friendsClient';
 export { calculateStudy } from './study';
 export { makeAgentClient } from './agentClient';
 export type { CustomCharacter } from './agentProtocol';
+export { native } from './native';
+export { makeShellWork } from './shellWork';
+export { makeUpdates } from './shellUpdates';

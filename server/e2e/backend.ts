@@ -1,7 +1,7 @@
 // @effect-diagnostics unstableApiUsage:off -- This module shares the pinned HttpApi server setup used by Friends E2E.
 import { generateKeyPairSync, sign } from 'node:crypto';
 
-import { Layer } from 'effect';
+import { Effect, Exit, Layer, Scope } from 'effect';
 import { HttpRouter, HttpServer } from 'effect/http';
 
 import { makeFriendsServer } from '../friendsServer';
@@ -52,13 +52,20 @@ export function installGoogleFixtureFetch() {
 }
 
 export async function createFriendsBackend(url = 'http://127.0.0.1:8787') {
-  const app = await makeFriendsServer(fixtureConfig(url));
+  const scope = Scope.makeUnsafe();
+  const close = () => Effect.runPromise(Scope.close(scope, Exit.void));
+  const app = await Effect.runPromise(makeFriendsServer(fixtureConfig(url)).pipe(
+    Scope.provide(scope), Effect.onError(() => Scope.close(scope, Exit.void)),
+  ));
   const web = HttpRouter.toWebHandler(app.routes.pipe(Layer.provide(HttpServer.layerServices)), { disableLogger: true });
   return {
     handler: (request: Request) => new URL(request.url).pathname.startsWith('/v1/transfer/') ? app.transfer(request) : web.handler(request),
     async close() {
-      await web.dispose();
-      await app.close();
+      try {
+        await web.dispose();
+      } finally {
+        await close();
+      }
     },
   };
 }

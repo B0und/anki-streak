@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
-import { Clock, Deferred, Duration, Effect, Option, Result, Schema } from 'effect';
+import { Clock, Deferred, Duration, Effect, Option, Result, Schedule, Schema } from 'effect';
 
 import {
   agentCapabilities,
@@ -165,7 +165,7 @@ export type AgentToolResult =
 export type AgentRelayOptions = {
   readonly origin: string;
   readonly transfers: AgentTransfers;
-  readonly pair: (accountId: string, sessionId: string) => { code: string; serverTime: number; pairingExpiresAt: number };
+  readonly pair: (accountId: string, sessionId: string, now: number) => { code: string; serverTime: number; pairingExpiresAt: number };
 } & Partial<{
   onClose: (sessionId: string) => void;
   pollHoldMs: number;
@@ -259,7 +259,7 @@ function decodeBody<S extends Schema.Constraint>(request: Request, schema: S) {
   });
 }
 
-export function makeAgentRelay(options: AgentRelayOptions) {
+export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: AgentRelayOptions) {
   const origin = new URL(options.origin).origin;
   const transfers = options.transfers;
   const pollHoldMs = positive(options.pollHoldMs, 30_000);
@@ -354,11 +354,11 @@ export function makeAgentRelay(options: AgentRelayOptions) {
     if (flight.kind === 'stage' && !ok) session.assets.delete(transfer.asset);
   }
 
-  function transferReplay(session: Session, record: UploadRecord | PreviewRecord) {
+  function transferReplay(session: Session, record: UploadRecord | PreviewRecord, now: number) {
     const result = record.response;
     if (result.status === 'ok' || result.status === 'failed') return result;
     const asset = session.inFlight?.transfer?.asset;
-    return asset && transfers.available(session.id, asset) ? result : { status: 'pending' as const };
+    return asset && transfers.available(session.id, asset, now) ? result : { status: 'pending' as const };
   }
 
   function deliverWaiting(session: Session, command: Command) {
@@ -533,7 +533,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
         stages: 0,
         closed: false,
       };
-      const pairing = options.pair(accountId, sessionId);
+      const pairing = options.pair(accountId, sessionId, now);
       sessions.set(sessionId, session);
       accounts.set(accountId, session);
       return reply({ sessionId, ...pairing });
@@ -983,7 +983,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
             },
           };
         }
-        return { kind: 'result' as const, result: transferReplay(session, previous) };
+        return { kind: 'result' as const, result: transferReplay(session, previous, now) };
       }
       if (session.inFlight) {
         return { kind: 'result' as const, result: { status: 'busy' as const } };
@@ -1006,7 +1006,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
           result: { status: 'recheck_required' as const, message: 'Call get_connection_status again before uploading.' },
         };
       }
-      const opened = transfers.open(session.id, 'portrait');
+      const opened = transfers.open(session.id, 'portrait', now);
       if (!opened) return { kind: 'result' as const, result: { status: 'busy' as const } };
       const requestId = input.requestId;
       const deadline = now + transferTimeoutMs;
@@ -1186,7 +1186,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
             },
           };
         }
-        return { kind: 'result' as const, result: transferReplay(session, previous) };
+        return { kind: 'result' as const, result: transferReplay(session, previous, now) };
       }
       if (session.inFlight) {
         return { kind: 'result' as const, result: { status: 'busy' as const } };
@@ -1200,7 +1200,7 @@ export function makeAgentRelay(options: AgentRelayOptions) {
           result: { status: 'recheck_required' as const, message: 'Call get_connection_status again before rendering a preview.' },
         };
       }
-      const opened = transfers.open(session.id, 'preview');
+      const opened = transfers.open(session.id, 'preview', now);
       if (!opened) return { kind: 'result' as const, result: { status: 'busy' as const } };
       const requestId = input.requestId;
       const deadline = now + transferTimeoutMs;
@@ -1242,11 +1242,11 @@ export function makeAgentRelay(options: AgentRelayOptions) {
     return prepared.result;
   });
 
-  function phone(request: Request, accountId: string, loginId: string): Promise<Response> {
+  function phone(request: Request, accountId: string, loginId: string): Effect.Effect<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
     const method = request.method.toUpperCase();
-    if (disposed) return Promise.resolve(empty(503));
+    if (disposed) return Effect.succeed(empty(503));
     let effect: Effect.Effect<Response>;
     if (method === 'POST' && path === agentRoutes.connect) {
       effect = connectPhone(request, accountId, loginId);
@@ -1262,29 +1262,28 @@ export function makeAgentRelay(options: AgentRelayOptions) {
     } else {
       effect = Effect.succeed(empty(404));
     }
-    return Effect.runPromise(effect, { signal: request.signal }).catch(() => {
-      if (request.signal.aborted) return empty(method === 'GET' ? 204 : 499);
-      return empty(500);
-    });
+    return effect.pipe(Effect.catchCause(() => Effect.succeed(
+      empty(request.signal.aborted ? (method === 'GET' ? 204 : 499) : 500),
+    )));
   }
 
-  function tool(grant: Grant, name: string, args: unknown): Promise<AgentToolResult> {
-    if (disposed) return Promise.resolve(unavailable());
+  function tool(grant: Grant, name: string, args: unknown): Effect.Effect<AgentToolResult> {
+    if (disposed) return Effect.succeed(unavailable());
     switch (name) {
       case 'get_connection_status':
-        return Effect.runPromise(connectionStatus(grant, args));
+        return connectionStatus(grant, args);
       case 'get_widget_settings':
-        return Effect.runPromise(getWidgetSettings(grant, args));
+        return getWidgetSettings(grant, args);
       case 'update_widget_settings':
-        return Effect.runPromise(updateWidgetSettings(grant, args));
+        return updateWidgetSettings(grant, args);
       case 'begin_character_upload':
-        return Effect.runPromise(beginCharacterUpload(grant, args));
+        return beginCharacterUpload(grant, args);
       case 'create_character':
-        return Effect.runPromise(createCharacter(grant, args));
+        return createCharacter(grant, args);
       case 'preview_widget':
-        return Effect.runPromise(previewWidget(grant, args));
+        return previewWidget(grant, args);
       default:
-        return Promise.resolve({
+        return Effect.succeed({
           status: 'rejected',
           reason: 'unknown_tool',
           message: `Unknown tool: ${name}`,
@@ -1304,29 +1303,17 @@ export function makeAgentRelay(options: AgentRelayOptions) {
     }
   }
 
-  const sweepFiber = Effect.runFork(
-    Effect.forever(
-      Effect.gen(function*() {
-        yield* Effect.sleep(Duration.millis(sweepIntervalMs));
-        const now = yield* Clock.currentTimeMillis;
-        yield* Effect.sync(() => {
-          if (disposed) return;
-          for (const session of sessions.values()) {
-            expireSession(session, now);
-          }
-        });
-      }),
-    ).pipe(Effect.ignore),
-  );
-
-  function dispose() {
-    if (disposed) return;
+  yield* Effect.addFinalizer(() => Effect.sync(() => {
     disposed = true;
-    sweepFiber.interruptUnsafe();
     for (const session of sessions.values()) closeSession(session);
     sessions.clear();
     accounts.clear();
-  }
-
-  return { phone, tool, revoke, disconnect, paired, dispose };
-}
+  }));
+  yield* Effect.forkScoped(Clock.currentTimeMillis.pipe(
+    Effect.tap((now) => Effect.sync(() => {
+      for (const session of sessions.values()) expireSession(session, now);
+    })),
+    Effect.repeat(Schedule.spaced(sweepIntervalMs)),
+  ));
+  return { phone, tool, revoke, disconnect, paired };
+});

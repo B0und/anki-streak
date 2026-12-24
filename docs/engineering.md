@@ -17,6 +17,10 @@ The study reader checks the clock, goals, and deck exclusions before the final a
 
 ## Effect boundaries
 
+Use Effect for asynchronous workflows in the app, server, release CLI and widget tools. Keep promises at SDK callbacks, database transaction callbacks and process entry points. The `repo-policy/effect-workflows` lint rule checks named async workflows, Promise construction, chaining and concurrency.
+
+The [mounted shell](../src/shellWork.ts) owns a scoped fiber set. It loads the cached activity through Schema and connects to the host. [Update checks and installs](../src/shellUpdates.ts) share this lifetime. The [server](../server/friendsServer.ts) builds its layers in the caller’s scope, which also owns relay and transfer expiry jobs. [Release commands](../release/command.ts) retry only downloads.
+
 - Decode provider, network, and native responses with Effect Schema at their boundary. Derive domain types from the schemas and pass those types through callers. [Friends protocol](../src/friendsProtocol.ts) · [Android study reader](../host/src/main/java/StudyReader.kt)
 - Run Effect at actor or native entry points and pass through the caller's cancellation signal. Use scoped acquisition for resources that need cleanup. Keep frame callbacks and Android background jobs in their platform lifecycle. [Widget refresh](../host/src/main/java/Widgets.kt)
 - Keep one-time credential exchanges and invite redemption out of automatic retries. If a reply is lost, check the resulting state before attempting another write.

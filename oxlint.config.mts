@@ -44,6 +44,10 @@ export default defineConfig({
   overrides: [
     ...cloudflare.overrides ?? [],
     {
+      files: ['src/**/*.ts', 'native-shell/**/*.{ts,tsx}', 'server/*.ts', 'release/*.ts', 'tools/widget/*.ts'],
+      rules: { 'repo-policy/effect-workflows': 'error' },
+    },
+    {
       files: ['native-shell/**/*.tsx'],
       // NSH's compiler supplies If and Each to TSX without imports.
       rules: { 'react/jsx-no-undef': 'off' },

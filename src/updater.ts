@@ -128,7 +128,7 @@ const jobRequest = Schema.Struct({
   op: Schema.Literal('job'),
   outcome: Schema.Literals(['ok', 'io', 'cancelled', 'other']),
 });
-const updateSchema = Schema.Struct({
+export const updateSchema = Schema.Struct({
   version: Schema.String,
   size: nonNegativeInt,
   digest: Schema.String,

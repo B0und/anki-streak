@@ -1,28 +1,19 @@
 import { scores } from './scores';
 import { View, Text, computed, windowSize } from 'nsh';
-import { state, change, go, t, friends, copyText, russian, local, displayName, socialMessage, dismissConfirmation } from './store';
+import { msg, plural, type MessageDescriptor } from '@lingui/core/runtime-macro';
+import { state, change, go, t, friends, copyText, russian, displayName, socialMessage, dismissConfirmation } from './store';
 import { BottomSheet, Button, Card, Input, Label } from './ui';
 
 function days(n: number) {
-  const tail = n % 10,
-    teen = n % 100 >= 11 && n % 100 <= 14;
-  return (
-    n +
-    ' ' +
-    (russian()
-      ? !teen && tail === 1
-        ? 'день'
-        : !teen && tail >= 2 && tail <= 4
-          ? 'дня'
-          : 'дней'
-      : n === 1
-        ? 'day'
-        : 'days')
-  );
+  return t(msg`${plural({ count: n }, { one: '# day', other: '# days' })}`);
 }
 
 const board = computed(() => state().board);
 const signOutFailed = computed(() => state().socialStatus === 'signoutFailed');
+const headingMessages: Record<string, MessageDescriptor> = {
+  staleScores: msg`Older streaks`,
+  missingScores: msg`Waiting for streaks`,
+};
 function SocialNotice() {
   return (
     <If when={socialMessage()}>
@@ -39,18 +30,18 @@ export function SocialFeedback() {
       <View class="gap-2 bg-card px-4 py-1.5">
         <View class="flex-row items-center gap-2.5">
           <View class="flex-1"><SocialNotice /></View>
-          <Button label={t('done')} tap={() => change({ socialStatus: undefined, status: '' })} />
+          <Button label={t(msg`Done`)} tap={() => change({ socialStatus: undefined, status: '' })} />
         </View>
         <If when={signOutFailed()}>
           <View class="flex-row gap-2.5">
             <View style={{ flex: 2 }}>
               <Button
-                label={local('Sign out on this device only', 'Выйти только на этом устройстве')}
+                label={t(msg`Sign out on this device only`)}
                 tap={() => void friends('forget')}
               />
             </View>
             <View style={{ flex: 1 }}>
-              <Button primary label={local('Try again', 'Повторить')} tap={() => void friends('signout')} />
+              <Button primary label={t(msg`Try again`)} tap={() => void friends('signout')} />
             </View>
           </View>
         </If>
@@ -68,27 +59,27 @@ function Friends() {
     <View class="gap-3.5">
       <If when={!board() && !signOutFailed()}><SocialNotice /></If>
       <If when={board()}>
-        <Card title={t('profile')}>
+        <Card title={t(msg`Profile`)}>
           <Input
-            accessibilityLabel={t('displayName')}
-            placeholder={t('displayName')}
+            accessibilityLabel={t(msg`Display name`)}
+            placeholder={t(msg`Display name`)}
             value={displayName()}
             onChange={(value) => change({ draft: value })}
             maxLength={40}
           />
-          <Label value={t('sharingDetail')} />
+          <Label value={t(msg`Your friends can see your Anki streak. Your review history stays on your phone.`)} />
           <Button
-            label={t(board()?.me ? 'saveName' : 'createProfile')}
+            label={t(board()?.me ? msg`Save name` : msg`Create profile`)}
             disabled={state().busy || !displayName().trim() || displayName().trim() === board()?.me?.name}
             tap={() => void friends('profile', displayName())}
           />
         </Card>
         <If when={board()?.me}>
-          <Card title={t('invites')}>
-            <Button primary disabled={state().busy} label={t('shareInvite')} tap={() => void friends('invite')} />
+          <Card title={t(msg`Invites`)}>
+            <Button primary disabled={state().busy} label={t(msg`Share invite link`)} tap={() => void friends('invite')} />
             <If when={state().link}>
               <Button
-                label={t('copyLink')}
+                label={t(msg`Copy invite link`)}
                 tap={() => {
                   const link = state().link;
                   if (!link) return;
@@ -97,39 +88,39 @@ function Friends() {
                 }}
               />
             </If>
-            <Label value={t('inviteDetail')} />
+            <Label value={t(msg`Each invite link works once and expires in 24 hours.`)} />
             <Input
-              accessibilityLabel={t('code')}
-              placeholder={local('Invite code or link', 'Код или ссылка приглашения')}
+              accessibilityLabel={t(msg`Invite code`)}
+              placeholder={t(msg`Invite code or link`)}
               value={state().code}
               maxLength={100}
               onChange={(value) => change({ code: inviteCode(value) })}
             />
             <Button
-              label={t('checkCode')}
+              label={t(msg`Check code`)}
               disabled={state().busy || !/^[\w-]{22}$/.test(state().code)}
               tap={() => void friends('preview', state().code)}
             />
           </Card>
           <If when={!board()?.friends.length}>
-            <Label value={t('noFriends')} />
+            <Label value={t(msg`No friends yet.`)} />
           </If>
           <Each of={board()?.friends || []} key={(person) => person.id}>
             {(person) => (
               <Button
                 disabled={state().busy}
                 label={person().name}
-                detail={t('removeFriend')}
+                detail={t(msg`Remove`)}
                 tap={() => change({ confirm: { kind: 'remove', id: person().id, name: person().name } })}
               />
             )}
           </Each>
         </If>
       </If>
-      <Button disabled={state().busy} label={t('signOut')} tap={() => void friends('signout')} />
+      <Button disabled={state().busy} label={t(msg`Sign out`)} tap={() => void friends('signout')} />
       <Button
         disabled={state().busy}
-        label={t('deleteAccount')}
+        label={t(msg`Delete account`)}
         tap={() => change({ confirm: { kind: 'delete' } })}
       />
     </View>
@@ -142,13 +133,24 @@ function confirm() {
 }
 function confirmationTitle() {
   const request = state().confirm;
-  if (!request || request.kind === 'delete') return t('deleteAccount');
-  return t(request.kind === 'remove' ? 'confirmRemove' : 'confirmFriend').replace('{name}', request.name);
+  if (!request || request.kind === 'delete') return t(msg`Delete account`);
+  return request.kind === 'remove'
+    ? t(msg`Remove ${{ name: request.name }}?`)
+    : t(msg`Add ${{ name: request.name }} as a friend?`);
 }
-const confirmationCopy = {
-  accept: { action: 'acceptInvite', detail: 'inviteAcceptanceDetail' },
-  remove: { action: 'removeFriend', detail: 'removeDetail' },
-  delete: { action: 'deleteAccount', detail: 'deleteDetail' },
+const confirmationCopy: Record<string, { action: MessageDescriptor; detail: MessageDescriptor }> = {
+  accept: {
+    action: msg`Add friend`,
+    detail: msg`You’ll be able to see each other’s Anki streaks.`,
+  },
+  remove: {
+    action: msg`Remove`,
+    detail: msg`You’ll stop seeing each other’s streaks.`,
+  },
+  delete: {
+    action: msg`Delete account`,
+    detail: msg`This removes your profile, friends, and shared streak. Your AnkiDroid data stays on your phone.`,
+  },
 };
 const destructive = () => state().confirm?.kind !== 'accept';
 export function Confirmation() {
@@ -162,7 +164,7 @@ export function Confirmation() {
       <Label value={t(copy().detail)} />
       <View class="flex-row gap-2.5">
         <View class="flex-1">
-          <Button label={t('cancel')} tap={dismissConfirmation} />
+          <Button label={t(msg`Cancel`)} tap={dismissConfirmation} />
         </View>
         <View style={{ flex: 1.25 }}>
           <Button
@@ -182,19 +184,19 @@ function observation(at: number) {
   const day = digits(date.getDate());
   const month = digits(date.getMonth() + 1);
   const year = date.getFullYear();
-  const stamp = local(month + '/' + day + '/' + year, day + '.' + month + '.' + year);
-  return t('updated').replace('{time}', stamp + ' · ' + digits(date.getHours()) + ':' + digits(date.getMinutes()));
+  const stamp = russian() ? `${day}.${month}.${year}` : `${month}/${day}/${year}`;
+  return t(msg`Updated ${{ time: stamp + ' · ' + digits(date.getHours()) + ':' + digits(date.getMinutes()) }}`);
 }
 
 function Rankings() {
-  const people = computed(() => scores(board(), t('you')));
+  const people = computed(() => scores(board(), t(msg`You`)));
   return (
     <Card>
       <Each of={people()} key={(s) => s.friend.id}>
         {(s) => (
           <View class="gap-1.5">
             <If when={s().heading}>
-              <Label value={t(s().heading || '')} />
+              <Label value={t(headingMessages[s().heading || ''] ?? msg`Older streaks`)} />
             </If>
             <View class="min-h-14 flex-row items-center gap-2.5">
               <View class="flex-1 gap-0.5">
@@ -220,12 +222,12 @@ function Rankings() {
       </Each>
       <If when={!board()?.me?.report && state().activity.kind === 'ready'}>
         <View class="min-h-14 flex-row items-center gap-2.5">
-          <Text class="flex-1 font-bold text-card-foreground">{t('yourStreak')}</Text>
+          <Text class="flex-1 font-bold text-card-foreground">{t(msg`Your streak`)}</Text>
           <Text class="font-bold text-primary">{days(state().activity.streak ?? 0)}</Text>
         </View>
       </If>
       <If when={!board()?.friends.length}>
-        <Label value={t('emptyBoard')} />
+        <Label value={t(msg`Invite a friend to compare your Anki streaks.`)} />
       </If>
     </Card>
   );
@@ -235,7 +237,7 @@ function PendingBoard() {
   return (
     <Card>
       <If when={state().busy} else={<SocialNotice />}>
-        <View accessibilityLabel={t('loading')} accessibilityState={{ busy: true }} class="gap-3">
+        <View accessibilityLabel={t(msg`Loading friends…`)} accessibilityState={{ busy: true }} class="gap-3">
           <Each of={[0.55, 0.4, 0.62]} key="index">
             {(ratio) => (
               <View class="min-h-14 flex-row items-center gap-2.5">
@@ -263,11 +265,11 @@ export function Social() {
       when={state().signedIn}
       else={
         <Card>
-          <Label value={t('signInDetail')} />
+          <Label value={t(msg`Sign in to compare streaks with friends.`)} />
           <Button
             primary
-            label={t('google')}
-            busyLabel={state().busy ? local('Signing in…', 'Входим…') : undefined}
+            label={t(msg`Sign in with Google`)}
+            busyLabel={state().busy ? t(msg`Signing in…`) : undefined}
             tap={() => void friends('signin')}
           />
           <SocialNotice />
@@ -278,15 +280,15 @@ export function Social() {
         <View class="flex-row gap-2.5">
           <If when={ranking()}>
             <View class="flex-1">
-              <Button primary singleLine label={t('addFriends')} tap={() => go('friends')} />
+              <Button primary singleLine label={t(msg`Add friends`)} tap={() => go('friends')} />
             </View>
           </If>
           <View class="flex-1">
             <Button
               singleLine
               icon={ranking() && windowSize().width < 370 ? undefined : 'refresh-ccw'}
-              label={t('refresh')}
-              busyLabel={state().busy ? t('refreshing') : undefined}
+              label={t(msg`Refresh`)}
+              busyLabel={state().busy ? t(msg`Refreshing…`) : undefined}
               tap={() => void friends('load')}
             />
           </View>

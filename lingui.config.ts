@@ -4,7 +4,12 @@ import { formatter } from '@lingui/format-po';
 export default defineConfig({
   sourceLocale: 'en',
   locales: ['en', 'ru'],
-  catalogs: [{ path: '<rootDir>/src/locales/{locale}/messages', include: ['src'], exclude: ['src/locales/**'] }],
+  catalogs: [{
+    path: '<rootDir>/src/locales/{locale}/messages',
+    include: ['src', 'native-shell'],
+    exclude: ['src/locales/**', 'native-shell/generated/**', 'native-shell/.nsh/**'],
+  }],
+  compileNamespace: 'ts',
   format: formatter({ lineNumbers: false }),
   experimental: { runtimeMacro: true },
 });

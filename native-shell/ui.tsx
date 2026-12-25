@@ -9,7 +9,6 @@ import {
 } from 'nsh/base';
 import { Icon } from './art';
 import type { iconPaths } from './iconPaths';
-import { t } from './store';
 
 export const Portrait = nativeComponent<{ drawable: string }>('streak.portrait', { props: ['drawable'] });
 export const row = { flexDirection: 'row', alignItems: 'center', gap: 10 } as const;
@@ -317,8 +316,7 @@ export function Choices(p: {
   class?: string;
 }) {
   const variant = () => p.variant ?? 'segmented';
-  const displayLabel = (value: string) =>
-    p.label ? p.label(value) : value === 'en' ? 'English' : value === 'ru' ? 'Русский' : t(value);
+  const displayLabel = (value: string) => p.label ? p.label(value) : value;
   const accessible = (value: string) => p.accessibleLabel ? p.accessibleLabel(value) : displayLabel(value);
   const group = () => {
     switch (variant()) {

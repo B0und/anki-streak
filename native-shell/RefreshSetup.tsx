@@ -1,4 +1,5 @@
 import { View, Text, computed, type JSX } from 'nsh';
+import { msg } from '@lingui/core/runtime-macro';
 import { Button, Card, IconBadge, Label, StatusCard } from './ui';
 import { refreshBlocked, refreshWorking, state, change, post, openSettings, back, t } from './store';
 
@@ -15,17 +16,17 @@ function Status() {
       tone={refreshWorking() ? 'primary' : 'muted'}
       title={
         refreshWorking()
-          ? t('automaticRefreshOnTitle')
+          ? t(msg`Automatic refresh is on`)
           : refreshBlocked()
-            ? t('automaticRefreshBlockedTitle')
-            : t('automaticRefreshOffTitle')
+            ? t(msg`Android is blocking automatic refresh`)
+            : t(msg`Automatic refresh is off`)
       }
       detail={
         refreshWorking()
-          ? t('automaticRefreshOnDetail')
+          ? t(msg`Your widget now updates as soon as AnkiDroid opens or closes.`)
           : refreshBlocked()
-            ? t('automaticRefreshBlockedDetail')
-            : t('automaticRefreshOffDetail')
+            ? t(msg`The service is switched on, but Android has not allowed it to run yet. Follow these steps to unblock it.`)
+            : t(msg`Follow these steps so your widget updates as soon as AnkiDroid opens or closes.`)
       }
     />
   );
@@ -34,7 +35,7 @@ function Status() {
 function Progress() {
   return (
     <View
-      accessibilityLabel={t('setupStepOf').replace('{step}', String(currentStep())).replace('{total}', '3')}
+      accessibilityLabel={t(msg`Step ${{ step: currentStep() }} of ${{ total: 3 }}`)}
       class="gap-2 pt-0.5"
     >
       <View class="flex-row gap-1.5">
@@ -48,7 +49,7 @@ function Progress() {
         </Each>
       </View>
       <Text class="text-sm font-semibold text-muted-foreground">
-        {t('setupStepOf').replace('{step}', String(currentStep())).replace('{total}', '3')}
+        {t(msg`Step ${{ step: currentStep() }} of ${{ total: 3 }}`)}
       </Text>
     </View>
   );
@@ -71,13 +72,13 @@ function StepCard(p: { icon: 'refresh-ccw' | 'lock' | 'arrow-up-right'; title: s
 
 function TryStep() {
   return (
-    <StepCard icon="refresh-ccw" title={t('setupTryTitle')} detail={t('setupTryDetail')}>
-      <Label value={t('setupEnableFind')} />
+    <StepCard icon="refresh-ccw" title={t(msg`Try turning it on`)} detail={t(msg`Open Accessibility settings and try to turn on “Anki Streak automatic refresh”. Android will show a restricted-setting warning. Dismiss the warning and return to Anki Streak.`)}>
+      <Label value={t(msg`If you don’t see it, check under “Downloaded apps”.`)} />
       <Button
         primary
         icon="arrow-up-right"
         size="large"
-        label={t('openAccessibilitySettings')}
+        label={t(msg`Open Accessibility settings`)}
         tap={() => {
           change({ refreshStep: 2 });
           post('accessibility');
@@ -89,36 +90,36 @@ function TryStep() {
 
 function AllowStep() {
   return (
-    <StepCard icon="lock" title={t('setupAllowTitle')} detail={t('setupAllowDetail')}>
+    <StepCard icon="lock" title={t(msg`Allow restricted settings`)} detail={t(msg`Open App info, tap the ⋮ button at the top right, then tap “Allow restricted settings” and confirm if prompted.`)}>
       <Button
         primary
         icon="arrow-up-right"
         size="large"
-        label={t('openAppInfo')}
+        label={t(msg`Open App info`)}
         tap={() => {
           change({ refreshStep: 3 });
           openSettings();
         }}
       />
-      <Label value={t('setupAllowMissing')} />
-      <Button label={t('setupBackToStep1')} tap={() => change({ refreshStep: 1 })} />
+      <Label value={t(msg`The menu item only appears after you try turning the service on once. If it isn’t there, go back to step 1.`)} />
+      <Button label={t(msg`Back to step 1`)} tap={() => change({ refreshStep: 1 })} />
     </StepCard>
   );
 }
 
 function EnableStep() {
   return (
-    <StepCard icon="refresh-ccw" title={t('setupEnableTitle')} detail={t('setupEnableDetail')}>
-      <Label value={t('setupEnableFind')} />
+    <StepCard icon="refresh-ccw" title={t(msg`Turn on automatic refresh`)} detail={t(msg`Open Accessibility settings, turn on “Anki Streak automatic refresh”, then tap Allow. Your widget will update as soon as AnkiDroid opens or closes.`)}>
+      <Label value={t(msg`If you don’t see it, check under “Downloaded apps”.`)} />
       <Button
         primary
         icon="arrow-up-right"
         size="large"
-        label={t('openAccessibilitySettings')}
+        label={t(msg`Open Accessibility settings`)}
         tap={() => post('accessibility')}
       />
       <If when={restricted()}>
-        <Button label={t('setupBlockedStep2')} tap={() => change({ refreshStep: 2 })} />
+        <Button label={t(msg`Still blocked? Go back to step 2`)} tap={() => change({ refreshStep: 2 })} />
       </If>
     </StepCard>
   );
@@ -150,13 +151,13 @@ export function RefreshSetup() {
         when={state().accessibilityEnabled !== undefined}
         else={
           <Card>
-            <Label value={t('automaticRefreshUpdate')} />
+            <Label value={t(msg`Update Anki Streak to enable automatic refresh.`)} />
           </Card>
         }
       >
         <Status />
         <If when={refreshWorking()} else={<Guide />}>
-          <Label value={t('automaticRefreshDetail')} />
+          <Label value={t(msg`Refreshes the widget when AnkiDroid opens or closes. Only window changes are observed; screen content is not read.`)} />
         </If>
       </If>
       <If when={state().status}>
@@ -168,7 +169,7 @@ export function RefreshSetup() {
         primary={refreshWorking() || state().accessibilityEnabled === undefined}
         icon={refreshWorking() || state().accessibilityEnabled === undefined ? 'check' : undefined}
         size="large"
-        label={refreshWorking() || state().accessibilityEnabled === undefined ? t('setupDone') : t('notNow')}
+        label={refreshWorking() || state().accessibilityEnabled === undefined ? t(msg`Done`) : t(msg`Not now`)}
         tap={back}
       />
     </View>

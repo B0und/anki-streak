@@ -1,4 +1,5 @@
 import { View, Text } from 'nsh';
+import { msg } from '@lingui/core/runtime-macro';
 import { Button, Pressable } from './ui';
 import {
   state,
@@ -9,7 +10,6 @@ import {
   updateLabel,
   releaseDetail,
   apkMessage,
-  local,
   t,
 } from './store';
 
@@ -46,19 +46,19 @@ export function RestartNotice() {
         accessibilityLiveRegion="polite"
         class="flex-1 text-base font-bold text-card-foreground"
       >
-        {t('updateReady')}
+        {t(msg`Update ready`)}
       </Text>
       <Button
         variant="ghost"
         disabled={restartBusy()}
         busy={restartBusy()}
-        label={t('updateRestart')}
+        label={t(msg`Restart now`)}
         tap={() => void restartUpdate()}
       />
       <If when={state().restartPrompt}>
         <Button
           variant="ghost"
-          label={t('updateLater')}
+          label={t(msg`Later`)}
           tap={() => change({ restartPrompt: false })}
         />
       </If>
@@ -86,23 +86,23 @@ export function UpdateBar() {
         <Pressable
           variant="plain"
           class="min-h-12 flex-1 justify-center"
-          accessibilityLabel={t('updates')}
+          accessibilityLabel={t(msg`App updates`)}
           onPress={() => go('updates')}
         >
           <View class="justify-center">
             <Text class="text-base font-bold text-foreground">
               {state().retry
-                ? local('Download failed', 'Сбой загрузки')
+                ? t(msg`Download failed`)
                 : state().ready
-                  ? t('updateReady')
-                  : local('Update available', 'Доступно обновление')}
+                  ? t(msg`Update ready`)
+                  : t(msg`Update available`)}
             </Text>
             <Text class="text-sm text-muted-foreground">{releaseDetail()}</Text>
           </View>
         </Pressable>
         <Button
           variant="ghost"
-          label={t('updateLater')}
+          label={t(msg`Later`)}
           tap={() => change({ prompt: false })}
         />
       </View>

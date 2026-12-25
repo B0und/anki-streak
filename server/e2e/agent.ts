@@ -47,17 +47,38 @@ export async function connectHarness(origin: string, pairingCode: string) {
   equal(authorization.origin, origin);
   const consent = await fetch(authorization);
   equal(consent.status, 200);
-  ok((await consent.text()).includes('Maestro MCP'));
-  const body = new URLSearchParams(authorization.search);
+  const html = await consent.text();
+  ok(html.includes('Maestro MCP'));
+  const body = new URLSearchParams();
+  new HTMLRewriter().on('input[name="oauth_query"]', {
+    element(node) {
+      const value = node.getAttribute('value');
+      ok(value);
+      body.set('oauth_query', value.replaceAll('&amp;', '&'));
+    },
+  }).transform(html);
+  const signed = body.get('oauth_query');
+  ok(signed);
+  const endpoint = new URL(authorization.pathname, origin);
+  const changed = new URLSearchParams(signed);
+  changed.set('state', crypto.randomUUID());
+  const invalid = await fetch(endpoint, {
+    method: 'POST', body: new URLSearchParams({ decision: 'deny', oauth_query: changed.toString() }), redirect: 'manual',
+  });
+  equal(invalid.status, 400);
   body.set('decision', 'approve');
   body.set('pairing_code', pairingCode);
-  const redirect = await fetch(new URL(authorization.pathname, origin), { method: 'POST', body, redirect: 'manual' });
+  const redirect = await fetch(endpoint, { method: 'POST', body, redirect: 'manual' });
   equal(redirect.status, 302);
   const callback = new URL(redirect.headers.get('location') ?? '');
   equal(callback.searchParams.get('state'), state);
   const authorizationCode = callback.searchParams.get('code');
   ok(authorizationCode);
   equal(await auth(provider, { serverUrl, authorizationCode }), 'AUTHORIZED');
+  const issued = tokens?.refresh_token;
+  ok(issued);
+  equal(await auth(provider, { serverUrl }), 'AUTHORIZED');
+  ok(tokens?.refresh_token && tokens.refresh_token !== issued);
   const client = new Client({ name: 'Maestro MCP', version: '1' });
   await client.connect(new StreamableHTTPClientTransport(serverUrl, { authProvider: provider }));
   const call = async (name: string, args: object = {}) => {

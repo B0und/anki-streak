@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { hash, randomBytes } from 'node:crypto';
 
 import { Context, Effect, Layer, Schema } from 'effect';
 import { sql } from 'kysely';
@@ -18,10 +18,6 @@ export const hour = 3_600_000;
 export class FriendsStoreError extends Schema.TaggedError<FriendsStoreError>()('FriendsStoreError', {
   cause: Schema.Defect(),
 }) {}
-
-function hash(value: string) {
-  return createHash('sha256').update(value).digest('hex');
-}
 
 function sharedReport(row: ProfileRow): Report | null {
   return row.sharing && row.streak !== null && row.observedAt !== null
@@ -123,7 +119,7 @@ export const makeFriendsRepositoryLayer = Layer.effect(
         await sql`DELETE FROM friend_invite WHERE expiresAt <= ${now}`.execute(transaction);
         const { rows } = await sql`
           INSERT INTO friend_invite (codeHash, expiresAt, issuer)
-          SELECT ${hash(code)}, ${now + 24 * hour}, id FROM profile WHERE id = ${id} RETURNING issuer
+          SELECT ${hash('sha256', code)}, ${now + 24 * hour}, id FROM profile WHERE id = ${id} RETURNING issuer
         `.execute(transaction);
         return rows.length ? { code } : null;
       }));
@@ -132,7 +128,7 @@ export const makeFriendsRepositoryLayer = Layer.effect(
     const preview = Effect.fnUntraced(function*(id: string, code: string, now: number) {
       const { rows } = yield* attempt(() => sql<Pick<InviteRow, 'name' | 'redeemedBy'>>`
         SELECT p.name, i.redeemedBy FROM friend_invite i JOIN profile p ON p.id = i.issuer
-        WHERE codeHash = ${hash(code)} AND expiresAt > ${now} AND issuer <> ${id}
+        WHERE codeHash = ${hash('sha256', code)} AND expiresAt > ${now} AND issuer <> ${id}
           AND (i.redeemedBy IS NULL OR (i.redeemedBy = ${id} AND EXISTS (
             SELECT 1 FROM friendship WHERE firstId = min(i.issuer, i.redeemedBy) AND secondId = max(i.issuer, i.redeemedBy)
           )))
@@ -145,7 +141,7 @@ export const makeFriendsRepositoryLayer = Layer.effect(
       return yield* attempt(() => db.transaction().execute(async (transaction) => {
         const { rows: profiles } = await sql`SELECT id FROM profile WHERE id = ${id}`.execute(transaction);
         if (!profiles.length) return 'profileRequired';
-        const codeHash = hash(code);
+        const codeHash = hash('sha256', code);
         const { rows } = await sql<Pick<InviteRow, 'issuer' | 'redeemedBy'>>`
           SELECT issuer, redeemedBy FROM friend_invite
           WHERE codeHash = ${codeHash} AND expiresAt > ${now} AND issuer <> ${id}
@@ -179,7 +175,7 @@ export const makeFriendsRepositoryLayer = Layer.effect(
       return yield* attempt(() => db.transaction().execute(async (transaction) => {
         await sql`DELETE FROM google_challenge WHERE expiresAt <= ${now}`.execute(transaction);
         await sql`
-          INSERT INTO google_challenge (nonceHash, expiresAt) VALUES (${hash(nonce)}, ${now + 5 * 60_000})
+          INSERT INTO google_challenge (nonceHash, expiresAt) VALUES (${hash('sha256', nonce)}, ${now + 5 * 60_000})
         `.execute(transaction);
         return nonce;
       }));
@@ -187,7 +183,7 @@ export const makeFriendsRepositoryLayer = Layer.effect(
 
     const consumeNonce = Effect.fnUntraced(function*(nonce: string, now: number) {
       const { rows } = yield* attempt(() => sql`DELETE FROM google_challenge
-        WHERE nonceHash = ${hash(nonce)} AND expiresAt > ${now} RETURNING nonceHash`.execute(db));
+        WHERE nonceHash = ${hash('sha256', nonce)} AND expiresAt > ${now} RETURNING nonceHash`.execute(db));
       return rows.length === 1;
     });
 

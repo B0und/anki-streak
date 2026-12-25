@@ -27,17 +27,17 @@ import {
 } from './store';
 import { Button, Card, Choices, Label, row } from './ui';
 import { Icon } from './art';
-import { GoalEditor, goalsTitle } from './Goals';
+import { GoalEditor } from './Goals';
 import { RefreshSetup } from './RefreshSetup';
-import { Agent, agentSummary, agentTitle } from './Agent';
+import { Agent, agentSummary } from './Agent';
 import type { iconPaths } from './iconPaths';
 
 export function settingsTitle(page: string) {
   if (page === 'excludedDueDecks') return local('Review queue', 'Очередь повторений');
-  if (page === 'goals') return goalsTitle();
+  if (page === 'goals') return t('dailyQuests');
   if (page === 'rewards') return local('Celebrations', 'Празднования');
   if (page === 'refreshSetup') return t('refreshSetupTitle');
-  if (page === 'agent') return agentTitle();
+  if (page === 'agent') return local('Agent mode', 'Режим агента');
   return t(page);
 }
 const milestone = () => state().prefs.milestone || 'firstReview';
@@ -398,7 +398,7 @@ function Rewards() {
         />
       </If>
       <If when={['reviewTarget', 'newTarget'].includes(milestone())}>
-        <Button label={goalsTitle()} icon="pencil" tap={() => go('goals')} />
+        <Button label={t('dailyQuests')} icon="pencil" tap={() => go('goals')} />
       </If>
       <If when={milestone() === 'streakTarget'}>
         <Label value={local('Streak interval in days', 'Интервал в днях')} />

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Authorize Agent access</title>
+  <style>
+    body { margin: 0; background: #f5f5f4; color: #1c1917; font: 16px/1.5 system-ui,sans-serif; }
+    main { max-width: 32rem; margin: 3rem auto; padding: 1.5rem; background: #fff; border: 1px solid #d6d3d1; border-radius: 12px; }
+    h1 { font-size: 1.3rem; margin-top: 0; }
+    label { display: block; font-weight: 600; margin: 1rem 0 .35rem; }
+    input[type=text] { box-sizing: border-box; width: 100%; padding: .65rem; border: 1px solid #a8a29e; border-radius: 8px; font: inherit; }
+    .actions { display: flex; gap: .75rem; margin-top: 1.25rem; }
+    button { padding: .65rem 1rem; border-radius: 8px; border: 1px solid #57534e; background: #fff; font: inherit; cursor: pointer; }
+    button[value=approve] { background: #1c1917; color: #fff; }
+    .error { padding: .75rem; border-radius: 8px; background: #fef2f2; color: #991b1b; }
+    .detail { overflow-wrap: anywhere; color: #44403c; }
+    ul { padding-left: 1.25rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Authorize Agent access</h1>
+    <p class="error" role="alert"></p>
+    <section>
+      <p><strong id="client"></strong> wants to connect to your Anki Streak account.</p>
+      <p class="detail">After approval, your browser will return to <span id="redirect"></span>.</p>
+      <p>Requested access</p>
+      <ul>
+        <li data-scope="widget:read">View widget settings and previews of saved portraits with sample statistics (widget:read)</li>
+        <li data-scope="widget:write">Change widget appearance and import portraits (widget:write)</li>
+        <li data-scope="offline_access">Refresh access without repeating browser sign-in (offline_access)</li>
+      </ul>
+      <p>Open <strong>Anki Streak → Settings → Agent mode</strong> on your phone. Enter the one-time code here within five minutes. Never paste it into a chat.</p>
+      <p>You’ll approve this client on your phone before it can read or change your widget. Close the app to end the session.</p>
+      <form method="post" action="/oauth/authorize">
+        <input type="hidden" name="oauth_query">
+        <label for="pairing_code">Pairing code from Agent mode</label>
+        <input id="pairing_code" name="pairing_code" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="256">
+        <div class="actions">
+          <button type="submit" name="decision" value="approve">Approve access</button>
+          <button type="submit" name="decision" value="deny">Deny</button>
+        </div>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

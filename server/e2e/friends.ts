@@ -14,7 +14,7 @@ const plainFetch = globalThis.fetch;
 const googleToken = fixtureGoogleToken;
 const restoreFetch = installGoogleFixtureFetch();
 const backend = await createFriendsBackend('http://localhost:3000');
-const listener = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (request) => backend.handler(request) });
+const listener = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: backend.handler });
 type JsonFields = Readonly<Record<string, string | number | boolean | { streak: number; observedAt: number }>>;
 
 function request(path: string, method: string, status: number, token?: string, payload?: JsonFields) {

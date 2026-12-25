@@ -33,27 +33,26 @@ internal class Transport(private val origin: String, private val session: Sessio
     .put("status", status)
     .put("body", body ?: JSONObject.NULL)
 
-  private fun rejected() = reply(400, null)
 
   /** Sends one restricted request. A cancelled coroutine disconnects its connection. */
   suspend fun request(value: Map<*, *>): JSONObject {
     val requestId = (value["requestId"] as? String)?.takeIf { id -> id.matches(sessionId) }
     val method = value["method"] as? String
     val path = value["path"] as? String
-    if (requestId == null || method == null || path == null) return rejected()
-    val allowed = route(method, path) ?: return rejected()
+    if (requestId == null || method == null || path == null) return reply(400, null)
+    val allowed = route(method, path) ?: return reply(400, null)
     val header = value["sessionId"]
-    if (header != null && (header !is String || !header.matches(sessionId))) return rejected()
+    if (header != null && (header !is String || !header.matches(sessionId))) return reply(400, null)
     val body = when (val raw = value["body"]) {
       null -> null
       is JSONObject, is JSONArray -> raw.toString()
       else -> JSONObject.wrap(raw)?.toString()
     }
-    if (body != null && body.toByteArray().size > MAX_BODY) return rejected()
+    if (body != null && body.toByteArray().size > MAX_BODY) return reply(400, null)
     val credential = if (allowed.anonymous) null else session.current ?: return reply(401, null)
-    val job = currentCoroutineContext()[Job] ?: return rejected()
+    val job = currentCoroutineContext()[Job] ?: return reply(400, null)
     val call = Call(job)
-    if (calls.putIfAbsent(requestId, call) != null) return rejected()
+    if (calls.putIfAbsent(requestId, call) != null) return reply(400, null)
     try {
       return withContext(Dispatchers.IO) {
         val connection = URL(origin + path).openConnection() as HttpURLConnection

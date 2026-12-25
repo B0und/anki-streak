@@ -1,5 +1,5 @@
 // @effect-diagnostics unstableApiUsage:off -- Uses the same pinned HttpRouter as the account API.
-import { createHash } from 'node:crypto';
+import { hash } from 'node:crypto';
 import { Effect, Layer } from 'effect';
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { FriendsDatabase } from './friendsDatabase';
@@ -10,12 +10,10 @@ import { makeAgentRelay } from './agentRelay';
 import { FriendsAuth } from './friendsAuth';
 import { serveMcp } from './mcp';
 
-const loginId = (token: string) => createHash('sha256').update(token).digest('hex');
-
-export const makeAgentRoutes = Effect.fn('makeAgentRoutes')(function*(origin: string) {
+export const makeAgentRoutes = Effect.fn('makeAgentRoutes')(function*(origin: string, secret: string) {
   const { db } = yield* FriendsDatabase;
   const { currentAccount: account } = yield* FriendsAuth;
-  const oauth = yield* makeAgentOAuth(db, origin, (id) => relay.revoke(id), (sessionId) => relay.paired(sessionId));
+  const oauth = yield* makeAgentOAuth(db, origin, secret, (id) => relay.revoke(id), (sessionId) => relay.paired(sessionId));
   const transfers = yield* AgentTransfers;
   const relay = yield* makeAgentRelay({ pair: oauth.pair, onClose: oauth.unpair, origin });
 
@@ -44,7 +42,7 @@ export const makeAgentRoutes = Effect.fn('makeAgentRoutes')(function*(origin: st
     const token = /^Bearer (\S+)$/iu.exec(request.headers.get('authorization') ?? '')?.[1];
     if (!token) return new Response(null, { status: 401 });
     const user = yield* account(token);
-    const login = loginId(token);
+    const login = hash('sha256', token);
     if (!user) {
       relay.disconnect(login);
       return new Response(null, { status: 401 });
@@ -66,7 +64,7 @@ export const makeAgentRoutes = Effect.fn('makeAgentRoutes')(function*(origin: st
       HttpRouter.add('*', '/.well-known/*', route),
     ),
     disconnect(token: string, id: string) {
-      relay.disconnect(loginId(token));
+      relay.disconnect(hash('sha256', token));
       return oauth.disconnect(id);
     },
     transfer: transfers.handle,

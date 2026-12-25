@@ -32,6 +32,7 @@
     "refs:sync": "Check out pinned upstream examples into .agent_sources/."
   },
   "dependencies": {
+    "@better-auth/oauth-provider": "1.7.31",
     "@effect/platform-bun": "4.2.1",
     "@formatjs/intl-getcanonicallocales": "4.0.2",
     "@formatjs/intl-locale": "5.6.1",

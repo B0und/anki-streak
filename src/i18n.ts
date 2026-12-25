@@ -9,13 +9,9 @@ import { setupI18n } from '@lingui/core';
 import { messages as en } from './locales/en/messages';
 import { messages as ru } from './locales/ru/messages';
 
-const locales = {
+export const locales = {
   en: setupI18n({ locale: 'en', messages: { en } }),
   ru: setupI18n({ locale: 'ru', messages: { ru } }),
 };
 
 export type Language = keyof typeof locales;
-
-export function getI18n(language: Language) {
-  return locales[language];
-}

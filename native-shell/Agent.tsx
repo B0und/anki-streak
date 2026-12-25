@@ -16,11 +16,6 @@ import {
 
 const mcpUrl = 'https://192.145.45.73/mcp';
 const active = () => ['connecting', 'waiting', 'approval', 'ready'].includes(agentView().status);
-const client = () => agentView().client;
-
-export function agentTitle() {
-  return local('Agent mode', 'Режим агента');
-}
 
 export function agentSummary() {
   switch (agentView().status) {
@@ -131,8 +126,8 @@ function Status() {
           {title()}
         </Text>
         <Label value={detail()} />
-        <If when={client() && agentView().status !== 'off'}>
-          <Text style={{ fontSize: 13, color: c().muted }}>{local('Client: ', 'Клиент: ') + client()}</Text>
+        <If when={agentView().client && agentView().status !== 'off'}>
+          <Text style={{ fontSize: 13, color: c().muted }}>{local('Client: ', 'Клиент: ') + agentView().client}</Text>
         </If>
       </View>
     </View>
@@ -157,7 +152,7 @@ function Approval() {
         </View>
         <View style={{ flex: 1, gap: 2 }}>
           <Text style={{ fontWeight: '700', fontSize: 16, color: c().text }}>
-            {client() || local('Unknown client', 'Неизвестный клиент')}
+            {agentView().client || local('Unknown client', 'Неизвестный клиент')}
           </Text>
           <Label value={local('Can change your widget, import images and preview your saved portraits with sample statistics.', 'Может менять виджет, добавлять изображения и просматривать сохранённые портреты с вымышленной статистикой.')} />
         </View>

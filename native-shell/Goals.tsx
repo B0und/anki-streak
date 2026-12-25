@@ -5,7 +5,6 @@ import { state, change, back, go, applyGoals, targets, defaults, local, t, color
 import { validGoal as valid } from './generated/actor';
 import type { Goals } from './state';
 
-export const goalsTitle = () => t('dailyQuests');
 const label = (id: keyof Goals) =>
   id === 'reviewTarget' ? local('Reviews', 'Повторения') : local('New cards', 'Новые карты');
 const fields = ['reviewTarget', 'newTarget'] as const;

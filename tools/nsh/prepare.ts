@@ -1,6 +1,6 @@
 import config from '../../native-shell/nsh.json';
 import { mkdirSync } from 'node:fs';
-import { getI18n } from '../../src/i18n';
+import { locales } from '../../src/i18n';
 import { messages } from '../../src/messages';
 import { social } from '../../src/friendsMessages';
 import { characterPalettes } from '../../src/character-palettes';
@@ -23,7 +23,7 @@ await Bun.write(
   "export * from '../../src/shellState';\nexport type { FriendsReply } from '../../src/friendsClient';\n",
 );
 function labels(locale: 'en' | 'ru') {
-  const i18n = getI18n(locale);
+  const i18n = locales[locale];
   return {
     ...Object.fromEntries(
       Object.entries({ ...messages, ...social }).flatMap(([key, message]) =>
@@ -65,7 +65,7 @@ export const palettes = ${JSON.stringify(characterPalettes)};`,
 
 // Both Android widget surfaces use the app's original palettes, portrait ratios and translations.
 function widgetLabels(locale: 'en' | 'ru') {
-  const i18n = getI18n(locale);
+  const i18n = locales[locale];
   const values = { count: '{count}', reviews: '{reviews}', learned: '{learned}' };
   return Object.fromEntries(
     Object.entries(messages)

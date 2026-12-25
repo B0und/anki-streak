@@ -50,22 +50,6 @@ const noStore = {
   pragma: 'no-cache',
 } as const;
 
-function resolve<A>(deferred: Deferred.Deferred<A, never>, value: A) {
-  Deferred.doneUnsafe(deferred, Effect.succeed(value));
-}
-
-function empty(status: number, headers?: Record<string, string>) {
-  return new Response(null, { status, headers: headers ? { ...noStore, ...headers } : noStore });
-}
-
-function newAsset() {
-  return randomBytes(24).toString('base64url');
-}
-
-function newToken() {
-  return randomBytes(32).toString('base64url');
-}
-
 export const transferLayer = Layer.effect(AgentTransfers, Effect.gen(function*() {
   const transfers = new Map<string, Transfer>();
   const uploads = new Map<string, Transfer>();
@@ -80,7 +64,7 @@ export const transferLayer = Layer.effect(AgentTransfers, Effect.gen(function*()
     if (downloads.get(transfer.downloadToken) === transfer) downloads.delete(transfer.downloadToken);
     for (const cleanup of transfer.cleanups) cleanup();
     transfer.cleanups.length = 0;
-    resolve(transfer.completed, ok);
+    Deferred.doneUnsafe(transfer.completed, Effect.succeed(ok));
   }
 
   function abortTransfer(transfer: Transfer) {
@@ -110,14 +94,14 @@ export const transferLayer = Layer.effect(AgentTransfers, Effect.gen(function*()
 
   function uniqueToken() {
     for (;;) {
-      const token = newToken();
+      const token = randomBytes(32).toString('base64url');
       if (!uploads.has(token) && !downloads.has(token)) return token;
     }
   }
 
   function uniqueAsset() {
     for (;;) {
-      const asset = newAsset();
+      const asset = randomBytes(24).toString('base64url');
       let taken = false;
       for (const transfer of transfers.values()) {
         if (transfer.asset === asset) {
@@ -175,65 +159,65 @@ export const transferLayer = Layer.effect(AgentTransfers, Effect.gen(function*()
   const upload = Effect.fn('Transfer.upload')(function*(request: Request, token: string) {
     const now = yield* Clock.currentTimeMillis;
     const prepared = yield* Effect.sync(() => {
-      if (disposed) return { kind: 'response' as const, response: empty(503) };
+      if (disposed) return 503;
       const transfer = uploads.get(token);
       if (!transfer) {
-        return { kind: 'response' as const, response: empty(downloads.has(token) ? 405 : 404) };
+        return downloads.has(token) ? 405 : 404;
       }
       if (transfer.settled || transfer.aborted) {
-        return { kind: 'response' as const, response: empty(410) };
+        return 410;
       }
       if (now >= transfer.expiresAt) {
         abortTransfer(transfer);
-        return { kind: 'response' as const, response: empty(410) };
+        return 410;
       }
       if (transfer.uploadClaimed) {
-        return { kind: 'response' as const, response: empty(409) };
+        return 409;
       }
       const lengthHeader = request.headers.get('content-length');
       if (lengthHeader === null) {
         abortTransfer(transfer);
-        return { kind: 'response' as const, response: empty(411) };
+        return 411;
       }
       const trimmed = lengthHeader.trim();
       if (!/^\d+$/.test(trimmed)) {
         abortTransfer(transfer);
-        return { kind: 'response' as const, response: empty(400) };
+        return 400;
       }
       const length = Number(trimmed);
       if (!Number.isSafeInteger(length) || length < 1) {
         abortTransfer(transfer);
-        return { kind: 'response' as const, response: empty(400) };
+        return 400;
       }
       if (length > transfer.maxBytes) {
         abortTransfer(transfer);
-        return { kind: 'response' as const, response: empty(413) };
+        return 413;
       }
       const encoding = request.headers.get('content-encoding');
       if (encoding !== null && encoding.trim().toLowerCase() !== 'identity') {
         abortTransfer(transfer);
-        return { kind: 'response' as const, response: empty(415) };
+        return 415;
       }
       if (request.headers.has('transfer-encoding')) {
         abortTransfer(transfer);
-        return { kind: 'response' as const, response: empty(415) };
+        return 415;
       }
       const body = request.body;
       if (body === null) {
         abortTransfer(transfer);
-        return { kind: 'response' as const, response: empty(400) };
+        return 400;
       }
       if (request.signal.aborted) {
         abortTransfer(transfer);
-        return { kind: 'response' as const, response: empty(499) };
+        return 499;
       }
       transfer.uploadClaimed = true;
-      return { kind: 'accepted' as const, transfer, length, body };
+      return { transfer, length, body };
     });
-    if (prepared.kind === 'response') return prepared.response;
+    if (typeof prepared === 'number') return prepared;
     const { transfer, length, body } = prepared;
     watchAbort(transfer, request.signal);
-    if (transfer.aborted) return empty(410);
+    if (transfer.aborted) return 410;
     let total = 0;
     const consume = Stream.fromReadableStream({
       evaluate: () => body,
@@ -248,12 +232,12 @@ export const transferLayer = Layer.effect(AgentTransfers, Effect.gen(function*()
     const completed = Deferred.await(transfer.completed);
     return yield* Effect.gen(function*() {
       yield* Effect.raceFirst(consume, completed);
-      if (transfer.aborted) return empty(410);
+      if (transfer.aborted) return 410;
       if (total !== length) return yield* new TransferFailure({ status: 400 });
       yield* Queue.end(transfer.chunks);
-      return empty((yield* completed) ? 204 : 410);
+      return (yield* completed) ? 204 : 410;
     }).pipe(
-      Effect.catchTag('TransferFailure', ({ status }) => Effect.succeed(empty(status))),
+      Effect.catchTag('TransferFailure', ({ status }) => Effect.succeed(status)),
       Effect.ensuring(Effect.sync(() => abortTransfer(transfer))),
     );
   });
@@ -261,32 +245,32 @@ export const transferLayer = Layer.effect(AgentTransfers, Effect.gen(function*()
   const download = Effect.fn('Transfer.download')(function*(request: Request, token: string) {
     const now = yield* Clock.currentTimeMillis;
     const prepared = yield* Effect.sync(() => {
-      if (disposed) return { kind: 'response' as const, response: empty(503) };
+      if (disposed) return 503;
       const transfer = downloads.get(token);
       if (!transfer) {
-        return { kind: 'response' as const, response: empty(uploads.has(token) ? 405 : 404) };
+        return uploads.has(token) ? 405 : 404;
       }
       if (transfer.settled || transfer.aborted) {
-        return { kind: 'response' as const, response: empty(410) };
+        return 410;
       }
       if (now >= transfer.expiresAt) {
         abortTransfer(transfer);
-        return { kind: 'response' as const, response: empty(410) };
+        return 410;
       }
       if (transfer.downloadClaimed) {
-        return { kind: 'response' as const, response: empty(409) };
+        return 409;
       }
       if (request.signal.aborted) {
         abortTransfer(transfer);
-        return { kind: 'response' as const, response: empty(499) };
+        return 499;
       }
       transfer.downloadClaimed = true;
-      return { kind: 'accepted' as const, transfer };
+      return { transfer };
     });
-    if (prepared.kind === 'response') return prepared.response;
+    if (typeof prepared === 'number') return prepared;
     const { transfer } = prepared;
     watchAbort(transfer, request.signal);
-    if (transfer.aborted) return empty(410);
+    if (transfer.aborted) return 410;
     const stream = Stream.fromQueue(transfer.chunks).pipe(
       Stream.onEnd(Effect.gen(function*() {
         if (transfer.aborted) return yield* new TransferFailure({ status: 410 });
@@ -307,21 +291,22 @@ export const transferLayer = Layer.effect(AgentTransfers, Effect.gen(function*()
 
   const route = Effect.fn('Transfer.route')(function*(request: Request) {
     const url = URL.parse(request.url);
-    if (!url) return empty(400);
-    if (!url.pathname.startsWith(transferPrefix)) return empty(404);
+    if (!url) return 400;
+    if (!url.pathname.startsWith(transferPrefix)) return 404;
     const token = url.pathname.slice(transferPrefix.length);
-    if (!token || token.includes('/')) return empty(404);
+    if (!token || token.includes('/')) return 404;
     switch (request.method.toUpperCase()) {
       case 'PUT': return yield* upload(request, token);
       case 'GET': return yield* download(request, token);
-      default: return empty(405, { allow: 'GET, PUT' });
+      default: return new Response(null, { status: 405, headers: { ...noStore, allow: 'GET, PUT' } });
     }
   });
 
   function handle(request: Request) {
     return Effect.runPromise(route(request).pipe(
+      Effect.map((result) => typeof result === 'number' ? new Response(null, { status: result, headers: noStore }) : result),
       Effect.tapCause(() => request.signal.aborted ? Effect.void : Effect.logError('Transfer request failed')),
-    ), { signal: request.signal }).catch(() => empty(request.signal.aborted ? 499 : 500));
+    ), { signal: request.signal }).catch(() => new Response(null, { status: request.signal.aborted ? 499 : 500, headers: noStore }));
   }
 
   function dispose() {

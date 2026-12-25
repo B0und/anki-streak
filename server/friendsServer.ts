@@ -20,12 +20,10 @@ const noStore = HttpRouter.middleware(
 
 const internal = () => new HttpApiError.InternalServerError();
 const limited = () => new RateLimited();
-const conflict = () => new HttpApiError.Conflict();
-const missing = () => new HttpApiError.NotFound();
 const inviteErrors = {
   RateLimitExceeded: limited,
   FriendsStoreError: internal,
-  InviteNotFound: missing,
+  InviteNotFound: () => new HttpApiError.NotFound(),
 };
 
 export const makeFriendsServer = Effect.fn('makeFriendsServer')(function*(config: ServerConfig) {
@@ -37,7 +35,7 @@ export const makeFriendsServer = Effect.fn('makeFriendsServer')(function*(config
   );
   const services = yield* Layer.build(Layer.merge(workflowLayer, transferLayer));
   const authService = Context.get(services, FriendsAuth);
-  const agent = yield* makeAgentRoutes(config.url).pipe(Effect.provide(services));
+  const agent = yield* makeAgentRoutes(config.url, config.secret).pipe(Effect.provide(services));
   const workflows = Context.get(services, FriendsWorkflows);
   const sessions = Layer.succeed(AccountSession, {
     bearer: (next, { credential }) => Effect.gen(function*() {
@@ -80,7 +78,7 @@ export const makeFriendsServer = Effect.fn('makeFriendsServer')(function*(config
     invite: Effect.fn('Friends.invite')(function*() {
       const { id } = yield* CurrentAccount;
       return yield* workflows.createInvite(id).pipe(
-        Effect.mapError((e) => e._tag === 'InviteConflict' ? conflict() : inviteErrors[e._tag]()),
+        Effect.mapError((e) => e._tag === 'InviteConflict' ? new HttpApiError.Conflict() : inviteErrors[e._tag]()),
       );
     }),
     preview: Effect.fn('Friends.preview')(function*({ payload }) {
@@ -90,7 +88,7 @@ export const makeFriendsServer = Effect.fn('makeFriendsServer')(function*(config
     accept: Effect.fn('Friends.accept')(function*({ payload }) {
       const { id } = yield* CurrentAccount;
       return yield* workflows.acceptInvite(id, payload.code).pipe(
-        Effect.mapError((e) => e._tag === 'ProfileRequired' ? conflict() : inviteErrors[e._tag]()),
+        Effect.mapError((e) => e._tag === 'ProfileRequired' ? new HttpApiError.Conflict() : inviteErrors[e._tag]()),
       );
     }),
     remove: Effect.fn('Friends.remove')(function*({ params }) {
@@ -106,7 +104,7 @@ export const makeFriendsServer = Effect.fn('makeFriendsServer')(function*(config
       const { token, id } = yield* CurrentAccount;
       yield* Effect.mapError(agent.disconnect(token, id), internal);
       yield* workflows.deleteAccount(token).pipe(
-        Effect.mapError((e) => e._tag === 'AccountDeletionConflict' ? conflict() : internal()),
+        Effect.mapError((e) => e._tag === 'AccountDeletionConflict' ? new HttpApiError.Conflict() : internal()),
       );
     }),
   }));

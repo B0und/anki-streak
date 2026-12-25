@@ -4,7 +4,13 @@
 
 ## Pairing and approval
 
-[OAuth](../server/agentOAuth.ts) supports public clients with an HTTP loopback callback and PKCE S256. The user enters the phone's single-use code on the consent page within five minutes. The code links the client to the signed-in account. The agent must never ask for the code in chat.
+[Agent OAuth](../server/agentOAuth.ts) uses `@better-auth/oauth-provider` for public clients with an HTTP loopback callback and PKCE S256. Clients discover the endpoints through `/.well-known/oauth-authorization-server`. Register with `token_endpoint_auth_method` set to `none`. Request `offline_access` for a refresh token.
+
+The [consent page](../server/agentConsent.html) submits the provider's signed authorization query with the pairing code. The server keeps the Agent session separate from the phone's Friends login and never sends its session cookie to the browser.
+
+Clients registered with the previous provider need to register and pair again. If a client keeps sending its old client ID, clear the saved OAuth registration for this MCP server and start authorization again. The phone's Google login and saved widget settings are unaffected.
+
+The user enters the phone's single-use code on the consent page within five minutes. The code links the client to the signed-in account. The agent must never ask for the code in chat.
 
 Each session requires separate approval on the phone. The approval prompt expires after five minutes. One account can have one active phone and one approved client at a time. Reconnecting from the same login cancels the previous session, including its approval and transfer URLs. Another login on that account receives HTTP 409.
 

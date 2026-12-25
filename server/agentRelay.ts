@@ -196,21 +196,7 @@ const rejectedArguments = {
   message: 'Invalid tool arguments.',
 };
 
-function reply(body: unknown, status = 200) {
-  return Response.json(body, { status, headers: noStore });
-}
-
-function empty(status: number) {
-  return new Response(null, { status, headers: noStore });
-}
-
-function unavailable() {
-  return { status: 'unavailable' as const, instructions: unavailableInstructions };
-}
-
-function id(value: number) {
-  return randomBytes(value).toString('base64url');
-}
+const unavailable = { status: 'unavailable', instructions: unavailableInstructions } as const;
 
 function positive(value: number | undefined, fallback: number) {
   return value !== undefined && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
@@ -376,7 +362,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
     const waiter = session.waitingPoll;
     if (!waiter || !waiter.active || session.ready || session.grantId === null) return;
     if (now >= waiter.expiresAt) return;
-    const token = id(32);
+    const token = randomBytes(32).toString('base64url');
     session.probe = null;
     session.ready = {
       token,
@@ -401,7 +387,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
   function guard(sessionId: string, grant: Grant, capability: string, unsupported: string, now: number) {
     const session = sessions.get(sessionId);
     if (!session || session.accountId !== grant.accountId || expireSession(session, now)) {
-      return { kind: 'result' as const, result: unavailable() };
+      return { kind: 'result' as const, result: unavailable };
     }
     if (!session.capabilities.includes(capability)) {
       return { kind: 'result' as const, result: { status: 'rejected' as const, message: unsupported } };
@@ -485,27 +471,27 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
 
   function uniqueSessionId() {
     for (;;) {
-      const candidate = id(32);
+      const candidate = randomBytes(32).toString('base64url');
       if (!sessions.has(candidate)) return candidate;
     }
   }
 
   const connectPhone = Effect.fn('Relay.connectPhone')(function*(request: Request, accountId: string, loginId: string) {
-    if (disposed) return empty(503);
+    if (disposed) return 503;
     const body = yield* decodeBody(request, connectRequest);
-    if (!body) return empty(400);
+    if (!body) return 400;
     const now = yield* Clock.currentTimeMillis;
     return yield* Effect.sync(() => {
-      if (disposed) return empty(503);
+      if (disposed) return 503;
       const existing = accounts.get(accountId);
       if (existing && !expireSession(existing, now)) {
-        if (existing.loginId !== loginId) return empty(409);
+        if (existing.loginId !== loginId) return 409;
         // A lost connect reply or DELETE can strand this login's previous session.
         closeSession(existing);
       }
       if (sessions.size >= maxSessions) {
         for (const session of sessions.values()) expireSession(session, now);
-        if (sessions.size >= maxSessions) return empty(503);
+        if (sessions.size >= maxSessions) return 503;
       }
       const sessionId = uniqueSessionId();
       const session: Session = {
@@ -535,7 +521,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
       const pairing = options.pair(accountId, sessionId, now);
       sessions.set(sessionId, session);
       accounts.set(accountId, session);
-      return reply({ sessionId, ...pairing });
+      return { sessionId, ...pairing };
     });
   });
 
@@ -547,7 +533,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
 
   const nextPhone = Effect.fn('Relay.nextPhone')(function*(request: Request, accountId: string, loginId: string) {
     const raw = request.headers.get(agentSessionHeader);
-    if (!raw) return empty(410);
+    if (!raw) return 410;
     const now = yield* Clock.currentTimeMillis;
     const registered = yield* Effect.sync(() => {
       const session = authenticate(raw, accountId, loginId, now);
@@ -580,8 +566,8 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
       }
       return { kind: 'registered' as const, session, waiter };
     });
-    if (registered.kind === 'auth') return empty(410);
-    if (registered.kind === 'conflict') return empty(409);
+    if (registered.kind === 'auth') return 410;
+    if (registered.kind === 'conflict') return 409;
     const { session, waiter } = registered;
     const delivered = yield* Deferred.await(waiter.deferred).pipe(
       Effect.timeoutOption(Duration.millis(pollHoldMs)),
@@ -593,9 +579,9 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
         }
       })),
     );
-    if (session.closed) return empty(410);
-    if (Option.isNone(delivered) || delivered.value === null) return empty(204);
-    return reply(delivered.value);
+    if (session.closed) return 410;
+    if (Option.isNone(delivered) || delivered.value === null) return 204;
+    return delivered.value;
   });
 
   function handleResult(session: Session, body: ResultRequest, now: number) {
@@ -683,31 +669,31 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
 
   const resultPhone = Effect.fn('Relay.resultPhone')(function*(request: Request, accountId: string, loginId: string) {
     const raw = request.headers.get(agentSessionHeader);
-    if (!raw) return empty(410);
+    if (!raw) return 410;
     const before = yield* Clock.currentTimeMillis;
     const session = yield* Effect.sync(() => authenticate(raw, accountId, loginId, before));
-    if (!session) return empty(410);
+    if (!session) return 410;
     const body = yield* decodeBody(request, resultRequest);
-    if (!body) return empty(400);
+    if (!body) return 400;
     const now = yield* Clock.currentTimeMillis;
     return yield* Effect.sync(() => {
-      if (session.closed) return empty(410);
-      if (expireSession(session, now)) return empty(410);
+      if (session.closed) return 410;
+      if (expireSession(session, now)) return 410;
       const status = handleResult(session, body, now);
       if (status === 204) session.lastSeen = now;
-      return empty(status);
+      return status;
     });
   });
 
   const deletePhone = Effect.fn('Relay.deletePhone')(function*(request: Request, accountId: string, loginId: string) {
     const raw = request.headers.get(agentSessionHeader);
-    if (!raw) return empty(410);
+    if (!raw) return 410;
     const now = yield* Clock.currentTimeMillis;
     return yield* Effect.sync(() => {
       const session = authenticate(raw, accountId, loginId, now);
-      if (!session) return empty(410);
+      if (!session) return 410;
       closeSession(session);
-      return empty(204);
+      return 204;
     });
   });
 
@@ -719,7 +705,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
     const now = yield* Clock.currentTimeMillis;
     const prepared = yield* Effect.sync(() => {
       const session = accounts.get(grant.accountId);
-      if (!session || expireSession(session, now)) return { kind: 'result' as const, result: unavailable() };
+      if (!session || expireSession(session, now)) return { kind: 'result' as const, result: unavailable };
       if (session.grantId !== null && session.grantId !== grant.id) {
         return { kind: 'result' as const, result: { status: 'busy' as const } };
       }
@@ -735,7 +721,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
       }
       if (session.grantId === null) {
         const approval: Approval = {
-          requestId: id(18),
+          requestId: randomBytes(18).toString('base64url'),
           grantId: grant.id,
           client: grant.name.trim().slice(0, 200) || 'MCP client',
           deadline: now + approvalTimeoutMs,
@@ -767,7 +753,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
         session.ready = null;
       }
       const probe: Probe = {
-        requestId: id(18),
+        requestId: randomBytes(18).toString('base64url'),
         deadline: now + probeTimeoutMs,
         delivered: false,
         acked: false,
@@ -840,7 +826,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
           result: { status: 'recheck_required' as const, message: 'Call get_connection_status before reading.' },
         };
       }
-      const requestId = id(18);
+      const requestId = randomBytes(18).toString('base64url');
       const deadline = now + replyTimeoutMs;
       const flight: InFlight = {
         requestId,
@@ -1245,29 +1231,26 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
     const url = new URL(request.url);
     const path = url.pathname;
     const method = request.method.toUpperCase();
-    if (disposed) return Effect.succeed(empty(503));
-    let effect: Effect.Effect<Response>;
-    if (method === 'POST' && path === agentRoutes.connect) {
-      effect = connectPhone(request, accountId, loginId);
-    } else if (method === 'GET' && path === agentRoutes.next) {
-      effect = nextPhone(request, accountId, loginId);
-    } else if (method === 'POST' && path === agentRoutes.result) {
-      effect = resultPhone(request, accountId, loginId);
-    } else if (method === 'DELETE' && path === agentRoutes.session) {
-      effect = deletePhone(request, accountId, loginId);
-    } else if (path === agentRoutes.connect || path === agentRoutes.next
-      || path === agentRoutes.result || path === agentRoutes.session) {
-      effect = Effect.succeed(empty(405));
-    } else {
-      effect = Effect.succeed(empty(404));
-    }
-    return effect.pipe(Effect.catchCause(() => request.signal.aborted
-      ? Effect.succeed(empty(method === 'GET' ? 204 : 499))
-      : Effect.as(Effect.logError('Relay request failed', { method }), empty(500))));
+    return Effect.gen(function*() {
+      if (disposed) return 503;
+      if (method === 'POST' && path === agentRoutes.connect) return yield* connectPhone(request, accountId, loginId);
+      if (method === 'GET' && path === agentRoutes.next) return yield* nextPhone(request, accountId, loginId);
+      if (method === 'POST' && path === agentRoutes.result) return yield* resultPhone(request, accountId, loginId);
+      if (method === 'DELETE' && path === agentRoutes.session) return yield* deletePhone(request, accountId, loginId);
+      return path === agentRoutes.connect || path === agentRoutes.next
+        || path === agentRoutes.result || path === agentRoutes.session ? 405 : 404;
+    }).pipe(
+      Effect.map((result) => typeof result === 'number'
+        ? new Response(null, { status: result, headers: noStore })
+        : Response.json(result, { headers: noStore })),
+      Effect.catchCause(() => request.signal.aborted
+        ? Effect.succeed(new Response(null, { status: method === 'GET' ? 204 : 499, headers: noStore }))
+        : Effect.as(Effect.logError('Relay request failed', { method }), new Response(null, { status: 500, headers: noStore }))),
+    );
   }
 
   function tool(grant: Grant, name: string, args: unknown): Effect.Effect<AgentToolResult> {
-    if (disposed) return Effect.succeed(unavailable());
+    if (disposed) return Effect.succeed(unavailable);
     switch (name) {
       case 'get_connection_status':
         return connectionStatus(grant, args);

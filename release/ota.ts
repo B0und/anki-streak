@@ -1,11 +1,12 @@
 // @effect-diagnostics unstableApiUsage:off -- Pinned Effect filesystem for scoped OTA staging.
 import { capture, ReleaseError, run, download } from './command';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Effect, FileSystem, Schema } from 'effect';
+import { Effect, FileSystem, Schedule, Schema } from 'effect';
 import {
   checksumText,
   releaseEnvironment,
@@ -28,7 +29,7 @@ const releaseSchema = Schema.Struct({
   isDraft: Schema.Boolean,
   isPrerelease: Schema.Boolean,
   url: Schema.String,
-  assets: Schema.Array(Schema.Struct({ name: Schema.String })),
+  assets: Schema.Array(Schema.Struct({ name: Schema.String, digest: Schema.NullishOr(Schema.String) })),
 });
 const packageDependencies = Schema.Struct({
   dependencies: Schema.Record(Schema.String, Schema.String),
@@ -97,6 +98,27 @@ const verifyPrepared = Effect.fn('Release.verifyPrepared')(function*(dir: string
 const downloadManifests = Effect.fn('Release.downloadManifests')(function*(url: string, dir: string) {
   mkdirSync(dir, { recursive: true });
   for (const name of manifests) yield* download(new URL(name, url).href, join(dir, name));
+});
+
+class PublicAssetMismatch extends Schema.TaggedError<PublicAssetMismatch>()('PublicAssetMismatch', {
+  message: Schema.String,
+}) {}
+
+const verifyDownload = Effect.fn('Release.verifyDownload')(function*(
+  url: string, remote: string, prepared: string, file: string, timeoutSeconds: number,
+) {
+  const expected = readFileSync(join(prepared, file));
+  const path = join(remote, file);
+  yield* Effect.gen(function*() {
+    yield* download(new URL(file, url).href, path, timeoutSeconds);
+    if (!readFileSync(path).equals(expected)) {
+      return yield* new PublicAssetMismatch({ message: `Public ${file} differs from the prepared file.` });
+    }
+  }).pipe(Effect.retry({
+    times: 5,
+    schedule: Schedule.exponential('1 second'),
+    while: (error) => error._tag === 'PublicAssetMismatch',
+  }));
 });
 
 const verifySource = Effect.fn('Release.verifySource')(function*(track: ReleaseTrack, source: string, metadata: string) {
@@ -261,10 +283,13 @@ export const releaseOta = Effect.fn('Release.releaseOta')(function*(track: Relea
     const replaceChanged = Effect.fnUntraced(function*(files: string[]) {
       const changed: string[] = [];
       for (const file of files) {
-        if (options.resume && latest.assets.some((asset) => asset.name === file)) {
+        const asset = latest.assets.find((entry) => entry.name === file);
+        if (options.resume && asset) {
+          const expected = readFileSync(join(preparedDirectory, file));
+          if (asset.digest === 'sha256:' + createHash('sha256').update(expected).digest('hex')) continue;
           const path = join(remote, file);
           if (!existsSync(path)) yield* download(new URL(file, metadata.updater.url).href, path, 300);
-          if (readFileSync(path).equals(readFileSync(join(preparedDirectory, file)))) continue;
+          if (readFileSync(path).equals(expected)) continue;
         }
         changed.push(file);
       }
@@ -275,18 +300,15 @@ export const releaseOta = Effect.fn('Release.releaseOta')(function*(track: Relea
     });
     const downloadApkFiles = Effect.fnUntraced(function*() {
       for (const file of apkFiles) {
-        yield* download(new URL(file, metadata.updater.url).href, join(remote, file), 300);
-        assert(readFileSync(join(remote, file)).equals(readFileSync(join(preparedDirectory, file))),
-          `Public ${file} differs from the prepared file.`);
+        yield* verifyDownload(metadata.updater.url, remote, preparedDirectory, file, 300);
       }
     });
     yield* replaceChanged(apkFiles);
     yield* downloadApkFiles();
     yield* verifyPreparedApk(remote, metadataFile, track, env);
     yield* replaceChanged(manifests);
-    yield* downloadManifests(metadata.updater.url, remote);
     for (const file of manifests) {
-      assert(readFileSync(join(remote, file)).equals(readFileSync(join(preparedDirectory, file))), `Public ${file} differs from the prepared file.`);
+      yield* verifyDownload(metadata.updater.url, remote, preparedDirectory, file, 60);
     }
     yield* download(candidate.package.url, join(remote, name));
     yield* downloadApkFiles();

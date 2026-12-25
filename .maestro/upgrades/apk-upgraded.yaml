@@ -1,10 +1,18 @@
 appId: com.ankistreak.anime
 ---
+# Keep startup off the 1.13.1 feed so a direct replacement cannot auto-stage 113019501.
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: corrupt
 - runFlow: ../helpers/home.yaml
 - tapOn: Settings
 - assertVisible: "Appearance, Dark"
 - tapOn: "App updates.*"
-- assertVisible: "1.13.1 · NSH 113010000"
+- assertVisible: "1.13.1 · NSH 113019500"
 - assertNotVisible: ".*OTA fixture.*"
 - runFlow: ../helpers/widget-ready.yaml
-- assertVisible: "Open Anki Streak to connect"
+- extendedWaitUntil:
+    visible: "Cards today"
+    timeout: 15000
+- assertNotVisible: "Open Anki Streak to connect"

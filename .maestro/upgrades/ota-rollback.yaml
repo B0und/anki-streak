@@ -1,9 +1,28 @@
 appId: com.ankistreak.anime
 ---
+# Hold staging on the corrupt feed while disabling automatic downloads in Settings.
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: corrupt
 - runFlow: ../helpers/home.yaml
 - tapOn: Settings
 - tapOn: "App updates.*"
-- assertVisible: "1.13.0 · NSH 113000000"
+- assertVisible:
+    text: "Auto-download updates"
+    checked: true
+- tapOn: "Auto-download updates"
+- assertVisible:
+    text: "Auto-download updates"
+    checked: false
+- extendedWaitUntil:
+    visible: "Check for updates"
+    timeout: 15000
+- assertVisible: "1.13.0 · NSH 113009500"
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: good
 - tapOn: "Check for updates"
 - extendedWaitUntil:
     visible: "Restart now"
@@ -16,5 +35,11 @@ appId: com.ankistreak.anime
 - runFlow: ../helpers/home.yaml
 - tapOn: Settings
 - tapOn: "App updates.*"
-- assertVisible: "1.13.0 · NSH 113000000"
+- extendedWaitUntil:
+    visible: "Check for updates"
+    timeout: 15000
+- assertVisible:
+    text: "Auto-download updates"
+    checked: false
+- assertVisible: "1.13.0 · NSH 113009500"
 - assertNotVisible: "Restart now"

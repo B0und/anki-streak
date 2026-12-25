@@ -1,5 +1,5 @@
 import { Clock, Effect, Schema } from 'effect';
-import { agentRoutes, agentSessionId as sessionId, connectRequest } from './agentProtocol';
+import { agentRoutes, agentSessionHeader, agentSessionId as sessionId, connectRequest } from './agentProtocol';
 import { friendsRoutes } from './friendsProtocol';
 
 /** Calls one host function with the shared `{ id, value }` shape. */
@@ -8,32 +8,50 @@ export type Transport = (id: string, value?: object) => Promise<unknown>;
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
-/** The host owns the origin, credentials and every timeout. The client owns the route rules. */
-const routes: Readonly<Record<string, ReadonlySet<Method>>> = {
-  [friendsRoutes.challenge]: new Set<Method>(['POST']),
-  [friendsRoutes.signOut]: new Set<Method>(['POST']),
-  [friendsRoutes.deleteAccount]: new Set<Method>(['DELETE']),
-  [friendsRoutes.profile]: new Set<Method>(['PUT']),
-  [friendsRoutes.report]: new Set<Method>(['PUT']),
-  [friendsRoutes.board]: new Set<Method>(['GET']),
-  [friendsRoutes.invite]: new Set<Method>(['POST']),
-  [friendsRoutes.preview]: new Set<Method>(['POST']),
-  [friendsRoutes.accept]: new Set<Method>(['POST']),
+const requestIdPattern = String.raw`^[\w-]{8,64}$`;
+const sessionIdPattern = String.raw`^[\w-]{1,128}$`;
+const friendDeletePattern = String.raw`^/v1/friends/(?!(?:invite|preview|accept)$)[^/?#\s]{1,300}$`;
+
+/** The single route policy, generated into the packaged transport.json asset read by Transport.kt. */
+const routes: Readonly<Record<string, 'none' | 'session' | 'exchange'>> = {
+  [`POST ${friendsRoutes.challenge}`]: 'none',
+  [`POST ${friendsRoutes.signIn}`]: 'exchange',
+  [`POST ${friendsRoutes.signOut}`]: 'session',
+  [`DELETE ${friendsRoutes.deleteAccount}`]: 'session',
+  [`PUT ${friendsRoutes.profile}`]: 'session',
+  [`PUT ${friendsRoutes.report}`]: 'session',
+  [`GET ${friendsRoutes.board}`]: 'session',
+  [`POST ${friendsRoutes.invite}`]: 'session',
+  [`POST ${friendsRoutes.preview}`]: 'session',
+  [`POST ${friendsRoutes.accept}`]: 'session',
+  [`POST ${agentRoutes.connect}`]: 'session',
+  [`GET ${agentRoutes.next}`]: 'session',
+  [`POST ${agentRoutes.result}`]: 'session',
+  [`DELETE ${agentRoutes.session}`]: 'session',
 };
 
-const friendPath = /^\/v1\/friends\/[^/?#\s]{1,300}$/u;
+export const transportPolicy = {
+  requestIdPattern, sessionIdPattern, sessionHeader: agentSessionHeader,
+  maxBodyBytes: 32 * 1024, readTimeoutMs: 12_000, pollTimeoutMs: 45_000,
+  pollPath: agentRoutes.next, exchangePath: friendsRoutes.signIn,
+  friendDeletePattern, friendDeleteAuth: 'session' as const, routes,
+} as const;
 
-function isFriendPath(path: string) {
-  return friendPath.test(path) && !Object.hasOwn(routes, path);
+const friendDelete = new RegExp(friendDeletePattern, 'u');
+
+function authFor(method: Method, path: string) {
+  return routes[`${method} ${path}`]
+    ?? (method === 'DELETE' && friendDelete.test(path) ? transportPolicy.friendDeleteAuth : undefined);
 }
 
-export function isAllowed(method: Method, path: string) {
-  return (routes[path]?.has(method) ?? false) || (method === 'DELETE' && isFriendPath(path));
-}
+const agentPaths = new Set<string>(Object.values(agentRoutes));
+
+const isAgentRoute = (method: Method, path: string) =>
+  agentPaths.has(path) && authFor(method, path) === 'session';
 
 let sequence = 0;
 const transportRequest = Schema.Struct({
-  requestId: Schema.String.check(Schema.isPattern(/^[\w-]{8,64}$/u)),
+  requestId: Schema.String.check(Schema.isPattern(new RegExp(requestIdPattern, 'u'))),
   method: Schema.Literals(['GET', 'POST', 'PUT', 'DELETE']),
   path: Schema.String,
   sessionId: Schema.optionalKey(sessionId),
@@ -58,21 +76,6 @@ class AgentRequestFailure extends Schema.TaggedError<AgentRequestFailure>()('Age
 export class AgentLoginExpired extends Schema.TaggedError<AgentLoginExpired>()('AgentLoginExpired', {}) {}
 export class AgentSessionConflict extends Schema.TaggedError<AgentSessionConflict>()('AgentSessionConflict', {}) {}
 
-function isAgentRoute(method: Method, path: string) {
-  switch (path) {
-    case agentRoutes.connect:
-      return method === 'POST';
-    case agentRoutes.next:
-      return method === 'GET';
-    case agentRoutes.result:
-      return method === 'POST';
-    case agentRoutes.session:
-      return method === 'DELETE';
-    default:
-      return false;
-  }
-}
-
 const cancel = (call: Transport, requestId: string) => Effect.tryPromise(() => call('abort', { requestId })).pipe(
   Effect.timeout('3 seconds'),
   Effect.catch((error) => Effect.logDebug('Transport cancellation failed', { reason: error._tag })),
@@ -91,7 +94,8 @@ export const send = Effect.fn('Transport.send')(function*(
     readonly body?: unknown;
   },
 ): Effect.fn.Return<TransportReply, TransportFailure> {
-  if (!isAllowed(input.method, input.path) && !isAgentRoute(input.method, input.path)) {
+  const auth = authFor(input.method, input.path);
+  if (!auth || auth === 'exchange') {
     return yield* Effect.fail(new TransportFailure({ message: `Unsupported route: ${input.method} ${input.path}` }));
   }
   const request = yield* Schema.encodeUnknownEffect(transportRequest)({

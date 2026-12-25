@@ -9,9 +9,19 @@ apk_name=$(jq -r '.track.apk' <<<"$info")
 updater=$(jq -r '.track.updater' <<<"$info")
 size_check=$(jq -r '.track.apkSizeCheck // empty' <<<"$info")
 stable=$(jq -r '.channel == "stable"' <<<"$info")
+version=$(jq -r '.version' <<<"$info")
+versioned_apk=$(jq -r '.versionedApk // empty' <<<"$info")
+package=$(jq -r '.package // empty' <<<"$info")
 
 apk="dist/$tag/$apk_name"
 [[ -s "$apk" && -s "$notes" ]]
+if [[ "$updater" == nsh ]]; then
+  [[ -n "$versioned_apk" && -n "$package" ]]
+  [[ -s "dist/$tag/$versioned_apk" && -s "dist/$tag/$package" ]]
+  for file in latest.json latest.json.sig; do
+    [[ -s "dist/$tag/$file" ]]
+  done
+fi
 
 tag_commit=$(git rev-parse "refs/tags/$tag^{commit}")
 if [[ "$stable" == true ]]; then
@@ -42,7 +52,9 @@ checksum_blob=$(printf '%s  %s\n' "${checksum%% *}" "$apk_name" | git hash-objec
 git update-index --add --cacheinfo 100644,"$checksum_blob",.release/SHA256SUMS.txt
 git update-index --add --cacheinfo 100644,"$(git hash-object -w "$notes")",.release/release-notes.md
 if [[ "$updater" == nsh ]]; then
-  for file in latest.json latest.json.sig interface.nshpkg; do
+  git update-index --add --cacheinfo 100644,"$(git hash-object -w "dist/$tag/$versioned_apk")",.release/"$versioned_apk"
+  git update-index --add --cacheinfo 100644,"$(git hash-object -w "dist/$tag/$package")",.release/"$package"
+  for file in latest.json latest.json.sig; do
     git update-index --add --cacheinfo 100644,"$(git hash-object -w "dist/$tag/$file")",.release/"$file"
   done
 fi

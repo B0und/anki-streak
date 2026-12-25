@@ -11,7 +11,6 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
-import java.net.URL
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.EmptyCoroutineContext
@@ -50,16 +49,16 @@ internal object CustomCharacters {
     return JSONArray(items.sortedByDescending { it.lastModified() }.mapNotNull { find(context, it.name) })
   }
 
-  fun portrait(context: Context, id: String, happy: Boolean): Bitmap? {
-    if (find(context, id) == null) return null
+  fun portrait(context: Context, id: String, happy: Boolean, custom: JSONObject? = null): Bitmap? {
+    if (!idPattern.matches(id) || (custom == null && find(context, id) == null)) return null
     val path = "$id/" + if (happy) "happy" else "waiting"
     return images.get(path) ?: BitmapFactory.decodeFile(File(root(context), path).path)?.also { images.put(path, it) }
   }
 
-  suspend fun widgetPortrait(context: Context, id: String, happy: Boolean): Bitmap? =
+  suspend fun widgetPortrait(context: Context, id: String, happy: Boolean, custom: JSONObject? = null): Bitmap? =
     withContext(Dispatchers.IO) {
       val key = "$id:$happy"
-      widgetImages.get(key) ?: portrait(context, id, happy)?.let { image ->
+      widgetImages.get(key) ?: portrait(context, id, happy, custom)?.let { image ->
         // A launcher can request multiple sizes in one RemoteViews transaction.
         val scale = minOf(1.0, 192.0 / maxOf(image.width, image.height))
         Bitmap.createScaledBitmap(image, (image.width * scale).toInt().coerceAtLeast(1),
@@ -79,21 +78,17 @@ internal object CustomCharacters {
     }
   }
 
-  private suspend fun transfer(session: String, token: String, valid: () -> Boolean, png: ByteArray? = null) =
+  suspend fun transfer(session: String, token: String, valid: () -> Boolean, png: ByteArray? = null) =
     withContext(Dispatchers.IO) {
       require(transferPattern.matches(token) && valid())
-      val connection = URL("$serviceOrigin/v1/transfer/$token").openConnection() as HttpURLConnection
+      val connection = httpConnection("$serviceOrigin/v1/transfer/$token",
+        if (png == null) "GET" else "PUT", PORTRAIT_TRANSFER_MS)
       check(active.putIfAbsent(session, connection) == null)
       try {
-        connection.instanceFollowRedirects = false
-        connection.useCaches = false
-        connection.connectTimeout = 10_000
-        connection.readTimeout = PORTRAIT_TRANSFER_MS
         connection.setRequestProperty("Accept-Encoding", "identity")
         check(valid())
         if (png != null) {
           require(png.size in 1..PREVIEW_BYTES)
-          connection.requestMethod = "PUT"
           connection.setRequestProperty("Content-Type", "image/png")
           connection.doOutput = true
           connection.setFixedLengthStreamingMode(png.size)
@@ -119,10 +114,6 @@ internal object CustomCharacters {
         connection.disconnect()
       }
     }
-
-  suspend fun sendPreview(session: String, uploadToken: String, png: ByteArray, valid: () -> Boolean) {
-    transfer(session, uploadToken, valid, png)
-  }
 
   suspend fun stage(context: Context, session: String, asset: String, downloadToken: String, valid: () -> Boolean) {
     require(assetPattern.matches(asset))

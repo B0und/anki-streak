@@ -19,8 +19,8 @@ if ((widgetInfo.'@android:updatePeriodMillis'.text() as long) < 1_800_000L) {
 }
 
 def nshConfig = new groovy.json.JsonSlurper().parse(file('../native-shell/nsh.json'))
-def nshCli = file('../.nsh-build/0.9.0/nsh/bin/nsh')
-def nshAar = file('../.nsh-build/0.9.0/maven/com/longbridge/nsh/0.9.0/nsh-0.9.0.aar')
+def nshCli = file('../.nsh-build/0.11.0/nsh/bin/nsh')
+def nshAar = file('../.nsh-build/0.11.0/maven/com/longbridge/nsh/0.11.0/nsh-0.11.0.aar')
 def installNsh = tasks.register('installNsh', Exec) {
   inputs.file '../tools/nsh/install.ts'
   outputs.files nshCli, nshAar
@@ -28,13 +28,13 @@ def installNsh = tasks.register('installNsh', Exec) {
   commandLine 'bun', 'tools/nsh/install.ts'
 }
 
-def widgetCatalog = file('../.nsh-build/assets/widgets.json')
+def hostAssets = ['widgets.json', 'transport.json'].collect { file('../.nsh-build/assets/' + it) }
 def prepareShell = tasks.register('prepareShell', Exec) {
   dependsOn installNsh
   inputs.files '../tools/nsh/prepare.ts', '../native-shell/nsh.json', '../bun.lock', '../package.json'
   inputs.dir '../src'
   outputs.dir '../native-shell/generated'
-  outputs.file widgetCatalog
+  outputs.files hostAssets
   workingDir '..'
   commandLine 'bun', 'tools/nsh/prepare.ts'
 }
@@ -46,7 +46,13 @@ def widgetResources = tasks.register('widgetResources', Exec) {
   workingDir '..'
   commandLine 'bun', 'tools/nsh/widgetResources.ts'
 }
-tasks.named('preBuild').configure { dependsOn widgetResources }
+def accessibilityModel = tasks.register('accessibilityModel', Exec) {
+  inputs.file '../tools/nsh/accessibilityModel.ts'
+  outputs.file '../.nsh-build/kotlin/AccessibilityModel.kt'
+  workingDir '..'
+  commandLine 'bun', 'tools/nsh/accessibilityModel.ts'
+}
+tasks.named('preBuild').configure { dependsOn widgetResources, accessibilityModel }
 
 abstract class BundleNsh extends Exec {
   @OutputDirectory abstract DirectoryProperty getAssets()
@@ -54,7 +60,7 @@ abstract class BundleNsh extends Exec {
 
 def bundleNsh = tasks.register('bundleNsh', BundleNsh) {
   dependsOn prepareShell
-  inputs.files nshCli, widgetCatalog
+  inputs.files nshCli, hostAssets
   inputs.files fileTree('../native-shell') { exclude '.nsh/**' }
   workingDir '..'
   executable nshCli
@@ -66,7 +72,7 @@ def bundleNsh = tasks.register('bundleNsh', BundleNsh) {
   doLast {
     def output = assets.get().asFile
     def bundle = new File(output, 'nsh')
-    java.nio.file.Files.copy(widgetCatalog.toPath(), new File(output, 'widgets.json').toPath())
+    hostAssets.each { asset -> java.nio.file.Files.copy(asset.toPath(), new File(output, asset.name).toPath()) }
     for (name in ['LICENSE-APACHE', 'LICENSE-LUCIDE']) {
       java.nio.file.Files.copy(new File(workingDir, "native-shell/$name").toPath(), new File(bundle, name).toPath())
     }
@@ -82,7 +88,7 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
 
 tasks.withType(Test).configureEach {
   dependsOn prepareShell
-  inputs.file widgetCatalog
+  inputs.files hostAssets
 }
 
 def nshVersion = nshConfig.version as String

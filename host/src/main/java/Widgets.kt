@@ -14,47 +14,86 @@ import android.os.Bundle
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
+private const val MAX_LOADING_RETRIES = 3
+
+private fun sameConfiguredExclusions(values: org.json.JSONArray?, expected: Set<String>): Boolean {
+  if (values == null) return false
+  val actual = mutableSetOf<String>()
+  for (index in 0 until values.length()) {
+    actual.add(values.opt(index) as? String ?: return false)
+  }
+  return actual == expected
+}
+
+private fun currentReady(context: Context?, data: JSONObject): Boolean {
+  val clock = data.optJSONObject("clock") ?: return false
+  val now = System.currentTimeMillis()
+  val zone = java.util.TimeZone.getDefault()
+  if (now !in clock.optLong("at") until data.optLong("expiresAt", 0) ||
+    zone.id != clock.optString("zone") || zone.getOffset(now) != clock.optInt("offset")) return false
+  if (context == null) return true
+  return clock.optLong("changes") == zoneChanges(context) &&
+    sameConfiguredExclusions(data.optJSONArray("configuredExclusions"), context.excludedDecks())
+}
+
+internal const val DUE_REVIEW_EXCLUDED_DECKS = "dueReviewExcludedDecks"
 internal val Context.settings get() = getSharedPreferences("anki-streak-settings", Context.MODE_PRIVATE)
 internal val Context.widgetPrefs get() = WidgetTheme.preferences(this)
 internal val Context.manager get() = AppWidgetManager.getInstance(this)
 internal val Context.provider get() = ComponentName(this, AnkiStreakProvider::class.java)
-internal val Context.cached get() = runCatching { JSONObject(settings.getString("last-review-activity", null)!!) }.getOrNull()
-internal fun Context.ru() = when (settings.getString("language","system")) {
-  "system" -> resources.configuration.locales[0].language == "ru"
-  else -> settings.getString("language","") == "ru"
+internal fun studyZonePreferences(context: Context) =
+  context.getSharedPreferences("anki-streak-study-zone", Context.MODE_PRIVATE)
+internal fun zoneChanges(context: Context) = studyZonePreferences(context).safeLong("changes", 0)
+internal fun bumpZoneChanges(context: Context) = studyZonePreferences(context).edit()
+  .putLong("changes", zoneChanges(context) + 1).apply()
+internal fun Context.excludedDecks(): Set<String> =
+  runCatching { widgetPrefs.getStringSet(DUE_REVIEW_EXCLUDED_DECKS, emptySet()) }
+    .getOrDefault(emptySet()) ?: emptySet()
+internal fun Context.storeExcludedDecks(ids: Set<String>) =
+  widgetPrefs.edit().putStringSet(DUE_REVIEW_EXCLUDED_DECKS, ids).apply()
+
+internal fun SharedPreferences.safeString(key: String, fallback: String? = null): String? =
+  runCatching { getString(key, fallback) }.getOrDefault(fallback)
+
+internal fun SharedPreferences.safeLong(key: String, fallback: Long): Long =
+  runCatching { getLong(key, fallback) }.getOrDefault(fallback)
+
+internal fun canonicalGoal(value: Any?): String? {
+  val text = value as? String ?: return null
+  return text.toIntOrNull()?.takeIf { it in 1..MAX_GOAL && it.toString() == text }?.toString()
 }
 
-internal fun celebrationDay(): String {
-  val current = Study.current()
-  return when (current.optString("kind")) {
-    "ready", "unavailable" -> current.optString("rewardDay")
-    else -> ""
-  }
+internal fun Context.storedGoal(key: String, fallback: Int): String =
+  canonicalGoal(settings.safeString(key)) ?: fallback.toString()
+
+internal fun Context.storedTransparency(): Int =
+  runCatching { widgetPrefs.getInt("backgroundTransparency", 0) }.getOrDefault(0).coerceIn(0, 100)
+
+internal fun Context.ru(): Boolean {
+  val language = settings.safeString("language", "system")
+  return if (language == "system") resources.configuration.locales[0].language == "ru"
+  else language == "ru"
 }
 
-internal fun redrawNeedsRead(kind: String) = kind in REDRAW_READ_KINDS
+internal fun celebrationDay(): String = Study.current().optString("rewardDay")
 
 internal object Study {
   private val publication = Publication()
   private val worker = Executors.newSingleThreadExecutor()
-  private val history = HistoryCache()
   private var rebuild = false
   @Volatile private var last: JSONObject? = null
+  @Volatile private var appContext: Context? = null
   fun current(): JSONObject {
     val data = last ?: return JSONObject().put("kind","loading")
     if (data.optString("kind") != "ready") return data
-    val clock = data.getJSONObject("clock")
-    val zone = java.util.TimeZone.getDefault()
-    val now = System.currentTimeMillis()
-    return if (now >= clock.getLong("at") && now < data.optLong("expiresAt", 0) &&
-      zone.id == clock.getString("zone") && zone.getOffset(now) == clock.getInt("offset")) data
-    else JSONObject().put("kind","loading")
+    return if (currentReady(appContext, data)) data else JSONObject().put("kind","loading")
   }
   private val callbacks = mutableListOf<(JSONObject,Boolean) -> Unit>()
   @Volatile private var lastReadAt = 0L
   private var pendingEventOnly = false
 
   fun refresh(context: Context, force: Boolean = false, event: Boolean = false, done: (JSONObject,Boolean) -> Unit) {
+    appContext = context.applicationContext
     if (event) {
       val snapshot = synchronized(this) {
         val elapsed = System.currentTimeMillis() - lastReadAt
@@ -68,7 +107,15 @@ internal object Study {
     refreshInternal(context, force, event, done)
   }
 
-  private fun refreshInternal(context: Context, force: Boolean, event: Boolean, done: (JSONObject,Boolean) -> Unit) {
+  fun timezoneChanged(context: Context) {
+    publication.invalidate()
+    refresh(context) { _, _ -> }
+  }
+
+  private fun refreshInternal(
+    context: Context, force: Boolean, event: Boolean, done: (JSONObject,Boolean) -> Unit,
+    loadingRetries: Int = 0,
+  ) {
     synchronized(this) {
       rebuild = rebuild || force
       callbacks.add(done)
@@ -90,82 +137,98 @@ internal object Study {
         }
         val ticket = publication.begin()
         val fresh = runCatching {
-          JSONObject(StudyReader(app).readActivity(history, full))
+          JSONObject(StudyReader(app).readActivity(full))
         }.onFailure { Reporting.failure("ankidroid.read",it) }.getOrNull()
-        if (fresh == null && eventOnly) {
-          val ready = (last ?: app.cached)?.takeIf { it.optString("kind") == "ready" }
-          if (ready != null) {
-            last = ready
-            listeners.forEach { runCatching { it(ready, false) } }
-            return@execute
-          }
+        val data = fresh ?: fallbackStudy(app, eventOnly, last)
+        val kind = data.optString("kind")
+        if (fresh == null && eventOnly && kind == "ready") {
+          last = data
+          notify(listeners, data, false)
+          return@execute
         }
-        val data = fresh ?: unavailableStudy(app)
-        if (data.optString("kind") == "loading") {
-          // Deck or reward settings changed while the study rules were running.
-          refreshInternal(app, full, eventOnly) { latest, success ->
-            listeners.forEach { runCatching { it(latest, success) } }
+        val committed = kind != "ready" || (fresh != null && commit(app, data, ticket))
+        if (kind == "loading" || !committed) {
+          // Deck, reward or timezone changes can invalidate a read while it is running.
+          if (loadingRetries < MAX_LOADING_RETRIES) {
+            refreshInternal(app, full, eventOnly, { latest, success ->
+              notify(listeners, latest, success)
+            }, loadingRetries + 1)
+          } else {
+            val result = if (kind == "ready") JSONObject().put("kind","loading") else data
+            notify(listeners, result, false)
           }
           return@execute
         }
-        if (data.optString("kind") != "ready") history.clear()
-        val policy = data.remove("policy") as? JSONObject
-        last = data
-        if (policy != null) {
-          runCatching {
-            app.settings.edit().putString("last-review-activity", policy.getString("snapshot"))
-              .putLong("lastCheck",System.currentTimeMillis()).apply()
-            reward(app, policy)
-          }.onFailure { Reporting.failure("ankidroid.save",it) }
-        }
+        if (kind != "ready") last = data
         val success = runCatching { publish(app, data, ticket) }.getOrDefault(false) && fresh != null
-        listeners.forEach { runCatching { it(data,success) } }
+        notify(listeners, data, success)
       } finally {
         lastReadAt = System.currentTimeMillis()
       }
     }
   }
-  private fun reward(app: Context, policy: JSONObject) {
-    val decision = policy.optJSONObject("reward") ?: return
-    val labels = app.widgetLabels()
-    Rewards(app).record(decision, labels.getString("rewardToast"), labels.getString("cheers"), labels.getString("rewards"))
-  }
-
   fun setExcluded(context: Context, ids: Set<String>) {
-    publication.invalidate { context.widgetPrefs.edit().putStringSet(DUE_REVIEW_EXCLUDED_DECKS, ids).apply() }
+    publication.invalidate { context.storeExcludedDecks(ids) }
   }
 
   fun redraw(context: Context, change: () -> Unit = {}, done: (Boolean) -> Unit = {}) {
+    appContext = context.applicationContext
     val ticket = publication.invalidate(change)
     val app = context.applicationContext
     worker.execute {
       val data = current()
       if (!publication.isCurrent(ticket)) done(true)
-      else if (redrawNeedsRead(data.optString("kind"))) {
+      else if (data.optString("kind") in REDRAW_READ_KINDS) {
         // A launcher resize can start this process before an activity or worker runs.
         refresh(app) { _, success -> done(success) }
       } else done(runCatching { publish(app, data, ticket) }.getOrDefault(false))
     }
   }
 
+  private fun notify(listeners: List<(JSONObject, Boolean) -> Unit>, data: JSONObject, success: Boolean) {
+    listeners.forEach { runCatching { it(data, success) } }
+  }
+
+  private fun commit(app: Context, data: JSONObject, ticket: Long): Boolean =
+    synchronized(publication) {
+      if (!publication.isCurrent(ticket) || !currentReady(app, data)) return@synchronized false
+      val policy = data.remove("policy") as? JSONObject ?: return@synchronized false
+      last = data
+      runCatching {
+        app.settings.edit().putString("last-review-activity", policy.getString("snapshot"))
+          .putLong("lastCheck", System.currentTimeMillis()).apply()
+        val labels = app.widgetLabels()
+        policy.optJSONObject("reward")?.let {
+          Rewards(app).record(it, labels.getString("rewardToast"), labels.getString("cheers"), labels.getString("rewards"))
+        }
+      }.onFailure { Reporting.failure("ankidroid.save", it) }
+      true
+    }
+
   private fun publish(app: Context, data: JSONObject, ticket: Long): Boolean {
     var success = true
     for (id in app.manager.getAppWidgetIds(app.provider)) {
-      if (!publication.isCurrent(ticket)) break
+      if (!publication.isCurrent(ticket)) return false
       runCatching {
         val views = kotlinx.coroutines.runBlocking { app.widgetViews(app.manager.getAppWidgetOptions(id), data) }
         publication.submit(ticket) { app.manager.updateAppWidget(id, views) }
       }.onFailure { success = false; Reporting.failure("widget.publish",it) }
     }
-    return success
+    return success && publication.isCurrent(ticket)
   }
 }
 
 class AnkiStreakProvider: AppWidgetProvider() {
   override fun onReceive(context: Context, intent: Intent) {
-    if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED || intent.action == Intent.ACTION_LOCALE_CHANGED || intent.action == Intent.ACTION_BOOT_COMPLETED) {
-      onUpdate(context,context.manager,context.manager.getAppWidgetIds(context.provider))
-    } else super.onReceive(context,intent)
+    when (intent.action) {
+      Intent.ACTION_TIMEZONE_CHANGED -> {
+        bumpZoneChanges(context)
+        Study.timezoneChanged(context)
+      }
+      Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_LOCALE_CHANGED, Intent.ACTION_BOOT_COMPLETED ->
+        onUpdate(context, context.manager, context.manager.getAppWidgetIds(context.provider))
+      else -> super.onReceive(context, intent)
+    }
   }
   override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
     schedule(context)

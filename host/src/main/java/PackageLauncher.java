@@ -5,6 +5,6 @@ public final class PackageLauncher {
   public static boolean load(NshView view) {
     view.useStandaloneLimits();
     view.ownSystemBars();
-    return view.loadAssetBundle("nsh", true);
+    return view.loadAssetBundle("nsh");
   }
 }

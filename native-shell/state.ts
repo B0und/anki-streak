@@ -12,6 +12,7 @@ export type Activity = {
   dailyLearned?: number;
   clock?: { at: number; offset: number };
   history?: { counts: number[]; todayRow: number };
+  rewardDay?: string;
 };
 export type Preferences = Record<string, string>;
 export type Bounds = { width: number; height: number; size: 'compact' | 'tall'; id: number };
@@ -24,14 +25,15 @@ export type Snapshot = {
   accessibilityConnected?: boolean;
   apiLevel?: number;
   lastCheck?: string;
-  prefs: Omit<Preferences, 'excluded'> & { excluded?: string[] };
+  pendingCelebration?: string;
+  prefs: Preferences;
+  excluded?: string[];
   activity: Activity;
   dark: boolean;
   ru: boolean;
   signedIn: boolean;
   firstInstall: number;
   lastUpdate: number;
-  invite?: string;
 };
 export type Board = typeof friendsBoard.Type;
 export type Friend = Board['friends'][number];
@@ -51,7 +53,7 @@ export type State = {
   search?: string;
   sheet?: string;
   streakDraft?: string;
-  update?: { version: string; size: number; digest: string; notes?: string };
+  update?: { version: string; size?: number; notes?: string; url?: string; canInstall?: boolean };
   prompt?: boolean;
   stagedBuild?: number;
   restartPrompt?: boolean;

@@ -48,19 +48,11 @@ internal data class WidgetCard(
     layout == "first" -> streak.toString()
     else -> today.toString()
   }
-  val caption = label(when {
-    quests -> "widgetDailyQuests"
-    pulse -> "pulseToday"
-    week -> "widgetReviewed"
-    layout == "first" -> if (narrow && short) "shortStreak" else "streak"
-    narrow && short -> "shortReviews"
-    else -> "reviewed"
-  })
-  val secondary = label(when {
-    layout == "first" -> "widgetReviewCount"
-    narrow && short -> "widgetStreakCount"
-    else -> "widgetStreak"
-  }).replace("{count}", (if (layout == "first") today else streak).toString())
+  val mode = (if (quests) "quests" else if (pulse) "pulse" else if (week) "week"
+    else if (layout == "first") "first" else "default") + (if (narrow && short) "Short" else "")
+  private val summary = labels.getJSONObject("summary").getJSONObject(mode)
+  val caption = summary.getString("caption")
+  val secondary = summary.getString("secondary").replace("{today}", today.toString()).replace("{streak}", streak.toString())
   val reviews = data.optInt("dailyReviewed").toString()
   val newCards = data.optInt("dailyLearned").toString()
   val averages = label("widgetAverages").replace("{reviews}",reviews).replace("{learned}",newCards)

@@ -1,7 +1,7 @@
 import { Clock, Deferred, Effect, Exit, FiberSet, Schema, Scope } from 'effect';
 import { createActor, setup, types } from 'xstate';
 import { agentPolicy } from './agentPolicy';
-import { AgentLoginExpired, AgentSessionConflict } from './friendsTransport';
+import { AgentLoginExpired, AgentSessionConflict } from './transport';
 import {
   type AgentCommand, agentSessionId, customCharacter, type CustomCharacter, phoneMessage,
   agentProtocolVersion as protocolVersion, agentRoutes as routes, theme, transparency, widgetPatch as agentPatch,

@@ -14,13 +14,29 @@ import {
   verifySigningFiles,
   type Environment,
 } from './apk';
-import { buildForVersion, interfaceRevisionForBuild, nshMetadataSchema, parseVersion, releaseMetadata, tagsForTrack, versionCodeFor } from './metadata';
-import { readOtaManifest, verifyApkUpdaterConfig, verifyInterface } from './manifest';
+import {
+  artifactBaseUrl,
+  interfaceBuildScheme,
+  interfaceRevisionForBuild,
+  nextBuildForVersion,
+  nshMetadataSchema,
+  parseVersion,
+  releaseMetadata,
+  tagsForTrack,
+  versionCodeFor,
+} from './metadata';
+import {
+  packageAssetName,
+  readOtaManifest,
+  verifyApkUpdaterConfig,
+  verifyInterface,
+  versionedApkName,
+} from './manifest';
 import type { ReleaseTrack } from './tracks';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const repo = 'B0und/anki-streak';
-const cli = join(root, '.nsh-build/0.9.0/nsh/bin/nsh');
+const cli = join(root, '.nsh-build/0.11.0/nsh/bin/nsh');
 const trust = join(homedir(), '.config/anki-streak/signing/nsh');
 const manifests = ['latest.json', 'latest.json.sig'];
 const releaseSchema = Schema.Struct({
@@ -52,7 +68,9 @@ const currentRelease = Effect.fn('Release.currentRelease')(function*(track: Rele
     yield* capture(['gh', 'release', 'view', tag, '--repo', repo, '--json', 'tagName,isDraft,isPrerelease,url,assets']),
   );
   assert(!release.isDraft && !release.isPrerelease && release.tagName === tag, 'OTA requires a public stable release.');
-  for (const name of ['interface.nshpkg', ...(resuming ? [] : [track.apk, 'SHA256SUMS.txt', ...manifests])]) {
+  assert(release.assets.some((asset) => /^interface(?:-\d+)?\.nshpkg$/.test(asset.name)),
+    `Release ${tag} is missing an interface package.`);
+  for (const name of (resuming ? [] : [track.apk, 'SHA256SUMS.txt', ...manifests])) {
     assert(release.assets.some((asset) => asset.name === name), `Release ${tag} is missing ${name}.`);
   }
   return release;
@@ -68,24 +86,30 @@ function assetBuilds(release: typeof releaseSchema.Type, version: string) {
   });
 }
 
-const verifyPackage = Effect.fn('Release.verifyPackage')(function*(dir: string, metadataFile: string) {
+const verifyPackage = Effect.fn('Release.verifyPackage')(function*(dir: string, metadataFile: string, track: ReleaseTrack) {
   const fs = yield* FileSystem.FileSystem;
   const metadata = yield* readMetadata(metadataFile);
   const { packages } = yield* Schema.decodeUnknownEffect(Schema.Struct({ packages: Schema.Struct({ roots: Schema.Array(Schema.String) }) }))(
     metadata.updater,
   );
   assert(packages.roots.includes((yield* fs.readFileString(join(trust, 'root.pub'))).trim()), 'root.pub is not trusted by the released app.');
-  yield* run([cli, 'verify', join(dir, `interface-${metadata.build}.nshpkg`), '--root', join(trust, 'root.pub')]);
-  yield* verifyInterface(dir, metadata);
+  const name = packageAssetName(metadata.build);
+  yield* run([cli, 'verify', join(dir, name), '--root', join(trust, 'root.pub')]);
+  yield* verifyInterface(dir, { ...metadata, tag: `${track.tagPrefix}${metadata.version}` }, track.apk);
 });
 
 const verifyPreparedApk = Effect.fn('Release.verifyPreparedApk')(function*(dir: string, metadataFile: string, track: ReleaseTrack, env: Environment) {
   const fs = yield* FileSystem.FileSystem;
   const metadata = yield* readMetadata(metadataFile);
   const apk = join(dir, track.apk);
+  const versioned = join(dir, versionedApkName(track.apk, metadata.version));
   assert(yield* fs.exists(apk), `Prepared OTA is missing ${track.apk}.`);
-  yield* verifyApk(track, { version: metadata.version, versionCode: yield* versionCodeFor(metadata.version) }, env, apk);
+  assert(yield* fs.exists(versioned), `Prepared OTA is missing ${versionedApkName(track.apk, metadata.version)}.`);
+  const expected = { version: metadata.version, versionCode: yield* versionCodeFor(metadata.version) };
+  yield* verifyApk(track, expected, env, apk);
+  yield* verifyApk(track, expected, env, versioned);
   yield* verifyApkUpdaterConfig(apk, metadata);
+  yield* verifyApkUpdaterConfig(versioned, metadata);
   const checksumFile = join(dir, 'SHA256SUMS.txt');
   assert(yield* fs.exists(checksumFile), 'Prepared OTA is missing SHA256SUMS.txt.');
   assert.equal(yield* fs.readFileString(checksumFile), yield* checksumText(apk, track.apk),
@@ -93,7 +117,7 @@ const verifyPreparedApk = Effect.fn('Release.verifyPreparedApk')(function*(dir: 
 });
 
 const verifyPrepared = Effect.fn('Release.verifyPrepared')(function*(dir: string, metadataFile: string, track: ReleaseTrack, env: Environment) {
-  yield* verifyPackage(dir, metadataFile);
+  yield* verifyPackage(dir, metadataFile, track);
   yield* verifyPreparedApk(dir, metadataFile, track, env);
 });
 
@@ -115,7 +139,7 @@ const verifyDownload = Effect.fn('Release.verifyDownload')(function*(
   const expected = Buffer.from(yield* fs.readFile(join(prepared, file)));
   const path = join(remote, file);
   yield* Effect.gen(function*() {
-    yield* download(new URL(file, url).href, path, timeoutSeconds);
+    yield* download(`${url.replace(/\/+$/, '')}/${file}`, path, timeoutSeconds);
     if (!expected.equals(yield* fs.readFile(path))) {
       return yield* new PublicAssetMismatch({ message: `Public ${file} differs from the prepared file.` });
     }
@@ -153,7 +177,10 @@ export const releaseOta = Effect.fn('Release.releaseOta')(function*(track: Relea
   const expected = yield* releaseMetadata(yield* parseVersion(metadata.version), track.tagPrefix);
   assert.equal(expected.channel, 'stable', 'OTA currently supports stable releases only.');
   assert.equal(metadata.id, track.applicationId);
-  assert.equal(metadata.updater.url, expected.updaterUrl);
+  assert(metadata.updater.url === expected.updaterUrl
+    || (interfaceBuildScheme(metadata.version, metadata.build) === 'legacy'
+      && metadata.updater.url === `${artifactBaseUrl(expected.tag)}/latest.json`),
+  'Stable releases must use the rolling stable feed URL.');
   assert.notEqual(interfaceRevisionForBuild(metadata.version, metadata.build), null, 'Invalid local build number.');
   const release = yield* currentRelease(track, expected.tag, Boolean(options.resume));
   const source = yield* capture(['git', 'rev-parse', 'HEAD']);
@@ -206,15 +233,20 @@ export const releaseOta = Effect.fn('Release.releaseOta')(function*(track: Relea
       yield* verifyPrepared(out, metadataFile, track, env);
       prepared = true;
     } else {
-      yield* downloadManifests(metadata.updater.url, previous);
-      const current = yield* readOtaManifest(previous, metadata);
-      const build = Math.max(metadata.build, current.package.build, ...assetBuilds(release, metadata.version)) + 1;
-      const revision = interfaceRevisionForBuild(metadata.version, build);
-      assert(revision !== null, 'No OTA build slots remain; publish a new APK release.');
-      assert.equal(yield* buildForVersion(metadata.version, revision), build);
+      const releaseBase = artifactBaseUrl(expected.tag);
+      yield* downloadManifests(`${releaseBase}/latest.json`, previous);
+      const current = yield* readOtaManifest(previous, { ...metadata, tag: expected.tag });
+      const build = nextBuildForVersion(metadata.version, [
+        metadata.build,
+        current.package.build,
+        ...assetBuilds(release, metadata.version),
+      ]);
+      assert(build !== null, 'No OTA build slots remain; publish a new APK release.');
+      assert.notEqual(interfaceRevisionForBuild(metadata.version, build), null);
       out = join(root, 'dist', `ota-${expected.tag}-${build}`);
+      const versionedApk = versionedApkName(track.apk, metadata.version);
       process.stdout.write(`${JSON.stringify({ track: track.id, tag: expected.tag, version: metadata.version,
-        build, package: `interface-${build}.nshpkg`, apk: track.apk, out, release: release.url }, null, 2)}\n`);
+        build, package: packageAssetName(build), apk: track.apk, versionedApk, out, release: release.url }, null, 2)}\n`);
       if (options.dryRun) return;
       assert(!(yield* fs.exists(out)), `Prepared directory already exists: ${out}. Resume it or move it aside.`);
       yield* verifySigningFiles(track);
@@ -235,13 +267,15 @@ export const releaseOta = Effect.fn('Release.releaseOta')(function*(track: Relea
       yield* fs.writeFileString(join(out, 'metadata.json'), next);
       yield* fs.writeFileString(join(out, 'source.txt'), `${source}\n`);
       for (const command of track.buildCommands) yield* run(command, env);
-      yield* signApk(track, { version: nextMetadata.version, versionCode: expected.versionCode }, env, out);
-      yield* fs.writeFileString(join(out, 'SHA256SUMS.txt'), yield* checksumText(join(out, track.apk), track.apk));
-      const pkg = join(out, `interface-${build}.nshpkg`);
+      const apk = yield* signApk(track, { version: nextMetadata.version, versionCode: expected.versionCode }, env, out);
+      const versionedPath = join(out, versionedApk);
+      yield* fs.copyFile(apk, versionedPath);
+      yield* fs.writeFileString(join(out, 'SHA256SUMS.txt'), yield* checksumText(apk, track.apk));
+      const pkg = join(out, packageAssetName(build));
       yield* run([cli, 'publish', dirname(track.metadata), '--key', join(trust, 'release.secret'),
-        '--cert', join(trust, 'release.cert'), '--source-map', 'none', '-o', pkg], env);
+        '--cert', join(trust, 'release.cert'), '--min-runtime', '0.11.0', '--source-map', 'none', '-o', pkg], env);
       yield* run([cli, 'update-manifest', '--entry', dirname(track.metadata), '--key', join(trust, 'update.secret'),
-        '--package', pkg, '--base-url', dirname(metadata.updater.url), '-o', out], env);
+        '--package', pkg, '--base-url', releaseBase, '-o', out, versionedPath], env);
       yield* verifyPrepared(out, metadataFile, track, env);
       yield* verifySource(track, source, next);
       yield* fs.writeFileString(join(out, 'checks.txt'), options.skipChecks ? 'skipped\n' : 'passed\n');
@@ -257,7 +291,7 @@ export const releaseOta = Effect.fn('Release.releaseOta')(function*(track: Relea
     }
     if (!out) return yield* new ReleaseError({ message: 'OTA preparation directory is missing.' });
     const preparedDirectory = out;
-    const candidate = yield* readOtaManifest(preparedDirectory, yield* readMetadata(metadataFile));
+    const candidate = yield* readOtaManifest(preparedDirectory, { ...(yield* readMetadata(metadataFile)), tag: expected.tag });
     yield* verifySource(track, source, yield* fs.readFileString(join(preparedDirectory, 'metadata.json')));
     process.stdout.write(`Acquiring publication lock refs/${remoteLock}. If it already exists, confirm the previous publisher has stopped before deleting it.\n`);
     yield* Effect.acquireRelease(
@@ -270,16 +304,17 @@ export const releaseOta = Effect.fn('Release.releaseOta')(function*(track: Relea
       'A higher OTA build was uploaded; prepare a new build.');
     const remote = join(scratch, 'remote');
     yield* fs.makeDirectory(remote);
+    const releaseBase = artifactBaseUrl(expected.tag);
     for (const name of manifests) {
       if (options.resume && !latest.assets.some((asset) => asset.name === name)) continue;
-      yield* download(new URL(name, metadata.updater.url).href, join(remote, name));
+      yield* download(`${releaseBase}/${name}`, join(remote, name));
       const bytes = Buffer.from(yield* fs.readFile(join(remote, name)));
       const matches = bytes.equals(yield* fs.readFile(join(preparedDirectory, name)))
         || bytes.equals(yield* fs.readFile(join(preparedDirectory, 'previous', name)));
       assert(matches,
         'The public feed changed since preparation. Prepare a new OTA instead of overwriting it.');
     }
-    const name = `interface-${candidate.package.build}.nshpkg`;
+    const name = packageAssetName(candidate.package.build);
     if (!latest.assets.some((asset) => asset.name === name)) {
       yield* run(['gh', 'release', 'upload', expected.tag, join(preparedDirectory, name), '--repo', repo]);
     }
@@ -287,7 +322,8 @@ export const releaseOta = Effect.fn('Release.releaseOta')(function*(track: Relea
     const uploaded = Buffer.from(yield* fs.readFile(join(remote, name)));
     assert(uploaded.equals(yield* fs.readFile(join(preparedDirectory, name))),
       'Public package differs from the prepared package; refusing to replace the manifest.');
-    const apkFiles = [track.apk, 'SHA256SUMS.txt'];
+    const versionedApk = versionedApkName(track.apk, metadata.version);
+    const apkFiles = [versionedApk, track.apk, 'SHA256SUMS.txt'];
     const replaceChanged = Effect.fnUntraced(function*(files: string[]) {
       const changed: string[] = [];
       for (const file of files) {
@@ -296,7 +332,7 @@ export const releaseOta = Effect.fn('Release.releaseOta')(function*(track: Relea
           const expected = Buffer.from(yield* fs.readFile(join(preparedDirectory, file)));
           if (asset.digest === 'sha256:' + createHash('sha256').update(expected).digest('hex')) continue;
           const path = join(remote, file);
-          if (!(yield* fs.exists(path))) yield* download(new URL(file, metadata.updater.url).href, path, 300);
+          if (!(yield* fs.exists(path))) yield* download(`${releaseBase}/${file}`, path, 300);
           if (expected.equals(yield* fs.readFile(path))) continue;
         }
         changed.push(file);
@@ -307,20 +343,21 @@ export const releaseOta = Effect.fn('Release.releaseOta')(function*(track: Relea
       }
     });
     const downloadApkFiles = Effect.forEach(apkFiles,
-      (file) => verifyDownload(metadata.updater.url, remote, preparedDirectory, file, 300),
+      (file) => verifyDownload(releaseBase, remote, preparedDirectory, file, 300),
       { concurrency: 2, discard: true });
     yield* replaceChanged(apkFiles);
     yield* downloadApkFiles;
     yield* verifyPreparedApk(remote, metadataFile, track, env);
     yield* replaceChanged(manifests);
     for (const file of manifests) {
-      yield* verifyDownload(metadata.updater.url, remote, preparedDirectory, file, 60);
+      yield* verifyDownload(releaseBase, remote, preparedDirectory, file, 60);
     }
     yield* download(candidate.package.url, join(remote, name));
     yield* downloadApkFiles;
     yield* verifyPrepared(remote, metadataFile, track, env);
     process.stdout.write(`Published and publicly verified OTA build ${candidate.package.build}: ${release.url}\n` +
-      `Refreshed ${track.apk} and SHA256SUMS.txt on the same tag. Commit ${track.metadata}, then check the new build on the phone.\n`);
+      `Refreshed ${versionedApk}, ${track.apk}, SHA256SUMS.txt, ${packageAssetName(candidate.package.build)}, ` +
+      `latest.json and latest.json.sig on the same tag. Commit ${track.metadata}, then check the new build on the phone.\n`);
   });
   const rollback = Effect.gen(function*() {
     if (!prepared && allocatedMetadata && (yield* fs.readFileString(metadataFile)) === allocatedMetadata) {

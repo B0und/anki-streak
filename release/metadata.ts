@@ -20,6 +20,15 @@ export interface ReleaseMetadata extends ReleaseVersion {
   updaterUrl: string;
 }
 
+export const releaseRepo = 'B0und/anki-streak';
+export const betaFeedTag = 'beta-feed';
+export const stableFeedUrl = `https://github.com/${releaseRepo}/releases/latest/download/latest.json`;
+export const betaFeedUrl = `https://github.com/${releaseRepo}/releases/download/${betaFeedTag}/latest.json`;
+
+export function artifactBaseUrl(tag: string): string {
+  return `https://github.com/${releaseRepo}/releases/download/${tag}`;
+}
+
 const nshUpdaterSchema = Schema.StructWithRest(
   Schema.Struct({
     url: Schema.String,
@@ -49,9 +58,18 @@ export const basicMetadataSchema = Schema.StructWithRest(
 const VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.([1-9]\d*))?$/;
 const MAX_VERSION_CODE = 2_100_000_000;
 const MAX_BUILD = 4_294_967_295;
+// Every version shares one 10,000-build block. Current releases place betas
+// first (beta N uses N*10..N*10+9, beta 1..949 => 10..9499) and the final
+// stable after them (9500..9999), so a beta's build is below the stable build
+// of the same SemVer version. Earlier releases used stable 0..499 and beta
+// 500+N*10..500+N*10+9; those slots stay valid when reading published feeds.
+const STABLE_INTERFACE_BASE = 9500;
 const STABLE_INTERFACE_SLOTS = 499;
+const BETA_INTERFACE_BASE = 10;
 const BETA_INTERFACE_SLOTS = 9;
 const MAX_BETA = 949;
+const LEGACY_STABLE_INTERFACE_SLOTS = 499;
+const LEGACY_BETA_INTERFACE_BASE = 500;
 
 function versionOption(value: string): Option.Option<ReleaseVersion> {
   const text = value.startsWith('v') ? value.slice(1) : value;
@@ -92,11 +110,10 @@ export const versionCodeFor = Effect.fnUntraced(function*(value: string) {
   return yield* Effect.fromResult(encodeVersion(yield* parseVersion(value)));
 });
 
-// Each base release owns a 10,000-build block. The first 500 slots are reserved
-// for interface-only releases of stable builds, betas use a ten-slot stride so
-// each beta can also carry interface-only updates, and the next version starts
-// at the next block. Every generated build is therefore strictly increasing
-// across stable, beta and interface-only releases.
+// Each base release owns a 10,000-build block. Beta builds use 10..9499
+// (beta N's ten slots), then the final stable and its interface-only releases
+// use 9500..9999, so the final stable build is always higher than every beta
+// of the same version while the next version starts in the next block.
 const encodeBuild = Effect.fnUntraced(function*(parsed: ReleaseVersion, code: number, interfaceRevision: number) {
   if (!Number.isInteger(interfaceRevision) || interfaceRevision < 0) {
     return yield* new ReleaseError({ message: 'Interface revision must be a non-negative integer.' });
@@ -106,14 +123,14 @@ const encodeBuild = Effect.fnUntraced(function*(parsed: ReleaseVersion, code: nu
     if (interfaceRevision > STABLE_INTERFACE_SLOTS) {
       return yield* new ReleaseError({ message: `A stable release supports at most ${STABLE_INTERFACE_SLOTS} interface revisions.` });
     }
-    slot = interfaceRevision;
+    slot = STABLE_INTERFACE_BASE + interfaceRevision;
   } else {
     const beta = parsed.beta ?? 0;
-    if (beta > MAX_BETA) return yield* new ReleaseError({ message: `Beta number must be ${MAX_BETA} or lower.` });
+    if (beta < 1 || beta > MAX_BETA) return yield* new ReleaseError({ message: `Beta number must be between 1 and ${MAX_BETA}.` });
     if (interfaceRevision > BETA_INTERFACE_SLOTS) {
       return yield* new ReleaseError({ message: `A beta release supports at most ${BETA_INTERFACE_SLOTS} interface revisions.` });
     }
-    slot = 500 + beta * 10 + interfaceRevision;
+    slot = BETA_INTERFACE_BASE * beta + interfaceRevision;
   }
   const build = code * 10_000 + slot;
   if (build > MAX_BUILD) return yield* new ReleaseError({ message: `Release ${parsed.version} exceeds NSH's maximum build number.` });
@@ -126,20 +143,67 @@ export const buildForVersion = Effect.fnUntraced(function*(value: string, interf
   return yield* encodeBuild(parsed, code, interfaceRevision);
 });
 
+export type InterfaceBuildScheme = 'current' | 'legacy';
+
+export function interfaceBuildScheme(value: string, build: number): InterfaceBuildScheme | null {
+  if (!Number.isInteger(build)) return null;
+  const parsed = Option.getOrNull(versionOption(value));
+  if (!parsed) return null;
+  const code = Result.getOrNull(encodeVersion(parsed));
+  if (code === null) return null;
+  const offset = build - code * 10_000;
+  if (parsed.channel === 'stable') {
+    if (offset >= STABLE_INTERFACE_BASE && offset <= STABLE_INTERFACE_BASE + STABLE_INTERFACE_SLOTS) return 'current';
+    if (offset >= 0 && offset <= LEGACY_STABLE_INTERFACE_SLOTS) return 'legacy';
+    return null;
+  }
+  const beta = parsed.beta ?? 0;
+  if (beta < 1 || beta > MAX_BETA) return null;
+  const base = beta * 10;
+  if (offset >= base && offset <= base + BETA_INTERFACE_SLOTS) return 'current';
+  const legacyBase = LEGACY_BETA_INTERFACE_BASE + base;
+  if (offset >= legacyBase && offset <= legacyBase + BETA_INTERFACE_SLOTS) return 'legacy';
+  return null;
+}
+
 export function interfaceRevisionForBuild(value: string, build: number): number | null {
   if (!Number.isInteger(build)) return null;
   const parsed = Option.getOrNull(versionOption(value));
   if (!parsed) return null;
   const code = Result.getOrNull(encodeVersion(parsed));
   if (code === null) return null;
-  const base = code * 10_000;
-  const offset = build - base;
-  if (parsed.channel === 'stable') {
-    return offset >= 0 && offset <= STABLE_INTERFACE_SLOTS ? offset : null;
+  const offset = build - code * 10_000;
+  const scheme = interfaceBuildScheme(value, build);
+  if (scheme === 'current') {
+    return parsed.channel === 'stable'
+      ? offset - STABLE_INTERFACE_BASE
+      : offset - (parsed.beta ?? 0) * 10;
   }
-  const betaSlot = 500 + (parsed.beta ?? 0) * 10;
-  const revision = offset - betaSlot;
-  return revision >= 0 && revision <= BETA_INTERFACE_SLOTS ? revision : null;
+  if (scheme === 'legacy') {
+    return parsed.channel === 'stable'
+      ? offset
+      : offset - (LEGACY_BETA_INTERFACE_BASE + (parsed.beta ?? 0) * 10);
+  }
+  return null;
+}
+
+// Next free current-scheme build for a version, above every occupied build.
+// Returns null when the version's current interface slots are exhausted.
+export function nextBuildForVersion(value: string, occupiedBuilds: readonly number[]): number | null {
+  const parsed = Option.getOrNull(versionOption(value));
+  if (!parsed) return null;
+  const code = Result.getOrNull(encodeVersion(parsed));
+  if (code === null) return null;
+  const base = code * 10_000;
+  const start = parsed.channel === 'stable'
+    ? STABLE_INTERFACE_BASE
+    : (parsed.beta ?? 0) * 10;
+  const last = parsed.channel === 'stable'
+    ? STABLE_INTERFACE_BASE + STABLE_INTERFACE_SLOTS
+    : start + BETA_INTERFACE_SLOTS;
+  if (parsed.channel === 'beta' && ((parsed.beta ?? 0) < 1 || (parsed.beta ?? 0) > MAX_BETA)) return null;
+  const minimum = Math.max(base + start, ...occupiedBuilds.flatMap((build) => Number.isFinite(build) ? [build + 1] : []));
+  return minimum <= base + last ? minimum : null;
 }
 
 export const releaseMetadata = Effect.fnUntraced(function*(parsed: ReleaseVersion, tagPrefix: string) {
@@ -150,7 +214,7 @@ export const releaseMetadata = Effect.fnUntraced(function*(parsed: ReleaseVersio
     tag,
     versionCode,
     build: yield* encodeBuild(parsed, versionCode, 0),
-    updaterUrl: `https://github.com/B0und/anki-streak/releases/download/${tag}/latest.json`,
+    updaterUrl: stableFeedUrl,
   };
 });
 
@@ -214,12 +278,16 @@ export const resolveRelease = Effect.fn('Release.resolveRelease')(function*(tagP
 
   if (normalized === 'beta') {
     if (!latest) return yield* new ReleaseError({ message: `Beta release requires a stable release for prefix "${tagPrefix}".` });
+    const target = yield* bumpStable(latest, 'patch');
     const betas = parsedTags.filter(
-      (release) => release.channel === 'beta' && release.major === latest.major
-        && release.minor === latest.minor && release.patch === latest.patch,
+      (release) => release.channel === 'beta' && release.major === target.major
+        && release.minor === target.minor && release.patch === target.patch,
     );
     const nextBeta = Math.max(0, ...betas.map((release) => release.beta ?? 0)) + 1;
-    selected = yield* parseVersion(`${latest.version}-beta.${nextBeta}`);
+    if (nextBeta > MAX_BETA) {
+      return yield* new ReleaseError({ message: `No beta number remains for ${target.version}; release a stable version first.` });
+    }
+    selected = yield* parseVersion(`${target.version}-beta.${nextBeta}`);
   } else if (normalized === 'major' || normalized === 'minor' || normalized === 'patch') {
     if (!latest) return yield* new ReleaseError({ message: `Version bump "${normalized}" requires a stable release for prefix "${tagPrefix}".` });
     selected = yield* bumpStable(latest, normalized);
@@ -228,15 +296,21 @@ export const resolveRelease = Effect.fn('Release.resolveRelease')(function*(tagP
     const parsed = yield* parseVersion(versionText);
     if (parsed.channel === 'beta') {
       if (!latest) return yield* new ReleaseError({ message: `Beta ${parsed.version} requires a stable release for prefix "${tagPrefix}".` });
-      if (latest.version !== `${parsed.major}.${parsed.minor}.${parsed.patch}`) {
-        return yield* new ReleaseError({ message: `Beta ${parsed.version} must target the latest stable release ${latest.version}.` });
+      const target = yield* bumpStable(latest, 'patch');
+      if (parsed.major !== target.major || parsed.minor !== target.minor || parsed.patch !== target.patch) {
+        return yield* new ReleaseError({
+          message: `Beta ${parsed.version} must target the next patch after stable ${latest.version}: ${target.version}.`,
+        });
+      }
+      if ((parsed.beta ?? 0) > MAX_BETA) {
+        return yield* new ReleaseError({ message: `Beta number must be ${MAX_BETA} or lower.` });
       }
       const previousBeta = Math.max(0, ...parsedTags
         .filter((release) => release.channel === 'beta' && release.major === parsed.major
           && release.minor === parsed.minor && release.patch === parsed.patch)
         .map((release) => release.beta ?? 0));
-      if ((parsed.beta ?? 0) <= previousBeta) {
-        return yield* new ReleaseError({ message: `Beta ${parsed.version} must be newer than the latest beta for ${latest.version}.` });
+      if ((parsed.beta ?? 1) <= previousBeta) {
+        return yield* new ReleaseError({ message: `Beta ${parsed.version} must be newer than the latest beta for ${target.version}.` });
       }
     } else if (latest && compareVersions(parsed, latest) <= 0) {
       return yield* new ReleaseError({ message: `Stable ${parsed.version} must be newer than the latest stable release ${latest.version}.` });

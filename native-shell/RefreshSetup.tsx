@@ -1,7 +1,6 @@
 import { View, Text, computed, type JSX } from 'nsh';
-import { Button, Card, Label, row } from './ui';
-import { Icon } from './art';
-import { refreshBlocked, refreshWorking, state, change, post, back, colors as c, t } from './store';
+import { Button, Card, IconBadge, Label, StatusCard } from './ui';
+import { refreshBlocked, refreshWorking, state, change, post, openSettings, back, t } from './store';
 
 const restricted = computed(() => (state().apiLevel ?? 0) >= 33);
 const currentStep = computed(() =>
@@ -10,52 +9,25 @@ const currentStep = computed(() =>
 
 function Status() {
   return (
-    <View
-      style={{
-        ...row,
-        gap: 12,
-        padding: 15,
-        borderRadius: 16,
-        backgroundColor: c().surface,
-        borderWidth: 1,
-        borderColor: refreshWorking() ? c().accent : c().line,
-      }}
-    >
-      <View
-        style={{
-          width: 44,
-          height: 44,
-          borderRadius: 22,
-          alignItems: 'center',
-          justifyContent: 'center',
-          backgroundColor: refreshWorking() ? c().accent : c().subtle,
-        }}
-      >
-        <Icon
-          name={refreshWorking() ? 'circle-check' : refreshBlocked() ? 'lock' : 'refresh-ccw'}
-          size={22}
-          color={refreshWorking() ? c().onAccent : c().muted}
-        />
-      </View>
-      <View style={{ flex: 1, gap: 3 }}>
-        <Text role="header" style={{ fontWeight: '700', fontSize: 17, color: c().text }}>
-          {refreshWorking()
-            ? t('automaticRefreshOnTitle')
-            : refreshBlocked()
-              ? t('automaticRefreshBlockedTitle')
-              : t('automaticRefreshOffTitle')}
-        </Text>
-        <Label
-          value={
-            refreshWorking()
-              ? t('automaticRefreshOnDetail')
-              : refreshBlocked()
-                ? t('automaticRefreshBlockedDetail')
-                : t('automaticRefreshOffDetail')
-          }
-        />
-      </View>
-    </View>
+    <StatusCard
+      active={refreshWorking()}
+      icon={refreshWorking() ? 'circle-check' : refreshBlocked() ? 'lock' : 'refresh-ccw'}
+      tone={refreshWorking() ? 'primary' : 'muted'}
+      title={
+        refreshWorking()
+          ? t('automaticRefreshOnTitle')
+          : refreshBlocked()
+            ? t('automaticRefreshBlockedTitle')
+            : t('automaticRefreshOffTitle')
+      }
+      detail={
+        refreshWorking()
+          ? t('automaticRefreshOnDetail')
+          : refreshBlocked()
+            ? t('automaticRefreshBlockedDetail')
+            : t('automaticRefreshOffDetail')
+      }
+    />
   );
 }
 
@@ -63,23 +35,19 @@ function Progress() {
   return (
     <View
       accessibilityLabel={t('setupStepOf').replace('{step}', String(currentStep())).replace('{total}', '3')}
-      style={{ gap: 8, paddingTop: 2 }}
+      class="gap-2 pt-0.5"
     >
-      <View style={{ ...row, gap: 6 }}>
+      <View class="flex-row gap-1.5">
         <Each of={[1, 2, 3]} key={(n) => n}>
           {(n) => (
             <View
-              style={{
-                flex: 1,
-                height: 5,
-                borderRadius: 3,
-                backgroundColor: n() <= currentStep() ? c().accent : c().line,
-              }}
+              class="h-1.5 flex-1 rounded-full"
+              classList={{ 'bg-primary': n() <= currentStep(), 'bg-border': n() > currentStep() }}
             />
           )}
         </Each>
       </View>
-      <Text style={{ fontSize: 14, fontWeight: '600', color: c().muted }}>
+      <Text class="text-sm font-semibold text-muted-foreground">
         {t('setupStepOf').replace('{step}', String(currentStep())).replace('{total}', '3')}
       </Text>
     </View>
@@ -89,20 +57,9 @@ function Progress() {
 function StepCard(p: { icon: 'refresh-ccw' | 'lock' | 'arrow-up-right'; title: string; detail: string; children: JSX.Element }) {
   return (
     <Card>
-      <View style={{ ...row, gap: 12 }}>
-        <View
-          style={{
-            width: 36,
-            height: 36,
-            borderRadius: 18,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: c().subtle,
-          }}
-        >
-          <Icon name={p.icon} size={20} color={c().accent} />
-        </View>
-        <Text role="header" style={{ flex: 1, fontSize: 19, fontWeight: '700', color: c().text }}>
+      <View class="flex-row items-center gap-3">
+        <IconBadge icon={p.icon} tone="accent" shape="circle" size="sm" iconSize={20} />
+        <Text role="header" class="flex-1 text-lg font-bold text-card-foreground">
           {p.title}
         </Text>
       </View>
@@ -119,7 +76,7 @@ function TryStep() {
       <Button
         primary
         icon="arrow-up-right"
-        minHeight={54}
+        size="large"
         label={t('openAccessibilitySettings')}
         tap={() => {
           change({ refreshStep: 2 });
@@ -136,11 +93,11 @@ function AllowStep() {
       <Button
         primary
         icon="arrow-up-right"
-        minHeight={54}
+        size="large"
         label={t('openAppInfo')}
         tap={() => {
           change({ refreshStep: 3 });
-          post('settings');
+          openSettings();
         }}
       />
       <Label value={t('setupAllowMissing')} />
@@ -156,7 +113,7 @@ function EnableStep() {
       <Button
         primary
         icon="arrow-up-right"
-        minHeight={54}
+        size="large"
         label={t('openAccessibilitySettings')}
         tap={() => post('accessibility')}
       />
@@ -169,7 +126,7 @@ function EnableStep() {
 
 function Guide() {
   return (
-    <View style={{ gap: 12 }}>
+    <View class="gap-3">
       <If when={restricted()}>
         <Progress />
       </If>
@@ -188,7 +145,7 @@ function Guide() {
 
 export function RefreshSetup() {
   return (
-    <View style={{ gap: 14, paddingTop: 6 }}>
+    <View class="gap-3.5 pt-1.5">
       <If
         when={state().accessibilityEnabled !== undefined}
         else={
@@ -203,14 +160,14 @@ export function RefreshSetup() {
         </If>
       </If>
       <If when={state().status}>
-        <Text accessibilityLiveRegion="polite" style={{ color: c().text, fontSize: 14, lineHeight: 20 }}>
+        <Text accessibilityLiveRegion="polite" class="text-sm leading-5 text-foreground">
           {state().status}
         </Text>
       </If>
       <Button
         primary={refreshWorking() || state().accessibilityEnabled === undefined}
         icon={refreshWorking() || state().accessibilityEnabled === undefined ? 'check' : undefined}
-        minHeight={52}
+        size="large"
         label={refreshWorking() || state().accessibilityEnabled === undefined ? t('setupDone') : t('notNow')}
         tap={back}
       />

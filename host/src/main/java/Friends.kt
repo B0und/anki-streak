@@ -14,12 +14,12 @@ import org.json.JSONObject
 internal val serviceOrigin = if (BuildConfig.BUILD_TYPE == "e2e") "http://127.0.0.1:8787" else "https://192.145.45.73"
 
 /**
- * Native adapter for Friends and Agent mode. Credential prompts, token storage and the shared
- * HTTP transport stay here; workflow decisions live in [src/friendsClient.ts].
+ * Native adapter for credential prompts, the pending Google credential and Android Keystore
+ * session storage. HTTP policy and auth workflow live in src/transport.ts and src/friendsClient.ts.
  */
 class Friends(private val activity: Activity) {
   private val session = Session(activity.getSharedPreferences(if (BuildConfig.BUILD_TYPE == "e2e") "fixture-friends" else "nsh-friends", 0))
-  private val transport = Transport(serviceOrigin, session)
+  private val transport = Transport(activity.assets, serviceOrigin, session)
   private var pending: Pair<String, String>? = null
   val signedIn get() = session.current != null
 
@@ -31,14 +31,12 @@ class Friends(private val activity: Activity) {
     }
     "credential" -> credential(requireNotNull(data["value"]) as Map<*, *>)
     "exchange" -> exchange(requireNotNull(data["value"]) as Map<*, *>)
-    "forget" -> forget()
+    "clear" -> {
+      session.current?.let { session.clear(it) }
+      null
+    }
     "status" -> JSONObject().put("signedIn", signedIn)
     else -> error("Unknown operation")
-  }
-
-  private fun forget(): JSONObject {
-    session.current?.let { session.clear(it) }
-    return JSONObject().put("signedOut", true)
   }
 
   private fun remember(nonce: String, token: String): JSONObject {
@@ -47,8 +45,8 @@ class Friends(private val activity: Activity) {
   }
 
   suspend fun credential(value: Map<*, *>): JSONObject {
-    val nonce = value["nonce"] as? String ?: return JSONObject().put("failure", "noGoogleAccount")
-    val clientId = value["webClientId"] as? String ?: return JSONObject().put("failure", "noGoogleAccount")
+    val nonce = value["nonce"] as? String ?: return JSONObject().put("failure", "noAccount")
+    val clientId = value["webClientId"] as? String ?: return JSONObject().put("failure", "noAccount")
     if (BuildConfig.BUILD_TYPE == "e2e") return remember(nonce, "fixture")
     val google = GetSignInWithGoogleOption.Builder(clientId).setNonce(nonce).build()
     return withContext(Dispatchers.Main) {
@@ -59,28 +57,26 @@ class Friends(private val activity: Activity) {
       } catch (_: GetCredentialCancellationException) {
         JSONObject().put("cancelled", true)
       } catch (_: NoCredentialException) {
-        JSONObject().put("failure", "noGoogleAccount")
+        JSONObject().put("failure", "noAccount")
       } catch (_: GetCredentialProviderConfigurationException) {
-        JSONObject().put("failure", "noGoogleProvider")
+        JSONObject().put("failure", "noProvider")
       } catch (_: GetCredentialUnsupportedException) {
-        JSONObject().put("failure", "noGoogleProvider")
+        JSONObject().put("failure", "noProvider")
       }
     }
   }
 
-  /** Exchanges the Google ID token and stores the app session token natively. */
+  /** Exchanges the pending Google token via the native transport and stores the session natively. */
   suspend fun exchange(value: Map<*, *>): JSONObject {
-    val nonce = value["nonce"] as? String ?: return JSONObject().put("failure", "friendsUnavailable")
+    val nonce = value["nonce"] as? String ?: return JSONObject().put("status", 0).put("stored", false)
     val token = pending?.takeIf { it.first == nonce }?.second ?: error("Expired sign-in")
     pending = null
     val reply = transport.exchange(nonce, token)
     val status = reply.optInt("status")
-    if (status == 429) return JSONObject().put("failure", "rateLimited")
-    if (status !in 200..299) return JSONObject().put("failure", "friendsUnavailable")
-    val saved = runCatching { JSONObject(reply.optString("body")).getString("token") }.getOrNull()
-      ?: return JSONObject().put("failure", "friendsUnavailable")
-    withContext(Dispatchers.IO) { session.save(saved) }
-    return JSONObject().put("ok", true)
+    val saved = if (status in 200..299) {
+      runCatching { JSONObject(reply.optString("body")).getString("token") }.getOrNull()
+    } else null
+    if (saved != null) withContext(Dispatchers.IO) { session.save(saved) }
+    return JSONObject().put("status", status).put("stored", saved != null)
   }
-
 }

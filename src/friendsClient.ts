@@ -2,6 +2,7 @@ import { Clock, Effect, Option, Schema } from 'effect';
 import type { Activity } from '../native-shell/state';
 import {
   createdInvite,
+  friendCode,
   friendInviteLink,
   friendsBoard,
   friendsRoutes,
@@ -12,7 +13,29 @@ import {
   streakReport,
   userId,
 } from './friendsProtocol';
-import { send, TransportFailure, type Method, type Transport, type TransportReply } from './friendsTransport';
+import { send, TransportFailure, type Method, type Transport, type TransportReply } from './transport';
+
+const inviteHost = 'calendar.unbound-dev.com';
+const invitePath = '/anki-streak/invite/';
+export function inviteCodeFromLink(input: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(input);
+  } catch {
+    return null;
+  }
+  let candidate: string;
+  if (url.protocol === 'https:') {
+    if (url.hostname !== inviteHost || !url.pathname.startsWith(invitePath)) return null;
+    candidate = url.pathname.slice(invitePath.length);
+    if (!candidate || candidate.includes('/')) return null;
+  } else if (url.protocol === 'ankistreak:') {
+    candidate = url.pathname.split('/').at(-1) ?? '';
+  } else {
+    return null;
+  }
+  return Option.getOrNull(Schema.decodeUnknownOption(friendCode)(candidate));
+}
 
 const failure = Schema.Struct({ failure: Schema.String, signedIn: Schema.optionalKey(Schema.Boolean) });
 const signedOut = Schema.Struct({ signedOut: Schema.Literal(true), expired: Schema.optionalKey(Schema.Literal(true)) });
@@ -23,14 +46,11 @@ export type FriendsReply = typeof response.Type;
 
 /** Native replies. Credential prompts and token storage stay inside the Android adapter. */
 const account = Schema.Struct({ signedIn: Schema.Boolean });
-const credential = Schema.Union([
-  ok,
-  cancelled,
-  Schema.Struct({ failure: Schema.String }),
-]);
-const exchange = Schema.Union([ok, Schema.Struct({ failure: Schema.String })]);
+const credential = Schema.Union([ok, cancelled, Schema.Struct({ failure: Schema.Literals(['noAccount', 'noProvider']) })]);
+const exchange = Schema.Struct({ status: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 599 })), stored: Schema.Boolean });
 
 const unavailable: FriendsReply = { failure: 'friendsUnavailable' };
+const clear = (call: Transport) => host(call, 'clear', Schema.Unknown).pipe(Effect.as({ signedOut: true } as const));
 
 function host<S extends Schema.ConstraintDecoder<unknown>>(call: Transport, id: string, schema: S, value?: object) {
   return Effect.tryPromise({
@@ -117,11 +137,12 @@ const signin = Effect.fn('FriendsClient.signin')(function*(call: Transport, acti
     webClientId: challenge.body.webClientId,
   });
   if ('cancelled' in prompt) return { cancelled: true } as const;
-  if ('failure' in prompt) return { failure: prompt.failure };
+  if ('failure' in prompt) return { failure: prompt.failure === 'noAccount' ? 'noGoogleAccount' : 'noGoogleProvider' };
   const exchanged = yield* host(call, 'exchange', exchange, {
     nonce: challenge.body.nonce,
   });
-  if ('failure' in exchanged) return exchanged;
+  if (exchanged.status === 429) return { failure: 'rateLimited' };
+  if (exchanged.status < 200 || exchanged.status > 299 || !exchanged.stored) return { failure: 'friendsUnavailable' };
   return yield* afterSignIn(call, activity);
 });
 
@@ -167,15 +188,15 @@ const operation = Effect.fn('FriendsClient.operation')(function*(call: Transport
       const result = yield* write(call, 'POST', friendsRoutes.signOut).pipe(Effect.catchTag('TransportFailure', () => Effect.succeed(unavailable)));
       if ('signedOut' in result) return result;
       if (!('ok' in result)) return { failure: 'signoutFailed' } as const;
-      return yield* host(call, 'forget', signedOut);
+      return yield* clear(call);
     }
     case 'forget':
-      return yield* host(call, 'forget', signedOut);
+      return yield* clear(call);
     case 'delete': {
       const deleted = yield* write(call, 'DELETE', friendsRoutes.deleteAccount).pipe(Effect.catchTag('TransportFailure', () => Effect.succeed(unavailable)));
       if ('failure' in deleted && deleted.failure === 'friendsUnavailable') return { failure: 'deleteUnconfirmed' } as const;
       if (!('ok' in deleted)) return deleted;
-      return yield* host(call, 'forget', signedOut);
+      return yield* clear(call);
     }
     case 'invite': {
       const invited = yield* read(call, 'POST', friendsRoutes.invite, createdInvite);
@@ -215,5 +236,5 @@ export function reportActivity(call: Transport, activity: Activity) {
   );
 }
 
-export { agentRequest } from './friendsTransport';
+export { agentRequest } from './transport';
 export { friendInviteLink };

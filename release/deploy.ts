@@ -1,10 +1,10 @@
 // @effect-diagnostics unstableApiUsage:off -- Pinned Bun filesystem for deployment verification.
 import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
-import { Effect, FileSystem, Schedule, Schema } from 'effect';
+import { Effect, FileSystem, Option, Schedule, Schema } from 'effect';
 import { capture, download, ReleaseError, run } from './command';
-import { readOtaManifest, verifyInterface } from './manifest';
-import { nshMetadataSchema, parseVersion, releaseMetadata, updatedMetadataText } from './metadata';
+import { packageAssetName, readOtaManifest, verifyInterface, versionedApkName } from './manifest';
+import { artifactBaseUrl, nshMetadataSchema, parseVersion, releaseMetadata, stableFeedUrl, updatedMetadataText } from './metadata';
 import { downloadManifests, releaseOta } from './ota';
 import type { ReleaseTrack } from './tracks';
 
@@ -14,6 +14,25 @@ const shared = ['src/agentPolicy.ts', 'src/agentProtocol.ts', 'src/friendsProtoc
 const server = ['server', ':(exclude)server/e2e', ':(exclude)server/*.md'];
 const native = ['host', 'modules', 'assets', 'tools/nsh', 'bun.lock'];
 const app = [...native, 'src', 'native-shell', 'lingui.config.ts', 'tsconfig.json'];
+type RuntimePin = { file: string; version: string };
+type RuntimePinSpec = { file: string; pattern: RegExp; label?: string; optional?: boolean };
+const allMatches = (pattern: RegExp, text: string) =>
+  [...text.matchAll(new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g'))];
+const nshBuildPath = /\.nsh-build['"]?\s*(?:,\s*['"]|\/)([^'"\s,/)]+)/;
+const minRuntime = /['"]--min-runtime['"]\s*,\s*['"]([^'"]+)['"]/;
+const appRuntimePins: RuntimePinSpec[] = [
+  { file: 'host/build.gradle', pattern: /\.nsh-build\/([^/'"\s]+)\/(?:nsh\/bin\/nsh|maven\/com\/longbridge\/nsh\/)/ },
+  { file: 'tools/nsh/install.ts', pattern: /\bconst\s+version\s*=\s*['"]([^'"]+)['"]/, optional: true },
+];
+// release/ is kept at HEAD during rollback, and package.json scripts are not restored with its dependencies.
+const releaseRuntimePins: RuntimePinSpec[] = [
+  { file: 'release/cli.ts', pattern: nshBuildPath },
+  { file: 'release/cli.ts', pattern: minRuntime, label: 'release/cli.ts --min-runtime', optional: true },
+  { file: 'release/ota.ts', pattern: nshBuildPath },
+  { file: 'release/ota.ts', pattern: minRuntime, label: 'release/ota.ts --min-runtime', optional: true },
+  { file: 'release/manifest.ts', pattern: /(?:nshRuntimeVersion|runtimeVersion)\s*=\s*['"]([^'"]+)['"]/, optional: true },
+  { file: 'package.json', pattern: nshBuildPath },
+];
 const head = git('rev-parse', 'HEAD');
 const changed = (from: string, to: string, paths: string[]) =>
   git('diff', '--name-only', from, to, '--', ...paths).pipe(Effect.map(Boolean));
@@ -27,6 +46,34 @@ const packages = (ref: string) => git('show', ref + ':package.json').pipe(
 const metadata = (ref: string, track: ReleaseTrack) => git('show', ref + ':' + track.metadata).pipe(
   Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(nshMetadataSchema))),
 );
+
+const runtimePins = Effect.fn('Deploy.runtimePins')(function*(ref: string, specs: RuntimePinSpec[]) {
+  const pins: RuntimePin[] = [];
+  for (const spec of specs) {
+    const text = yield* Effect.option(git('show', ref + ':' + spec.file));
+    const versions = Option.isNone(text)
+      ? []
+      : allMatches(spec.pattern, text.value).flatMap((match) => match[1] ? [match[1]] : []);
+    if (!versions.length) {
+      if (spec.optional) continue;
+      return yield* new ReleaseError({ message: `Cannot read the NSH runtime pin from ${spec.file} at ${ref}.` });
+    }
+    for (const version of versions) pins.push({ file: spec.label ?? spec.file, version });
+  }
+  return pins;
+});
+
+const describePins = (pins: RuntimePin[]) => pins.map((pin) => `${pin.file}=${pin.version}`).join(', ');
+
+const runtimeVersion = Effect.fn('Deploy.runtimeVersion')(function*(label: string, pins: RuntimePin[]) {
+  const first = pins[0];
+  if (!first || pins.some((pin) => pin.version !== first.version)) {
+    return yield* new ReleaseError({
+      message: `${label} has conflicting NSH runtime pins (${describePins(pins)}). Fix the pins before rollback; no files or backend were changed.`,
+    });
+  }
+  return first.version;
+});
 
 type Deployment = { number: number; source: string; backend: string; version: string; build: number };
 
@@ -61,11 +108,18 @@ const liveApp = Effect.fn('Deploy.liveApp')(function*(track: ReleaseTrack) {
   const tag = yield* capture(['gh', 'release', 'view', '--json', 'tagName', '--jq', '.tagName']);
   if (!/^v\d+\.\d+\.\d+$/.test(tag)) return yield* new ReleaseError({ message: 'Unexpected stable release ' + tag });
   const base = yield* metadata('refs/tags/' + tag, track);
-  yield* downloadManifests(base.updater.url, dir);
-  return (yield* readOtaManifest(dir, base)).package;
+  yield* downloadManifests(`${artifactBaseUrl(tag)}/latest.json`, dir);
+  return (yield* readOtaManifest(dir, { ...base, tag })).package;
 }, Effect.scoped);
 
-const settings = (data: typeof nshMetadataSchema.Type) => ({ ...data, build: 0, version: '', updater: { ...data.updater, url: '' } });
+const normalizeUpdaterUrl = (track: ReleaseTrack, data: typeof nshMetadataSchema.Type) => {
+  const legacy = `${artifactBaseUrl(`${track.tagPrefix}${data.version}`)}/latest.json`;
+  return data.updater.url === legacy ? stableFeedUrl : data.updater.url;
+};
+const settings = (track: ReleaseTrack, data: typeof nshMetadataSchema.Type) => {
+  const updater = { ...data.updater, url: normalizeUpdaterUrl(track, data) };
+  return { ...data, build: 0, version: '', updater };
+};
 
 const backendChanged = Effect.fn('Deploy.backendChanged')(function*(running: string, target: string) {
   return (yield* changed(running, target, [...server, ...shared, 'bun.lock']))
@@ -77,7 +131,7 @@ const plan = Effect.fn('Deploy.plan')(function*(track: ReleaseTrack, current: De
   const deploy = yield* backendChanged(running, targetBackend);
   const apk = (yield* changed(current.source, target, native))
     || !isDeepStrictEqual(yield* packages(current.source), deps)
-    || !isDeepStrictEqual(settings(yield* metadata(current.source, track)), settings(yield* metadata(target, track)));
+    || !isDeepStrictEqual(settings(track, yield* metadata(current.source, track)), settings(track, yield* metadata(target, track)));
   const ota = yield* changed(current.source, target, [...app, ':(exclude)' + track.metadata]);
   return { backend: deploy, app: apk ? 'apk' : ota ? 'ota' : 'skip' } as const;
 });
@@ -124,12 +178,16 @@ const waitForApk = Effect.fn('Deploy.verifyApk')(function*(track: ReleaseTrack) 
   );
   yield* run(['gh', 'run', 'watch', id, '--exit-status']);
   const remote = yield* fs.makeTempDirectoryScoped();
-  for (const file of [track.apk, 'interface.nshpkg', 'latest.json', 'latest.json.sig', 'SHA256SUMS.txt']) {
-    yield* download(new URL(file, data.updater.url).href, join(remote, file), 300);
+  const releaseTag = `${track.tagPrefix}${data.version}`;
+  const base = artifactBaseUrl(releaseTag);
+  const versioned = versionedApkName(track.apk, data.version);
+  const pkg = packageAssetName(data.build);
+  for (const file of [track.apk, versioned, pkg, 'latest.json', 'latest.json.sig', 'SHA256SUMS.txt']) {
+    yield* download(`${base}/${file}`, join(remote, file), 300);
     if (file !== 'SHA256SUMS.txt') yield* run(['cmp', join(remote, file), join(dir, file)]);
   }
   yield* run(['bash', '-ec', 'cd "$1" && sha256sum -c SHA256SUMS.txt', 'verify', remote]);
-  yield* verifyInterface(remote, data, track.apk);
+  yield* verifyInterface(remote, { ...data, tag: releaseTag }, track.apk);
 }, Effect.scoped);
 
 const describe = (item: Deployment) =>
@@ -190,8 +248,9 @@ export const deploy = Effect.fn('Deploy.run')(function*<E, R>(
   const restoreTo = rollback ? previous : undefined;
   if (publish && last) yield* git('merge-base', '--is-ancestor', last.source, source);
   const localApp = yield* metadata(source, track);
+  const deployedApp = yield* metadata(current.source, track);
   if (publish && (localApp.version !== current.version || localApp.build !== current.build
-    || localApp.updater.url !== (yield* metadata(current.source, track)).updater.url)) {
+    || normalizeUpdaterUrl(track, localApp) !== normalizeUpdaterUrl(track, deployedApp))) {
     return yield* new ReleaseError({ message: 'Keep the deployed app version, updater URL and build in HEAD. The publisher manages release numbering.' });
   }
   const pending = yield* plan(track, current, running, source, source);
@@ -199,6 +258,17 @@ export const deploy = Effect.fn('Deploy.run')(function*<E, R>(
     return yield* new ReleaseError({ message: 'Resolve pending product changes or an incomplete deployment before rollback.' });
   }
   const next = restoreTo ? yield* plan(track, current, running, restoreTo.source, restoreTo.backend) : pending;
+  if (restoreTo && next.app !== 'skip') {
+    const restoredPins = yield* runtimePins(restoreTo.source, appRuntimePins);
+    const toolingPins = yield* runtimePins(source, releaseRuntimePins);
+    const restoredRuntime = yield* runtimeVersion('Restored app deploy/' + restoreTo.number, restoredPins);
+    const toolingRuntime = yield* runtimeVersion('Current release tooling', toolingPins);
+    if (restoredRuntime !== toolingRuntime) {
+      return yield* new ReleaseError({
+        message: `Cannot roll back the app to deploy/${restoreTo.number}: the restored app uses NSH ${restoredRuntime} (${describePins(restoredPins)}) while current release tooling stays pinned to NSH ${toolingRuntime} (${describePins(toolingPins)}). Publishing would mix runtimes between the APK and OTA manifest. Roll forward with a compatible NSH ${toolingRuntime} app release instead; same-runtime app rollback and backend-only rollback of deployments sharing this app snapshot remain available.`,
+      });
+    }
+  }
   if (restoreTo) process.stdout.write('Restore   deploy/' + restoreTo.number + '\n');
   process.stdout.write(`Backend   ${next.backend ? 'deploy' : 'skip'}\nApp       ${next.app}\n`);
   if (!publish) {

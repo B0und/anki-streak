@@ -3,8 +3,8 @@ import { http, HttpResponse } from 'msw/http';
 import { otaHandlers } from './ota';
 
 const [mode, directory, ...extra] = process.argv.slice(2);
-if ((mode !== 'good' && mode !== 'corrupt') || !directory || extra.length) {
-  throw new Error('Usage: bun .maestro/msw/serve.ts good|corrupt DIR');
+if ((mode !== 'good' && mode !== 'corrupt' && mode !== 'apk') || !directory || extra.length) {
+  throw new Error('Usage: bun .maestro/msw/serve.ts good|corrupt|apk DIR');
 }
 
 const port = 9443;

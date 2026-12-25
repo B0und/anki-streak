@@ -3,7 +3,7 @@ import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const version = '0.9.0';
+const version = '0.11.0';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const cache = join(root, '.nsh-build', version);
 const cli = join(cache, 'nsh', 'bin', 'nsh');
@@ -33,13 +33,13 @@ async function download(name: string, digest: string) {
 mkdirSync(cache, { recursive: true });
 if (!await Bun.file(cli).exists()) {
   if (process.platform !== 'linux' || process.arch !== 'x64') throw new Error('The NSH build requires Linux x86_64.');
-  const archive = await download('nsh-linux-x86_64.tar.gz', 'd6fd87bed647299bafbe81da9b1f5d65a035e4c8af420a237c285cbd632cd200');
+  const archive = await download('nsh-linux-x86_64.tar.gz', '518c8536ce9c4bbcf47b5827af70404027a2bb7d287c05f1537d0dbbdd4dc287');
   run(['tar', '-xzf', archive, 'nsh/bin/nsh'], cache);
 }
 
 const aar = join(artifact, `nsh-${version}.aar`);
 if (!await Bun.file(aar).exists()) {
-  const archive = await download('nsh-embed-android.zip', 'aee36e3f63a01d04aee601e3437a744e6c2cc01aa27a85eaaf7c224f50f1e818');
+  const archive = await download('nsh-embed-android.zip', 'b241c14a66efad45cc1ae0eab13db18245f201ba8e853934e26f4dd0cce7820b');
   run(['unzip', '-o', archive, 'nsh-embed-android/nsh.aar'], cache);
   mkdirSync(artifact, { recursive: true });
   writeFileSync(join(artifact, `nsh-${version}.pom`),

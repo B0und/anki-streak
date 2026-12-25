@@ -1,7 +1,6 @@
 import { View, Text } from 'nsh';
-import { Input } from 'nsh/base';
-import { Button, Card, Label, row } from './ui';
-import { state, change, back, go, applyGoals, targets, defaults, local, t, colors as c } from './store';
+import { Button, Card, Choices, IconButton, Input, Label } from './ui';
+import { state, change, back, go, applyGoals, targets, defaults, local, t } from './store';
 import { validGoal as valid } from './generated/actor';
 import type { Goals } from './state';
 
@@ -18,65 +17,47 @@ function Field(p: { id: keyof Goals }) {
   }
   return (
     <Card title={label(p.id)}>
-      <View style={row}>
-        <Button label="−" disabled={Number(value()) <= 1} tap={() => edit(String(Number(value()) - 1))} />
+      <View class="flex-row items-center gap-2.5">
+        <IconButton
+          label={local('Decrease', 'Уменьшить')}
+          icon="minus"
+          disabled={Number(value()) <= 1}
+          tap={() => edit(String(Number(value()) - 1))}
+        />
         <Input
           accessibilityLabel={label(p.id)}
           keyboardType="number-pad"
           selectTextOnFocus
           maxLength={4}
           value={value()}
-          onChange={({ value }) => edit(value)}
-          style={{
-            flex: 1,
-            minHeight: 52,
-            fontSize: 26,
-            textAlign: 'center',
-            fontWeight: '700',
-            color: c().text,
-            backgroundColor: c().subtle,
-            borderRadius: 12,
-          }}
+          onChange={edit}
+          variant="metric"
+          class="flex-1"
         />
-        <Button label="+" disabled={Number(value()) >= 9999} tap={() => edit(String(Number(value()) + 1))} />
+        <IconButton
+          label={local('Increase', 'Увеличить')}
+          icon="plus"
+          disabled={Number(value()) >= 9999}
+          tap={() => edit(String(Number(value()) + 1))}
+        />
       </View>
-      <View style={{ ...row, gap: 6 }}>
-        <Each of={p.id === 'reviewTarget' ? ['10', '20', '30', '50'] : ['3', '5', '10', '15']} key={(n) => n}>
-          {(n) => (
-            <View
-              role="button"
-              accessibilityLabel={label(p.id) + ' ' + n()}
-              activeStyle={{ opacity: 0.7 }}
-              onPress={() => edit(n())}
-              style={{
-                flex: 1,
-                minHeight: 44,
-                backgroundColor: n() === value() ? c().accent : c().subtle,
-                borderRadius: 12,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Text style={{ fontWeight: '600', color: n() === value() ? c().onAccent : c().accent }}>
-                {n()}
-              </Text>
-            </View>
-          )}
-        </Each>
-      </View>
+      <Choices
+        variant="filled"
+        accessibilityLabel={label(p.id)}
+        values={p.id === 'reviewTarget' ? ['10', '20', '30', '50'] : ['3', '5', '10', '15']}
+        selected={value()}
+        select={edit}
+        accessibleLabel={(n) => label(p.id) + ' ' + n}
+      />
       <Label
         value={valid(value()) ? t('today') + ' · ' + (count() ?? '—') + ' / ' + value()
           : local('Enter a number from 1 to 9999', 'Введите число от 1 до 9999')}
       />
-      <View style={{ height: 5, borderRadius: 3, backgroundColor: c().subtle }}>
+      <View class="h-1.5 rounded-full bg-muted">
         <If when={valid(value()) && state().activity.kind === 'ready'}>
           <View
-            style={{
-              height: 5,
-              borderRadius: 3,
-              backgroundColor: c().accent,
-              width: `${Math.min(1, (count() || 0) / Number(value())) * 100}%`,
-            }}
+            class="h-1.5 rounded-full bg-primary"
+            style={{ width: `${Math.min(1, (count() || 0) / Number(value())) * 100}%` }}
           />
         </If>
       </View>
@@ -88,7 +69,7 @@ export function GoalEditor() {
     <If
       when={state().discardTo}
       else={
-        <View style={{ gap: 12 }}>
+        <View class="gap-3">
           <Label
             value={local(
               'Progress, widgets and matching celebrations use these targets.',
@@ -105,11 +86,11 @@ export function GoalEditor() {
             }
             tap={() => applyGoals(draft())}
           />
-          <View style={row}>
-            <View style={{ flex: 1 }}>
+          <View class="flex-row gap-2.5">
+            <View class="flex-1">
               <Button label={t('cancel')} tap={back} />
             </View>
-            <View style={{ flex: 1 }}>
+            <View class="flex-1">
               <Button label={local('Defaults', 'Сбросить')} tap={() => change({ goals: defaults })} />
             </View>
           </View>
@@ -131,8 +112,8 @@ export function GoalEditor() {
 }
 export function GoalNotice() {
   return (
-    <View style={{ ...row, paddingHorizontal: 18, paddingVertical: 6, backgroundColor: c().surface }}>
-      <Text accessibilityLiveRegion="polite" style={{ flex: 1, color: c().text }}>
+    <View class="flex-row items-center gap-2.5 bg-card px-4 py-1.5">
+      <Text accessibilityLiveRegion="polite" class="flex-1 text-foreground">
         {local('Goals saved', 'Цели сохранены')}
       </Text>
       <Button

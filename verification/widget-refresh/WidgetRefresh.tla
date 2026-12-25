@@ -3,10 +3,10 @@ CONSTANT SkipFreshnessCheck
 
 VARIABLES current, queued, submitted, expectedAtHandoff
 
-NoSnapshot == [reviews |-> "none", metrics |-> "none", theme |-> "none", transparency |-> "none", language |-> "none", questTarget |-> "none", size |-> "none"]
+NoSnapshot == [reviews |-> "none", metrics |-> "none", theme |-> "none", transparency |-> "none", language |-> "none", questTarget |-> "none", size |-> "none", zone |-> "none"]
 
 Init ==
-    /\ current \in [reviews: {"none", "earlier"}, metrics: {"bundled"}, theme: {"miku"}, transparency: {"opaque"}, language: {"en"}, questTarget: {"initial"}, size: {"compact"}]
+    /\ current \in [reviews: {"none", "earlier"}, metrics: {"bundled"}, theme: {"miku"}, transparency: {"opaque"}, language: {"en"}, questTarget: {"initial"}, size: {"compact"}, zone: {"utc"}]
     /\ queued = NoSnapshot
     /\ submitted = NoSnapshot
     /\ expectedAtHandoff = NoSnapshot
@@ -57,6 +57,11 @@ Resize ==
     /\ current' = [current EXCEPT !.size = "tall"]
     /\ UNCHANGED <<queued, submitted, expectedAtHandoff>>
 
+ChangeTimeZone ==
+    /\ current.zone = "utc"
+    /\ current' = [current EXCEPT !.zone = "shifted"]
+    /\ UNCHANGED <<queued, submitted, expectedAtHandoff>>
+
 ChangeQueue ==
     /\ current.reviews = "earlier"
     /\ current' = [current EXCEPT !.reviews = "none"]
@@ -78,7 +83,7 @@ SubmitSnapshot ==
 
 Next == ReadFailed \/ ChangeReviews \/ RecalculateMetrics
         \/ ChangeTheme \/ ChangeTransparency \/ ApplyAgentPatch
-        \/ ChangeLanguage \/ ChangeQuestTarget \/ Resize \/ ChangeQueue
+        \/ ChangeLanguage \/ ChangeQuestTarget \/ Resize \/ ChangeTimeZone \/ ChangeQueue
         \/ QueuePublication \/ SubmitSnapshot
 
 NoStalePublication == submitted = expectedAtHandoff /\ (submitted = NoSnapshot \/ submitted.reviews # "none")

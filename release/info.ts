@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { Effect, FileSystem, Schema } from 'effect';
-import { verifyInterface } from './manifest';
-import { basicMetadataSchema, nshMetadataSchema, validateReleaseTag } from './metadata';
+import { packageAssetName, verifyInterface, versionedApkName } from './manifest';
+import { artifactBaseUrl, basicMetadataSchema, betaFeedUrl, interfaceBuildScheme, interfaceRevisionForBuild, nshMetadataSchema, stableFeedUrl, validateReleaseTag } from './metadata';
 import { parseTracksConfigText, resolveTrackForTag } from './tracks';
 
 const { values } = parseArgs({
@@ -40,11 +40,21 @@ const info = Effect.gen(function*() {
       : undefined;
     const app = nsh ?? (yield* Schema.decodeUnknownEffect(Schema.fromJsonString(basicMetadataSchema))(text));
     assert.equal(app.version, metadata.version, 'Tagged app version does not match the release tag.');
-    if (app.build !== undefined) assert.equal(app.build, metadata.build, 'Tagged build must be the APK launch build.');
+    const scheme = app.build === undefined ? null : interfaceBuildScheme(metadata.version, app.build);
+    if (app.build !== undefined && app.build !== metadata.build) {
+      assert.equal(scheme, 'legacy', 'Tagged build must be the APK launch build.');
+      assert.notEqual(interfaceRevisionForBuild(metadata.version, app.build), null, 'Tagged build is outside the release build slots.');
+    }
     if (nsh) {
       assert.equal(nsh.id, track.applicationId);
-      assert.equal(nsh.updater.url, metadata.updaterUrl);
-      yield* verifyInterface(resolve(values.artifacts), nsh, track.apk);
+      if (scheme === 'current' || app.build === metadata.build) {
+        assert.equal(nsh.updater.url, metadata.updaterUrl,
+          'Tagged metadata must use the rolling stable feed URL.');
+      } else {
+        assert(nsh.updater.url === metadata.updaterUrl || nsh.updater.url === `${artifactBaseUrl(metadata.tag)}/latest.json`,
+          'Tagged metadata must use the rolling stable feed URL (or its legacy tag feed).');
+      }
+      yield* verifyInterface(resolve(values.artifacts), { ...nsh, tag: metadata.tag }, track.apk);
     }
   }
 
@@ -52,6 +62,10 @@ const info = Effect.gen(function*() {
     ...metadata,
     prerelease: metadata.channel === 'beta',
     publishLatest: track.githubLatest && metadata.channel === 'stable',
+    versionedApk: track.updater === 'nsh' ? versionedApkName(track.apk, metadata.version) : null,
+    package: track.updater === 'nsh' ? packageAssetName(metadata.build) : null,
+    feedUrl: metadata.channel === 'beta' ? betaFeedUrl : stableFeedUrl,
+    artifactBaseUrl: artifactBaseUrl(metadata.tag),
     track,
   }, null, 2)}\n`);
 });

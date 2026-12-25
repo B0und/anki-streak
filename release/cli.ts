@@ -7,15 +7,14 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { Cause, Effect, FileSystem, Schema } from 'effect';
-import { releaseEnvironment, signingDirectory, signApk, verifySigningFiles, type Environment } from './apk';
-import { verifyInterface } from './manifest';
-import { nshMetadataSchema, resolveRelease, updatedMetadataText, type ReleaseMetadata } from './metadata';
+import { checksumText, releaseEnvironment, signingDirectory, signApk, verifySigningFiles, type Environment } from './apk';
+import { packageAssetName, verifyInterface, versionedApkName } from './manifest';
+import { artifactBaseUrl, nshMetadataSchema, resolveRelease, updatedMetadataText, type ReleaseMetadata } from './metadata';
 import { parseTracksConfigText, trackById, type ReleaseTrack } from './tracks';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const tracksPath = join(root, 'release-tracks.json');
-const nshCli = join(root, '.nsh-build', '0.9.0', 'nsh', 'bin', 'nsh');
-const releaseRepo = 'B0und/anki-streak';
+const nshCli = join(root, '.nsh-build', '0.11.0', 'nsh', 'bin', 'nsh');
 
 const git = (args: string[], env?: Environment) => capture(['git', ...args], env);
 
@@ -35,8 +34,8 @@ Targets:
   auto | rollback         Plan a coordinated deployment or restore the previous snapshot
   patch | minor | major   Next stable version derived from the track's latest tag
   vX.Y.Z                  Explicit stable version
-  beta                    Next beta for the track's latest stable version
-  vX.Y.Z-beta.N           Explicit beta version
+  beta                    Next beta for the next patch after the latest stable
+  vX.Y.Z-beta.N           Explicit beta targeting the next patch after latest stable
   ota                     Next interface build on the current stable release
 
 Options:
@@ -60,14 +59,18 @@ const signAndPackage = Effect.fn('Release.signAndPackage')(function*(track: Rele
   const out = join(root, 'dist', metadata.tag);
   yield* fs.remove(out, { recursive: true, force: true });
   yield* fs.makeDirectory(out, { recursive: true });
-  yield* signApk(track, metadata, env, out);
+  const apk = yield* signApk(track, metadata, env, out);
+  yield* fs.writeFileString(join(out, 'SHA256SUMS.txt'), yield* checksumText(apk, track.apk));
 
   if (track.updater === 'nsh') {
-    const bundle = join(out, 'interface.nshpkg');
+    const versionedApk = join(out, versionedApkName(track.apk, metadata.version));
+    yield* fs.copyFile(apk, versionedApk);
+    const bundle = join(out, packageAssetName(metadata.build));
     yield* run([
       nshCli, 'publish', dirname(track.metadata),
       '--key', join(trust, 'release.secret'),
       '--cert', join(trust, 'release.cert'),
+      '--min-runtime', '0.11.0',
       '--source-map', 'none',
       '-o', bundle,
     ], env);
@@ -77,11 +80,12 @@ const signAndPackage = Effect.fn('Release.signAndPackage')(function*(track: Rele
       '--entry', dirname(track.metadata),
       '--key', join(trust, 'update.secret'),
       '--package', bundle,
-      '--base-url', `https://github.com/${releaseRepo}/releases/download/${metadata.tag}`,
+      '--base-url', artifactBaseUrl(metadata.tag),
       '-o', out,
+      versionedApk,
     ], env);
     const app = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(nshMetadataSchema))(yield* fs.readFileString(join(root, track.metadata)));
-    yield* verifyInterface(out, app, track.apk);
+    yield* verifyInterface(out, { ...app, tag: metadata.tag }, track.apk);
   }
   return out;
 });

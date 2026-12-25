@@ -1,9 +1,14 @@
-import { Storage, host, signal, computed, cleanup } from 'nsh';
-import { checkForPackage, downloadPackage, runningPackage, shellInfo } from 'nsh/updater';
-import { agentRequest, makeAgentClient, runFriends, reportActivity, friendInviteLink, start, watchReleases } from './generated/actor';
+import { Clipboard, Storage, UrlScheme, effect, host, lifecycle, locale, localeSettings, network, platform, signal, computed, cleanup } from 'nsh';
+import { AppSettings, BackHandler } from 'nsh/mobile';
+import { runningPackage, shellInfo } from 'nsh/updater';
+import {
+  agentRequest, decodeHostSnapshot, makeAgentClient, normalizeHostSnapshot, parseDecks, parseStudyRead,
+  runFriends, reportActivity, friendInviteLink, inviteCodeFromLink, start, watchReleases,
+  type SnapshotEnvironment,
+} from './generated/actor';
 import { dailyGoals, characters, labels, palettes, themeIds, version, bundledBuild, installedChannel } from './generated/data';
 import { makeUpdates, makeShellWork, native, type CustomCharacter } from './generated/actor';
-import type { State, Snapshot, Goals, DownloadSample } from './state';
+import type { State, Snapshot, Goals } from './state';
 import { initialState } from './state';
 const initial = initialState(installedChannel);
 export const state = signal(initial);
@@ -94,6 +99,12 @@ function appearance(patch: object, guard?: { sessionId: string; deadline: number
 }
 function settingsError() {
   change({ status: t('settingsError') });
+}
+export function copyText(text: string) {
+  work.submit(work.clipboard(text), () => {}, settingsError);
+}
+export function openSettings() {
+  work.submit(work.settings(), () => {}, settingsError);
 }
 export function save(id: string, value: string) {
   if (id === 'theme' || id === 'transparency') {
@@ -230,10 +241,36 @@ export function openRefreshSetup(returnTo: string) {
 }
 export const awards = ['firstReview', 'clearQueue', 'weekStreak', 'monthStreak'] as const;
 export type Award = (typeof awards)[number];
+const actionErrors: Record<string, string | undefined> = {
+  share: 'inviteShareFailed',
+  theme: 'themeError',
+  permission: 'permissionError',
+  open: 'openError',
+  pin: 'pinFallback',
+  accessibility: 'accessibilityError',
+  restart: 'restartError',
+  widget: 'widgetAppearanceFailed',
+  widgetSettings: 'widgetAppearanceFailed',
+  consumeCelebration: '',
+};
+function snapshotEnvironment(): SnapshotEnvironment {
+  const settings = localeSettings();
+  const apiLevel = platform.os === 'android' ? Number(platform.version) : Number.NaN;
+  return {
+    ru: locale().split(/[-_]/u)[0]?.toLowerCase() === 'ru',
+    apiLevel: Number.isFinite(apiLevel) ? apiLevel : undefined,
+    formatTime: (millis) =>
+      new Intl.DateTimeFormat(locale(), {
+        hour: 'numeric',
+        minute: '2-digit',
+        timeZone: settings.timeZone,
+        hourCycle: settings.hourCycle,
+      }).format(new Date(millis)),
+  };
+}
 function snapshot(data: Snapshot, first: boolean, previous = state().savedHome) {
-  const { activity, prefs, dark, ru, signedIn } = data;
+  const { activity, prefs: settings, dark, ru, signedIn } = data;
   custom.set(data.customCharacters ?? []);
-  const { excluded, ...settings } = prefs;
   const onboard = settings.onboarding === 'started'
     || (settings.onboarding !== 'complete' && data.lastUpdate <= data.firstInstall);
   const step = first && onboard ? 1 : state().step;
@@ -253,7 +290,7 @@ function snapshot(data: Snapshot, first: boolean, previous = state().savedHome) 
     dark,
     ru,
     signedIn,
-    excluded: excluded || [],
+    excluded: data.excluded ?? [],
     step,
     sizes,
     size,
@@ -268,7 +305,7 @@ function snapshot(data: Snapshot, first: boolean, previous = state().savedHome) 
   });
   if (first && step === 0 && !data.updateRestart) askAccessibility();
   if (state().foreground && activity.kind === 'ready') {
-    const earned = new Set((prefs['earned-achievements'] || '').split(',').filter(Boolean));
+    const earned = new Set((settings['earned-achievements'] || '').split(',').filter(Boolean));
     let longest = activity.streak || 0,
       run = 0;
     for (const n of activity.history?.counts || []) {
@@ -287,10 +324,32 @@ function snapshot(data: Snapshot, first: boolean, previous = state().savedHome) 
       change({ award: fresh.at(-1) ?? '', extraAwards: fresh.length - 1 });
     }
   }
-  if (data.invite) invite(data.invite);
+  if (
+    state().foreground &&
+    settings.animate !== 'off' &&
+    data.pendingCelebration !== undefined &&
+    data.pendingCelebration === activity.rewardDay
+  ) {
+    post('consumeCelebration');
+    change({ celebrate: true });
+  }
+  if (pendingInvites.length) {
+    for (const code of pendingInvites.splice(0)) invite(code);
+  }
+  if (first) void checkRelease(false);
 }
 export function dismissConfirmation() {
   change({ confirm: undefined, code: state().confirm?.kind === 'accept' ? '' : state().code });
+}
+const pendingInvites: string[] = [];
+function openLink(url: string) {
+  const code = inviteCodeFromLink(url);
+  if (!state().connected) {
+    if (code) pendingInvites.push(code);
+    return;
+  }
+  if (code) invite(code);
+  else go('home');
 }
 function invite(code: string) {
   if (state().page === 'updates') restoreChannel();
@@ -299,52 +358,69 @@ function invite(code: string) {
 }
 export function readSnapshot() {
   change({ status: '' });
-  work.submit(work.connect(), ({ data, saved }) => snapshot(data, true, saved), () => change({ status: 'Offline' }));
+  work.submit(
+    work.connect(),
+    ({ data, saved }) => snapshot(normalizeHostSnapshot(data, snapshotEnvironment()), true, saved),
+    () => change({ status: 'Offline' }),
+  );
 }
 export function connect() {
-  work = makeShellWork(host, Storage);
+  pendingInvites.length = 0;
+  work = makeShellWork(host, Storage, Clipboard, AppSettings);
   actor = start(initial, (next) => state.set(next));
   const watcher = watchReleases(() => void checkRelease(false), () => post('studyTick'));
-  watcher.active(true);
-  host.on<boolean>('active', (active) => {
+  const syncActive = (active: boolean) => {
     if (!active) agentAction('stop');
     change({ foreground: active });
     watcher.active(active);
     if (active) change({ checkingStudy: true });
-  });
-  host.on<boolean>('installAllowed', (allowed) => {
-    if (!state().ready || state().apkStatus !== 'permission') return;
-    if (allowed) void install();
-    else if (state().page !== 'updates') restoreChannel();
+  };
+  effect(() => syncActive(lifecycle() === 'active'));
+  const stopLinks = UrlScheme.on('open', ({ url }) => openLink(url));
+  const stopBack = BackHandler.on('press', () => {
+    if (!state().connected) return false;
+    back();
+    return true;
   });
   cleanup(() => watcher.stop());
-  host.on<DownloadSample>('progress', (p) =>
-    change({
-      progress: Math.min(100, Math.floor((100 * p.received) / p.size)),
-      apkStatus: p.received === p.size ? 'verifyingUpdate' : p,
-    }),
-  );
+  cleanup(stopLinks);
+  cleanup(stopBack);
   cleanup(() => { agentAction('stop'); work.stop(); actor.stop(); });
-  host.on<Snapshot>('snapshot', (s) => snapshot(s, false));
-  host.on('back', back);
-  host.on<State['activity']>('studyRead', (activity) => {
+  host.on<unknown>('snapshot', (raw) => {
+    const data = decodeHostSnapshot(raw);
+    if (data) snapshot(normalizeHostSnapshot(data, snapshotEnvironment()), false);
+  });
+  host.on('home', () => go('home'));
+  host.on<unknown>('studyRead', (raw) => {
+    const result = parseStudyRead(raw);
+    if (!result) {
+      if (state().refreshing) change({ refreshing: false, syncStatus: 'refreshError' });
+      return;
+    }
+    if (state().refreshing) {
+      change({
+        refreshing: false,
+        syncStatus: result.success && result.activity.kind === 'ready' ? 'refreshSuccess' : 'refreshError',
+      });
+    }
     if (!state().signedIn) return;
     const current = session;
-    work.submit(reportActivity(callFriends, activity), (expired) => {
+    work.submit(reportActivity(callFriends, result.activity), (expired) => {
       if (expired && current === session) signOut('unauthorized');
     });
   });
-  host.on('home', () => go('home'));
-  host.on<string>('invite', invite);
-  host.on<State['decks'] | null>('decks', (decks) =>
+  host.on<unknown>('decks', (raw) => {
+    const decks = parseDecks(raw);
     change({
       decks: decks ?? [],
-      deckStatus: !decks ? 'unavailableDueDecks' : decks.length ? '' : 'emptyDueDecks',
-    }),
-  );
-  host.on<string>('sync', (syncStatus) => change({ syncStatus, refreshing: false }));
-  host.on<string>('actionError', (message) => change({ status: t(message) }));
-  host.on('celebrate', () => change({ celebrate: true }));
+      deckStatus: decks === null ? 'unavailableDueDecks' : decks.length ? '' : 'emptyDueDecks',
+    });
+  });
+  host.on<unknown>('actionError', (raw) => {
+    if (typeof raw !== 'string') return;
+    const message = actionErrors[raw] ?? 'settingsError';
+    if (message) change({ status: t(message) });
+  });
   readSnapshot();
 }
 
@@ -464,9 +540,18 @@ export function friends(id: string, value = '') {
   });
 }
 export const build = () => runningPackage()?.build ?? shellInfo().build ?? bundledBuild;
+const unmetered = () => {
+  const net = network();
+  return net.online && !net.expensive && !net.constrained;
+};
+const skipPackages = () => host.params.skipPackages === true;
+const rejectedBuild = () => {
+  const value = host.params.rejectedBuild;
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+};
 const mb = (bytes: number) => (bytes / 1_000_000).toFixed(1).replace('.', russian() ? ',' : '.');
 const updates = makeUpdates({
-  host, state, change, installedChannel, bundledBuild, build, checkForPackage, downloadPackage,
+  state, change, installedChannel, build, unmetered, skipPackages, rejectedBuild,
   launch: (job) => work.run(job),
 });
 export const { checkRelease, install, selectChannel, restoreChannel } = updates;

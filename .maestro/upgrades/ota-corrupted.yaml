@@ -1,13 +1,25 @@
 appId: com.ankistreak.anime
 ---
-# Requires the isolated fixture with the corrupt loopback feed and the old fixture APK.
+# Keep startup on the corrupt feed while disabling automatic downloads in Settings.
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: corrupt
 - runFlow: ../helpers/home.yaml
 - tapOn: Settings
 - tapOn: "App updates.*"
+- assertVisible:
+    text: "Auto-download updates"
+    checked: true
+- tapOn: "Auto-download updates"
+- assertVisible:
+    text: "Auto-download updates"
+    checked: false
 - extendedWaitUntil:
     visible: "Check for updates"
-    timeout: 10000
-- assertVisible: "1.13.0 · NSH 113000000"
+    timeout: 15000
+- assertVisible: "1.13.0 · NSH 113009500"
+- assertNotVisible: "Restart now"
 - tapOn: "Check for updates"
 
 # The signed manifest points at a corrupted package, so download validation fails.
@@ -26,8 +38,11 @@ appId: com.ankistreak.anime
 - tapOn: "App updates.*"
 - extendedWaitUntil:
     visible: "Check for updates"
-    timeout: 10000
-- assertVisible: "1.13.0 · NSH 113000000"
+    timeout: 15000
+- assertVisible:
+    text: "Auto-download updates"
+    checked: false
+- assertVisible: "1.13.0 · NSH 113009500"
 - assertNotVisible: ".*OTA fixture.*"
 - assertNotVisible: ".*OTA corrupt.*"
 - assertNotVisible: "Restart now"

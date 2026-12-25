@@ -54,7 +54,7 @@ The phone uses its account credential on every request and sends `X-Agent-Sessio
 | `POST /v1/agent/result` | Matches the result to the session and request ID. The phone then opens another poll. |
 | `DELETE /v1/agent/session` | Closes the session and cancels outstanding polls and transfers. |
 
-Protocol 2 sends a `paired` notice to hide a consumed code. Protocol 1 omits the notice. If a relay rejects the connect format with HTTP 400, the [transport](../src/friendsTransport.ts) retries protocol 1 with image support, then without it.
+Protocol 2 sends a `paired` notice to hide a consumed code. Protocol 1 omits the notice. If a relay rejects the connect format with HTTP 400, the [transport](../src/transport.ts) retries protocol 1 with image support, then without it.
 
 HTTP 401 requires account sign-in. HTTP 410 ends only the editing session. A failed OAuth database lookup returns HTTP 500. The client can retry with the same credential when service resumes. Command deadlines use the phone and server clocks. Clock skew can cause early timeouts or late writes.
 

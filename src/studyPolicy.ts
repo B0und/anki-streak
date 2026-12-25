@@ -2,6 +2,10 @@ const ratedSearch = 'prop:rated';
 const averageDays = 30;
 
 export const studyPolicy = {
+  preferenceKeys: [
+    'milestone', 'reviewTarget', 'newTarget', 'streakTarget',
+    'animate', 'notifications', 'lastCelebrationDay', 'lastNotificationDay',
+  ],
   rolloverHour: 4,
   historyWeeks: 17,
   averageDays,

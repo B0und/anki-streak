@@ -159,3 +159,51 @@ export const widgetLayout = {
 } as const;
 
 export type WidgetLayout = typeof widgetLayout;
+
+/**
+ * Responsive copy and product labels for the launcher widget.
+ *
+ * Summary variants are keyed by the mode WidgetCard derives from the layout
+ * and available space. Each summary row is [caption, secondary, count field],
+ * where count field is either `today` or `streak`. Short variants append
+ * `Short` to the mode. Order in `pulse` matches the streak, average reviews
+ * and average new cards values rendered by WidgetLayout.kt.
+ */
+export const widgetCopy = {
+  summary: {
+    quests: ['widgetDailyQuests', 'widgetStreak', 'streak'],
+    questsShort: ['widgetDailyQuests', 'widgetStreakCount', 'streak'],
+    pulse: ['pulseToday', 'widgetStreak', 'streak'],
+    pulseShort: ['pulseToday', 'widgetStreakCount', 'streak'],
+    week: ['widgetReviewed', 'widgetStreak', 'streak'],
+    weekShort: ['widgetReviewed', 'widgetStreakCount', 'streak'],
+    first: ['streak', 'widgetReviewCount', 'today'],
+    firstShort: ['shortStreak', 'widgetReviewCount', 'today'],
+    default: ['reviewed', 'widgetStreak', 'streak'],
+    defaultShort: ['shortReviews', 'widgetStreakCount', 'streak'],
+  },
+  status: {
+    loading: 'refreshing',
+    unavailable: 'reviewsUnavailable',
+  },
+  statusDefault: 'connectWidget',
+  weekdays: [
+    'widgetMonday',
+    'widgetTuesday',
+    'widgetWednesday',
+    'widgetThursday',
+    'widgetFriday',
+    'widgetSaturday',
+    'widgetSunday',
+  ],
+  pulse: [
+    ['pulseStreak', 'widget_pulse_streak'],
+    ['pulseReviews', 'widget_pulse_reviews'],
+    ['pulseNew', 'widget_pulse_new'],
+  ],
+} as const;
+
+/** Product defaults shared by the launcher theme and preview. */
+export const widgetDefaults = {
+  theme: 'miku',
+} as const;

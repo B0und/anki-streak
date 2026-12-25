@@ -1,11 +1,13 @@
 import { Icon } from './art';
-import { nativeComponent, View, Text, signal, windowSize, computed } from 'nsh';
-import { Slider } from 'nsh/base';
+import { nativeComponent, View, Text, signal, windowSize, computed, token } from 'nsh';
 import { defaultLayout, widgetLayouts } from './generated/data';
-import { state, post, change, save, go, colors as c, t, theme, character, catalog } from './store';
-import { Label, Card, Choices, Portrait, row } from './ui';
+import { state, post, change, save, go, local, t, theme, character, catalog } from './store';
+import {
+  Button, Card, Choices, IconButton, Label, Portrait, Pressable, RadioCard, RadioList, Slider,
+} from './ui';
 import type { Bounds } from './state';
 import { widgetSnapshot } from './widgetSnapshot';
+
 const Preview = nativeComponent<{
   data: ReturnType<typeof widgetSnapshot>;
 }>('streak.widget', { props: ['data'] });
@@ -50,6 +52,7 @@ function Sample(p: { layout: string; opacity?: number }) {
 function Sizes() {
   return (
     <Choices
+      accessibilityLabel={local('Widget size', 'Размер виджета')}
       values={['compact', 'tall']}
       selected={state().size}
       select={(id) => change({ widgetId: undefined, size: id === 'compact' ? 'compact' : 'tall' })}
@@ -59,8 +62,13 @@ function Sizes() {
 export function Widget() {
   const slider = signal<number | null>(null);
   const value = () => slider() ?? Number(state().prefs.transparency || 0);
+  const candidateValues = computed(() => candidates().map((item) => String(item.id)));
+  const candidateLabel = (id: string) => {
+    const item = candidates().find((entry) => String(entry.id) === id);
+    return item ? Math.round(item.width) + ' × ' + Math.round(item.height) : '';
+  };
   return (
-    <View style={{ gap: 14 }}>
+    <View class="gap-3.5">
       <If
         when={state().page === 'themes'}
         else={
@@ -69,129 +77,74 @@ export function Widget() {
               when={state().page === 'layouts'}
               else={
                 <>
-                  <View
-                    role="button"
+                  <Pressable
+                    variant="card"
                     accessibilityLabel={t('character')}
                     onPress={() => go('themes')}
-                    style={{
-                      ...row,
-                      minHeight: 64,
-                      paddingHorizontal: 15,
-                      paddingVertical: 8,
-                      gap: 12,
-                      borderRadius: 16,
-                      backgroundColor: c().surface,
-                      borderWidth: 1,
-                      borderColor: c().line,
-                    }}
+                    class="min-h-16 gap-3 px-4 py-2"
                   >
-                    <View
-                      style={{
-                        width: 42,
-                        height: 42,
-                        borderRadius: 10,
-                        backgroundColor: c().hero,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
+                    <View class="size-11 items-center justify-center rounded-(--radius-small) bg-hero">
                       <Portrait
                         drawable={state().activity.today ? character().happy : character().waiting}
                         style={{ width: 36, height: 36 }}
                       />
                     </View>
-                    <View style={{ flex: 1 }}>
+                    <View class="flex-1">
                       <Label value={t('character')} />
-                      <Text style={{ color: c().text, fontWeight: '700', fontSize: 17 }}>{character().name}</Text>
+                      <Text class="text-lg font-bold text-card-foreground">{character().name}</Text>
                     </View>
-                    <Icon name="chevron-right" size={20} color={c().muted} />
-                  </View>
+                    <Icon name="chevron-right" size={20} color={token('muted-foreground')} />
+                  </Pressable>
                   <Card>
-                    <View style={row}>
-                      <Text role="header" style={{ flex: 1, color: c().text, fontSize: 18, fontWeight: '700' }}>
+                    <View class="flex-row items-center gap-2.5">
+                      <Text role="header" class="flex-1 text-lg font-bold text-card-foreground">
                         {t('homeWidgetPreview')}
                       </Text>
-                      <View
-                        role="button"
+                      <Button
+                        primary
+                        icon="plus"
+                        label={t('addWidgetShort')}
                         accessibilityLabel={t('addWidget')}
-                        onPress={() => post('pin')}
-                        style={{
-                          ...row,
-                          minHeight: 48,
-                          paddingHorizontal: 11,
-                          borderRadius: 12,
-                          backgroundColor: c().accent,
-                        }}
-                      >
-                        <Icon name="plus" color={c().onAccent} size={18} />
-                        <Text style={{ fontWeight: '700', color: c().onAccent }}>{t('addWidgetShort')}</Text>
-                      </View>
+                        tap={() => post('pin')}
+                      />
                     </View>
-                    <View style={row}>
-                      <View style={{ flex: 1 }}>
+                    <View class="flex-row items-center gap-2.5">
+                      <View class="flex-1">
                         <Sizes />
                       </View>
-                      <View
-                        role="button"
-                        accessibilityLabel={t('themePreview')}
-                        onPress={() => change({ flip: !state().flip })}
-                        style={{
-                          width: 48,
-                          height: 48,
-                          borderRadius: 12,
-                          justifyContent: 'center',
-                          alignItems: 'center',
-                          backgroundColor: c().subtle,
-                        }}
-                      >
-                        <Icon
-                          name={!!state().activity.today !== state().flip ? 'smile' : 'frown'}
-                          color={c().accent}
-                          size={22}
-                        />
-                      </View>
+                      <IconButton
+                        label={t('themePreview')}
+                        icon={!!state().activity.today !== state().flip ? 'smile' : 'frown'}
+                        tap={() => change({ flip: !state().flip })}
+                      />
                     </View>
                     <If when={candidates().length > 1}>
-                      <View style={row}>
-                        <Each of={candidates()} key={(item) => item.id}>
-                          {(item) => (
-                            <View
-                              role="radio"
-                              onPress={() => change({ widgetId: item().id })}
-                              accessibilityState={{ checked: item().id === bounds().id }}
-                              style={{
-                                flex: 1,
-                                minHeight: 48,
-                                borderRadius: 10,
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                backgroundColor: item().id === bounds().id ? c().hero : c().subtle,
-                              }}
-                            >
-                              <Text style={{ color: c().text }}>
-                                {Math.round(item().width) + ' × ' + Math.round(item().height)}
-                              </Text>
-                            </View>
-                          )}
-                        </Each>
-                      </View>
+                      <Choices
+                        variant="tiles"
+                        accessibilityLabel={local('Widget dimensions', 'Размеры виджета')}
+                        values={candidateValues()}
+                        selected={String(bounds().id)}
+                        select={(id) => change({ widgetId: Number(id) })}
+                        label={candidateLabel}
+                        accessibleLabel={candidateLabel}
+                      />
                     </If>
-                    <View style={{ backgroundColor: c().background, borderRadius: 12 }}>
+                    <View class="rounded-(--radius) bg-background">
                       <Sample layout={layout()} opacity={value()} />
                     </View>
-                    <View
-                      role="button"
+                    <Pressable
+                      variant="quiet"
                       accessibilityLabel={t('layout')}
                       onPress={() => go('layouts')}
-                      style={{ ...row, minHeight: 48, borderTopWidth: 1, borderTopColor: c().line }}
+                      class="min-h-12 gap-2.5 border-t border-border px-0"
                     >
-                      <Text style={{ flex: 1, color: c().text, fontWeight: '700' }}>{t('layout')}</Text>
+                      <Text class="flex-1 text-base font-bold text-foreground">{t('layout')}</Text>
                       <Label value={t(layout())} />
-                      <Icon name="chevron-right" size={20} color={c().muted} />
-                    </View>
-                    <View style={row}>
-                      <Text style={{ flex: 1, color: c().text, fontWeight: '600' }}>{t('transparency')}</Text>
-                      <Text style={{ color: c().accent }}>{value()}%</Text>
+                      <Icon name="chevron-right" size={20} color={token('muted-foreground')} />
+                    </Pressable>
+                    <View class="flex-row items-center gap-2.5">
+                      <Text class="flex-1 text-base font-semibold text-card-foreground">{t('transparency')}</Text>
+                      <Text class="text-primary">{value()}%</Text>
                     </View>
                     <Slider
                       accessibilityLabel={t('transparency')}
@@ -199,15 +152,9 @@ export function Widget() {
                       max={100}
                       step={1}
                       value={value()}
-                      trackStyle={{ height: 48, justifyContent: 'center', marginHorizontal: 5 }}
-                      indicatorStyle={{ height: 5, borderRadius: 3, backgroundColor: c().line }}
-                      rangeStyle={{ height: 5, borderRadius: 3, backgroundColor: c().accent }}
-                      thumbStyle={{ width: 20, height: 20, borderRadius: 10, backgroundColor: c().accent }}
-                      onChange={({ value }) => {
-                        if (typeof value === 'number') slider.set(value);
-                      }}
-                      onChangeEnd={({ value }) => {
-                        if (typeof value === 'number') save('transparency', String(value));
+                      onChange={(next) => slider.set(next)}
+                      onChangeEnd={(next) => {
+                        save('transparency', String(next));
                         slider.set(null);
                       }}
                     />
@@ -216,66 +163,52 @@ export function Widget() {
               }
             >
               <Sizes />
-              <Each of={widgetLayouts[state().size]} key={(id) => id}>
-                {(id) => (
-                  <View
-                    role="radio"
-                    accessibilityLabel={t(id())}
-                    accessibilityState={{ checked: layout() === id() }}
-                    onPress={() => save('layout-' + state().size, id())}
-                    style={{
-                      gap: 8,
-                      padding: 14,
-                      borderRadius: 16,
-                      borderWidth: 2,
-                      backgroundColor: c().surface,
-                      borderColor: layout() === id() ? c().accent : c().line,
-                    }}
-                  >
-                    <View style={{ ...row, minHeight: 24 }}>
-                      <Text
-                        style={{
-                          flex: 1,
-                          fontSize: 15,
-                          fontWeight: '700',
-                          color: layout() === id() ? c().accent : c().text,
-                        }}
-                      >
-                        {t(id())}
-                      </Text>
-                      <Text style={{ fontSize: 18, color: c().accent }}>{layout() === id() ? '✓' : '○'}</Text>
-                    </View>
-                    <Sample layout={id()} />
-                  </View>
-                )}
-              </Each>
+              <RadioList variant="cards" accessibilityLabel={t('layout')}>
+                <Each of={widgetLayouts[state().size]} key={(id) => id}>
+                  {(id) => (
+                    <RadioCard
+                      variant="tile"
+                      checked={layout() === id()}
+                      accessibilityLabel={t(id())}
+                      onSelect={() => save('layout-' + state().size, id())}
+                    >
+                      <View class="flex-row items-center gap-2 min-h-6">
+                        <Text class="flex-1 text-base font-bold text-foreground group-checked:text-primary">
+                          {t(id())}
+                        </Text>
+                        <Icon
+                          name={layout() === id() ? 'circle-check' : 'circle'}
+                          size={18}
+                          color={layout() === id() ? token('primary') : token('muted-foreground')}
+                        />
+                      </View>
+                      <Sample layout={id()} />
+                    </RadioCard>
+                  )}
+                </Each>
+              </RadioList>
             </If>
           </>
         }
       >
-        <Each of={catalog()} key={(item) => item.id}>
-          {(item) => (
-            <View
-              role="radio"
-              accessibilityState={{ checked: item().id === theme() }}
-              onPress={() => save('theme', item().id)}
-              style={{
-                ...row,
-                borderRadius: 16,
-                backgroundColor: c().surface,
-                borderColor: item().id === theme() ? c().accent : c().line,
-                borderWidth: 2,
-                overflow: 'hidden',
-              }}
-            >
-              <Portrait drawable={item().happy} style={{ width: 112, height: 120 }} />
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: c().text, fontSize: 18, fontWeight: '700' }}>{item().name}</Text>
-                <Text style={{ color: c().muted }}>{item().source}</Text>
-              </View>
-            </View>
-          )}
-        </Each>
+        <RadioList variant="cards" accessibilityLabel={t('character')}>
+          <Each of={catalog()} key={(item) => item.id}>
+            {(item) => (
+              <RadioCard
+                variant="media"
+                checked={item().id === theme()}
+                accessibilityLabel={item().name}
+                onSelect={() => save('theme', item().id)}
+              >
+                <Portrait drawable={item().happy} style={{ width: 112, height: 120 }} />
+                <View class="flex-1 gap-1 pe-3.5">
+                  <Text class="text-lg font-bold text-card-foreground">{item().name}</Text>
+                  <Text class="text-sm text-muted-foreground">{item().source}</Text>
+                </View>
+              </RadioCard>
+            )}
+          </Each>
+        </RadioList>
       </If>
       <If when={state().status}>
         <Label value={state().status} />

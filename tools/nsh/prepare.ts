@@ -1,3 +1,4 @@
+import { widgetCopy } from '../../src/widgetLayout';
 import config from '../../native-shell/nsh.json';
 import { mkdirSync } from 'node:fs';
 import { locales } from '../../src/i18n';
@@ -6,6 +7,7 @@ import { social } from '../../src/friendsMessages';
 import { characterPalettes } from '../../src/character-palettes';
 import { dailyGoals, defaultLayout, widgetLayouts } from '../../src/studyPolicy';
 import { themes } from '../../src/themes';
+import { transportPolicy } from '../../src/transport';
 
 const dir = 'native-shell/generated';
 mkdirSync(dir, { recursive: true });
@@ -14,6 +16,7 @@ const result = await Bun.build({
   target: 'browser',
   format: 'esm',
   minify: true,
+  external: ['nsh/updater'],
   define: { 'process.env.NODE_ENV': '"production"' },
 });
 if (!result.success || !result.outputs[0]) throw new AggregateError(result.logs);
@@ -67,11 +70,20 @@ export const palettes = ${JSON.stringify(characterPalettes)};`,
 function widgetLabels(locale: 'en' | 'ru') {
   const i18n = locales[locale];
   const values = { count: '{count}', reviews: '{reviews}', learned: '{learned}' };
-  return Object.fromEntries(
+  const text = (id: keyof typeof messages) => i18n.t(messages[id].id, values);
+  const summary = Object.fromEntries(Object.entries(widgetCopy.summary).map(([mode, [caption, secondary, field]]) =>
+    [mode, { caption: text(caption), secondary: text(secondary).replace('{count}', `{${field}}`) }],
+  ));
+  const status = Object.fromEntries(Object.entries(widgetCopy.status).map(([kind, id]) => [kind, text(id)]));
+  const labels = Object.fromEntries(
     Object.entries(messages)
       .filter(([id, message]) => id.startsWith('widget') || !message.message?.includes('{'))
       .map(([id, message]) => [id, i18n.t(message.id, values)]),
   );
+  return {
+    ...labels, summary, status, statusDefault: text(widgetCopy.statusDefault),
+    weekdays: widgetCopy.weekdays.map(text), pulseLabels: widgetCopy.pulse.map(([id]) => text(id)),
+  };
 }
 const widgetThemes = Object.fromEntries(
   Object.entries(characterPalettes).map(([id, palette]) => [
@@ -87,3 +99,4 @@ await Bun.write(
     ru: widgetLabels('ru'),
   }),
 );
+await Bun.write('.nsh-build/assets/transport.json', JSON.stringify(transportPolicy));

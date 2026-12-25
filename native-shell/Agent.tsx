@@ -1,15 +1,13 @@
 import { View, Text } from 'nsh';
-import { Button, Card, Label, row } from './ui';
-import { Icon } from './art';
+import { Button, Card, IconBadge, Label, StatusCard } from './ui';
 import {
   state,
-  colors as c,
   local,
   socialMessage,
   t,
   friends,
-  post,
   go,
+  copyText,
   agentView,
   agentAction,
 } from './store';
@@ -90,68 +88,29 @@ function statusIcon() {
   }
 }
 
-function tint() {
-  if (agentView().status === 'ready') return c().onAccent;
-  if (agentView().status === 'approval' || agentView().status === 'waiting') return c().accent;
-  return c().muted;
-}
-
 function Status() {
   return (
-    <View
-      style={{
-        ...row,
-        gap: 12,
-        padding: 15,
-        borderRadius: 16,
-        backgroundColor: c().surface,
-        borderWidth: 1,
-        borderColor: agentView().status === 'off' || agentView().status === 'disconnected' ? c().line : c().accent,
-      }}
+    <StatusCard
+      icon={statusIcon()}
+      active={agentView().status !== 'off' && agentView().status !== 'disconnected'}
+      tone={agentView().status === 'ready' ? 'primary' : agentView().status === 'approval' || agentView().status === 'waiting' ? 'accent' : 'muted'}
+      title={title()}
+      detail={detail()}
     >
-      <View
-        style={{
-          width: 44,
-          height: 44,
-          borderRadius: 22,
-          alignItems: 'center',
-          justifyContent: 'center',
-          backgroundColor: agentView().status === 'ready' ? c().accent : c().subtle,
-        }}
-      >
-        <Icon name={statusIcon()} size={22} color={tint()} />
-      </View>
-      <View style={{ flex: 1, gap: 3 }}>
-        <Text role="header" style={{ fontWeight: '700', fontSize: 17, color: c().text }}>
-          {title()}
-        </Text>
-        <Label value={detail()} />
-        <If when={agentView().client && agentView().status !== 'off'}>
-          <Text style={{ fontSize: 13, color: c().muted }}>{local('Client: ', 'Клиент: ') + agentView().client}</Text>
-        </If>
-      </View>
-    </View>
+      <If when={agentView().client && agentView().status !== 'off'}>
+        <Text class="text-sm text-muted-foreground">{local('Client: ', 'Клиент: ') + agentView().client}</Text>
+      </If>
+    </StatusCard>
   );
 }
 
 function Approval() {
   return (
     <Card title={local('Approve this agent?', 'Подтвердить доступ агента?')}>
-      <View style={{ ...row, gap: 12 }}>
-        <View
-          style={{
-            width: 38,
-            height: 38,
-            borderRadius: 19,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: c().subtle,
-          }}
-        >
-          <Icon name="globe-2" size={20} color={c().accent} />
-        </View>
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={{ fontWeight: '700', fontSize: 16, color: c().text }}>
+      <View class="flex-row items-center gap-3">
+        <IconBadge icon="globe-2" tone="accent" shape="circle" size="md" iconSize={20} />
+        <View class="flex-1 gap-1">
+          <Text class="text-base font-bold text-card-foreground">
             {agentView().client || local('Unknown client', 'Неизвестный клиент')}
           </Text>
           <Label value={local('Can change your widget, import images and preview your saved portraits with sample statistics.', 'Может менять виджет, добавлять изображения и просматривать сохранённые портреты с вымышленной статистикой.')} />
@@ -163,11 +122,11 @@ function Approval() {
           'Подтвердите, только если вы сами начали этот запрос в агенте. Отказ завершит сеанс.',
         )}
       />
-      <View style={row}>
-        <View style={{ flex: 1 }}>
+      <View class="flex-row gap-2.5">
+        <View class="flex-1">
           <Button label={local('Deny', 'Отклонить')} tap={() => agentAction('deny')} />
         </View>
-        <View style={{ flex: 1.4 }}>
+        <View class="flex-1">
           <Button primary icon="circle-check" label={local('Approve', 'Подтвердить')} tap={() => agentAction('approve')} />
         </View>
       </View>
@@ -178,18 +137,10 @@ function Approval() {
 function Code() {
   return (
     <Card title={local('One-time code', 'Одноразовый код')}>
-      <Text
-        style={{
-          fontSize: 22,
-          fontWeight: '700',
-          letterSpacing: 1,
-          textAlign: 'center',
-          color: c().text,
-        }}
-      >
+      <Text class="text-center text-2xl font-bold tracking-wider text-card-foreground">
         {agentView().code}
       </Text>
-      <Button label={local('Copy code', 'Скопировать код')} tap={() => post('copy', agentView().code)} />
+      <Button label={local('Copy code', 'Скопировать код')} tap={() => copyText(agentView().code)} />
       <Label
         value={local(
           'Enter this code only on https://192.145.45.73 within five minutes. Never paste it into chat. To get a new code, end the session and enable Agent mode again.',
@@ -203,8 +154,8 @@ function Code() {
 function Connection() {
   return (
     <Card title={local('MCP server URL', 'Адрес MCP-сервера')}>
-      <Text style={{ fontSize: 15, letterSpacing: 0.3, color: c().text }}>{mcpUrl}</Text>
-      <Button label={local('Copy URL', 'Скопировать адрес')} tap={() => post('copy', mcpUrl)} />
+      <Text class="text-base tracking-wide text-card-foreground">{mcpUrl}</Text>
+      <Button label={local('Copy URL', 'Скопировать адрес')} tap={() => copyText(mcpUrl)} />
       <Label
         value={local(
           'Add this URL to your desktop MCP client. Follow its sign-in link on your computer and keep this screen open.',
@@ -218,21 +169,21 @@ function Connection() {
 function Access() {
   return (
     <Card title={local('Access in this session', 'Доступ в этом сеансе')}>
-      <View style={{ ...row, gap: 12 }}>
-        <Icon name="palette" size={19} color={c().accent} />
-        <Text style={{ flex: 1, fontSize: 15, color: c().text }}>
+      <View class="flex-row items-center gap-3">
+        <IconBadge icon="palette" tone="accent" shape="circle" size="sm" iconSize={19} />
+        <Text class="flex-1 text-base text-card-foreground">
           {local('Characters, portrait imports and sample previews', 'Персонажи, импорт и предпросмотр')}
         </Text>
       </View>
-      <View style={{ ...row, gap: 12 }}>
-        <Icon name="layout-panel-top" size={19} color={c().accent} />
-        <Text style={{ flex: 1, fontSize: 15, color: c().text }}>
+      <View class="flex-row items-center gap-3">
+        <IconBadge icon="layout-panel-top" tone="accent" shape="circle" size="sm" iconSize={19} />
+        <Text class="flex-1 text-base text-card-foreground">
           {local('Background transparency', 'Прозрачность фона')}
         </Text>
       </View>
-      <View style={{ ...row, gap: 12 }}>
-        <Icon name="lock" size={19} color={c().muted} />
-        <Text style={{ flex: 1, fontSize: 15, color: c().muted }}>
+      <View class="flex-row items-center gap-3">
+        <IconBadge icon="lock" tone="muted" shape="circle" size="sm" iconSize={19} />
+        <Text class="flex-1 text-base text-muted-foreground">
           {local(
             'Study history, friends and account settings stay private.',
             'История занятий, друзья и настройки аккаунта остаются закрытыми.',
@@ -246,7 +197,7 @@ function Access() {
 function Recent() {
   return (
     <Card title={local('Recent activity', 'Последние действия')}>
-      <Text style={{ fontSize: 14, lineHeight: 20, color: c().text }}>{agentView().recent}</Text>
+      <Text class="text-sm leading-5 text-card-foreground">{agentView().recent}</Text>
     </Card>
   );
 }
@@ -269,7 +220,7 @@ function SignIn() {
       />
       <Button label={local('Open Friends', 'Открыть «Друзья»')} tap={() => go('friends')} />
       <If when={socialMessage()}>
-        <Text accessibilityLiveRegion="polite" style={{ fontSize: 14, lineHeight: 20, color: c().text }}>
+        <Text accessibilityLiveRegion="polite" class="text-sm leading-5 text-card-foreground">
           {socialMessage()}
         </Text>
       </If>
@@ -279,7 +230,7 @@ function SignIn() {
 
 export function Agent() {
   return (
-    <View style={{ gap: 14, paddingTop: 6 }}>
+    <View class="gap-3.5 pt-1.5">
       <If when={state().signedIn} else={<SignIn />}>
         <Status />
         <If when={agentView().status === 'approval'}>
@@ -292,7 +243,7 @@ export function Agent() {
           <Button
             primary
             icon="play"
-            minHeight={52}
+            size="large"
             label={local('Enable agent mode', 'Включить режим агента')}
             tap={() => agentAction('start')}
           />
@@ -311,7 +262,7 @@ export function Agent() {
           )}
         />
         <If when={socialMessage()}>
-          <Text accessibilityLiveRegion="polite" style={{ fontSize: 14, lineHeight: 20, color: c().text }}>
+          <Text accessibilityLiveRegion="polite" class="text-sm leading-5 text-card-foreground">
             {socialMessage()}
           </Text>
         </If>

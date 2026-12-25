@@ -1,0 +1,76 @@
+appId: com.ankistreak.anime
+---
+# Starts from old.apk after apk-baseline.yaml has set Dark and pinned the widget.
+# Serve the older stable manifest until the manual check so startup cannot offer 1.13.1.
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: corrupt
+- runFlow: ../helpers/home.yaml
+- tapOn: Settings
+- tapOn: "App updates.*"
+- extendedWaitUntil:
+    visible: "Check for updates"
+    timeout: 15000
+- assertVisible:
+    text: "Auto-download updates"
+    checked: false
+- assertVisible: "1.13.0 · NSH 113009500"
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: apk
+- tapOn: "Check for updates"
+- extendedWaitUntil:
+    visible: "1[.]13[.]1.*"
+    timeout: 30000
+- tapOn:
+    text: "Update|Download and install|Install update"
+
+# The built-in updater downloads the x86_64 APK, then either asks to install
+# directly or exposes Install update before opening Android's permission screen.
+- extendedWaitUntil:
+    visible: "Allow from this source|Install update|Try again"
+    timeout: 60000
+- runFlow:
+    when:
+      visible: "Install update|Try again"
+    commands:
+      - tapOn: "Install update|Try again"
+- extendedWaitUntil:
+    visible: "Allow from this source"
+    timeout: 60000
+- tapOn: "Allow from this source"
+- pressKey: Back
+
+# Returning from Settings normally launches Android's package installer. If the
+# app instead resumes its update screen, press its remaining install action.
+- extendedWaitUntil:
+    visible: "Do you want to update this app[?]|^Update$|^Install$|Install update|Try again|1[.]13[.]0 · NSH 113009500"
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "1[.]13[.]0 · NSH 113009500|Install update|Try again"
+    commands:
+      - tapOn:
+          text: "^(Update|Install update|Try again)$"
+- extendedWaitUntil:
+    visible: "Do you want to update this app[?]|^Update$|^Install$"
+    timeout: 60000
+- runFlow:
+    when:
+      visible: "^(Update|Install)$"
+    commands:
+      - tapOn: "^(Update|Install)$"
+- extendedWaitUntil:
+    visible: "Open|Done|Anki Streak"
+    timeout: 60000
+- runFlow:
+    when:
+      visible: "Open"
+    commands:
+      - tapOn: "Open"
+- tapOn:
+    text: Done
+    optional: true
+- runFlow: apk-upgraded.yaml

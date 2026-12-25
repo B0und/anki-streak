@@ -58,12 +58,8 @@ internal fun WidgetCard.content(portrait: Int, preview: Boolean, portraitBitmap:
         if (!ready) {
           Row(base.width(min(WidgetLayoutModel.unreadyRowMaxWidth,w-16).dp), verticalAlignment = Alignment.CenterVertically) {
             Image(image, null, base.size((if (narrow) WidgetLayoutModel.unreadyNarrowImageWidth else WidgetLayoutModel.unreadyImageWidth).dp,WidgetLayoutModel.unreadyImageHeight.dp), contentScale = ContentScale.Fit)
-            val status = when (data.optString("kind")) {
-              "loading" -> "refreshing"
-              "unavailable" -> "reviewsUnavailable"
-              else -> "connectWidget"
-            }
-            val message = if (data.has("streak")) label("widgetStreak").replace("{count}", streak.toString()) + "\n" + label(status) else label(status)
+            val status = labels.getJSONObject("status").optString(data.optString("kind"), label("statusDefault"))
+            val message = if (data.has("streak")) label("widgetStreak").replace("{count}", streak.toString()) + "\n" + status else status
             metric(message, ivory, WidgetLayoutModel.unreadyMessageSize, base.padding(start=WidgetLayoutModel.unreadyMessageStart.dp), lines=WidgetLayoutModel.unreadyMessageLines)
           }
         } else Column {
@@ -162,7 +158,7 @@ private fun WidgetCard.weekBars(background: Color) {
   Column {
     Box(base.size(w.frameDp,1.dp).background(accent.copy(alpha=WidgetLayoutModel.weekDividerOpacity))) {}
     Row(base.size(w.frameDp,(weekFooter-1).dp).padding(start=margin.dp,end=margin.dp,top=(if(narrow) WidgetLayoutModel.weekRowTopNarrow else WidgetLayoutModel.weekRowTop).dp)) {
-      listOf("Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday").forEachIndexed { index, name ->
+      repeat(7) { index ->
         val width = ((index+1)*pitch).roundToInt() - (index*pitch).roundToInt() - gap
         val state = day(index)
         val current = state.startsWith("today")
@@ -172,7 +168,7 @@ private fun WidgetCard.weekBars(background: Color) {
             Box(base.size(width.dp,WidgetLayoutModel.weekBarHeight.dp).background(fill), contentAlignment=Alignment.Center) {
               if (state=="today") Box(base.size((width-WidgetLayoutModel.weekTodayInset).dp,WidgetLayoutModel.weekTodayHeight.dp).background(background)) {}
             }
-            metric(label("widget$name"), if(current) Color(0xFFD4CCC0) else muted, if(narrow) WidgetLayoutModel.weekLabelSizeNarrow else WidgetLayoutModel.weekLabelSize,
+            metric(labels.getJSONArray("weekdays").getString(index), if(current) Color(0xFFD4CCC0) else muted, if(narrow) WidgetLayoutModel.weekLabelSizeNarrow else WidgetLayoutModel.weekLabelSize,
               base.padding(top=WidgetLayoutModel.weekLabelTop.dp), bold=current)
           }
         }
@@ -186,10 +182,9 @@ private fun WidgetCard.pulseCard(root: GlanceModifier, image: ImageProvider) {
   val colors = palette.getJSONObject("pulse")
   val detail = color(colors.getString("value"))
   val labelColor = color(colors.getString("label"))
-  val metrics = listOf(
-    Triple(label("pulseStreak"), streak.toString(), R.drawable.widget_pulse_streak),
-    Triple(label("pulseReviews"), reviews, R.drawable.widget_pulse_reviews),
-    Triple(label("pulseNew"), newCards, R.drawable.widget_pulse_new))
+  val metrics = listOf(streak.toString(), reviews, newCards).mapIndexed { index, value ->
+    Triple(labels.getJSONArray("pulseLabels").getString(index), value, PULSE_ICONS[index])
+  }
   val inset = pulseInset
   val width = w-rail-inset
   val footer = pulseFooter

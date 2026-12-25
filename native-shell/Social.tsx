@@ -1,16 +1,8 @@
 import { scores } from './scores';
-import { View, Text, computed, safeAreaInsets, windowSize } from 'nsh';
-import { Input, Sheet } from 'nsh/base';
-import { state, change, go, colors as c, t, friends, post, russian, local, displayName, socialMessage, dismissConfirmation } from './store';
-import { Button, Card, Label, row } from './ui';
+import { View, Text, computed, windowSize } from 'nsh';
+import { state, change, go, t, friends, copyText, russian, local, displayName, socialMessage, dismissConfirmation } from './store';
+import { BottomSheet, Button, Card, Input, Label } from './ui';
 
-const style = () => ({
-  minHeight: 48,
-  padding: 10,
-  color: c().text,
-  backgroundColor: c().subtle,
-  borderRadius: 10,
-});
 function days(n: number) {
   const tail = n % 10,
     teen = n % 100 >= 11 && n % 100 <= 14;
@@ -34,7 +26,7 @@ const signOutFailed = computed(() => state().socialStatus === 'signoutFailed');
 function SocialNotice() {
   return (
     <If when={socialMessage()}>
-      <Text accessibilityLiveRegion="polite" style={{ fontSize: 14, lineHeight: 20, color: c().text }}>
+      <Text accessibilityLiveRegion="polite" class="text-sm leading-5 text-card-foreground">
         {socialMessage()}
       </Text>
     </If>
@@ -44,13 +36,13 @@ function SocialNotice() {
 export function SocialFeedback() {
   return (
     <If when={(board() || signOutFailed()) && socialMessage()}>
-      <View style={{ backgroundColor: c().surface, paddingVertical: 6, paddingHorizontal: 16, gap: 8 }}>
-        <View style={row}>
-          <View style={{ flex: 1 }}><SocialNotice /></View>
+      <View class="gap-2 bg-card px-4 py-1.5">
+        <View class="flex-row items-center gap-2.5">
+          <View class="flex-1"><SocialNotice /></View>
           <Button label={t('done')} tap={() => change({ socialStatus: undefined, status: '' })} />
         </View>
         <If when={signOutFailed()}>
-          <View style={row}>
+          <View class="flex-row gap-2.5">
             <View style={{ flex: 2 }}>
               <Button
                 label={local('Sign out on this device only', 'Выйти только на этом устройстве')}
@@ -73,7 +65,7 @@ function inviteCode(text: string) {
 
 function Friends() {
   return (
-    <View style={{ gap: 14 }}>
+    <View class="gap-3.5">
       <If when={!board() && !signOutFailed()}><SocialNotice /></If>
       <If when={board()}>
         <Card title={t('profile')}>
@@ -81,9 +73,8 @@ function Friends() {
             accessibilityLabel={t('displayName')}
             placeholder={t('displayName')}
             value={displayName()}
-            onChange={({ value }) => change({ draft: value })}
+            onChange={(value) => change({ draft: value })}
             maxLength={40}
-            style={style()}
           />
           <Label value={t('sharingDetail')} />
           <Button
@@ -99,7 +90,9 @@ function Friends() {
               <Button
                 label={t('copyLink')}
                 tap={() => {
-                  post('copy', state().link);
+                  const link = state().link;
+                  if (!link) return;
+                  copyText(link);
                   change({ socialStatus: 'copied' });
                 }}
               />
@@ -110,8 +103,7 @@ function Friends() {
               placeholder={local('Invite code or link', 'Код или ссылка приглашения')}
               value={state().code}
               maxLength={100}
-              onChange={({ value }) => change({ code: inviteCode(value) })}
-              style={style()}
+              onChange={(value) => change({ code: inviteCode(value) })}
             />
             <Button
               label={t('checkCode')}
@@ -158,38 +150,29 @@ const confirmationCopy = {
   remove: { action: 'removeFriend', detail: 'removeDetail' },
   delete: { action: 'deleteAccount', detail: 'deleteDetail' },
 };
+const destructive = () => state().confirm?.kind !== 'accept';
 export function Confirmation() {
   const copy = computed(() => confirmationCopy[state().confirm?.kind ?? 'delete']);
   return (
-    <Sheet
+    <BottomSheet
       open={!!state().confirm}
-      closeOnSwipe
-      accessibilityLabel={confirmationTitle()}
-      onOpenChange={({ open }) => { if (!open) dismissConfirmation(); }}
-      backdropStyle={{ backgroundColor: '#00000099' }}
-      popupStyle={{
-        padding: 20,
-        paddingBottom: safeAreaInsets()().bottom + 16,
-        borderTopLeftRadius: 24,
-        borderTopRightRadius: 24,
-        backgroundColor: c().surface,
-      }}
+      title={confirmationTitle()}
+      onOpenChange={(open) => { if (!open) dismissConfirmation(); }}
     >
-      <View style={{ gap: 14 }}>
-        <Text role="header" style={{ fontSize: 22, fontWeight: '700', color: c().text }}>
-          {confirmationTitle()}
-        </Text>
-        <Label value={t(copy().detail)} />
-        <View style={row}>
-          <View style={{ flex: 1 }}>
-            <Button label={t('cancel')} tap={dismissConfirmation} />
-          </View>
-          <View style={{ flex: 1.25 }}>
-            <Button primary label={t(copy().action)} tap={confirm} />
-          </View>
+      <Label value={t(copy().detail)} />
+      <View class="flex-row gap-2.5">
+        <View class="flex-1">
+          <Button label={t('cancel')} tap={dismissConfirmation} />
+        </View>
+        <View style={{ flex: 1.25 }}>
+          <Button
+            variant={destructive() ? 'destructive' : 'primary'}
+            label={t(copy().action)}
+            tap={confirm}
+          />
         </View>
       </View>
-    </Sheet>
+    </BottomSheet>
   );
 }
 
@@ -209,13 +192,15 @@ function Rankings() {
     <Card>
       <Each of={people()} key={(s) => s.friend.id}>
         {(s) => (
-          <View style={{ gap: 6 }}>
+          <View class="gap-1.5">
             <If when={s().heading}>
               <Label value={t(s().heading || '')} />
             </If>
-            <View style={{ ...row, minHeight: 58 }}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text style={{ color: s().friend.id === 'me' ? c().accent : c().text, fontWeight: '700' }}>
+            <View class="min-h-14 flex-row items-center gap-2.5">
+              <View class="flex-1 gap-0.5">
+                <Text
+                  class={s().friend.id === 'me' ? 'font-bold text-primary' : 'font-bold text-card-foreground'}
+                >
                   {(s().rank ? s().rank + '. ' : '') + s().friend.name}
                 </Text>
                 <If when={s().friend.report}>
@@ -226,7 +211,7 @@ function Rankings() {
               </View>
               <If when={s().friend.report}>
                 {(report) => (
-                  <Text style={{ color: c().accent, fontWeight: '700' }}>{days(report().streak)}</Text>
+                  <Text class="font-bold text-primary">{days(report().streak)}</Text>
                 )}
               </If>
             </View>
@@ -234,9 +219,9 @@ function Rankings() {
         )}
       </Each>
       <If when={!board()?.me?.report && state().activity.kind === 'ready'}>
-        <View style={{ ...row, minHeight: 58 }}>
-          <Text style={{ flex: 1, color: c().text, fontWeight: '700' }}>{t('yourStreak')}</Text>
-          <Text style={{ color: c().accent, fontWeight: '700' }}>{days(state().activity.streak ?? 0)}</Text>
+        <View class="min-h-14 flex-row items-center gap-2.5">
+          <Text class="flex-1 font-bold text-card-foreground">{t('yourStreak')}</Text>
+          <Text class="font-bold text-primary">{days(state().activity.streak ?? 0)}</Text>
         </View>
       </If>
       <If when={!board()?.friends.length}>
@@ -250,15 +235,18 @@ function PendingBoard() {
   return (
     <Card>
       <If when={state().busy} else={<SocialNotice />}>
-        <View accessibilityLabel={t('loading')} accessibilityState={{ busy: true }} style={{ gap: 12 }}>
+        <View accessibilityLabel={t('loading')} accessibilityState={{ busy: true }} class="gap-3">
           <Each of={[0.55, 0.4, 0.62]} key="index">
             {(ratio) => (
-              <View style={{ ...row, minHeight: 58 }}>
-                <View style={{ flex: 1, gap: 9 }}>
-                  <View style={{ height: 14, width: `${ratio() * 100}%`, backgroundColor: c().line, borderRadius: 4 }} />
-                  <View style={{ height: 11, width: '72%', backgroundColor: c().subtle, borderRadius: 4 }} />
+              <View class="min-h-14 flex-row items-center gap-2.5">
+                <View class="flex-1 gap-2">
+                  <View
+                    class="h-3.5 animate-pulse rounded bg-border motion-reduce:animate-none"
+                    style={{ width: `${ratio() * 100}%` }}
+                  />
+                  <View class="h-3 w-3/4 animate-pulse rounded bg-muted motion-reduce:animate-none" />
                 </View>
-                <View style={{ width: 52, height: 16, backgroundColor: c().line, borderRadius: 4 }} />
+                <View class="h-4 w-13 animate-pulse rounded bg-border motion-reduce:animate-none" />
               </View>
             )}
           </Each>
@@ -286,14 +274,14 @@ export function Social() {
         </Card>
       }
     >
-      <View style={{ gap: 14 }}>
-        <View style={row}>
+      <View class="gap-3.5">
+        <View class="flex-row gap-2.5">
           <If when={ranking()}>
-            <View style={{ flex: 1.3 }}>
+            <View class="flex-1">
               <Button primary singleLine label={t('addFriends')} tap={() => go('friends')} />
             </View>
           </If>
-          <View style={{ flex: 1 }}>
+          <View class="flex-1">
             <Button
               singleLine
               icon={ranking() && windowSize().width < 370 ? undefined : 'refresh-ccw'}

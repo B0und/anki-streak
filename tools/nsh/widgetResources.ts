@@ -2,7 +2,7 @@ import { agentPolicy, previewSample } from '../../src/agentPolicy';
 import { maxGoal, preferenceKeys } from '../../src/widgetSettings';
 import { dailyGoals, defaultLayout, studyPolicy, widgetLayouts } from '../../src/studyPolicy';
 import { themes } from '../../src/themes';
-import { widgetLayout } from '../../src/widgetLayout';
+import { widgetCopy, widgetDefaults, widgetLayout } from '../../src/widgetLayout';
 
 const entries = Object.entries(themes).map(([id, art]) =>
   `  WidgetTheme("${id}", R.drawable.${art.happy}, R.drawable.${art.waiting}),`
@@ -14,6 +14,7 @@ const layoutConstants = Object.entries(widgetLayout).map(([name, value]) =>
 );
 await Bun.write('.nsh-build/kotlin/WidgetResources.kt', `package com.ankistreak.anime
 
+internal val STUDY_PREFERENCE_KEYS = listOf(${studyPolicy.preferenceKeys.map(key => JSON.stringify(key)).join(', ')})
 internal const val LEAVE_REFRESH_DELAY_MS = ${studyPolicy.leaveRefreshDelayMs}L
 internal const val EVENT_COALESCE_MS = ${studyPolicy.eventCoalesceMs}L
 internal const val REFRESH_INTERVAL_MINUTES = ${studyPolicy.refreshIntervalMinutes}L
@@ -41,6 +42,7 @@ internal const val PREVIEW_HEIGHT = ${previewSample.height}f
 internal const val PREVIEW_ACTIVITY = """${JSON.stringify(previewSample.activity)}"""
 
 internal const val DEFAULT_LAYOUT = "${defaultLayout}"
+internal const val DEFAULT_THEME = "${widgetDefaults.theme}"
 internal const val DEFAULT_REVIEW_GOAL = ${dailyGoals.reviewTarget}
 internal const val DEFAULT_NEW_GOAL = ${dailyGoals.newTarget}
 internal val widgetLayouts = mapOf(
@@ -54,6 +56,7 @@ internal object WidgetLayoutModel {
 ${layoutConstants.join('\n')}
 }
 
+internal val PULSE_ICONS = listOf(${widgetCopy.pulse.map(([, icon]) => `R.drawable.${icon}`).join(', ')})
 internal val widgetResources = listOf(
 ${entries.join('\n')}
 )

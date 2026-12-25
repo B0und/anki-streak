@@ -1,6 +1,11 @@
 appId: com.ankistreak.anime
 ---
 # Requires the isolated fixture with the good loopback feed and the old fixture APK.
+# Hold staging on the corrupt feed while disabling automatic downloads in Settings.
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: corrupt
 - runFlow: ../helpers/home.yaml
 
 # Save a setting before offering the signed interface package.
@@ -9,10 +14,21 @@ appId: com.ankistreak.anime
 - tapOn: Dark
 - assertVisible: "Appearance, Dark"
 - tapOn: "App updates.*"
+- assertVisible:
+    text: "Auto-download updates"
+    checked: true
+- tapOn: "Auto-download updates"
+- assertVisible:
+    text: "Auto-download updates"
+    checked: false
 - extendedWaitUntil:
     visible: "Check for updates"
-    timeout: 10000
-- assertVisible: "1.13.0 · NSH 113000000"
+    timeout: 15000
+- assertVisible: "1.13.0 · NSH 113009500"
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: good
 - tapOn: "Check for updates"
 
 # The signed package is downloaded and staged, then asks for a restart.
@@ -36,7 +52,7 @@ appId: com.ankistreak.anime
 - extendedWaitUntil:
     visible: ".*OTA fixture.*"
     timeout: 15000
-- assertVisible: "1.13.0 · NSH 113000001 · OTA fixture"
+- assertVisible: "1.13.0 · NSH 113009501 · OTA fixture"
 - assertNotVisible: "Restart now"
 
 # Previewing Beta must leave the installed channel and running build unchanged.
@@ -47,5 +63,19 @@ appId: com.ankistreak.anime
 - assertVisible:
     text: Stable
     checked: true
-- assertVisible: "1.13.0 · NSH 113000001 · OTA fixture"
+- assertVisible: "1.13.0 · NSH 113009501 · OTA fixture"
+- assertNotVisible: "Restart now"
+
+# Keep the new interface running past the 10-second trial window, then cold-relaunch.
+- swipe:
+    start: 50%, 50%
+    end: 50%, 55%
+    duration: 12000
+    waitToSettleTimeoutMs: 1000
+- stopApp
+- runFlow: ../helpers/home.yaml
+- tapOn: Settings
+- assertVisible: "Appearance, Dark"
+- tapOn: "App updates.*"
+- assertVisible: "1.13.0 · NSH 113009501 · OTA fixture"
 - assertNotVisible: "Restart now"

@@ -48,40 +48,74 @@ jobs:
           version_code=$(jq -r '.versionCode' <<<"$info")
           prerelease=$(jq -r '.prerelease' <<<"$info")
           publish_latest=$(jq -r '.publishLatest' <<<"$info")
+          versioned_apk=$(jq -r '.versionedApk // empty' <<<"$info")
+          package_name=$(jq -r '.package // empty' <<<"$info")
 
           mkdir release
-          for file in release-notes.md SHA256SUMS.txt "$apk_name"; do
+          artifacts_files=(release-notes.md "$apk_name")
+          manifest_files=()
+          if [[ "$updater" == nsh ]]; then
+            [[ -n "$versioned_apk" && -n "$package_name" ]]
+            artifacts_files+=("$versioned_apk" SHA256SUMS.txt "$package_name")
+            manifest_files=(latest.json latest.json.sig)
+          else
+            artifacts_files+=(SHA256SUMS.txt)
+          fi
+          for file in "${artifacts_files[@]}" "${manifest_files[@]}"; do
             curl --fail --silent --show-error --location --retry 2 \
               "https://raw.githubusercontent.com/$GH_REPO/$STAGING_COMMIT/.release/$file" --output "release/$file"
           done
-          if [[ "$updater" == nsh ]]; then
-            for file in interface.nshpkg latest.json latest.json.sig; do
-              curl --fail --silent --show-error --location --retry 2 \
-                "https://raw.githubusercontent.com/$GH_REPO/$STAGING_COMMIT/.release/$file" --output "release/$file"
-            done
-          fi
           [[ "$(wc -l < release/SHA256SUMS.txt)" -eq 1 ]]
           [[ "$(awk '{print $2}' release/SHA256SUMS.txt)" == "$apk_name" ]]
           (cd release && sha256sum -c SHA256SUMS.txt)
 
           tools_dir=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          signer=$("$tools_dir/apksigner" verify --print-certs "release/$apk_name")
-          fingerprint=$(sed -nE 's/^.*[Ss]igner[^:]*:? certificate SHA-256 digest: ([a-f0-9]{64})$/\1/p' <<< "$signer" | sort -u)
-          if [[ "$fingerprint" != "$certificate" ]]; then
-            echo "::error::APK certificate does not match the $track_id release key"
-            exit 1
-          fi
-          echo "Release certificate verified"
+          verify_apk() {
+            local apk="$1"
+            local signer fingerprint badging package
+            signer=$("$tools_dir/apksigner" verify --print-certs "$apk")
+            fingerprint=$(sed -nE 's/^.*[Ss]igner[^:]*:? certificate SHA-256 digest: ([a-f0-9]{64})$/\1/p' <<< "$signer" | sort -u)
+            if [[ "$fingerprint" != "$certificate" ]]; then
+              echo "::error::APK certificate does not match the $track_id release key"
+              exit 1
+            fi
+            echo "Release certificate verified for $apk"
+            badging=$("$tools_dir/aapt2" dump badging "$apk")
+            package=${badging%%$'\n'*}
+            [[ "$package" == "package: name='$application_id' "* ]]
+            [[ "$package" == *" versionCode='$version_code' "* ]]
+            [[ "$package" == *" versionName='$version' "* ]]
+            if [[ -n "$size_check" ]]; then
+              bun "source/$size_check" "$apk"
+            fi
+          }
 
-          badging=$("$tools_dir/aapt2" dump badging "release/$apk_name")
-          package=${badging%%$'\n'*}
-          [[ "$package" == "package: name='$application_id' "* ]]
-          [[ "$package" == *" versionCode='$version_code' "* ]]
-          [[ "$package" == *" versionName='$version' "* ]]
+          download_verified() {
+            local url="$1"
+            local dest="$2"
+            local expected="$3"
+            local timeout="$4"
+            local attempt delay=1
+            for ((attempt = 0; attempt <= 5; attempt++)); do
+              rm -f "$dest"
+              if curl --fail --silent --show-error --location --connect-timeout 15 --max-time "$timeout" \
+                  "$url" --output "$dest" \
+                && cmp -s "$expected" "$dest"; then
+                return 0
+              fi
+              if (( attempt < 5 )); then
+                sleep "$delay"
+                delay=$((delay * 2))
+              fi
+            done
+            return 1
+          }
 
-          if [[ -n "$size_check" ]]; then
-            bun "source/$size_check" "release/$apk_name"
+          verify_apk "release/$apk_name"
+          if [[ "$updater" == nsh ]]; then
+            verify_apk "release/$versioned_apk"
           fi
+
           existing_tags=$(mktemp)
           gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/$tag_prefix" --jq '.[].ref' |
             awk -v current="refs/tags/$tag" '$0 != current { sub(/^refs\/tags\//, ""); print }' > "$existing_tags"
@@ -95,23 +129,67 @@ jobs:
               --title "$track_title $tag" --notes-file release/release-notes.md
             draft=true
           fi
-          if [[ "$draft" == false ]]; then
-            gh release download "$tag" --pattern "$apk_name" --output published.apk
-            cmp "release/$apk_name" published.apk
-          else
-            [[ "$draft" == true ]]
+          if [[ "$draft" == true ]]; then
             gh release edit "$tag" --title "$track_title $tag" --notes-file release/release-notes.md \
               --prerelease="$prerelease"
-            assets=("release/$apk_name" release/SHA256SUMS.txt)
+            artifacts=("release/$apk_name")
             if [[ "$updater" == nsh ]]; then
-              assets+=(
-                release/interface.nshpkg
-                release/latest.json
-                release/latest.json.sig
-              )
+              artifacts+=("release/$versioned_apk")
             fi
-            gh release upload "$tag" "${assets[@]}" --clobber
+            artifacts+=(release/SHA256SUMS.txt)
+            if [[ "$updater" == nsh ]]; then
+              artifacts+=("release/$package_name")
+            fi
+            gh release upload "$tag" "${artifacts[@]}" --clobber
+            if [[ "$updater" == nsh ]]; then
+              gh release upload "$tag" release/latest.json release/latest.json.sig --clobber
+            fi
             gh release edit "$tag" --draft=false --prerelease="$prerelease" --latest="$publish_latest"
+          fi
+
+          public_tag=$(mktemp -d)
+          tag_assets=("$apk_name")
+          if [[ "$updater" == nsh ]]; then
+            tag_assets+=("$versioned_apk" "$package_name")
+          fi
+          for file in "${tag_assets[@]}"; do
+            if ! download_verified "https://github.com/$GH_REPO/releases/download/$tag/$file" \
+                "$public_tag/$file" "release/$file" 300; then
+              rm -rf "$public_tag"
+              echo "::error::Public tagged asset $file does not match the staged release"
+              exit 1
+            fi
+          done
+          rm -rf "$public_tag"
+
+          if [[ "$prerelease" == true ]]; then
+            if gh release view beta-feed --repo "$GH_REPO" >/dev/null 2>&1; then
+              beta_prerelease=$(gh release view beta-feed --repo "$GH_REPO" --json isPrerelease --jq '.isPrerelease')
+              beta_draft=$(gh release view beta-feed --repo "$GH_REPO" --json isDraft --jq '.isDraft')
+              if [[ "$beta_prerelease" != true || "$beta_draft" != false ]]; then
+                echo "::error::The beta-feed release must stay a published prerelease"
+                exit 1
+              fi
+              gh release edit beta-feed --repo "$GH_REPO" --title "$track_title Beta" --prerelease --latest=false
+            else
+              gh release create beta-feed --repo "$GH_REPO" --prerelease --latest=false \
+                --title "$track_title Beta" \
+                --notes "Rolling beta update feed for $track_title. Install a tagged beta release below, or use the channel from the app."
+            fi
+            gh release upload beta-feed --repo "$GH_REPO" release/latest.json release/latest.json.sig --clobber
+            beta_dir=$(mktemp -d)
+            beta_verified=false
+            if download_verified "https://github.com/$GH_REPO/releases/download/beta-feed/latest.json" \
+                "$beta_dir/latest.json" release/latest.json 60 \
+              && download_verified "https://github.com/$GH_REPO/releases/download/beta-feed/latest.json.sig" \
+                "$beta_dir/latest.json.sig" release/latest.json.sig 60; then
+              beta_verified=true
+            fi
+            rm -rf "$beta_dir"
+            if [[ "$beta_verified" != true ]]; then
+              echo "::error::Public beta-feed manifest or signature does not match the uploaded files"
+              exit 1
+            fi
           fi
 
           gh api --method DELETE "repos/$GH_REPO/git/refs/heads/$RELEASE_BRANCH" >/dev/null 2>&1 || true

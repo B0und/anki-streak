@@ -52,7 +52,7 @@ internal fun Context.pinnedSizes(): JSONArray {
 
 internal fun Context.layoutFor(size: String): String {
   val options = widgetLayouts.getValue(size)
-  return listOf("layout-$size","layout").mapNotNull { settings.getString(it,null) }
+  return listOf("layout-$size","layout").mapNotNull { settings.safeString(it) }
     .firstOrNull { it in options } ?: DEFAULT_LAYOUT
 }
 
@@ -66,8 +66,7 @@ internal fun Context.widgetLabels() = Catalog.load(this).getJSONObject(if (ru())
 private fun Context.themePalette(theme: WidgetTheme): JSONObject {
   val themes = Catalog.load(this).getJSONObject("themes")
   val bundled = themes.getJSONObject(theme.palette)
-  if (theme.id == theme.palette) return bundled
-  val custom = CustomCharacters.find(this, theme.id) ?: return bundled
+  val custom = theme.custom ?: return bundled
   val aspect = JSONObject(bundled.getJSONObject("aspect").toString())
   for ((key, field) in listOf("waiting" to "waitingAspect", "happy" to "happyAspect")) {
     val value = custom.optDouble(field)
@@ -81,13 +80,16 @@ private suspend fun Context.composeCard(size: SizeF, data: JSONObject, sample: M
   val theme = if (sample == null) WidgetTheme.selected(this) else WidgetTheme.fromId(this, sample["theme"] as? String)
   val happy = sample?.get("happy") as? Boolean ?: (data.optInt("today") > 0)
   val layout = sample?.get("layout") as? String ?: layoutFor(sizeClass(size.width,size.height))
-  val opacity = sample?.get("opacity")?.toString()?.toIntOrNull() ?: widgetPrefs.getInt("backgroundTransparency",0)
-  fun target(key: String, fallback: Int) = (sample?.get(key) as? String ?: settings.getString(key,null))?.toIntOrNull()?.takeIf { it in 1..MAX_GOAL } ?: fallback
+  val opacity = sample?.get("opacity")?.toString()?.toIntOrNull() ?: storedTransparency()
+  fun target(key: String, fallback: Int) =
+    canonicalGoal((sample?.get(key) as? String) ?: settings.safeString(key))?.toInt() ?: fallback
   val palette = themePalette(theme)
   val portrait = when {
     theme.id == theme.palette -> null
-    sample == null -> CustomCharacters.widgetPortrait(this, theme.id, happy)
-    else -> withContext(Dispatchers.IO) { CustomCharacters.portrait(this@composeCard, theme.id, happy) }
+    sample == null -> CustomCharacters.widgetPortrait(this, theme.id, happy, theme.custom)
+    else -> withContext(Dispatchers.IO) {
+      CustomCharacters.portrait(this@composeCard, theme.id, happy, theme.custom)
+    }
   }
   val card = WidgetCard(size.width,size.height,layout,data,palette,
     sample?.get("language")?.let { Catalog.load(this).getJSONObject(it.toString()) } ?: widgetLabels(),happy,opacity.coerceIn(0,100),target("reviewTarget",DEFAULT_REVIEW_GOAL),target("newTarget",DEFAULT_NEW_GOAL))
@@ -178,15 +180,8 @@ internal suspend fun Context.renderAgentPreview(theme: String, transparency: Int
   val app = applicationContext
   val size = SizeF(PREVIEW_WIDTH, PREVIEW_HEIGHT)
   val sample = mapOf(
-    "width" to size.width,
-    "height" to size.height,
-    "theme" to theme,
-    "happy" to happy,
-    "layout" to DEFAULT_LAYOUT,
-    "opacity" to transparency.coerceIn(0, 100),
-    "reviewTarget" to DEFAULT_REVIEW_GOAL.toString(),
-    "newTarget" to DEFAULT_NEW_GOAL.toString(),
-  )
+    "layout" to DEFAULT_LAYOUT, "reviewTarget" to DEFAULT_REVIEW_GOAL.toString(), "newTarget" to DEFAULT_NEW_GOAL.toString(),
+    "theme" to theme, "happy" to happy, "opacity" to transparency.coerceIn(0, 100))
   val bitmap = withContext(Dispatchers.Main.immediate) {
     app.drawCard(size, JSONObject(PREVIEW_ACTIVITY), sample)
   }

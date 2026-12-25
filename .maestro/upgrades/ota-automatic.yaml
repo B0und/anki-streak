@@ -1,12 +1,36 @@
 appId: com.ankistreak.anime
 ---
+# Fresh old.apk has production auto-download enabled. Hold staging on the corrupt
+# feed while turning it off through Settings, then explicitly enable it again.
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: corrupt
 - runFlow: ../helpers/home.yaml
 - tapOn: Settings
 - tapOn: "App updates.*"
-- assertVisible: "1.13.0 · NSH 113000000"
-- assertNotVisible: "Restart now"
+- assertVisible:
+    text: "Auto-download updates"
+    checked: true
 - tapOn: "Auto-download updates"
+- assertVisible:
+    text: "Auto-download updates"
+    checked: false
+- extendedWaitUntil:
+    visible: "Check for updates"
+    timeout: 15000
+- assertNotVisible: "Restart now"
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: good
+- tapOn: "Auto-download updates"
+- assertVisible:
+    text: "Auto-download updates"
+    checked: true
 - stopApp
+
+# A cold start with the enabled setting automatically downloads and stages the package.
 - runFlow: ../helpers/home.yaml
 - extendedWaitUntil:
     visible: "Restart now"
@@ -17,10 +41,30 @@ appId: com.ankistreak.anime
 - tapOn: "App updates.*"
 - assertVisible: "Restart now"
 - assertNotVisible: Later
-- assertVisible: "1.13.0 · NSH 113000000"
+- assertVisible: "1.13.0 · NSH 113009500"
+- assertVisible:
+    text: "Auto-download updates"
+    checked: true
+- stopApp
+
+# The next cold start applies the staged package. Keep it running past the
+# 10-second trial window, then cold-relaunch again to prove acceptance persisted.
+- runFlow: ../helpers/home.yaml
+- tapOn: Settings
+- tapOn: "App updates.*"
+- extendedWaitUntil:
+    visible: ".*OTA fixture.*"
+    timeout: 15000
+- assertVisible: "1.13.0 · NSH 113009501 · OTA fixture"
+- assertNotVisible: "Restart now"
+- swipe:
+    start: 50%, 50%
+    end: 50%, 55%
+    duration: 12000
+    waitToSettleTimeoutMs: 1000
 - stopApp
 - runFlow: ../helpers/home.yaml
 - tapOn: Settings
 - tapOn: "App updates.*"
-- assertVisible: "1.13.0 · NSH 113000001 · OTA fixture"
+- assertVisible: "1.13.0 · NSH 113009501 · OTA fixture"
 - assertNotVisible: "Restart now"

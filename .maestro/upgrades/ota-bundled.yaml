@@ -3,7 +3,17 @@ appId: com.ankistreak.anime
 - runFlow: ../helpers/home.yaml
 - tapOn: Settings
 - tapOn: "App updates.*"
-- assertVisible: "1.13.0 · NSH 113000001 · OTA fixture"
+- assertVisible: "1.13.0 · NSH 113009501 · OTA fixture"
+- assertVisible:
+    text: "Auto-download updates"
+    checked: true
+- tapOn: "Auto-download updates"
+- assertVisible:
+    text: "Auto-download updates"
+    checked: false
+- extendedWaitUntil:
+    visible: "Check for updates"
+    timeout: 15000
 - tapOn: "Check for updates"
 - extendedWaitUntil:
     visible: "Version 1[.]13[.]0 is up to date[.]"

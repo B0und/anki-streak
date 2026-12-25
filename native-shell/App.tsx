@@ -1,7 +1,7 @@
-import { calculateStudy, runUpdater } from './generated/actor';
+import { calculateStudy, startUpdateJob } from './generated/actor';
 import { RestartNotice, UpdateBar } from './Update';
 import { AccessibilityPrompt } from './Accessibility';
-import { type GestureResponderEvent, createMotion, host, mount, View, Scroll, Text, computed, effect, safeAreaInsets, setColorScheme, windowSize } from 'nsh';
+import { type GestureResponderEvent, type ViewRef, createMotion, host, mount, signal, token, untracked, View, Scroll, Text, computed, effect, safeAreaInsets, setColorScheme, windowSize } from 'nsh';
 import { Icon } from './art';
 import { Medal } from './medal';
 import { Home, dismissStudyDay } from './Home';
@@ -9,7 +9,8 @@ import { Widget } from './Widget';
 import { GoalNotice } from './Goals';
 import { Settings, settingsTitle, PreferenceSheet } from './Settings';
 import { Confirmation, Social, SocialFeedback } from './Social';
-import { Button, Label, Portrait, display, row } from './ui';
+import { useAppTheme } from './theme';
+import { Button, IconButton, Label, Portrait, Pressable, TabBar, TabItem, display, row } from './ui';
 import {
   state,
   change,
@@ -132,28 +133,32 @@ function Progress() {
       <View style={{ backgroundColor: c().surface, paddingHorizontal: 15, borderRadius: 18 }}>
         <Each of={awards} key={(id) => id}>
           {(id) => (
-            <View
-              role="button"
-              accessibilityState={{ disabled: !earned().includes(id()) }}
+            <Pressable
+              variant="plain"
               accessibilityLabel={
                 t(id() + 'Award') + ' · ' + t(earned().includes(id()) ? 'replayAward' : 'awardLocked')
               }
+              disabled={!earned().includes(id())}
               onPress={() => {
                 if (earned().includes(id())) change({ award: id(), extraAwards: 0 });
               }}
-              style={{ ...row, minHeight: 62 }}
+              class="min-h-15 flex-row items-center gap-2.5"
             >
               <Icon
                 name={awardIcon[id()]}
-                color={earned().includes(id()) ? c().accent : c().muted}
+                color={earned().includes(id()) ? token('primary') : token('muted-foreground')}
                 size={21}
               />
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={{ color: c().text, fontWeight: '700' }}>{t(id() + 'Award')}</Text>
                 <Label value={t(id() + 'AwardDetail')} />
               </View>
-              <Icon name={earned().includes(id()) ? 'play' : 'lock'} size={16} color={c().muted} />
-            </View>
+              <Icon
+                name={earned().includes(id()) ? 'play' : 'lock'}
+                size={16}
+                color={token('muted-foreground')}
+              />
+            </Pressable>
           )}
         </Each>
       </View>
@@ -258,6 +263,30 @@ function Screen() {
   const outside = outsideDayTap();
   const sub = () => !tabs.some((tab) => tab === page());
   const selected = () => (['themes', 'layouts'].includes(page()) ? 'widget' : sub() ? 'settings' : page());
+  const tabRefs: Partial<Record<(typeof tabs)[number], ViewRef>> = {};
+  const blockedTab = signal<string | undefined>(undefined);
+  const focusTab = (id: string | undefined) => {
+    const tab = tabs.find((entry) => entry === id);
+    if (tab) tabRefs[tab]?.focus();
+  };
+  function selectTab(id: (typeof tabs)[number]) {
+    const before = state().page;
+    go(id);
+    if (state().page !== before || !state().discardTo) return;
+    // NSH Tabs activates on arrow/Home/End focus moves. The dirty Goals guard keeps
+    // the current page while remembering the destination; focus can keep moving
+    // across tabs until the guard is cancelled or discarded.
+    blockedTab.set(id);
+  }
+  effect(() => {
+    const current = state().page;
+    const discard = state().discardTo;
+    const target = untracked(() => blockedTab());
+    if (!target || discard) return;
+    untracked(() => blockedTab.set(undefined));
+    if (current === 'goals') focusTab(selected());
+    else if (current === target) focusTab(target);
+  });
   return (
     <View
       focusable={false}
@@ -269,14 +298,12 @@ function Screen() {
     >
       <View style={{ ...row, minHeight: 62, paddingHorizontal: 20 }}>
         <If when={sub()}>
-          <View
-            role="button"
-            accessibilityLabel={t('back')}
-            onPress={back}
-            style={{ width: 48, height: 48, justifyContent: 'center' }}
-          >
-            <Icon name="arrow-left" size={22} color={c().accent} />
-          </View>
+          <IconButton
+            label={t('back')}
+            icon="arrow-left"
+            variant="ghost"
+            tap={back}
+          />
         </If>
         <Text
           role="header"
@@ -345,46 +372,37 @@ function Screen() {
       <If when={selected() !== 'settings' && state().prompt && state().update}>
         <UpdateBar />
       </If>
-      <View
-        role="tablist"
-        style={{ ...row, gap: 0, backgroundColor: c().surface, borderTopWidth: 1, borderTopColor: c().line }}
+      <TabBar
+        accessibilityLabel={local('Sections', 'Разделы')}
+        class="border-t border-border bg-card"
       >
         <Each of={tabs} key={(id) => id}>
           {(id) => (
-            <View
-              role="tab"
-              accessibilityLabel={t(id())}
-              accessibilityState={{ selected: selected() === id() }}
-              onPress={() => go(id())}
-              style={{ minHeight: 54, flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3 }}
+            <TabItem
+              label={t(id())}
+              selected={selected() === id()}
+              onPress={() => selectTab(id())}
+              ref={(node) => { tabRefs[id()] = node; }}
             >
-              <Icon name={icons[id()]} color={selected() === id() ? c().accent : c().muted} size={24} />
+              <Icon
+                name={icons[id()]}
+                color={selected() === id() ? token('primary') : token('muted-foreground')}
+                size={24}
+              />
               <If when={id() === 'settings' && state().update}>
-                <View
-                  style={{
-                    position: 'absolute',
-                    top: 3,
-                    right: 15,
-                    width: 9,
-                    height: 9,
-                    borderRadius: 5,
-                    backgroundColor: c().accent,
-                  }}
-                />
+                <View class="absolute right-4 top-1 size-2.5 rounded-full bg-primary" />
               </If>
               <Text
-                style={{
-                  fontWeight: '600',
-                  fontSize: id() === 'leaderboards' || windowSize().width < 360 ? 10 : 12,
-                  color: selected() === id() ? c().accent : c().muted,
-                }}
+                adjustsFontSizeToFit
+                class={`${selected() === id() ? 'font-semibold text-primary' : 'font-semibold text-muted-foreground'} max-w-full text-center text-xs`}
+                style={{ numberOfLines: 1 }}
               >
                 {t(id())}
               </Text>
-            </View>
+            </TabItem>
           )}
         </Each>
-      </View>
+      </TabBar>
       <If when={page() === 'settings'}>
         <PreferenceSheet />
       </If>
@@ -395,7 +413,6 @@ function Screen() {
   );
 }
 function Content() {
-  effect(() => setColorScheme(darkMode() ? 'dark' : 'light'));
   return (
     <View
       style={{
@@ -436,6 +453,8 @@ function Content() {
   );
 }
 function App() {
+  useAppTheme();
+  effect(() => setColorScheme(darkMode() ? 'dark' : 'light'));
   connect();
   return (
     <If
@@ -452,8 +471,8 @@ function App() {
     </If>
   );
 }
-if (host.params.updater !== undefined) {
-  host.post('updater', runUpdater(host.params.updater));
+if (host.params.updateJob !== undefined) {
+  startUpdateJob(host.params.updateJob, (ok) => host.post('updateJob', { ok }));
 } else if (host.params.study !== undefined) {
   host.post('studyResult', calculateStudy(host.params.study));
 } else {

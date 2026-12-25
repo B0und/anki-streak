@@ -1,7 +1,7 @@
-import { View, Text, computed, signal, cleanup, effect, reduceMotion, windowSize } from 'nsh';
+import { View, Text, computed, signal, cleanup, effect, reduceMotion, windowSize, token } from 'nsh';
 import { Laurels, ReviewStamp } from './art';
 import { colors as c, local, t, state, character, post, change, excludedCount, russian } from './store';
-import { Button, Label, Portrait, row, display } from './ui';
+import { Button, Label, Portrait, Pressable, display } from './ui';
 
 // Only Home can display a saved read. Other consumers still see the host's live status.
 const activity = computed(() => {
@@ -73,44 +73,51 @@ function History() {
     return day === undefined ? t('activity') : formatDay(day);
   });
   return (
-    <View style={{ gap: 14 }}>
-      <View accessibilityLiveRegion="polite" style={{ ...row, flexWrap: 'wrap', justifyContent: 'space-between' }}>
-        <Text role="header" style={{ fontWeight: '700', fontSize: 18, color: c().text }}>
+    <View class="gap-3.5">
+      <View accessibilityLiveRegion="polite" class="flex-row flex-wrap items-center justify-between gap-2">
+        <Text role="header" class="text-lg font-bold text-foreground">
           {heading()}
         </Text>
-        <Text testID="review-history-summary" style={{ color: selection() ? c().text : c().muted, fontSize: 13 }}>
+        <Text
+          testID="review-history-summary"
+          class={selection() ? 'text-sm text-foreground' : 'text-sm text-muted-foreground'}
+        >
           {selection()?.reviews ?? t('historyWeeks')}
         </Text>
       </View>
-      <View style={{ gap: 3 }}>
+      <View class="gap-0.75">
         <Each of={['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']} key="index">
           {(day, y) => (
-            <View style={{ ...row, gap: 3 }}>
-              <Text style={{ fontSize: 10, width: 26, color: c().muted }}>{t(day())}</Text>
+            <View class="flex-row items-center gap-0.75">
+              <Text class="w-6.5 text-xs text-muted-foreground">{t(day())}</Text>
               <Each of={Array.from({ length: 17 }, (_, i) => i)} key="index">
                 {(x) => {
                   const index = () => x() * 7 + y();
                   const cell = () => cells()[index()];
                   const valid = () => cell()?.day !== undefined;
                   const isSelected = () => valid() && selection() === cell();
+                  const cellStyle = () => ({
+                    width: side(),
+                    height: side(),
+                    borderRadius: 3,
+                    backgroundColor:
+                      index() > today() ? 'transparent' : c().heat[cell()?.heat ?? 0] ?? 'transparent',
+                    borderWidth: isSelected() ? 2 : history() && index() === today() ? 1.4 : 0,
+                    borderColor: isSelected() ? token('foreground') : token('primary'),
+                  });
                   return (
-                    <View
-                      role={valid() ? 'button' : undefined}
-                      accessibilityLabel={valid() ? cell().label + ', ' + cell().reviews : undefined}
-                      accessibilityState={valid() ? { selected: isSelected() } : undefined}
-                      hitSlop={1.5}
-                      onPress={valid() ? () => change({ selectedStudyDay: isSelected() ? undefined : cell().day }) : undefined}
-                      activeStyle={valid() ? { opacity: 0.7 } : undefined}
-                      style={{
-                        width: side(),
-                        height: side(),
-                        borderRadius: 3,
-                        backgroundColor:
-                          index() > today() ? 'transparent' : c().heat[cell()?.heat ?? 0],
-                        borderWidth: isSelected() ? 2 : history() && index() === today() ? 1.4 : 0,
-                        borderColor: isSelected() ? c().text : c().accent,
-                      }}
-                    />
+                    <If when={valid()} else={<View style={cellStyle()} />}>
+                      <Pressable
+                        variant="plain"
+                        accessibilityLabel={cell().label + ', ' + cell().reviews}
+                        selected={isSelected()}
+                        hitSlop={1.5}
+                        insetFocus
+                        class="hover:opacity-90 active:opacity-70"
+                        onPress={() => change({ selectedStudyDay: isSelected() ? undefined : cell().day })}
+                        style={cellStyle()}
+                      />
+                    </If>
                   );
                 }}
               </Each>
@@ -118,10 +125,12 @@ function History() {
           )}
         </Each>
       </View>
-      <View style={{ ...row, justifyContent: 'flex-end', gap: 4 }}>
+      <View class="flex-row items-center justify-end gap-1">
         <Label value={t('less')} />
         <Each of={c().heat} key="index">
-          {(color) => <View style={{ width: 11, height: 11, borderRadius: 3, backgroundColor: color() }} />}
+          {(color) => (
+            <View style={{ width: 11, height: 11, borderRadius: 3, backgroundColor: color() }} />
+          )}
         </Each>
         <Label value={t('more')} />
       </View>
@@ -148,15 +157,15 @@ function StreakMilestone() {
   });
   return (
     <If when={enabled()}>
-      <View style={{ minHeight: 64, width: '84%', gap: 7 }}>
+      <View class="min-h-16 w-[84%] gap-2">
         <If when={activity().kind === 'ready'}>
-          <View style={{ height: 5, backgroundColor: c().line, borderRadius: 3 }}>
-            <View style={{
-              height: 5, borderRadius: 3, backgroundColor: c().accent,
-              width: `${100 * (1 - remaining() / streakTarget())}%`,
-            }} />
+          <View class="h-1.5 rounded-full bg-border">
+            <View
+              class="h-1.5 rounded-full bg-primary"
+              style={{ width: `${100 * (1 - remaining() / streakTarget())}%` }}
+            />
           </View>
-          <Text style={{ color: c().text, fontSize: 13, lineHeight: 17, textAlign: 'center' }}>
+          <Text class="text-center text-sm leading-5 text-foreground">
             {remaining()
               ? local(
                   remaining() + (remaining() === 1 ? ' day' : ' days') + ' to the next celebration',
@@ -205,16 +214,8 @@ export function Home() {
   const learn = () => (activity().newToday ?? 0) < Number(state().prefs.newTarget || 5);
   const mood = () => activity().today ? 'happy' : 'waiting';
   return (
-    <View style={{ gap: 14 }}>
-      <View
-        style={{
-          minHeight: 208,
-          borderRadius: 16,
-          backgroundColor: c().hero,
-          overflow: 'hidden',
-          justifyContent: 'center',
-        }}
-      >
+    <View class="gap-3.5">
+      <View class="min-h-52 justify-center overflow-hidden rounded-(--radius-card) bg-hero">
         <Portrait
           drawable={character()[mood()]}
           style={{
@@ -222,14 +223,14 @@ export function Home() {
             height: Math.min(198, portraitWidth() / character().portraitAspect[mood()]),
           }}
         />
-        <View style={{ width: '52%', paddingVertical: 4, alignItems: 'center' }}>
-          <View style={{ width: '100%', height: 100, alignItems: 'center', justifyContent: 'center' }}>
-            <Laurels color={c().accent} />
+        <View class="w-[52%] items-center py-1">
+          <View class="h-25 w-full items-center justify-center">
+            <Laurels color={token('primary')} />
             <Text
               adjustsFontSizeToFit
+              class="text-foreground"
               style={{
                 ...display,
-                color: c().text,
                 fontSize: 76,
                 width: '48%',
                 textAlign: 'center',
@@ -239,7 +240,7 @@ export function Home() {
               {count(activity().streak, 0)}
             </Text>
           </View>
-          <Text style={{ color: c().accent, fontSize: 15, fontWeight: '700', textAlign: 'center', marginBottom: 6 }}>
+          <Text class="mb-1.5 text-center text-base font-bold text-primary">
             {activity().kind === 'unavailable' && activity().streak !== undefined
               ? local('Last known streak', 'Последняя серия') : t('streak')}
           </Text>
@@ -253,7 +254,7 @@ export function Home() {
             when={unavailable()}
             else={
               <Button
-                minHeight={60}
+                size="large"
                 primary={permission() || due() || (activity().kind === 'ready' && learn())}
                 trailingIcon="arrow-up-right"
                 busyLabel={activity().kind === 'loading' ? t('refreshing') : undefined}
@@ -270,57 +271,45 @@ export function Home() {
               />
             }
           >
-            <View style={{ minHeight: 60, justifyContent: 'center' }}>
+            <View class="min-h-15 justify-center">
               <Label value={t(activity().kind)} />
             </View>
           </If>
         }
       >
-        <View
-          role="button"
+        <Pressable
+          variant="row"
           accessibilityLabel={openLabel()}
           onPress={openAnki}
-          style={{
-            ...row,
-            minHeight: 60,
-            paddingHorizontal: 16,
-            borderRadius: 14,
-            backgroundColor: c().subtle,
-          }}
+          class="min-h-15 gap-3 px-4"
         >
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: c().text, fontWeight: '700' }}>
+          <View class="flex-1">
+            <Text class="text-base font-bold text-foreground">
               {excludedCount() ? local('Selected reviews complete', 'Выбранные повторы завершены') : t('reviewsComplete')}
             </Text>
-            <Text style={{ color: c().accent }}>{openLabel()}</Text>
+            <Text class="text-primary">{openLabel()}</Text>
           </View>
-          <ReviewStamp
-            ink={
-              state().prefs.appearance === 'dark' || (state().prefs.appearance !== 'light' && state().dark)
-                ? '#FF927D'
-                : '#9F2D26'
-            }
-          />
-        </View>
+          <ReviewStamp ink={token('reward-ink')} />
+        </Pressable>
       </If>
-      <View style={{ gap: 22, paddingTop: 10, paddingBottom: 6 }}>
-        <View style={{ ...row, gap: 18 }}>
+      <View class="gap-5 pb-1.5 pt-2.5">
+        <View class="flex-row gap-4.5">
           <Each of={['reviewed', 'learned']} key="index">
             {(name, i) => (
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={{ color: c().text, fontSize: 14 }}>{t(name())}</Text>
-                <Text style={{ fontSize: 34, fontWeight: '700', color: c().text }}>
+              <View class="flex-1 gap-1">
+                <Text class="text-sm text-foreground">{t(name())}</Text>
+                <Text class="text-4xl font-bold text-foreground">
                   {i() ? count(activity().newToday, 305) : count(activity().today, 160)}
                 </Text>
-                <Text style={{ color: c().muted, fontSize: 13 }}>
+                <Text class="text-sm text-muted-foreground">
                   {local('Avg. ', 'Ср. ') + ((i() ? activity().dailyLearned : activity().dailyReviewed) ?? '—') + local(' / day', ' в день')}
                 </Text>
               </View>
             )}
           </Each>
-          <View style={{ position: 'absolute', left: '48%', width: 1, height: '100%', backgroundColor: c().line }} />
+          <View class="absolute left-[48%] h-full w-px bg-border" />
         </View>
-        <View style={{ height: 1, backgroundColor: c().line }} />
+        <View class="h-px bg-border" />
       </View>
       <History />
       <If when={state().status || activity().kind === 'unavailable' || permission()}>

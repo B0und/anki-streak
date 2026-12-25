@@ -138,6 +138,8 @@ for flow in "$@"; do
         *) fail "Unknown OTA scenario: $flow" ;;
       esac
       start_fixture 9443 "$mode" "${OTA_FIXTURE_DIR:?Set OTA_FIXTURE_DIR to the prepared fixture directory}" ;;
+    "$root"/.maestro/upgrades/apk-*)
+      start_fixture 9443 apk "${OTA_FIXTURE_DIR:?Set OTA_FIXTURE_DIR to the prepared fixture directory}" ;;
     *) stop_fixture ;;
   esac
   setpriv --pdeathsig TERM maestro --device "$serial" test "$flow" 9>&- &

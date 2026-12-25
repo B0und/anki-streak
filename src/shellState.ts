@@ -93,12 +93,18 @@ export function watchReleases(check: () => void, refresh: () => void) {
   };
 }
 
-export { validGoal } from './widgetSettings';
-export { runUpdater } from './updater';
-export { agentRequest, runFriends, reportActivity, friendInviteLink } from './friendsClient';
+export {
+  decodeHostSnapshot,
+  normalizeHostSnapshot,
+  parseDecks,
+  parseStudyRead,
+  validGoal,
+} from './widgetSettings';
+export type { HostSnapshot, SnapshotEnvironment, StudyRead } from './widgetSettings';
+export { agentRequest, runFriends, reportActivity, friendInviteLink, inviteCodeFromLink } from './friendsClient';
 export { calculateStudy } from './study';
 export { makeAgentClient } from './agentClient';
 export type { CustomCharacter } from './agentProtocol';
 export { native } from './native';
 export { makeShellWork } from './shellWork';
-export { makeUpdates } from './shellUpdates';
+export { makeUpdates, startUpdateJob } from './shellUpdates';

@@ -8,7 +8,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.Resources
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
@@ -23,13 +22,13 @@ class Rewards(private val context: Context) {
   // Applies the study policy's reward-day decision without recomputing eligibility.
   fun record(decision: JSONObject, title: String, body: String, channel: String) {
     val day = decision.getString("day")
+    val settings = context.settings
     synchronized(milestoneLock) {
-      if (decision.optBoolean("animate") && preferences.getString("lastCelebrationDay", null) != day) {
-        preferences.edit().putString("lastCelebrationDay", day).putString("pendingCelebration", day).apply()
+      if (decision.optBoolean("animate")) {
+        settings.edit().putString("lastCelebrationDay", day).putString("pendingCelebration", day).apply()
       }
-      if (decision.optBoolean("notification") && preferences.getString("lastNotificationDay", null) != day &&
-        postNotificationIfAllowed(title, body, channel)) {
-        preferences.edit().putString("lastNotificationDay", day).apply()
+      if (decision.optBoolean("notification") && postNotificationIfAllowed(title, body, channel)) {
+        settings.edit().putString("lastNotificationDay", day).apply()
       }
     }
   }
@@ -65,6 +64,5 @@ class Rewards(private val context: Context) {
     return true
   }
 
-  private val preferences get() = context.getSharedPreferences("anki-streak-settings", Context.MODE_PRIVATE)
   private val notifications get() = context.getSystemService(NotificationManager::class.java)
 }

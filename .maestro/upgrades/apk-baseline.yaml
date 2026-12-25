@@ -1,7 +1,26 @@
 appId: com.ankistreak.anime
 ---
+# Hold the app on the corrupt feed while disabling production-default automatic
+# downloads through the installed Settings UI.
+- runScript:
+    file: fixture.js
+    env:
+      ACTION: corrupt
 - runFlow: ../helpers/home.yaml
 - tapOn: Settings
+- tapOn: "App updates.*"
+- assertVisible:
+    text: "Auto-download updates"
+    checked: true
+- tapOn: "Auto-download updates"
+- assertVisible:
+    text: "Auto-download updates"
+    checked: false
+- extendedWaitUntil:
+    visible: "Check for updates"
+    timeout: 15000
+- assertNotVisible: "Restart now"
+- pressKey: Back
 - tapOn: "Appearance.*"
 - tapOn: Dark
 - assertVisible: "Appearance, Dark"

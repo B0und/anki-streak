@@ -3,10 +3,86 @@
   "id": "com.ankistreak.anime",
   "version": "1.14.2",
   "build": 114020000,
+  "schemes": ["ankistreak"],
+  "links": [{ "host": "calendar.unbound-dev.com", "paths": ["/anki-streak/invite/*"] }],
   "updater": {
-    "url": "https://github.com/B0und/anki-streak/releases/download/v1.14.2/latest.json",
+    "url": "https://github.com/B0und/anki-streak/releases/latest/download/latest.json",
+    "channels": { "beta": "https://github.com/B0und/anki-streak/releases/download/beta-feed/latest.json" },
     "publicKey": "XEphrRam6OLDQG0ZbTWBkWx8SxBI+1974PbSNOeEZj4=",
     "packages": { "roots": ["Xe64p9M9disQY5G5QasPc6ahYBlC46uLSRwSLBUBB98="] }
   },
-  "capabilities": { "host": ["connect", "action", "characterAsset", "friends", "install", "check", "canPrefetch", "studyResult", "updater"] }
+  "capabilities": {
+    "application": true,
+    "clipboard": true,
+    "host": ["connect", "action", "characterAsset", "friends", "studyResult", "updateJob"]
+  },
+  "theme": {
+    "cssVars": {
+      "theme": {
+        "radius": "12px",
+        "radius-small": "10px",
+        "radius-card": "16px",
+        "radius-panel": "20px",
+        "radius-sheet": "24px"
+      },
+      "light": {
+        "background": "#E4F4F0",
+        "foreground": "#1A2E2A",
+        "card": "#EFFFFB",
+        "card-foreground": "#1A2E2A",
+        "popover": "#EFFFFB",
+        "popover-foreground": "#1A2E2A",
+        "primary": "#006C5C",
+        "primary-foreground": "#FFFFFF",
+        "secondary": "#CDECE5",
+        "secondary-foreground": "#1A2E2A",
+        "muted": "#CDECE5",
+        "muted-foreground": "#46665F",
+        "accent": "#CDECE5",
+        "accent-foreground": "#1A2E2A",
+        "border": "#AAD3CA",
+        "input": "#AAD3CA",
+        "ring": "#006C5C",
+        "hero": "#C2E9E0",
+        "destructive": "#B3261E",
+        "destructive-foreground": "#FFFFFF",
+        "reward-ink": "#9F2D26",
+        "scrim": "#00000099",
+        "category-purple": "#6040A0",
+        "category-blue": "#24669A",
+        "category-rose": "#923954",
+        "category-amber": "#8B5500",
+        "category-teal": "#006C60"
+      },
+      "dark": {
+        "background": "#18201E",
+        "foreground": "#E0FFF8",
+        "card": "#202C29",
+        "card-foreground": "#E0FFF8",
+        "popover": "#202C29",
+        "popover-foreground": "#E0FFF8",
+        "primary": "#8EF0DC",
+        "primary-foreground": "#003129",
+        "secondary": "#243A35",
+        "secondary-foreground": "#E0FFF8",
+        "muted": "#243A35",
+        "muted-foreground": "#A6D1C7",
+        "accent": "#243A35",
+        "accent-foreground": "#E0FFF8",
+        "border": "#31554E",
+        "input": "#31554E",
+        "ring": "#8EF0DC",
+        "hero": "#21443D",
+        "destructive": "#FFB4AB",
+        "destructive-foreground": "#690005",
+        "reward-ink": "#FF927D",
+        "scrim": "#00000099",
+        "category-purple": "#CEBFFF",
+        "category-blue": "#9BD3FF",
+        "category-rose": "#FFC0CA",
+        "category-amber": "#FFD579",
+        "category-teal": "#8EF0DC"
+      }
+    }
+  }
 }

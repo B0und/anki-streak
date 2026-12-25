@@ -6,7 +6,7 @@
     "android": "bash tools/gradle.sh assembleRelease",
     "lint": "effect-tsgo --tsrs-lint oxlint",
     "typecheck": "effect-tsgo tsrs --noEmit && effect-tsgo tsrs --noEmit -p server/tsconfig.json",
-    "nsh": ".nsh-build/0.9.0/nsh/bin/nsh",
+    "nsh": ".nsh-build/0.11.0/nsh/bin/nsh",
     "check": "bash tools/gradle.sh prepareShell && bun run nsh check native-shell && bun run --parallel --no-exit-on-error lint typecheck 'check:*'",
     "e2e": "bash .maestro/run.sh",
     "check:portraits": "bun tools/widget/portraits.ts",

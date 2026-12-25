@@ -6,6 +6,6 @@ export class NativeFailure extends Schema.TaggedError<NativeFailure>()('NativeFa
 }) {}
 
 export const native = <A>(operation: string, invoke: () => Promise<A>) => Effect.tryPromise({
-  try: invoke,
+  try: () => invoke(),
   catch: (cause) => new NativeFailure({ operation, cause }),
 });

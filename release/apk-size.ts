@@ -19,6 +19,9 @@ const checkApk = Effect.fn('Release.checkApk')(function*(path: string) {
   if (runtimes.length !== 1 || !entries.includes('assets/nsh/bundle.nshc')) {
     return yield* new ReleaseError({ message: 'The APK must include one Android NSH runtime and its bytecode bundle.' });
   }
+  if (!entries.includes(runtimes[0]?.replace('libnsh.so', 'libstreak_native.so') ?? '')) {
+    return yield* new ReleaseError({ message: 'The APK must include the study policy for the NSH runtime ABI.' });
+  }
   process.stdout.write(`Signed APK ${bytes.format(size)} of ${bytes.format(apkBudget)} bytes.\n`);
 });
 

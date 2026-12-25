@@ -1,3 +1,4 @@
+import policy from '../crates/streak-core/policy.json';
 import { Effect, Option, Schema } from 'effect';
 import type { Activity, Snapshot } from '../native-shell/state';
 import {
@@ -21,7 +22,7 @@ export const saveWidgetSettings = Effect.fnUntraced(function*(
   return yield* Schema.decodeUnknownEffect(saved)(result);
 });
 
-export const maxGoal = 9999;
+export const maxGoal = policy.maxGoal;
 const count = Schema.String.check(
   Schema.isPattern(/^[1-9]\d*$/u),
   Schema.makeFilter((value) => Number(value) <= maxGoal),
@@ -201,7 +202,7 @@ export function normalizeHostSnapshot(raw: HostSnapshot, environment: SnapshotEn
     const valid = decodePreference(count, value);
     return typeof valid === 'string' ? valid : fallback;
   };
-  prefs.streakTarget = goal(raw.prefs.streakTarget, '7');
+  prefs.streakTarget = goal(raw.prefs.streakTarget, String(policy.streakTarget));
   prefs.reviewTarget = goal(raw.prefs.reviewTarget, dailyGoals.reviewTarget);
   prefs.newTarget = goal(raw.prefs.newTarget, dailyGoals.newTarget);
   for (const size of ['compact', 'tall'] as const) {

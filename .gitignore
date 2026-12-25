@@ -18,3 +18,5 @@ dist/
 /host/build/
 /host/.kotlin/
 /native-shell/generated/
+/target/
+/desktop/build/

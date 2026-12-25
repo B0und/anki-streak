@@ -1,7 +1,6 @@
-import { calculateStudy, startUpdateJob } from './generated/actor';
 import { RestartNotice, UpdateBar } from './Update';
 import { AccessibilityPrompt } from './Accessibility';
-import { type GestureResponderEvent, type ViewRef, createMotion, host, mount, signal, token, untracked, View, Scroll, Text, computed, effect, safeAreaInsets, setColorScheme, windowSize } from 'nsh';
+import { type GestureResponderEvent, type ViewRef, createMotion, mount, signal, token, untracked, View, Scroll, Text, computed, effect, safeAreaInsets, setColorScheme, windowSize } from 'nsh';
 import { Icon } from './art';
 import { Medal } from './medal';
 import { Home, dismissStudyDay } from './Home';
@@ -471,10 +470,4 @@ function App() {
     </If>
   );
 }
-if (host.params.updateJob !== undefined) {
-  startUpdateJob(host.params.updateJob, (ok) => host.post('updateJob', { ok }));
-} else if (host.params.study !== undefined) {
-  host.post('studyResult', calculateStudy(host.params.study));
-} else {
-  mount(App);
-}
+mount(App);

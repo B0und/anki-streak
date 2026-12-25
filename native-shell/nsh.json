@@ -1,8 +1,8 @@
 {
   "name": "Anki Streak",
   "id": "com.ankistreak.anime",
-  "version": "1.14.3",
-  "build": 114039500,
+  "version": "1.14.4",
+  "build": 114049500,
   "schemes": ["ankistreak"],
   "links": [{ "host": "calendar.unbound-dev.com", "paths": ["/anki-streak/invite/*"] }],
   "updater": {
@@ -14,7 +14,7 @@
   "capabilities": {
     "application": true,
     "clipboard": true,
-    "host": ["connect", "action", "characterAsset", "friends", "studyResult", "updateJob"]
+    "host": ["connect", "action", "characterAsset", "friends"]
   },
   "theme": {
     "cssVars": {

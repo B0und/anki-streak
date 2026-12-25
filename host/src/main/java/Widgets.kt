@@ -137,7 +137,7 @@ internal object Study {
         }
         val ticket = publication.begin()
         val fresh = runCatching {
-          JSONObject(StudyReader(app).readActivity(full))
+          StudyReader(app).readActivity(full)
         }.onFailure { Reporting.failure("ankidroid.read",it) }.getOrNull()
         val data = fresh ?: fallbackStudy(app, eventOnly, last)
         val kind = data.optString("kind")
@@ -146,7 +146,7 @@ internal object Study {
           notify(listeners, data, false)
           return@execute
         }
-        val committed = kind != "ready" || (fresh != null && commit(app, data, ticket))
+        val committed = kind != "ready" || (fresh != null && commit(app, data, ticket, eventOnly))
         if (kind == "loading" || !committed) {
           // Deck, reward or timezone changes can invalidate a read while it is running.
           if (loadingRetries < MAX_LOADING_RETRIES) {
@@ -189,7 +189,7 @@ internal object Study {
     listeners.forEach { runCatching { it(data, success) } }
   }
 
-  private fun commit(app: Context, data: JSONObject, ticket: Long): Boolean =
+  private fun commit(app: Context, data: JSONObject, ticket: Long, event: Boolean): Boolean =
     synchronized(publication) {
       if (!publication.isCurrent(ticket) || !currentReady(app, data)) return@synchronized false
       val policy = data.remove("policy") as? JSONObject ?: return@synchronized false
@@ -199,7 +199,7 @@ internal object Study {
           .putLong("lastCheck", System.currentTimeMillis()).apply()
         val labels = app.widgetLabels()
         policy.optJSONObject("reward")?.let {
-          Rewards(app).record(it, labels.getString("rewardToast"), labels.getString("cheers"), labels.getString("rewards"))
+          Rewards(app).record(it, event, labels.getString("rewardToast"), labels.getString("cheers"), labels.getString("rewards"))
         }
       }.onFailure { Reporting.failure("ankidroid.save", it) }
       true
@@ -225,7 +225,7 @@ class AnkiStreakProvider: AppWidgetProvider() {
         bumpZoneChanges(context)
         Study.timezoneChanged(context)
       }
-      Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_LOCALE_CHANGED, Intent.ACTION_BOOT_COMPLETED ->
+      Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_LOCALE_CHANGED ->
         onUpdate(context, context.manager, context.manager.getAppWidgetIds(context.provider))
       else -> super.onReceive(context, intent)
     }
@@ -243,6 +243,7 @@ class AnkiStreakProvider: AppWidgetProvider() {
 
 fun schedule(context: Context) {
   val scheduler = context.getSystemService(android.app.job.JobScheduler::class.java)
+  if (scheduler.getPendingJob(717044)?.service?.className == "com.ankistreak.anime.UpdateJob") scheduler.cancel(717044)
   // Retire the beta.4 job without cancelling a WorkManager job that reused its ID.
   if (scheduler.getPendingJob(421)?.service?.className == "com.ankistreak.anime.RefreshJob") scheduler.cancel(421)
   WorkManager.getInstance(context).enqueueUniquePeriodicWork(

@@ -41,7 +41,6 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     CustomCharacters.clear(applicationContext, null)
     schedule(this)
-    updates.schedule()
     val packageState = packageLaunchState(applicationContext)
     startingAcceptedPackage = packageState.accepted
     shell = NshView(this)

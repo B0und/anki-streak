@@ -102,9 +102,8 @@ export {
 } from './widgetSettings';
 export type { HostSnapshot, SnapshotEnvironment, StudyRead } from './widgetSettings';
 export { agentRequest, runFriends, reportActivity, friendInviteLink, inviteCodeFromLink } from './friendsClient';
-export { calculateStudy } from './study';
 export { makeAgentClient } from './agentClient';
 export type { CustomCharacter } from './agentProtocol';
 export { native } from './native';
 export { makeShellWork } from './shellWork';
-export { makeUpdates, startUpdateJob } from './shellUpdates';
+export { makeUpdates } from './shellUpdates';

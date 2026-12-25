@@ -1,25 +1,11 @@
-//! Pure study snapshot, refresh, and fallback decisions.
-//!
-//! This is a platform-free port of `src/study.ts`. All time comes from the
-//! request clock; no system clock, filesystem, or platform APIs are used.
-//! Constants mirror `src/studyPolicy.ts` and `src/study.ts` until shared config
-//! is wired in by the parent change.
-
+//! Platform-independent study decisions. All time comes from the request clock.
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use serde::Serialize;
-use serde_json::{Map, Value};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
-// Mirrors src/studyPolicy.ts.
-const HISTORY_WEEKS: usize = 17;
-const AVERAGE_DAYS: usize = 30;
-const ROLLOVER_HOUR: f64 = 4.0;
-// Mirrors dailyGoals and defaultTargets in src/studyPolicy.ts / src/study.ts.
-const REVIEW_TARGET: i64 = 20;
-const NEW_TARGET: i64 = 5;
-const STREAK_TARGET: i64 = 7;
-const MAX_GOAL: i64 = 9999;
+include!(concat!(env!("OUT_DIR"), "/policy.rs"));
 
 const HOUR_MS: f64 = 3_600_000.0;
 const HISTORY_DAYS: usize = HISTORY_WEEKS * 7;
@@ -29,11 +15,10 @@ const MAX_DATE_MS: f64 = 8_640_000_000_000_000.0;
 
 type R<T> = Result<T, String>;
 
-// ---------------------------------------------------------------------------
 // Wire output structs. Field order is the documented JSON key order.
-// ---------------------------------------------------------------------------
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Clock {
     at: i64,
     zone: String,
@@ -41,7 +26,7 @@ struct Clock {
     changes: i64,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct History {
     counts: Vec<i64>,
@@ -55,10 +40,10 @@ struct RewardDecision {
     notification: bool,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Snapshot {
-    kind: &'static str,
+    kind: String,
     today: i64,
     new_today: i64,
     due_reviews: i64,
@@ -74,63 +59,24 @@ struct Snapshot {
     daily_learned: i64,
     celebrate: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "present")]
     older_days: Option<Vec<i64>>,
 }
 
 #[derive(Serialize)]
-struct RefreshPolicy {
+#[serde(rename_all = "camelCase")]
+struct Policy<'a> {
     snapshot: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    history_days: Option<&'a [i64]>,
     reward: Option<RewardDecision>,
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ReadPolicy {
-    snapshot: String,
-    history_days: Vec<i64>,
-    reward: Option<RewardDecision>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ReadResult {
-    kind: &'static str,
-    today: i64,
-    new_today: i64,
-    due_reviews: i64,
-    streak: i64,
-    clock: Clock,
-    history: History,
-    active_exclusions: Vec<String>,
-    configured_exclusions: Vec<String>,
-    reward_day: String,
-    expires_at: i64,
-    queue_cleared: bool,
-    daily_reviewed: i64,
-    daily_learned: i64,
-    celebrate: bool,
-    policy: ReadPolicy,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RefreshResult {
-    kind: &'static str,
-    today: i64,
-    new_today: i64,
-    due_reviews: i64,
-    streak: i64,
-    clock: Clock,
-    history: History,
-    active_exclusions: Vec<String>,
-    configured_exclusions: Vec<String>,
-    reward_day: String,
-    expires_at: i64,
-    queue_cleared: bool,
-    daily_reviewed: i64,
-    daily_learned: i64,
-    celebrate: bool,
-    policy: RefreshPolicy,
+struct Ready<'a> {
+    #[serde(flatten)]
+    snapshot: Snapshot,
+    policy: Policy<'a>,
 }
 
 #[derive(Serialize)]
@@ -153,26 +99,28 @@ struct UnavailableResult {
     streak: Option<i64>,
 }
 
-// ---------------------------------------------------------------------------
 // Parsed request types.
-// ---------------------------------------------------------------------------
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Observed {
     today: i64,
     new_today: i64,
     introduced: i64,
     due_reviews: i64,
+    #[serde(default, deserialize_with = "present")]
     included_today: Option<i64>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Decks {
     excluded: Vec<String>,
     known: Vec<String>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ReadPrefs {
     milestone: String,
     target: i64,
@@ -182,7 +130,8 @@ struct ReadPrefs {
     last_notification_day: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Finished {
     clock: Clock,
     excluded: Vec<String>,
@@ -199,12 +148,16 @@ struct EvaluatedRead {
     observed: Observed,
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "source", rename_all = "camelCase", deny_unknown_fields)]
 enum Proposed {
     Live { days: Vec<i64> },
     Memo { clock: Clock, days: Vec<i64> },
     Saved { saved: String },
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ReadRequest {
     force: bool,
     clock: Clock,
@@ -215,17 +168,25 @@ struct ReadRequest {
     proposed: Proposed,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RefreshSnapshot {
     clock: Clock,
     prefs: HashMap<String, String>,
     excluded: Vec<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RefreshHistory {
+    #[serde(default, deserialize_with = "present")]
     saved: Option<String>,
+    #[serde(default, deserialize_with = "present")]
     live: Option<Vec<i64>>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RefreshRequest {
     force: bool,
     started: RefreshSnapshot,
@@ -235,43 +196,113 @@ struct RefreshRequest {
     history: RefreshHistory,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FallbackRequest {
     saved: String,
     clock: Clock,
+    #[serde(default, deserialize_with = "present")]
     event_only: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
     excluded: Option<Vec<String>>,
     last: Option<Value>,
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "phase", rename_all = "camelCase", deny_unknown_fields)]
 enum Request {
     Read(ReadRequest),
     Refresh(RefreshRequest),
     Fallback(FallbackRequest),
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SavedHistory {
     clock: Clock,
-    counts: Vec<i64>,
+    history: SavedCounts,
+    #[serde(default, deserialize_with = "present")]
     older_days: Option<Vec<i64>>,
 }
 
+#[derive(Deserialize)]
+struct SavedCounts {
+    counts: Vec<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SavedFallback {
+    #[serde(default, deserialize_with = "present")]
     streak: Option<i64>,
+    #[serde(default, deserialize_with = "present")]
     streak_pending: Option<bool>,
 }
 
-// ---------------------------------------------------------------------------
-// Public API.
-// ---------------------------------------------------------------------------
+// A missing optional field is allowed, an explicit null is not.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
 
-/// Evaluate a study request encoded as JSON.
-///
-/// Returns the same compact JSON string that `JSON.stringify(calculateStudy(...))`
-/// produces for a valid request, or a validation/parse error string.
-pub fn calculate_study(input: &str) -> Result<String, String> {
-    let value: Value =
-        serde_json::from_str(input).map_err(|error| format!("Invalid JSON: {error}"))?;
-    let request = parse_request(&value)?;
+fn count(value: i64) -> bool {
+    (0..=MAX_SAFE_INTEGER as i64).contains(&value)
+}
+
+fn counts(days: &[i64]) -> bool {
+    days.iter().copied().all(count)
+}
+
+impl Clock {
+    fn valid(&self) -> bool {
+        count(self.at)
+            && count(self.changes)
+            && !self.zone.is_empty()
+            && i32::try_from(self.offset).is_ok()
+    }
+}
+
+impl Observed {
+    fn valid(&self) -> bool {
+        counts(&[
+            self.today,
+            self.new_today,
+            self.introduced,
+            self.due_reviews,
+        ]) && self.included_today.is_none_or(count)
+    }
+}
+
+impl Request {
+    fn valid(&self) -> bool {
+        match self {
+            Self::Read(r) => {
+                r.clock.valid()
+                    && r.finished.clock.valid()
+                    && r.observed.valid()
+                    && count(r.prefs.target)
+                    && count(r.finished.target)
+                    && match &r.proposed {
+                        Proposed::Live { days } => counts(days),
+                        Proposed::Memo { days, clock } => clock.valid() && counts(days),
+                        Proposed::Saved { .. } => true,
+                    }
+            }
+            Self::Refresh(r) => {
+                r.started.clock.valid()
+                    && r.finished.clock.valid()
+                    && r.observed.valid()
+                    && r.history.live.as_deref().is_none_or(counts)
+            }
+            Self::Fallback(r) => r.clock.valid(),
+        }
+    }
+}
+
+pub fn calculate_study(input: &str) -> R<String> {
+    let request: Request = serde_json::from_str(input).map_err(|error| error.to_string())?;
+    if !request.valid() {
+        return Err("Invalid clock, target or study count".into());
+    }
     match request {
         Request::Read(read) => read_flow(read),
         Request::Refresh(refresh) => refresh_flow(refresh),
@@ -279,673 +310,14 @@ pub fn calculate_study(input: &str) -> Result<String, String> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Schema-like validation helpers.
-// ---------------------------------------------------------------------------
-
-fn object<'a>(
-    value: &'a Value,
-    strict: bool,
-    allowed: &[&str],
-    path: &str,
-) -> R<&'a Map<String, Value>> {
-    let map = value
-        .as_object()
-        .ok_or_else(|| format!("{path}: expected an object"))?;
-    if strict {
-        for key in map.keys() {
-            if !allowed.contains(&key.as_str()) {
-                return Err(format!("{path}: unexpected property {key}"));
-            }
-        }
-    }
-    Ok(map)
-}
-
-fn required<'a>(map: &'a Map<String, Value>, key: &str, path: &str) -> R<&'a Value> {
-    map.get(key)
-        .ok_or_else(|| format!("{path}: missing property {key}"))
-}
-
-fn optional<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
-    map.get(key)
-}
-
-fn text<'a>(value: &'a Value, path: &str) -> R<&'a str> {
-    value
-        .as_str()
-        .ok_or_else(|| format!("{path}: expected a string"))
-}
-
-fn non_empty_text<'a>(value: &'a Value, path: &str) -> R<&'a str> {
-    let value = text(value, path)?;
-    if value.is_empty() {
-        return Err(format!("{path}: expected a non-empty string"));
-    }
-    Ok(value)
-}
-
-fn boolean(value: &Value, path: &str) -> R<bool> {
-    value
-        .as_bool()
-        .ok_or_else(|| format!("{path}: expected a boolean"))
-}
-
-fn safe_int(value: &Value, path: &str) -> R<i64> {
-    let number = value
-        .as_f64()
-        .ok_or_else(|| format!("{path}: expected a number"))?;
-    if !number.is_finite() || number.fract() != 0.0 || number.abs() > MAX_SAFE_INTEGER {
-        return Err(format!("{path}: expected a safe integer"));
-    }
-    Ok(number as i64)
-}
-
-fn count(value: &Value, path: &str) -> R<i64> {
-    let value = safe_int(value, path)?;
-    if value < 0 {
-        return Err(format!("{path}: expected a non-negative integer"));
-    }
-    Ok(value)
-}
-
-fn offset(value: &Value, path: &str) -> R<i64> {
-    let value = safe_int(value, path)?;
-    if !(-2_147_483_648..=2_147_483_647).contains(&value) {
-        return Err(format!("{path}: expected an Int32 offset"));
-    }
-    Ok(value)
-}
-
-fn array<'a>(value: &'a Value, path: &str) -> R<&'a Vec<Value>> {
-    value
-        .as_array()
-        .ok_or_else(|| format!("{path}: expected an array"))
-}
-
-fn string_array(value: &Value, path: &str) -> R<Vec<String>> {
-    let values = array(value, path)?;
-    values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| Ok(text(value, &format!("{path}[{index}]"))?.to_owned()))
-        .collect()
-}
-
-fn non_empty_string_array(value: &Value, path: &str) -> R<Vec<String>> {
-    let values = array(value, path)?;
-    values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| Ok(non_empty_text(value, &format!("{path}[{index}]"))?.to_owned()))
-        .collect()
-}
-
-fn count_array(value: &Value, path: &str) -> R<Vec<i64>> {
-    let values = array(value, path)?;
-    values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| count(value, &format!("{path}[{index}]")))
-        .collect()
-}
-
-fn parse_clock(value: &Value, strict: bool, path: &str) -> R<Clock> {
-    let map = object(value, strict, &["at", "zone", "offset", "changes"], path)?;
-    let at = count(required(map, "at", path)?, &format!("{path}.at"))?;
-    let zone = non_empty_text(required(map, "zone", path)?, &format!("{path}.zone"))?.to_owned();
-    let offset = offset(required(map, "offset", path)?, &format!("{path}.offset"))?;
-    let changes = count(required(map, "changes", path)?, &format!("{path}.changes"))?;
-    Ok(Clock {
-        at,
-        zone,
-        offset,
-        changes,
-    })
-}
-
-fn parse_observed(value: &Value, strict: bool, path: &str) -> R<Observed> {
-    let map = object(
-        value,
-        strict,
-        &[
-            "today",
-            "newToday",
-            "introduced",
-            "dueReviews",
-            "includedToday",
-        ],
-        path,
-    )?;
-    let today = count(required(map, "today", path)?, &format!("{path}.today"))?;
-    let new_today = count(
-        required(map, "newToday", path)?,
-        &format!("{path}.newToday"),
-    )?;
-    let introduced = count(
-        required(map, "introduced", path)?,
-        &format!("{path}.introduced"),
-    )?;
-    let due_reviews = count(
-        required(map, "dueReviews", path)?,
-        &format!("{path}.dueReviews"),
-    )?;
-    let included_today = match optional(map, "includedToday") {
-        Some(value) => Some(count(value, &format!("{path}.includedToday"))?),
-        None => None,
-    };
-    Ok(Observed {
-        today,
-        new_today,
-        introduced,
-        due_reviews,
-        included_today,
-    })
-}
-
-fn parse_proposed(value: &Value, path: &str) -> R<Proposed> {
-    let raw = object(value, false, &[], path)?;
-    let source = text(required(raw, "source", path)?, &format!("{path}.source"))?;
-    match source {
-        "live" => {
-            let map = object(value, true, &["source", "days"], path)?;
-            if text(required(map, "source", path)?, &format!("{path}.source"))? != "live" {
-                return Err(format!("{path}.source: expected live"));
-            }
-            let days = count_array(required(map, "days", path)?, &format!("{path}.days"))?;
-            Ok(Proposed::Live { days })
-        }
-        "memo" => {
-            let map = object(value, true, &["source", "clock", "days"], path)?;
-            if text(required(map, "source", path)?, &format!("{path}.source"))? != "memo" {
-                return Err(format!("{path}.source: expected memo"));
-            }
-            let clock = parse_clock(
-                required(map, "clock", path)?,
-                true,
-                &format!("{path}.clock"),
-            )?;
-            let days = count_array(required(map, "days", path)?, &format!("{path}.days"))?;
-            Ok(Proposed::Memo { clock, days })
-        }
-        "saved" => {
-            let map = object(value, true, &["source", "saved"], path)?;
-            if text(required(map, "source", path)?, &format!("{path}.source"))? != "saved" {
-                return Err(format!("{path}.source: expected saved"));
-            }
-            let saved = text(required(map, "saved", path)?, &format!("{path}.saved"))?.to_owned();
-            Ok(Proposed::Saved { saved })
-        }
-        _ => Err(format!("{path}.source: expected live, memo, or saved")),
-    }
-}
-
-fn parse_prefs_record(value: &Value, path: &str) -> R<HashMap<String, String>> {
-    let map = object(value, false, &[], path)?;
-    let mut prefs = HashMap::with_capacity(map.len());
-    for (key, value) in map {
-        prefs.insert(
-            key.clone(),
-            text(value, &format!("{path}.{key}"))?.to_owned(),
-        );
-    }
-    Ok(prefs)
-}
-
-fn parse_refresh_snapshot(value: &Value, path: &str) -> R<RefreshSnapshot> {
-    let map = object(value, true, &["clock", "prefs", "excluded"], path)?;
-    let clock = parse_clock(
-        required(map, "clock", path)?,
-        true,
-        &format!("{path}.clock"),
-    )?;
-    let prefs = parse_prefs_record(required(map, "prefs", path)?, &format!("{path}.prefs"))?;
-    let excluded = string_array(
-        required(map, "excluded", path)?,
-        &format!("{path}.excluded"),
-    )?;
-    Ok(RefreshSnapshot {
-        clock,
-        prefs,
-        excluded,
-    })
-}
-
-fn parse_read_request(value: &Value, path: &str) -> R<ReadRequest> {
-    let map = object(
-        value,
-        true,
-        &[
-            "phase", "force", "clock", "finished", "prefs", "decks", "observed", "proposed",
-        ],
-        path,
-    )?;
-    if text(required(map, "phase", path)?, &format!("{path}.phase"))? != "read" {
-        return Err(format!("{path}.phase: expected read"));
-    }
-    let force = boolean(required(map, "force", path)?, &format!("{path}.force"))?;
-    let clock = parse_clock(
-        required(map, "clock", path)?,
-        true,
-        &format!("{path}.clock"),
-    )?;
-
-    let finished_path = format!("{path}.finished");
-    let finished_map = object(
-        required(map, "finished", path)?,
-        true,
-        &["clock", "excluded", "milestone", "target"],
-        &finished_path,
-    )?;
-    let finished = Finished {
-        clock: parse_clock(
-            required(finished_map, "clock", &finished_path)?,
-            true,
-            &format!("{finished_path}.clock"),
-        )?,
-        excluded: string_array(
-            required(finished_map, "excluded", &finished_path)?,
-            &format!("{finished_path}.excluded"),
-        )?,
-        milestone: text(
-            required(finished_map, "milestone", &finished_path)?,
-            &format!("{finished_path}.milestone"),
-        )?
-        .to_owned(),
-        target: count(
-            required(finished_map, "target", &finished_path)?,
-            &format!("{finished_path}.target"),
-        )?,
-    };
-
-    let prefs_path = format!("{path}.prefs");
-    let prefs_map = object(
-        required(map, "prefs", path)?,
-        true,
-        &[
-            "milestone",
-            "target",
-            "animate",
-            "notifications",
-            "lastCelebrationDay",
-            "lastNotificationDay",
-        ],
-        &prefs_path,
-    )?;
-    let prefs = ReadPrefs {
-        milestone: text(
-            required(prefs_map, "milestone", &prefs_path)?,
-            &format!("{prefs_path}.milestone"),
-        )?
-        .to_owned(),
-        target: count(
-            required(prefs_map, "target", &prefs_path)?,
-            &format!("{prefs_path}.target"),
-        )?,
-        animate: boolean(
-            required(prefs_map, "animate", &prefs_path)?,
-            &format!("{prefs_path}.animate"),
-        )?,
-        notifications: boolean(
-            required(prefs_map, "notifications", &prefs_path)?,
-            &format!("{prefs_path}.notifications"),
-        )?,
-        last_celebration_day: text(
-            required(prefs_map, "lastCelebrationDay", &prefs_path)?,
-            &format!("{prefs_path}.lastCelebrationDay"),
-        )?
-        .to_owned(),
-        last_notification_day: text(
-            required(prefs_map, "lastNotificationDay", &prefs_path)?,
-            &format!("{prefs_path}.lastNotificationDay"),
-        )?
-        .to_owned(),
-    };
-
-    let decks_path = format!("{path}.decks");
-    let decks_map = object(
-        required(map, "decks", path)?,
-        true,
-        &["excluded", "known"],
-        &decks_path,
-    )?;
-    let decks = Decks {
-        excluded: string_array(
-            required(decks_map, "excluded", &decks_path)?,
-            &format!("{decks_path}.excluded"),
-        )?,
-        known: string_array(
-            required(decks_map, "known", &decks_path)?,
-            &format!("{decks_path}.known"),
-        )?,
-    };
-
-    let observed = parse_observed(
-        required(map, "observed", path)?,
-        true,
-        &format!("{path}.observed"),
-    )?;
-    let proposed = parse_proposed(
-        required(map, "proposed", path)?,
-        &format!("{path}.proposed"),
-    )?;
-
-    Ok(ReadRequest {
-        force,
-        clock,
-        finished,
-        prefs,
-        decks,
-        observed,
-        proposed,
-    })
-}
-
-fn parse_refresh_request(value: &Value, path: &str) -> R<RefreshRequest> {
-    let map = object(
-        value,
-        true,
-        &[
-            "phase",
-            "force",
-            "started",
-            "finished",
-            "knownDecks",
-            "observed",
-            "history",
-        ],
-        path,
-    )?;
-    if text(required(map, "phase", path)?, &format!("{path}.phase"))? != "refresh" {
-        return Err(format!("{path}.phase: expected refresh"));
-    }
-    let force = boolean(required(map, "force", path)?, &format!("{path}.force"))?;
-    let started =
-        parse_refresh_snapshot(required(map, "started", path)?, &format!("{path}.started"))?;
-    let finished = parse_refresh_snapshot(
-        required(map, "finished", path)?,
-        &format!("{path}.finished"),
-    )?;
-    let known_decks = string_array(
-        required(map, "knownDecks", path)?,
-        &format!("{path}.knownDecks"),
-    )?;
-    let observed = parse_observed(
-        required(map, "observed", path)?,
-        true,
-        &format!("{path}.observed"),
-    )?;
-
-    let history_path = format!("{path}.history");
-    let history_map = object(
-        required(map, "history", path)?,
-        true,
-        &["saved", "live"],
-        &history_path,
-    )?;
-    let saved = match optional(history_map, "saved") {
-        Some(value) => Some(text(value, &format!("{history_path}.saved"))?.to_owned()),
-        None => None,
-    };
-    let live = match optional(history_map, "live") {
-        Some(value) => Some(count_array(value, &format!("{history_path}.live"))?),
-        None => None,
-    };
-
-    Ok(RefreshRequest {
-        force,
-        started,
-        finished,
-        known_decks,
-        observed,
-        history: RefreshHistory { saved, live },
-    })
-}
-
-fn parse_fallback_request(value: &Value, path: &str) -> R<FallbackRequest> {
-    let map = object(
-        value,
-        true,
-        &["phase", "saved", "clock", "eventOnly", "excluded", "last"],
-        path,
-    )?;
-    if text(required(map, "phase", path)?, &format!("{path}.phase"))? != "fallback" {
-        return Err(format!("{path}.phase: expected fallback"));
-    }
-    let saved = text(required(map, "saved", path)?, &format!("{path}.saved"))?.to_owned();
-    let clock = parse_clock(
-        required(map, "clock", path)?,
-        true,
-        &format!("{path}.clock"),
-    )?;
-    let event_only = match optional(map, "eventOnly") {
-        Some(value) => Some(boolean(value, &format!("{path}.eventOnly"))?),
-        None => None,
-    };
-    let excluded = match optional(map, "excluded") {
-        Some(value) => Some(string_array(value, &format!("{path}.excluded"))?),
-        None => None,
-    };
-    let last = optional(map, "last").cloned();
-    Ok(FallbackRequest {
-        saved,
-        clock,
-        event_only,
-        excluded,
-        last,
-    })
-}
-
-fn parse_request(value: &Value) -> R<Request> {
-    let map = object(value, false, &[], "request")?;
-    let phase_value = required(map, "phase", "request")?;
-    let phase = text(phase_value, "request.phase")?;
-    match phase {
-        "read" => Ok(Request::Read(parse_read_request(value, "request")?)),
-        "refresh" => Ok(Request::Refresh(parse_refresh_request(value, "request")?)),
-        "fallback" => Ok(Request::Fallback(parse_fallback_request(value, "request")?)),
-        _ => Err("request.phase: expected read, refresh, or fallback".to_owned()),
-    }
-}
-
-fn parse_saved_history(value: &Value) -> R<SavedHistory> {
-    let map = object(value, false, &[], "savedHistory")?;
-    let clock = parse_clock(
-        required(map, "clock", "savedHistory")?,
-        false,
-        "savedHistory.clock",
-    )?;
-    let history_map = object(
-        required(map, "history", "savedHistory")?,
-        false,
-        &[],
-        "savedHistory.history",
-    )?;
-    let counts = count_array(
-        required(history_map, "counts", "savedHistory.history")?,
-        "savedHistory.history.counts",
-    )?;
-    if counts.len() != HISTORY_DAYS {
-        return Err("savedHistory.history.counts: expected history length".to_owned());
-    }
-    let older_days = match optional(map, "olderDays") {
-        Some(value) => Some(count_array(value, "savedHistory.olderDays")?),
-        None => None,
-    };
-    Ok(SavedHistory {
-        clock,
-        counts,
-        older_days,
-    })
-}
-
-fn parse_snapshot(value: &Value, strict: bool, path: &str) -> R<Snapshot> {
-    let map = object(
-        value,
-        strict,
-        &[
-            "kind",
-            "today",
-            "newToday",
-            "dueReviews",
-            "streak",
-            "clock",
-            "history",
-            "activeExclusions",
-            "configuredExclusions",
-            "rewardDay",
-            "expiresAt",
-            "queueCleared",
-            "dailyReviewed",
-            "dailyLearned",
-            "celebrate",
-            "olderDays",
-        ],
-        path,
-    )?;
-    if text(required(map, "kind", path)?, &format!("{path}.kind"))? != "ready" {
-        return Err(format!("{path}.kind: expected ready"));
-    }
-    let today = count(required(map, "today", path)?, &format!("{path}.today"))?;
-    let new_today = count(
-        required(map, "newToday", path)?,
-        &format!("{path}.newToday"),
-    )?;
-    let due_reviews = count(
-        required(map, "dueReviews", path)?,
-        &format!("{path}.dueReviews"),
-    )?;
-    let streak = count(required(map, "streak", path)?, &format!("{path}.streak"))?;
-    let clock = parse_clock(
-        required(map, "clock", path)?,
-        strict,
-        &format!("{path}.clock"),
-    )?;
-
-    let history_path = format!("{path}.history");
-    let history_map = object(
-        required(map, "history", path)?,
-        strict,
-        &["counts", "todayRow"],
-        &history_path,
-    )?;
-    let counts = count_array(
-        required(history_map, "counts", &history_path)?,
-        &format!("{history_path}.counts"),
-    )?;
-    if counts.len() != HISTORY_DAYS {
-        return Err(format!(
-            "{history_path}.counts: expected {HISTORY_DAYS} entries"
-        ));
-    }
-    let today_row = safe_int(
-        required(history_map, "todayRow", &history_path)?,
-        &format!("{history_path}.todayRow"),
-    )?;
-    if !(0..=6).contains(&today_row) {
-        return Err(format!("{history_path}.todayRow: expected 0..6"));
-    }
-    let history = History { counts, today_row };
-
-    let active_exclusions = non_empty_string_array(
-        required(map, "activeExclusions", path)?,
-        &format!("{path}.activeExclusions"),
-    )?;
-    let configured_exclusions = non_empty_string_array(
-        required(map, "configuredExclusions", path)?,
-        &format!("{path}.configuredExclusions"),
-    )?;
-    let reward_day = non_empty_text(
-        required(map, "rewardDay", path)?,
-        &format!("{path}.rewardDay"),
-    )?
-    .to_owned();
-    let expires_at = count(
-        required(map, "expiresAt", path)?,
-        &format!("{path}.expiresAt"),
-    )?;
-    let queue_cleared = boolean(
-        required(map, "queueCleared", path)?,
-        &format!("{path}.queueCleared"),
-    )?;
-    let daily_reviewed = count(
-        required(map, "dailyReviewed", path)?,
-        &format!("{path}.dailyReviewed"),
-    )?;
-    let daily_learned = count(
-        required(map, "dailyLearned", path)?,
-        &format!("{path}.dailyLearned"),
-    )?;
-    let celebrate = boolean(
-        required(map, "celebrate", path)?,
-        &format!("{path}.celebrate"),
-    )?;
-    let older_days = match optional(map, "olderDays") {
-        Some(value) => Some(count_array(value, &format!("{path}.olderDays"))?),
-        None => None,
-    };
-
-    if expires_at <= clock.at {
-        return Err(format!("{path}.expiresAt: must follow clock.at"));
-    }
-    if history.counts[HISTORY_DAYS - 1] != today {
-        return Err(format!("{path}.history.counts: must end with today"));
-    }
-
-    Ok(Snapshot {
-        kind: "ready",
-        today,
-        new_today,
-        due_reviews,
-        streak,
-        clock,
-        history,
-        active_exclusions,
-        configured_exclusions,
-        reward_day,
-        expires_at,
-        queue_cleared,
-        daily_reviewed,
-        daily_learned,
-        celebrate,
-        older_days,
-    })
-}
-
-fn parse_saved_fallback(value: &Value) -> R<SavedFallback> {
-    let map = object(value, false, &[], "savedFallback")?;
-    let streak = match optional(map, "streak") {
-        Some(value) => Some(count(value, "savedFallback.streak")?),
-        None => None,
-    };
-    let streak_pending = match optional(map, "streakPending") {
-        Some(value) => Some(boolean(value, "savedFallback.streakPending")?),
-        None => None,
-    };
-    Ok(SavedFallback {
-        streak,
-        streak_pending,
-    })
-}
-
 fn decode_saved_history(saved: &str) -> Option<SavedHistory> {
-    let value: Value = serde_json::from_str(saved).ok()?;
-    parse_saved_history(&value).ok()
+    let data: SavedHistory = serde_json::from_str(saved).ok()?;
+    (data.clock.valid()
+        && data.history.counts.len() == HISTORY_DAYS
+        && counts(&data.history.counts)
+        && data.older_days.as_deref().is_none_or(counts))
+    .then_some(data)
 }
-
-fn decode_saved_snapshot(saved: &str) -> Option<Snapshot> {
-    let value: Value = serde_json::from_str(saved).ok()?;
-    parse_snapshot(&value, false, "snapshot").ok()
-}
-
-fn decode_saved_fallback(saved: &str) -> Option<SavedFallback> {
-    let value: Value = serde_json::from_str(saved).ok()?;
-    parse_saved_fallback(&value).ok()
-}
-
-// ---------------------------------------------------------------------------
-// Study logic.
-// ---------------------------------------------------------------------------
 
 fn eligible_history(days: &[i64]) -> bool {
     days.len() >= COMPLETED_DAYS && days.contains(&0)
@@ -980,7 +352,7 @@ fn active_exclusions(decks: &Decks) -> Vec<String> {
 }
 
 fn saved_days(saved: &SavedHistory) -> Option<Vec<i64>> {
-    let mut days: Vec<i64> = saved.counts[..COMPLETED_DAYS]
+    let mut days: Vec<i64> = saved.history.counts[..COMPLETED_DAYS]
         .iter()
         .rev()
         .copied()
@@ -1019,23 +391,8 @@ fn same_clock(candidate: &Clock, current: &Clock) -> bool {
 }
 
 fn valid_goal(value: &str) -> Option<i64> {
-    let bytes = value.as_bytes();
-    if bytes.is_empty() || !(b'1'..=b'9').contains(&bytes[0]) {
-        return None;
-    }
-    if !bytes.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    // Any value with more than four digits is greater than 9999.
-    if bytes.len() > 4 {
-        return None;
-    }
     let number: i64 = value.parse().ok()?;
-    if number <= MAX_GOAL {
-        Some(number)
-    } else {
-        None
-    }
+    (number > 0 && number <= MAX_GOAL && number.to_string() == value).then_some(number)
 }
 
 fn parse_target(milestone: &str, value: &str) -> i64 {
@@ -1050,16 +407,7 @@ fn parse_target(milestone: &str, value: &str) -> i64 {
     }
 }
 
-struct Settings {
-    milestone: String,
-    target: i64,
-    animate: bool,
-    notifications: bool,
-    last_celebration_day: String,
-    last_notification_day: String,
-}
-
-fn settings_of(prefs: &HashMap<String, String>) -> Settings {
+fn settings_of(prefs: &HashMap<String, String>) -> ReadPrefs {
     let milestone = match prefs.get("milestone") {
         Some(value) if !value.is_empty() => value.clone(),
         _ => "firstReview".to_owned(),
@@ -1079,7 +427,7 @@ fn settings_of(prefs: &HashMap<String, String>) -> Settings {
         .get("lastNotificationDay")
         .cloned()
         .unwrap_or_default();
-    Settings {
+    ReadPrefs {
         milestone,
         target,
         animate,
@@ -1189,7 +537,7 @@ fn date_parts(ms: f64) -> Option<DateParts> {
 }
 
 fn local_day(clock: &Clock) -> Option<DateParts> {
-    let ms = clock.at as f64 + clock.offset as f64 - ROLLOVER_HOUR * HOUR_MS;
+    let ms = clock.at as f64 + clock.offset as f64 - ROLLOVER_HOUR as f64 * HOUR_MS;
     date_parts(ms)
 }
 
@@ -1202,18 +550,6 @@ fn reward_day_from(parts: Option<DateParts>) -> String {
 
 fn reward_day(clock: &Clock) -> String {
     reward_day_from(local_day(clock))
-}
-
-fn js_round(x: f64) -> f64 {
-    if !x.is_finite() || x == 0.0 {
-        return x;
-    }
-    let floor = x.floor();
-    if x - floor >= 0.5 {
-        floor + 1.0
-    } else {
-        floor
-    }
 }
 
 fn count_from_f64(value: f64, path: &str) -> R<i64> {
@@ -1287,9 +623,9 @@ fn ready_result_for(input: &EvaluatedRead, days: &[i64], legacy: bool) -> R<Stri
     if expires_at <= observed.at {
         return Err("expiresAt: must follow clock.at".to_owned());
     }
-    let daily_reviewed = count_from_f64(js_round(reviewed / AVERAGE_DAYS as f64), "dailyReviewed")?;
+    let daily_reviewed = count_from_f64((reviewed / AVERAGE_DAYS as f64).round(), "dailyReviewed")?;
     let daily_learned = count_from_f64(
-        js_round(introduced as f64 / AVERAGE_DAYS as f64),
+        (introduced as f64 / AVERAGE_DAYS as f64).round(),
         "dailyLearned",
     )?;
 
@@ -1315,17 +651,17 @@ fn ready_result_for(input: &EvaluatedRead, days: &[i64], legacy: bool) -> R<Stri
     } else {
         None
     };
-    let snapshot = Snapshot {
-        kind: "ready",
+    let mut snapshot = Snapshot {
+        kind: "ready".into(),
         today,
         new_today,
         due_reviews,
         streak,
         clock: observed.clone(),
-        history: history.clone(),
-        active_exclusions: active.clone(),
-        configured_exclusions: configured.clone(),
-        reward_day: reward_day.clone(),
+        history,
+        active_exclusions: active,
+        configured_exclusions: configured,
+        reward_day,
         expires_at,
         queue_cleared,
         daily_reviewed,
@@ -1335,54 +671,16 @@ fn ready_result_for(input: &EvaluatedRead, days: &[i64], legacy: bool) -> R<Stri
     };
     let snapshot_json = serde_json::to_string(&snapshot).map_err(|error| error.to_string())?;
 
-    if legacy {
-        let result = ReadResult {
-            kind: "ready",
-            today,
-            new_today,
-            due_reviews,
-            streak,
-            clock: observed.clone(),
-            history,
-            active_exclusions: active,
-            configured_exclusions: configured,
-            reward_day,
-            expires_at,
-            queue_cleared,
-            daily_reviewed,
-            daily_learned,
-            celebrate,
-            policy: ReadPolicy {
-                snapshot: snapshot_json,
-                history_days: days.to_vec(),
-                reward,
-            },
-        };
-        serde_json::to_string(&result).map_err(|error| error.to_string())
-    } else {
-        let result = RefreshResult {
-            kind: "ready",
-            today,
-            new_today,
-            due_reviews,
-            streak,
-            clock: observed.clone(),
-            history,
-            active_exclusions: active,
-            configured_exclusions: configured,
-            reward_day,
-            expires_at,
-            queue_cleared,
-            daily_reviewed,
-            daily_learned,
-            celebrate,
-            policy: RefreshPolicy {
-                snapshot: snapshot_json,
-                reward,
-            },
-        };
-        serde_json::to_string(&result).map_err(|error| error.to_string())
-    }
+    snapshot.older_days = None;
+    serde_json::to_string(&Ready {
+        snapshot,
+        policy: Policy {
+            snapshot: snapshot_json,
+            history_days: legacy.then_some(days),
+            reward,
+        },
+    })
+    .map_err(|error| error.to_string())
 }
 
 fn read_flow(input: ReadRequest) -> R<String> {
@@ -1441,6 +739,30 @@ fn refresh_flow(input: RefreshRequest) -> R<String> {
 }
 
 fn current_snapshot_ok(snapshot: &Snapshot, current: &Clock, excluded: Option<&[String]>) -> bool {
+    if snapshot.kind != "ready"
+        || !snapshot.clock.valid()
+        || !counts(&[
+            snapshot.today,
+            snapshot.new_today,
+            snapshot.due_reviews,
+            snapshot.streak,
+            snapshot.daily_reviewed,
+            snapshot.daily_learned,
+            snapshot.expires_at,
+        ])
+        || snapshot.history.counts.len() != HISTORY_DAYS
+        || !counts(&snapshot.history.counts)
+        || snapshot.history.counts.last() != Some(&snapshot.today)
+        || !(0..7).contains(&snapshot.history.today_row)
+        || !snapshot.older_days.as_deref().is_none_or(counts)
+        || snapshot
+            .configured_exclusions
+            .iter()
+            .chain(&snapshot.active_exclusions)
+            .any(String::is_empty)
+    {
+        return false;
+    }
     if !same_clock(&snapshot.clock, current) || current.at >= snapshot.expires_at {
         return false;
     }
@@ -1456,30 +778,22 @@ fn current_snapshot_ok(snapshot: &Snapshot, current: &Clock, excluded: Option<&[
 }
 
 fn reused_ready(input: &FallbackRequest) -> Option<Snapshot> {
-    if let Some(last) = &input.last {
-        if !last.is_null() {
-            if let Ok(snapshot) = parse_snapshot(last, false, "last") {
-                if current_snapshot_ok(&snapshot, &input.clock, input.excluded.as_deref()) {
-                    return Some(snapshot);
-                }
-            }
-        }
-    }
-    let snapshot = decode_saved_snapshot(&input.saved)?;
-    if current_snapshot_ok(&snapshot, &input.clock, input.excluded.as_deref()) {
-        Some(snapshot)
-    } else {
-        None
-    }
+    let current = |snapshot: &Snapshot| {
+        current_snapshot_ok(snapshot, &input.clock, input.excluded.as_deref())
+    };
+    input
+        .last
+        .as_ref()
+        .and_then(|last| serde_json::from_value(last.clone()).ok())
+        .filter(current)
+        .or_else(|| serde_json::from_str(&input.saved).ok().filter(current))
 }
 
 fn saved_streak(saved: &str) -> Option<i64> {
-    let decoded = decode_saved_fallback(saved)?;
-    if decoded.streak_pending.is_none() {
-        decoded.streak
-    } else {
-        None
-    }
+    let decoded: SavedFallback = serde_json::from_str(saved).ok()?;
+    decoded
+        .streak
+        .filter(|&n| decoded.streak_pending.is_none() && count(n))
 }
 
 fn fallback_flow(input: FallbackRequest) -> R<String> {

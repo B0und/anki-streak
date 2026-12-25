@@ -1,0 +1,14 @@
+[package]
+name = "streak-native"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+streak-core = { path = "../streak-core" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"

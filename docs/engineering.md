@@ -2,16 +2,16 @@
 
 ## TypeScript and Android responsibilities
 
-Keep product rules in TypeScript. Use XState actors for app state and lifecycle transitions. Use Effect for requests, cancellation, and scheduled work. Keep platform access, permissions, and credential storage in Android.
+Keep study rules in [streak-core](../crates/streak-core) and UI workflows in TypeScript. Use XState actors for app state and lifecycle transitions. Use Effect for requests, cancellation, and scheduled work. Keep platform access, permissions, and credential storage in Android.
 
 | Area | TypeScript | Android |
 | --- | --- | --- |
 | Friends and [Agent mode](agent-mode.md) | [Client workflows](../src/friendsClient.ts), [phone sessions](../src/agentClient.ts), and [server workflows](../server/friendsWorkflows.ts) | [Credential Manager](../host/src/main/java/Friends.kt), [token storage](../host/src/main/java/Session.kt), and [restricted HTTP requests](../host/src/main/java/Transport.kt) |
 | Widget | [Shared settings](../src/widgetSettings.ts) and [layout constants](../src/widgetLayout.ts) | [Session checks and atomic writes](../host/src/main/java/MainActivity.kt), [Glance rendering](../host/src/main/java/WidgetViews.kt), and [publication order](../host/src/main/java/Publication.kt) |
-| Study | [Queries and refresh intervals](../src/studyPolicy.ts), [history, cache, and reward decisions](../src/study.ts) | [AnkiDroid cursors](../host/src/main/java/StudyReader.kt), [scheduling](../host/src/main/java/Widgets.kt), and [notifications](../host/src/main/java/Rewards.kt) |
-| Updates | [Release selection, staging, and retries](../src/updater.ts) | NSH handles signed downloads and installation. Android handles [background scheduling and cache sharing](../host/src/main/java/Updates.kt). |
+| Study | [Queries and refresh intervals](../src/studyPolicy.ts) | [AnkiDroid cursors](../host/src/main/java/StudyReader.kt), [scheduling](../host/src/main/java/Widgets.kt), and [notifications](../host/src/main/java/Rewards.kt) |
+| Updates | [Release selection, staging, and retries](../src/updater.ts) | NSH handles signed downloads and installation. Android stores [download preferences and launch state](../host/src/main/java/Updates.kt). |
 
-Only mounting the app starts the [foreground actor](../src/shellState.ts). [Background calls](../host/src/main/java/PolicyEngine.kt) have access only to their result callback. [Study calculations](../host/src/main/java/StudyEngine.kt) can use an accepted interface update and fall back to the APK bundle. The scheduled update job runs the APK bundle in an isolated directory. Foreground checks use the running interface.
+Mounting the app starts the [foreground actor](../src/shellState.ts) and update checks. Widget workers and accessibility events use [JNI](../host/src/main/java/StudyPolicy.kt) without starting NSH. The [Linux app](../desktop/README.md) links the same Rust implementation statically. Both adapters send JSON and persist the returned snapshot unchanged.
 
 The study policy checks the clock, goals, and deck exclusions across the AnkiDroid read. Before saving history or recording a reward, Android checks the publication ticket, clock, and configured exclusions again. Each launcher submission also checks the ticket.
 

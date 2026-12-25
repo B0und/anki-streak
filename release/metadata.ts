@@ -1,4 +1,5 @@
-import { Option, Schema } from 'effect';
+import { Effect, Option, Result, Schema } from 'effect';
+import { ReleaseError } from './command';
 
 export type ReleaseChannel = 'stable' | 'beta';
 export type MetadataUpdater = 'nsh' | 'none';
@@ -52,74 +53,86 @@ const STABLE_INTERFACE_SLOTS = 499;
 const BETA_INTERFACE_SLOTS = 9;
 const MAX_BETA = 949;
 
-export function parseVersion(value: string): ReleaseVersion {
+function versionOption(value: string): Option.Option<ReleaseVersion> {
   const text = value.startsWith('v') ? value.slice(1) : value;
   const match = VERSION_PATTERN.exec(text);
-  if (!match) throw new Error(`Invalid release version "${value}". Use MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta.N.`);
+  if (!match) return Option.none();
   const major = Number(match[1]);
   const minor = Number(match[2]);
   const patch = Number(match[3]);
   const beta = match[4] === undefined ? null : Number(match[4]);
-  return {
+  return Option.some({
     major,
     minor,
     patch,
     beta,
     version: match[0],
     channel: beta === null ? 'stable' : 'beta',
-  };
+  });
 }
 
-function validateEncoding(parsed: ReleaseVersion) {
+export const parseVersion = Effect.fnUntraced(function*(value: string) {
+  const parsed = versionOption(value);
+  if (Option.isNone(parsed)) return yield* new ReleaseError({ message: `Invalid release version "${value}". Use MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta.N.` });
+  return parsed.value;
+});
+
+function encodeVersion(parsed: ReleaseVersion): Result.Result<number, ReleaseError> {
   if (parsed.minor >= 100 || parsed.patch >= 100) {
-    throw new Error(`Release ${parsed.version} supports minor and patch values below 100.`);
+    return Result.fail(new ReleaseError({ message: `Release ${parsed.version} supports minor and patch values below 100.` }));
   }
-}
-
-export function versionCodeFor(value: string): number {
-  const parsed = parseVersion(value);
-  validateEncoding(parsed);
   const code = parsed.major * 10_000 + parsed.minor * 100 + parsed.patch;
   if (code < 1 || code > MAX_VERSION_CODE) {
-    throw new Error(`Release ${parsed.version} exceeds Android's supported versionCode range.`);
+    return Result.fail(new ReleaseError({ message: `Release ${parsed.version} exceeds Android's supported versionCode range.` }));
   }
-  return code;
+  return Result.succeed(code);
 }
+
+export const versionCodeFor = Effect.fnUntraced(function*(value: string) {
+  return yield* Effect.fromResult(encodeVersion(yield* parseVersion(value)));
+});
 
 // Each base release owns a 10,000-build block. The first 500 slots are reserved
 // for interface-only releases of stable builds, betas use a ten-slot stride so
 // each beta can also carry interface-only updates, and the next version starts
 // at the next block. Every generated build is therefore strictly increasing
 // across stable, beta and interface-only releases.
-export function buildForVersion(value: string, interfaceRevision = 0): number {
-  const parsed = parseVersion(value);
-  const code = versionCodeFor(value);
+const encodeBuild = Effect.fnUntraced(function*(parsed: ReleaseVersion, code: number, interfaceRevision: number) {
   if (!Number.isInteger(interfaceRevision) || interfaceRevision < 0) {
-    throw new Error('Interface revision must be a non-negative integer.');
+    return yield* new ReleaseError({ message: 'Interface revision must be a non-negative integer.' });
   }
   let slot: number;
   if (parsed.channel === 'stable') {
     if (interfaceRevision > STABLE_INTERFACE_SLOTS) {
-      throw new Error(`A stable release supports at most ${STABLE_INTERFACE_SLOTS} interface revisions.`);
+      return yield* new ReleaseError({ message: `A stable release supports at most ${STABLE_INTERFACE_SLOTS} interface revisions.` });
     }
     slot = interfaceRevision;
   } else {
     const beta = parsed.beta ?? 0;
-    if (beta > MAX_BETA) throw new Error(`Beta number must be ${MAX_BETA} or lower.`);
+    if (beta > MAX_BETA) return yield* new ReleaseError({ message: `Beta number must be ${MAX_BETA} or lower.` });
     if (interfaceRevision > BETA_INTERFACE_SLOTS) {
-      throw new Error(`A beta release supports at most ${BETA_INTERFACE_SLOTS} interface revisions.`);
+      return yield* new ReleaseError({ message: `A beta release supports at most ${BETA_INTERFACE_SLOTS} interface revisions.` });
     }
     slot = 500 + beta * 10 + interfaceRevision;
   }
   const build = code * 10_000 + slot;
-  if (build > MAX_BUILD) throw new Error(`Release ${parsed.version} exceeds NSH's maximum build number.`);
+  if (build > MAX_BUILD) return yield* new ReleaseError({ message: `Release ${parsed.version} exceeds NSH's maximum build number.` });
   return build;
-}
+});
+
+export const buildForVersion = Effect.fnUntraced(function*(value: string, interfaceRevision: number = 0) {
+  const parsed = yield* parseVersion(value);
+  const code = yield* Effect.fromResult(encodeVersion(parsed));
+  return yield* encodeBuild(parsed, code, interfaceRevision);
+});
 
 export function interfaceRevisionForBuild(value: string, build: number): number | null {
   if (!Number.isInteger(build)) return null;
-  const parsed = parseVersion(value);
-  const base = versionCodeFor(parsed.version) * 10_000;
+  const parsed = Option.getOrNull(versionOption(value));
+  if (!parsed) return null;
+  const code = Result.getOrNull(encodeVersion(parsed));
+  if (code === null) return null;
+  const base = code * 10_000;
   const offset = build - base;
   if (parsed.channel === 'stable') {
     return offset >= 0 && offset <= STABLE_INTERFACE_SLOTS ? offset : null;
@@ -129,21 +142,17 @@ export function interfaceRevisionForBuild(value: string, build: number): number 
   return revision >= 0 && revision <= BETA_INTERFACE_SLOTS ? revision : null;
 }
 
-export function updaterUrl(value: string, tagPrefix = 'v'): string {
-  const parsed = parseVersion(value);
-  return `https://github.com/B0und/anki-streak/releases/download/${tagPrefix}${parsed.version}/latest.json`;
-}
-
-export function releaseMetadata(value: string, tagPrefix = 'v'): ReleaseMetadata {
-  const parsed = parseVersion(value);
+export const releaseMetadata = Effect.fnUntraced(function*(parsed: ReleaseVersion, tagPrefix: string) {
+  const versionCode = yield* Effect.fromResult(encodeVersion(parsed));
+  const tag = `${tagPrefix}${parsed.version}`;
   return {
     ...parsed,
-    tag: `${tagPrefix}${parsed.version}`,
-    versionCode: versionCodeFor(parsed.version),
-    build: buildForVersion(parsed.version),
-    updaterUrl: updaterUrl(parsed.version, tagPrefix),
+    tag,
+    versionCode,
+    build: yield* encodeBuild(parsed, versionCode, 0),
+    updaterUrl: `https://github.com/B0und/anki-streak/releases/download/${tag}/latest.json`,
   };
-}
+});
 
 export function compareVersions(left: ReleaseVersion, right: ReleaseVersion): number {
   return Bun.semver.order(left.version, right.version);
@@ -151,19 +160,17 @@ export function compareVersions(left: ReleaseVersion, right: ReleaseVersion): nu
 
 function tagVersion(tagPrefix: string, tag: string): ReleaseVersion | null {
   if (!tag.startsWith(tagPrefix)) return null;
-  try {
-    const parsed = parseVersion(tag.slice(tagPrefix.length));
-    return `${tagPrefix}${parsed.version}` === tag ? parsed : null;
-  } catch {
-    return null;
-  }
+  return versionOption(tag.slice(tagPrefix.length)).pipe(
+    Option.filter((parsed) => `${tagPrefix}${parsed.version}` === tag),
+    Option.getOrNull,
+  );
 }
 
-export function parseTrackTag(tagPrefix: string, tag: string): ReleaseVersion {
+export const parseTrackTag = Effect.fnUntraced(function*(tagPrefix: string, tag: string) {
   const parsed = tagVersion(tagPrefix, tag);
-  if (!parsed) throw new Error(`Tag "${tag}" is not a ${tagPrefix}<version> release tag.`);
+  if (!parsed) return yield* new ReleaseError({ message: `Tag "${tag}" is not a ${tagPrefix}<version> release tag.` });
   return parsed;
-}
+});
 
 export function tagsForTrack(tagPrefix: string, tags: string[]): string[] {
   return tags.filter((tag) => tagVersion(tagPrefix, tag) !== null);
@@ -183,85 +190,87 @@ function latestStableFrom(tags: ReleaseVersion[]): ReleaseVersion | undefined {
     .at(-1);
 }
 
-export function latestStable(tags: string[], tagPrefix = 'v'): ReleaseVersion {
+export const latestStable = Effect.fnUntraced(function*(tags: string[], tagPrefix: string = 'v') {
   const latest = latestStableFrom(parseTrackTags(tagPrefix, tags));
-  if (!latest) throw new Error(`No stable release tag was found for prefix "${tagPrefix}".`);
+  if (!latest) return yield* new ReleaseError({ message: `No stable release tag was found for prefix "${tagPrefix}".` });
   return latest;
-}
+});
 
-function bumpStable(latest: ReleaseVersion, target: 'major' | 'minor' | 'patch'): ReleaseVersion {
+const bumpStable = Effect.fnUntraced(function*(latest: ReleaseVersion, target: 'major' | 'minor' | 'patch') {
   const next = target === 'major'
     ? { major: latest.major + 1, minor: 0, patch: 0 }
     : target === 'minor'
       ? { major: latest.major, minor: latest.minor + 1, patch: 0 }
       : { major: latest.major, minor: latest.minor, patch: latest.patch + 1 };
   const version = `${next.major}.${next.minor}.${next.patch}`;
-  return parseVersion(version);
-}
+  return yield* parseVersion(version);
+});
 
-export function resolveRelease(tagPrefix: string, target: string, tags: string[]): ReleaseMetadata {
+export const resolveRelease = Effect.fn('Release.resolveRelease')(function*(tagPrefix: string, target: string, tags: string[]) {
   const parsedTags = parseTrackTags(tagPrefix, tags);
   const latest = latestStableFrom(parsedTags);
   const normalized = target.trim();
   let selected: ReleaseVersion;
 
   if (normalized === 'beta') {
-    if (!latest) throw new Error(`Beta release requires a stable release for prefix "${tagPrefix}".`);
+    if (!latest) return yield* new ReleaseError({ message: `Beta release requires a stable release for prefix "${tagPrefix}".` });
     const betas = parsedTags.filter(
       (release) => release.channel === 'beta' && release.major === latest.major
         && release.minor === latest.minor && release.patch === latest.patch,
     );
     const nextBeta = Math.max(0, ...betas.map((release) => release.beta ?? 0)) + 1;
-    selected = parseVersion(`${latest.version}-beta.${nextBeta}`);
+    selected = yield* parseVersion(`${latest.version}-beta.${nextBeta}`);
   } else if (normalized === 'major' || normalized === 'minor' || normalized === 'patch') {
-    if (!latest) throw new Error(`Version bump "${normalized}" requires a stable release for prefix "${tagPrefix}".`);
-    selected = bumpStable(latest, normalized);
+    if (!latest) return yield* new ReleaseError({ message: `Version bump "${normalized}" requires a stable release for prefix "${tagPrefix}".` });
+    selected = yield* bumpStable(latest, normalized);
   } else {
     const versionText = normalized.startsWith(tagPrefix) ? normalized.slice(tagPrefix.length) : normalized;
-    const parsed = parseVersion(versionText);
+    const parsed = yield* parseVersion(versionText);
     if (parsed.channel === 'beta') {
-      if (!latest) throw new Error(`Beta ${parsed.version} requires a stable release for prefix "${tagPrefix}".`);
+      if (!latest) return yield* new ReleaseError({ message: `Beta ${parsed.version} requires a stable release for prefix "${tagPrefix}".` });
       if (latest.version !== `${parsed.major}.${parsed.minor}.${parsed.patch}`) {
-        throw new Error(`Beta ${parsed.version} must target the latest stable release ${latest.version}.`);
+        return yield* new ReleaseError({ message: `Beta ${parsed.version} must target the latest stable release ${latest.version}.` });
       }
       const previousBeta = Math.max(0, ...parsedTags
         .filter((release) => release.channel === 'beta' && release.major === parsed.major
           && release.minor === parsed.minor && release.patch === parsed.patch)
         .map((release) => release.beta ?? 0));
       if ((parsed.beta ?? 0) <= previousBeta) {
-        throw new Error(`Beta ${parsed.version} must be newer than the latest beta for ${latest.version}.`);
+        return yield* new ReleaseError({ message: `Beta ${parsed.version} must be newer than the latest beta for ${latest.version}.` });
       }
     } else if (latest && compareVersions(parsed, latest) <= 0) {
-      throw new Error(`Stable ${parsed.version} must be newer than the latest stable release ${latest.version}.`);
+      return yield* new ReleaseError({ message: `Stable ${parsed.version} must be newer than the latest stable release ${latest.version}.` });
     }
     selected = parsed;
   }
 
-  const metadata = releaseMetadata(selected.version, tagPrefix);
+  const metadata = yield* releaseMetadata(selected, tagPrefix);
   if (tags.includes(metadata.tag)) {
-    throw new Error(`Release ${selected.version} already has a tag.`);
+    return yield* new ReleaseError({ message: `Release ${selected.version} already has a tag.` });
   }
   return metadata;
-}
+});
 
-export function validateReleaseTag(
+export const validateReleaseTag = Effect.fnUntraced(function*(
   tagPrefix: string,
   tag: string,
   existingTags: string[],
-): ReleaseMetadata {
-  const parsed = parseTrackTag(tagPrefix, tag);
-  const metadata = resolveRelease(tagPrefix, parsed.version, existingTags);
-  if (metadata.tag !== tag) throw new Error(`Release tag ${tag} does not match ${metadata.tag}.`);
+) {
+  const parsed = yield* parseTrackTag(tagPrefix, tag);
+  const metadata = yield* resolveRelease(tagPrefix, parsed.version, existingTags);
+  if (metadata.tag !== tag) return yield* new ReleaseError({ message: `Release tag ${tag} does not match ${metadata.tag}.` });
   return metadata;
-}
+});
 
-function mutableMetadataObject(value: unknown, message: string): Schema.MutableJsonObject {
-  const decoded = Schema.decodeUnknownSync(Schema.MutableJson)(value);
+const mutableMetadataObject = Effect.fnUntraced(function*(value: unknown, message: string) {
+  const decoded = yield* Schema.decodeUnknownEffect(Schema.MutableJson)(value).pipe(
+    Effect.mapError(() => new ReleaseError({ message })),
+  );
   if (decoded === null || typeof decoded !== 'object' || Array.isArray(decoded)) {
-    throw new Error(message);
+    return yield* new ReleaseError({ message });
   }
   return decoded;
-}
+});
 
 function replaceVersion(text: string, metadata: ReleaseMetadata): string {
   return text.replace(/("version"\s*:\s*")[^"]*(")/, (_match, before: string, after: string) =>
@@ -277,23 +286,23 @@ function replaceUpdaterUrl(text: string, metadata: ReleaseMetadata): string {
     `${before}${metadata.updaterUrl}${after}`);
 }
 
-export function updatedMetadataText(
+export const updatedMetadataText = Effect.fn('Release.updatedMetadataText')(function*(
   text: string,
   metadata: ReleaseMetadata,
   updater: MetadataUpdater = 'nsh',
   applicationId?: string,
-): string {
+) {
   if (updater === 'nsh') {
     const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(nshMetadataSchema))(text);
-    if (Option.isNone(decoded)) throw new Error('Release metadata must be a valid NSH metadata object.');
+    if (Option.isNone(decoded)) return yield* new ReleaseError({ message: 'Release metadata must be a valid NSH metadata object.' });
     const source = decoded.value;
     if (applicationId && source.id !== applicationId) {
-      throw new Error(`Release metadata id "${source.id}" does not match track applicationId "${applicationId}".`);
+      return yield* new ReleaseError({ message: `Release metadata id "${source.id}" does not match track applicationId "${applicationId}".` });
     }
-    const next = mutableMetadataObject(source, 'Release metadata must be a JSON object.');
+    const next = yield* mutableMetadataObject(source, 'Release metadata must be a JSON object.');
     next.version = metadata.version;
     next.build = metadata.build;
-    const nextUpdater = mutableMetadataObject(source.updater, 'Release metadata updater must be a JSON object.');
+    const nextUpdater = yield* mutableMetadataObject(source.updater, 'Release metadata updater must be a JSON object.');
     nextUpdater.url = metadata.updaterUrl;
     next.updater = nextUpdater;
     let result = replaceUpdaterUrl(replaceBuild(replaceVersion(text, metadata), metadata), metadata);
@@ -310,10 +319,10 @@ export function updatedMetadataText(
   }
 
   const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(basicMetadataSchema))(text);
-  if (Option.isNone(decoded)) throw new Error('Release metadata must be a JSON object with a version.');
+  if (Option.isNone(decoded)) return yield* new ReleaseError({ message: 'Release metadata must be a JSON object with a version.' });
   const source = decoded.value;
   const updatesBuild = source.build !== undefined;
-  const next = mutableMetadataObject(source, 'Release metadata must be a JSON object.');
+  const next = yield* mutableMetadataObject(source, 'Release metadata must be a JSON object.');
   next.version = metadata.version;
   if (updatesBuild) next.build = metadata.build;
   let result = replaceVersion(text, metadata);
@@ -327,4 +336,4 @@ export function updatedMetadataText(
     result = JSON.stringify(next, null, 2);
   }
   return result.endsWith('\n') ? result : `${result}\n`;
-}
+});

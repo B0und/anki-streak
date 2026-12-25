@@ -2,7 +2,6 @@
 import { BunRuntime, BunServices } from '@effect/platform-bun';
 import { releaseOta } from './ota';
 import { capture, ReleaseError, run } from './command';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -19,12 +18,13 @@ const releaseRepo = 'B0und/anki-streak';
 
 const git = (args: string[], env?: Environment) => capture(['git', ...args], env);
 
-function readReleaseNotes(file: string | undefined): string {
-  if (!file || !existsSync(file)) {
-    throw new Error('Pass an existing release notes file with --notes when publishing.');
+const readReleaseNotes = Effect.fn('Release.readReleaseNotes')(function*(file: string | undefined) {
+  const fs = yield* FileSystem.FileSystem;
+  if (!file || !(yield* fs.exists(file))) {
+    return yield* new ReleaseError({ message: 'Pass an existing release notes file with --notes when publishing.' });
   }
-  return readFileSync(file, 'utf8');
-}
+  return yield* fs.readFileString(file);
+});
 
 function usage() {
   process.stderr.write(`Usage: bun run release -- [--track ID] <target> [options]
@@ -47,15 +47,16 @@ Options:
 }
 
 const signAndPackage = Effect.fn('Release.signAndPackage')(function*(track: ReleaseTrack, metadata: ReleaseMetadata, env: Environment) {
+  const fs = yield* FileSystem.FileSystem;
   const trust = join(signingDirectory(), 'nsh');
-  verifySigningFiles(track);
-  if (track.updater === 'nsh' && !existsSync(nshCli)) {
+  yield* verifySigningFiles(track);
+  if (track.updater === 'nsh' && !(yield* fs.exists(nshCli))) {
     return yield* new ReleaseError({ message: `Build the NSH tools first: ${nshCli}` });
   }
 
   const out = join(root, 'dist', metadata.tag);
-  rmSync(out, { recursive: true, force: true });
-  mkdirSync(out, { recursive: true });
+  yield* fs.remove(out, { recursive: true, force: true });
+  yield* fs.makeDirectory(out, { recursive: true });
   yield* signApk(track, metadata, env, out);
 
   if (track.updater === 'nsh') {
@@ -76,7 +77,7 @@ const signAndPackage = Effect.fn('Release.signAndPackage')(function*(track: Rele
       '--base-url', `https://github.com/${releaseRepo}/releases/download/${metadata.tag}`,
       '-o', out,
     ], env);
-    const app = Schema.decodeUnknownSync(Schema.fromJsonString(nshMetadataSchema))(readFileSync(join(root, track.metadata), 'utf8'));
+    const app = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(nshMetadataSchema))(yield* fs.readFileString(join(root, track.metadata)));
     yield* verifyInterface(out, app, track.apk);
   }
   return out;
@@ -103,7 +104,6 @@ const tagCommit = Effect.fn('Release.tagCommit')(function*(track: ReleaseTrack, 
   yield* git(['tag', metadata.tag, commit]);
 }, Effect.scoped);
 
-const config = parseTracksConfigText(readFileSync(tracksPath, 'utf8'));
 const { values, positionals } = parseArgs({
   args: process.argv.slice(2),
   allowPositionals: true,
@@ -127,7 +127,9 @@ const release = Effect.gen(function*() {
   const skipChecks = values['skip-checks'] === true;
   const dryRun = values['dry-run'] === true;
   const notes = values.notes ? resolve(process.cwd(), values.notes) : undefined;
-  const track = trackById(config, values.track ?? config.defaultTrack);
+  const fs = yield* FileSystem.FileSystem;
+  const config = yield* parseTracksConfigText(yield* fs.readFileString(tracksPath));
+  const track = yield* trackById(config, values.track ?? config.defaultTrack);
   if (target === 'ota') {
     if (notes) return yield* new ReleaseError({ message: 'OTA keeps the existing release notes; --notes is only for APK releases.' });
     yield* releaseOta(track, { publish, dryRun, skipChecks, resume: values.resume });
@@ -142,31 +144,31 @@ const release = Effect.gen(function*() {
     return yield* new ReleaseError({ message: 'Release from the main branch; beta releases are built from main without a separate branch.' });
   }
   const tags = (yield* git(['tag', '--list'])).split('\n').filter(Boolean);
-  const metadata = resolveRelease(track.tagPrefix, target, tags);
+  const metadata = yield* resolveRelease(track.tagPrefix, target, tags);
   if (dryRun) {
     process.stdout.write(`${JSON.stringify({ track: track.id, ...metadata }, null, 2)}\n`);
     return;
   }
-  const releaseNotesText = publish ? readReleaseNotes(notes) : '';
+  const releaseNotesText = publish ? yield* readReleaseNotes(notes) : '';
   const status = yield* git(['status', '--porcelain', '--untracked-files=all']);
   if (status) {
     return yield* new ReleaseError({ message: `Commit, stash, or remove uncommitted changes before releasing:\n${status}` });
   }
 
   const metadataPath = join(root, track.metadata);
-  if (!existsSync(metadataPath)) return yield* new ReleaseError({ message: `Missing release metadata file: ${metadataPath}` });
-  const originalMetadata = readFileSync(metadataPath, 'utf8');
-  const updatedMetadata = updatedMetadataText(
+  if (!(yield* fs.exists(metadataPath))) return yield* new ReleaseError({ message: `Missing release metadata file: ${metadataPath}` });
+  const originalMetadata = yield* fs.readFileString(metadataPath);
+  const updatedMetadata = yield* updatedMetadataText(
     originalMetadata,
     metadata,
     track.updater,
     track.applicationId,
   );
-  const env = releaseEnvironment(track, metadata);
+  const env = yield* releaseEnvironment(track, metadata);
   const stable = metadata.channel === 'stable';
   let tagged = false;
   yield* Effect.gen(function*() {
-    writeFileSync(metadataPath, updatedMetadata);
+    yield* fs.writeFileString(metadataPath, updatedMetadata);
     if (!skipChecks) yield* run(track.checkCommand, env);
     for (const command of track.buildCommands) yield* run(command, env);
     const out = yield* signAndPackage(track, metadata, env);
@@ -176,7 +178,7 @@ const release = Effect.gen(function*() {
 
     if (publish) {
       const releaseNotes = join(out, 'notes.md');
-      writeFileSync(releaseNotes, releaseNotesText);
+      yield* fs.writeFileString(releaseNotes, releaseNotesText);
       yield* run(['bash', 'release/publish.sh', metadata.tag, releaseNotes], env);
       process.stdout.write(
         `Staged ${metadata.tag} for ${track.id}. Publication is pending.\n` +
@@ -189,9 +191,9 @@ const release = Effect.gen(function*() {
         `Prepared ${metadata.tag} for track ${track.id} in ${out}. Run release/publish.sh ${metadata.tag} <notes-file> to publish it.\n`,
       );
     }
-  }).pipe(Effect.ensuring(Effect.sync(() => {
-    if (!stable || !tagged) writeFileSync(metadataPath, originalMetadata);
-  })));
+  }).pipe(Effect.ensuring(Effect.suspend(() =>
+    stable && tagged ? Effect.void : fs.writeFileString(metadataPath, originalMetadata).pipe(Effect.orDie),
+  )));
 });
 
 BunRuntime.runMain(release.pipe(

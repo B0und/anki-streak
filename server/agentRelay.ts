@@ -26,7 +26,7 @@ import {
   type WidgetPatch,
 } from '../src/agentProtocol';
 import { agentPolicy } from '../src/agentPolicy';
-import { transferPrefix, type AgentTransfers, type TransferKind } from './agentTransfers';
+import { transferPrefix, AgentTransfers, type TransferKind } from './agentTransfers';
 
 type Command = typeof phoneMessage.Type;
 type Grant = { accountId: string; id: string; name: string };
@@ -164,7 +164,6 @@ export type AgentToolResult =
 
 export type AgentRelayOptions = {
   readonly origin: string;
-  readonly transfers: AgentTransfers;
   readonly pair: (accountId: string, sessionId: string, now: number) => { code: string; serverTime: number; pairingExpiresAt: number };
 } & Partial<{
   onClose: (sessionId: string) => void;
@@ -261,7 +260,7 @@ function decodeBody<S extends Schema.Constraint>(request: Request, schema: S) {
 
 export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: AgentRelayOptions) {
   const origin = new URL(options.origin).origin;
-  const transfers = options.transfers;
+  const transfers = yield* AgentTransfers;
   const pollHoldMs = positive(options.pollHoldMs, 30_000);
   const approvalTimeoutMs = positive(options.approvalTimeoutMs, 5 * 60_000);
   const probeTimeoutMs = positive(options.probeTimeoutMs, 5000);
@@ -491,7 +490,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
     }
   }
 
-  const connectPhone = Effect.fnUntraced(function*(request: Request, accountId: string, loginId: string) {
+  const connectPhone = Effect.fn('Relay.connectPhone')(function*(request: Request, accountId: string, loginId: string) {
     if (disposed) return empty(503);
     const body = yield* decodeBody(request, connectRequest);
     if (!body) return empty(400);
@@ -546,7 +545,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
     session.pairingNotice = !deliverWaiting(session, { kind: 'paired' });
   }
 
-  const nextPhone = Effect.fnUntraced(function*(request: Request, accountId: string, loginId: string) {
+  const nextPhone = Effect.fn('Relay.nextPhone')(function*(request: Request, accountId: string, loginId: string) {
     const raw = request.headers.get(agentSessionHeader);
     if (!raw) return empty(410);
     const now = yield* Clock.currentTimeMillis;
@@ -682,7 +681,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
     return 404;
   }
 
-  const resultPhone = Effect.fnUntraced(function*(request: Request, accountId: string, loginId: string) {
+  const resultPhone = Effect.fn('Relay.resultPhone')(function*(request: Request, accountId: string, loginId: string) {
     const raw = request.headers.get(agentSessionHeader);
     if (!raw) return empty(410);
     const before = yield* Clock.currentTimeMillis;
@@ -700,7 +699,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
     });
   });
 
-  const deletePhone = Effect.fnUntraced(function*(request: Request, accountId: string, loginId: string) {
+  const deletePhone = Effect.fn('Relay.deletePhone')(function*(request: Request, accountId: string, loginId: string) {
     const raw = request.headers.get(agentSessionHeader);
     if (!raw) return empty(410);
     const now = yield* Clock.currentTimeMillis;
@@ -712,7 +711,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
     });
   });
 
-  const connectionStatus = Effect.fnUntraced(function*(grant: Grant, args: unknown) {
+  const connectionStatus = Effect.fn('Relay.connectionStatus')(function*(grant: Grant, args: unknown) {
     const decoded = yield* Effect.result(
       Schema.decodeUnknownEffect(connectionStatusArgs, { onExcessProperty: 'error' })(args === undefined ? {} : args),
     );
@@ -814,7 +813,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
     return readyResult(session, outcome.value.token);
   });
 
-  const getWidgetSettings = Effect.fnUntraced(function*(grant: Grant, args: unknown) {
+  const getWidgetSettings = Effect.fn('Relay.getWidgetSettings')(function*(grant: Grant, args: unknown) {
     const decoded = yield* Effect.result(
       Schema.decodeUnknownEffect(widgetSettingsArgs, { onExcessProperty: 'error' })(args),
     );
@@ -868,7 +867,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
     });
   });
 
-  const updateWidgetSettings = Effect.fnUntraced(function*(grant: Grant, args: unknown) {
+  const updateWidgetSettings = Effect.fn('Relay.updateWidgetSettings')(function*(grant: Grant, args: unknown) {
     const decoded = yield* Effect.result(
       Schema.decodeUnknownEffect(updateWidgetSettingsArgs, { onExcessProperty: 'error' })(args),
     );
@@ -954,7 +953,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
     });
   });
 
-  const beginCharacterUpload = Effect.fnUntraced(function*(grant: Grant, args: unknown) {
+  const beginCharacterUpload = Effect.fn('Relay.beginCharacterUpload')(function*(grant: Grant, args: unknown) {
     const decoded = yield* Effect.result(
       Schema.decodeUnknownEffect(startAssetArgs, { onExcessProperty: 'error' })(args),
     );
@@ -1048,7 +1047,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
     return prepared.result;
   });
 
-  const createCharacter = Effect.fnUntraced(function*(grant: Grant, args: unknown) {
+  const createCharacter = Effect.fn('Relay.createCharacter')(function*(grant: Grant, args: unknown) {
     const decoded = yield* Effect.result(
       Schema.decodeUnknownEffect(createCharacterArgs, { onExcessProperty: 'error' })(args),
     );
@@ -1156,7 +1155,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
     return result;
   });
 
-  const previewWidget = Effect.fnUntraced(function*(grant: Grant, args: unknown) {
+  const previewWidget = Effect.fn('Relay.previewWidget')(function*(grant: Grant, args: unknown) {
     const decoded = yield* Effect.result(
       Schema.decodeUnknownEffect(previewWidgetArgs, { onExcessProperty: 'error' })(args),
     );
@@ -1262,9 +1261,9 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
     } else {
       effect = Effect.succeed(empty(404));
     }
-    return effect.pipe(Effect.catchCause(() => Effect.succeed(
-      empty(request.signal.aborted ? (method === 'GET' ? 204 : 499) : 500),
-    )));
+    return effect.pipe(Effect.catchCause(() => request.signal.aborted
+      ? Effect.succeed(empty(method === 'GET' ? 204 : 499))
+      : Effect.as(Effect.logError('Relay request failed', { method }), empty(500))));
   }
 
   function tool(grant: Grant, name: string, args: unknown): Effect.Effect<AgentToolResult> {

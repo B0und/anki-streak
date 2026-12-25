@@ -1,9 +1,10 @@
+import { Effect } from 'effect';
 import { $ } from 'bun';
 import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import config from '../../native-shell/nsh.json';
-import { releaseMetadata } from '../../release/metadata';
+import { buildForVersion } from '../../release/metadata';
 
 const root = resolve(import.meta.dir, '../..');
 const output = mkdtempSync(join(tmpdir(), 'anki-upgrades-'));
@@ -44,7 +45,7 @@ try {
   await Bun.write(updates, isolated);
 
   async function configure(version: string, revision = 0) {
-    const build = releaseMetadata(version).build + revision;
+    const build = await Effect.runPromise(buildForVersion(version, revision));
     await Bun.write(repo + '/native-shell/nsh.json', JSON.stringify({ ...config, version, build, updater }));
     return build;
   }

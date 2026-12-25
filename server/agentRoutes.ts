@@ -2,26 +2,24 @@
 import { createHash } from 'node:crypto';
 import { Effect, Layer } from 'effect';
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
-import type { Kysely } from 'kysely';
+import { FriendsDatabase } from './friendsDatabase';
 
 import { makeAgentOAuth } from './agentOAuth';
-import { makeTransfers } from './agentTransfers';
+import { AgentTransfers } from './agentTransfers';
 import { makeAgentRelay } from './agentRelay';
-import type { FriendsAuthError } from './friendsAuth';
+import { FriendsAuth } from './friendsAuth';
 import { serveMcp } from './mcp';
 
 const loginId = (token: string) => createHash('sha256').update(token).digest('hex');
 
-export const makeAgentRoutes = Effect.fn('makeAgentRoutes')(function*(
-  origin: string,
-  db: Kysely<unknown>,
-  account: (token: string) => Effect.Effect<{ readonly id: string } | null, FriendsAuthError>,
-) {
+export const makeAgentRoutes = Effect.fn('makeAgentRoutes')(function*(origin: string) {
+  const { db } = yield* FriendsDatabase;
+  const { currentAccount: account } = yield* FriendsAuth;
   const oauth = yield* makeAgentOAuth(db, origin, (id) => relay.revoke(id), (sessionId) => relay.paired(sessionId));
-  const transfers = yield* makeTransfers();
-  const relay = yield* makeAgentRelay({ pair: oauth.pair, onClose: oauth.unpair, origin, transfers });
+  const transfers = yield* AgentTransfers;
+  const relay = yield* makeAgentRelay({ pair: oauth.pair, onClose: oauth.unpair, origin });
 
-  const handle = Effect.fnUntraced(function*(incoming: HttpServerRequest.HttpServerRequest) {
+  const handle = Effect.fn('Agent.handle')(function*(incoming: HttpServerRequest.HttpServerRequest) {
     const request = yield* HttpServerRequest.toWeb(incoming);
     const path = new URL(request.url).pathname;
     if (path === '/mcp') {
@@ -55,7 +53,10 @@ export const makeAgentRoutes = Effect.fn('makeAgentRoutes')(function*(
   });
   const route = (incoming: HttpServerRequest.HttpServerRequest) => handle(incoming).pipe(
     Effect.map(HttpServerResponse.fromWeb),
-    Effect.catch(() => Effect.succeed(HttpServerResponse.empty({ status: 500 }))),
+    Effect.catch((error) => Effect.as(
+      Effect.logError('Agent request failed', { reason: error._tag }),
+      HttpServerResponse.empty({ status: 500 }),
+    )),
   );
   return {
     routes: Layer.mergeAll(

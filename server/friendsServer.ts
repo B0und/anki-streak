@@ -3,10 +3,11 @@ import { Context, Effect, Layer, Option, Redacted } from 'effect';
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { HttpApiBuilder, HttpApiError } from 'effect/http-api';
 
+import { transferLayer } from './agentTransfers';
 import { makeAgentRoutes } from './agentRoutes';
 import { AccountSession, CurrentAccount, FriendsApi, RateLimited } from './friendsApi';
 import { FriendsAuth, makeFriendsAuthLayer } from './friendsAuth';
-import { FriendsDatabase, makeFriendsDatabaseLayer } from './friendsDatabase';
+import { makeFriendsDatabaseLayer } from './friendsDatabase';
 import { makeFriendsRepositoryLayer } from './friendsStore';
 import { FriendsWorkflows, makeFriendsWorkflowsLayer } from './friendsWorkflows';
 
@@ -34,9 +35,9 @@ export const makeFriendsServer = Effect.fn('makeFriendsServer')(function*(config
   const workflowLayer = makeFriendsWorkflowsLayer({ googleClientId: config.googleClientId }).pipe(
     Layer.provideMerge(repository),
   );
-  const services = yield* Layer.build(workflowLayer);
+  const services = yield* Layer.build(Layer.merge(workflowLayer, transferLayer));
   const authService = Context.get(services, FriendsAuth);
-  const agent = yield* makeAgentRoutes(config.url, Context.get(services, FriendsDatabase).db, authService.currentAccount);
+  const agent = yield* makeAgentRoutes(config.url).pipe(Effect.provide(services));
   const workflows = Context.get(services, FriendsWorkflows);
   const sessions = Layer.succeed(AccountSession, {
     bearer: (next, { credential }) => Effect.gen(function*() {
@@ -48,13 +49,13 @@ export const makeFriendsServer = Effect.fn('makeFriendsServer')(function*(config
   });
 
   const publicHandlers = HttpApiBuilder.group(FriendsApi, 'auth', (handlers) => handlers.handleAll({
-    challenge: Effect.fnUntraced(function*() {
+    challenge: Effect.fn('Friends.challenge')(function*() {
       const request = yield* HttpServerRequest.HttpServerRequest;
       return yield* workflows.challenge(Option.getOrElse(request.remoteAddress, () => 'local')).pipe(
         Effect.mapError((e) => e._tag === 'RateLimitExceeded' ? limited() : internal()),
       );
     }),
-    signIn: Effect.fnUntraced(function*({ payload }) {
+    signIn: Effect.fn('Friends.signIn')(function*({ payload }) {
       return yield* workflows.signIn(payload.nonce, payload.token).pipe(
         Effect.mapError((e) => e._tag === 'InvalidCredentials' ? new HttpApiError.Unauthorized() : internal()),
       );
@@ -62,46 +63,46 @@ export const makeFriendsServer = Effect.fn('makeFriendsServer')(function*(config
   }));
 
   const friendsHandlers = HttpApiBuilder.group(FriendsApi, 'friends', (handlers) => handlers.handleAll({
-    board: Effect.fnUntraced(function*() {
+    board: Effect.fn('Friends.board')(function*() {
       const { id } = yield* CurrentAccount;
       return yield* Effect.mapError(workflows.board(id), internal);
     }),
-    profile: Effect.fnUntraced(function*({ payload }) {
+    profile: Effect.fn('Friends.profile')(function*({ payload }) {
       const { id } = yield* CurrentAccount;
       return yield* Effect.mapError(workflows.updateProfile(id, payload), internal);
     }),
-    report: Effect.fnUntraced(function*({ payload }) {
+    report: Effect.fn('Friends.report')(function*({ payload }) {
       const { id } = yield* CurrentAccount;
       yield* workflows.report(id, payload).pipe(
         Effect.mapError((e) => e._tag === 'InvalidReport' ? new HttpApiError.BadRequest() : internal()),
       );
     }),
-    invite: Effect.fnUntraced(function*() {
+    invite: Effect.fn('Friends.invite')(function*() {
       const { id } = yield* CurrentAccount;
       return yield* workflows.createInvite(id).pipe(
         Effect.mapError((e) => e._tag === 'InviteConflict' ? conflict() : inviteErrors[e._tag]()),
       );
     }),
-    preview: Effect.fnUntraced(function*({ payload }) {
+    preview: Effect.fn('Friends.preview')(function*({ payload }) {
       const { id } = yield* CurrentAccount;
       return yield* workflows.previewInvite(id, payload).pipe(Effect.mapError((e) => inviteErrors[e._tag]()));
     }),
-    accept: Effect.fnUntraced(function*({ payload }) {
+    accept: Effect.fn('Friends.accept')(function*({ payload }) {
       const { id } = yield* CurrentAccount;
       return yield* workflows.acceptInvite(id, payload.code).pipe(
         Effect.mapError((e) => e._tag === 'ProfileRequired' ? conflict() : inviteErrors[e._tag]()),
       );
     }),
-    remove: Effect.fnUntraced(function*({ params }) {
+    remove: Effect.fn('Friends.remove')(function*({ params }) {
       const { id } = yield* CurrentAccount;
       return yield* Effect.mapError(workflows.removeFriend(id, params.id), internal);
     }),
-    signOut: Effect.fnUntraced(function*() {
+    signOut: Effect.fn('Friends.signOut')(function*() {
       const { token, id } = yield* CurrentAccount;
       yield* Effect.mapError(agent.disconnect(token, id), internal);
       yield* Effect.mapError(workflows.signOut(token), internal);
     }),
-    deleteAccount: Effect.fnUntraced(function*() {
+    deleteAccount: Effect.fn('Friends.deleteAccount')(function*() {
       const { token, id } = yield* CurrentAccount;
       yield* Effect.mapError(agent.disconnect(token, id), internal);
       yield* workflows.deleteAccount(token).pipe(

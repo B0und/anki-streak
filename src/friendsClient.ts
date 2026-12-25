@@ -91,7 +91,7 @@ const currentReport = Effect.fnUntraced(function*(activity: Activity) {
   }));
 });
 
-const report = Effect.fnUntraced(function*(call: Transport, activity: Activity) {
+const report = Effect.fn('FriendsClient.report')(function*(call: Transport, activity: Activity) {
   const payload = yield* currentReport(activity);
   if (!payload) return undefined;
   const written = yield* write(call, 'PUT', friendsRoutes.report, payload);
@@ -100,16 +100,16 @@ const report = Effect.fnUntraced(function*(call: Transport, activity: Activity) 
 
 /** Sign-in stays successful even when the board read afterwards fails. */
 const afterSignIn = Effect.fnUntraced(function*(call: Transport, activity: Activity) {
-  const expired = yield* report(call, activity).pipe(Effect.catch(() => Effect.succeed(undefined)));
+  const expired = yield* reportActivity(call, activity);
   if (expired) return expired;
   const board = yield* read(call, 'GET', friendsRoutes.board, friendsBoard).pipe(
-    Effect.catch(() => Effect.succeed<Fetched<typeof friendsBoard>>({ failure: unavailable })),
+    Effect.catchTag('TransportFailure', () => Effect.succeed<Fetched<typeof friendsBoard>>({ failure: unavailable })),
   );
   if ('body' in board) return board.body;
   return 'signedOut' in board.failure ? board.failure : { signedIn: true, failure: 'friendsUnavailable' } as const;
 });
 
-const signin = Effect.fnUntraced(function*(call: Transport, activity: Activity) {
+const signin = Effect.fn('FriendsClient.signin')(function*(call: Transport, activity: Activity) {
   const challenge = yield* read(call, 'POST', friendsRoutes.challenge, googleChallenge);
   if ('failure' in challenge) return challenge.failure;
   const prompt = yield* host(call, 'credential', credential, {
@@ -125,12 +125,12 @@ const signin = Effect.fnUntraced(function*(call: Transport, activity: Activity) 
   return yield* afterSignIn(call, activity);
 });
 
-const lookupInvite = Effect.fnUntraced(function*(call: Transport, code: string) {
+const lookupInvite = Effect.fn('FriendsClient.lookupInvite')(function*(call: Transport, code: string) {
   const preview = yield* read(call, 'POST', friendsRoutes.preview, inviteStatus, { code, includeAccepted: true });
   return 'failure' in preview ? preview.failure : preview.body;
 });
 
-const operation = Effect.fnUntraced(function*(call: Transport, id: string, value: string, activity: Activity) {
+const operation = Effect.fn('FriendsClient.operation')(function*(call: Transport, id: string, value: string, activity: Activity) {
   switch (id) {
     case 'signin':
       return yield* signin(call, activity);
@@ -149,7 +149,7 @@ const operation = Effect.fnUntraced(function*(call: Transport, id: string, value
     case 'accept': {
       const payload = yield* Schema.decodeUnknownEffect(createdInvite)({ code: value });
       const accepted = yield* read(call, 'POST', friendsRoutes.accept, friendsBoard, payload).pipe(
-        Effect.catch(() => Effect.succeed({ failure: unavailable })),
+        Effect.catchTag('TransportFailure', () => Effect.succeed({ failure: unavailable })),
       );
       if ('body' in accepted) return accepted.body;
       const reason = accepted.failure;
@@ -164,7 +164,7 @@ const operation = Effect.fnUntraced(function*(call: Transport, id: string, value
       return 'failure' in removed ? removed.failure : removed.body;
     }
     case 'signout': {
-      const result = yield* write(call, 'POST', friendsRoutes.signOut).pipe(Effect.catch(() => Effect.succeed(unavailable)));
+      const result = yield* write(call, 'POST', friendsRoutes.signOut).pipe(Effect.catchTag('TransportFailure', () => Effect.succeed(unavailable)));
       if ('signedOut' in result) return result;
       if (!('ok' in result)) return { failure: 'signoutFailed' } as const;
       return yield* host(call, 'forget', signedOut);
@@ -172,7 +172,7 @@ const operation = Effect.fnUntraced(function*(call: Transport, id: string, value
     case 'forget':
       return yield* host(call, 'forget', signedOut);
     case 'delete': {
-      const deleted = yield* write(call, 'DELETE', friendsRoutes.deleteAccount).pipe(Effect.catch(() => Effect.succeed(unavailable)));
+      const deleted = yield* write(call, 'DELETE', friendsRoutes.deleteAccount).pipe(Effect.catchTag('TransportFailure', () => Effect.succeed(unavailable)));
       if ('failure' in deleted && deleted.failure === 'friendsUnavailable') return { failure: 'deleteUnconfirmed' } as const;
       if (!('ok' in deleted)) return deleted;
       return yield* host(call, 'forget', signedOut);
@@ -191,14 +191,16 @@ const operation = Effect.fnUntraced(function*(call: Transport, id: string, value
 });
 
 /** Transport failures keep the account state the native adapter reports. */
-const recover = Effect.fnUntraced(function*(call: Transport, id: string, error: TransportFailure) {
-  const status = yield* host(call, 'status', account).pipe(Effect.catch(() => Effect.succeed(undefined)));
+const recover = Effect.fn('FriendsClient.recover')(function*(call: Transport, id: string, failureReason: TransportFailure) {
+  const status = yield* host(call, 'status', account).pipe(
+    Effect.catch((error) => Effect.as(Effect.logWarning('Account status unavailable', { reason: error._tag }), undefined)),
+  );
   if (!status) return unavailable;
   if (status.signedIn) {
     return id === 'signin' ? { signedIn: true, failure: 'friendsUnavailable' } as const : unavailable;
   }
   if (id !== 'signin') return { signedOut: true } as const;
-  return yield* Effect.fail(error);
+  return yield* Effect.fail(failureReason);
 });
 
 export function runFriends(call: Transport, id: string, value: string, activity: Activity) {
@@ -208,7 +210,9 @@ export function runFriends(call: Transport, id: string, value: string, activity:
 }
 
 export function reportActivity(call: Transport, activity: Activity) {
-  return report(call, activity).pipe(Effect.catch(() => Effect.succeed(undefined)));
+  return report(call, activity).pipe(
+    Effect.catchTag('TransportFailure', () => Effect.as(Effect.logDebug('Activity report unavailable'), undefined)),
+  );
 }
 
 export { agentRequest } from './friendsTransport';

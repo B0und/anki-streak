@@ -370,6 +370,7 @@ export function agentAction(action: 'start' | 'stop' | 'approve' | 'deny') {
   agentView.set({ ...agentOff, status: 'connecting' });
   work.submit(native('agentBegin', () => host.call<number>('action', { id: 'agentBegin' })), (epoch) => {
     if (run !== current) return;
+    agent?.stop();
     agent = makeAgentClient({
       request: (method, path, sessionId, body) => agentRequest(callFriends, method, path, sessionId, body),
       loginExpired: () => { if (run === current) signOut('unauthorized'); },

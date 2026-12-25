@@ -1,5 +1,5 @@
 // @effect-diagnostics unstableApiUsage:off -- Pinned Bun services for artifact checks.
-import { BunServices } from '@effect/platform-bun';
+import { BunRuntime, BunServices } from '@effect/platform-bun';
 import { capture, ReleaseError } from './command';
 import { Effect, FileSystem } from 'effect';
 import { resolve } from 'node:path';
@@ -22,13 +22,15 @@ const checkApk = Effect.fn('Release.checkApk')(function*(path: string) {
   process.stdout.write(`Signed APK ${bytes.format(size)} of ${bytes.format(apkBudget)} bytes.\n`);
 });
 
-try {
+const main = Effect.gen(function*() {
   const [, , apk, extra] = process.argv;
   const usage = 'Usage: bun release/apk-size.ts <apk>';
-  if (apk === '--help' || apk === '-h') process.stdout.write(`${usage}\n`);
-  else if (!apk || extra) throw new Error(usage);
-  else await Effect.runPromise(checkApk(resolve(apk)).pipe(Effect.provide(BunServices.layer)));
-} catch (error) {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exitCode = 1;
-}
+  if (apk === '--help' || apk === '-h') {
+    process.stdout.write(`${usage}\n`);
+    return;
+  }
+  if (!apk || extra) return yield* new ReleaseError({ message: usage });
+  yield* checkApk(resolve(apk));
+});
+
+BunRuntime.runMain(main.pipe(Effect.provide(BunServices.layer)));

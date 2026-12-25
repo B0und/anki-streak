@@ -1,7 +1,7 @@
+// @effect-diagnostics unstableApiUsage:off -- Pinned Effect filesystem for signing prerequisites.
 import { capture, ReleaseError, run } from './command';
-import { Effect } from 'effect';
+import { Effect, FileSystem, Stream } from 'effect';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,13 +17,14 @@ interface ApkMetadata {
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
-export function releaseEnvironment(track: ReleaseTrack, metadata: ReleaseMetadata): Environment {
+export const releaseEnvironment = Effect.fn('Release.environment')(function*(track: ReleaseTrack, metadata: ReleaseMetadata) {
+  const fs = yield* FileSystem.FileSystem;
   const env: Environment = { ...process.env };
   const local = join(homedir(), '.local', 'share', 'anki-streak-build');
-  if (!env.JAVA_HOME && existsSync(join(local, 'jdk', 'bin', 'java'))) {
+  if (!env.JAVA_HOME && (yield* fs.exists(join(local, 'jdk', 'bin', 'java')))) {
     env.JAVA_HOME = join(local, 'jdk');
   }
-  if (!env.ANDROID_HOME && !env.ANDROID_SDK_ROOT && existsSync(join(local, 'sdk'))) {
+  if (!env.ANDROID_HOME && !env.ANDROID_SDK_ROOT && (yield* fs.exists(join(local, 'sdk')))) {
     env.ANDROID_HOME = join(local, 'sdk');
   }
   if (env.JAVA_HOME) {
@@ -37,13 +38,14 @@ export function releaseEnvironment(track: ReleaseTrack, metadata: ReleaseMetadat
   env.RELEASE_BUILD = String(metadata.build);
   env.RELEASE_UPDATER_URL = metadata.updaterUrl;
   return env;
-}
+});
 
 export function signingDirectory(): string {
   return join(homedir(), '.config', 'anki-streak', 'signing');
 }
 
-export function verifySigningFiles(track: ReleaseTrack) {
+export const verifySigningFiles = Effect.fn('Release.verifySigningFiles')(function*(track: ReleaseTrack) {
+  const fs = yield* FileSystem.FileSystem;
   const signing = signingDirectory();
   const keys = [
     join(signing, track.keystore),
@@ -58,39 +60,40 @@ export function verifySigningFiles(track: ReleaseTrack) {
     );
   }
   for (const key of keys) {
-    if (!existsSync(key)) throw new Error(`Missing signing file: ${key}`);
+    if (!(yield* fs.exists(key))) return yield* new ReleaseError({ message: `Missing signing file: ${key}` });
   }
-}
+});
 
-export function buildTools(env: Environment): string {
+export const buildTools = Effect.fn('Release.buildTools')(function*(env: Environment) {
+  const fs = yield* FileSystem.FileSystem;
   const sdk = env.ANDROID_HOME ?? env.ANDROID_SDK_ROOT;
-  if (!sdk) throw new Error('Set ANDROID_HOME or ANDROID_SDK_ROOT to the Android SDK.');
+  if (!sdk) return yield* new ReleaseError({ message: 'Set ANDROID_HOME or ANDROID_SDK_ROOT to the Android SDK.' });
   const directory = join(sdk, 'build-tools');
-  const versions = readdirSync(directory).filter((name) => /^\d+\.\d+\.\d+$/.test(name))
+  const versions = (yield* fs.readDirectory(directory)).filter((name) => /^\d+\.\d+\.\d+$/.test(name))
     .sort(Bun.semver.order);
   const newest = versions.at(-1);
-  if (!newest) throw new Error(`No Android build-tools were found in ${directory}.`);
+  if (!newest) return yield* new ReleaseError({ message: `No Android build-tools were found in ${directory}.` });
   return join(directory, newest);
-}
+});
 
 export const inspectApk = Effect.fn('Release.inspectApk')(function*(tools: string, apk: string) {
   const output = yield* capture([join(tools, 'aapt2'), 'dump', 'badging', apk]);
   const line = output.split('\n', 1)[0] ?? '';
-  const field = (name: string) => {
+  const field = Effect.fnUntraced(function*(name: string) {
     const match = new RegExp(`(?:^| )${name}='([^']*)'`).exec(line);
     const value = match?.[1];
-    if (value === undefined) throw new Error(`Could not read ${name} from the APK manifest.`);
+    if (value === undefined) return yield* new ReleaseError({ message: `Could not read ${name} from the APK manifest.` });
     return value;
-  };
+  });
   return {
-    applicationId: field('name'),
-    versionCode: Number(field('versionCode')),
-    versionName: field('versionName'),
+    applicationId: yield* field('name'),
+    versionCode: Number(yield* field('versionCode')),
+    versionName: yield* field('versionName'),
   };
 });
 
 export const verifyApk = Effect.fn('Release.verifyApk')(function*(track: ReleaseTrack, metadata: ApkMetadata, env: Environment, apk: string) {
-  const tools = buildTools(env);
+  const tools = yield* buildTools(env);
   const certificates = yield* capture([join(tools, 'apksigner'), 'verify', '--print-certs', apk], env);
   const fingerprints = new Set(
     Array.from(certificates.matchAll(/certificate SHA-256 digest: ([0-9a-f]{64})/gi), (match) => match[1]?.toLowerCase()),
@@ -114,11 +117,12 @@ export const verifyApk = Effect.fn('Release.verifyApk')(function*(track: Release
 
 export const signApk = Effect.fn('Release.signApk')(function*(track: ReleaseTrack, metadata: ApkMetadata, env: Environment, out: string) {
   const signing = signingDirectory();
+  const fs = yield* FileSystem.FileSystem;
   const unsignedApk = join(root, track.unsignedApk);
-  if (!existsSync(unsignedApk)) return yield* new ReleaseError({ message: `Build the unsigned APK first: ${unsignedApk}` });
+  if (!(yield* fs.exists(unsignedApk))) return yield* new ReleaseError({ message: `Build the unsigned APK first: ${unsignedApk}` });
   const apk = join(out, track.apk);
   yield* run([
-    join(buildTools(env), 'apksigner'), 'sign',
+    join(yield* buildTools(env), 'apksigner'), 'sign',
     '--ks', join(signing, track.keystore),
     '--ks-pass', `file:${join(signing, track.keystorePassword)}`,
     '--out', apk,
@@ -128,7 +132,9 @@ export const signApk = Effect.fn('Release.signApk')(function*(track: ReleaseTrac
   return apk;
 });
 
-export function checksumText(apk: string, name: string): string {
-  const digest = createHash('sha256').update(readFileSync(apk)).digest('hex');
-  return `${digest}  ${name}\n`;
-}
+export const checksumText = Effect.fn('Release.checksum')(function*(apk: string, name: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const hash = createHash('sha256');
+  yield* Stream.runForEach(fs.stream(apk), (chunk) => Effect.sync(() => hash.update(chunk)));
+  return `${hash.digest('hex')}  ${name}\n`;
+});

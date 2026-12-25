@@ -21,17 +21,20 @@ const key = 'home.activity.v1';
 
 class ShellPlatform extends Context.Service<ShellPlatform, { host: Host; storage: StorageModule }>()('anki/ShellPlatform') {}
 
-const connect = Effect.fnUntraced(function*() {
+const connect = Effect.fn('Shell.connect')(function*() {
   const { host, storage } = yield* ShellPlatform;
   const saved = yield* native('readHome', () => storage.getItem(key)).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(home)),
-    Effect.catch(() => Effect.succeed(undefined)),
+    Effect.catchTags({
+      SchemaError: () => Effect.succeed(undefined),
+      NativeFailure: (error) => Effect.as(Effect.logWarning('Home cache read failed', { operation: error.operation }), undefined),
+    }),
   );
   const data = yield* native('connect', () => host.call<Snapshot>('connect'));
   return { data, saved };
 });
 
-const persist = Effect.fnUntraced(function*(activity: Activity | undefined) {
+const persist = Effect.fn('Shell.persist')(function*(activity: Activity | undefined) {
   const { storage } = yield* ShellPlatform;
   if (!activity) return yield* native('removeHome', () => storage.removeItem(key));
   const value = yield* Schema.decodeUnknownEffect(activitySchema)(activity);
@@ -66,7 +69,9 @@ export function makeShellWork(host: Host, storage: StorageModule) {
     rememberHome(activity: Activity, previous?: Activity) {
       if (activity.kind === 'loading' || activity.kind === 'unavailable') return previous;
       const saved = activity.kind === 'ready' ? activity : undefined;
-      run(persist(saved).pipe(Effect.ignore));
+      run(persist(saved).pipe(
+        Effect.catch((error) => Effect.logWarning('Home cache write failed', { reason: error._tag })),
+      ));
       return saved;
     },
     stop() {

@@ -1,4 +1,4 @@
-import { Effect, Schema } from 'effect';
+import { Clock, Effect, Schema } from 'effect';
 import { agentRoutes, agentSessionId as sessionId, connectRequest } from './agentProtocol';
 import { friendsRoutes } from './friendsProtocol';
 
@@ -73,20 +73,16 @@ function isAgentRoute(method: Method, path: string) {
   }
 }
 
-function cancel(call: Transport, requestId: string) {
-  try {
-    void call('abort', { requestId }).catch(() => undefined);
-  } catch {
-    // A host that cannot reach the transport has no request left to cancel.
-    return undefined;
-  }
-}
+const cancel = (call: Transport, requestId: string) => Effect.tryPromise(() => call('abort', { requestId })).pipe(
+  Effect.timeout('3 seconds'),
+  Effect.catch((error) => Effect.logDebug('Transport cancellation failed', { reason: error._tag })),
+);
 
 /**
  * Sends one restricted request. Interrupting the effect aborts the native connection, so a
  * cancelled long poll never resolves into a later session.
  */
-export const send = Effect.fnUntraced(function*(
+export const send = Effect.fn('Transport.send')(function*(
   call: Transport,
   input: {
     readonly method: Method;
@@ -99,7 +95,7 @@ export const send = Effect.fnUntraced(function*(
     return yield* Effect.fail(new TransportFailure({ message: `Unsupported route: ${input.method} ${input.path}` }));
   }
   const request = yield* Schema.encodeUnknownEffect(transportRequest)({
-    requestId: `shell-${Date.now()}-${++sequence}`,
+    requestId: `shell-${yield* Clock.currentTimeMillis}-${++sequence}`,
     method: input.method,
     path: input.path,
     ...(input.sessionId === undefined ? null : { sessionId: input.sessionId }),
@@ -114,7 +110,7 @@ export const send = Effect.fnUntraced(function*(
       Schema.decodeUnknownEffect(transportReply)(reply).pipe(
         Effect.mapError((error) => new TransportFailure({ message: `Invalid transport reply: ${error.message}` })),
       ),
-    ), Effect.onInterrupt(() => Effect.sync(() => cancel(call, request.requestId))),
+    ), Effect.onInterrupt(() => cancel(call, request.requestId)),
   );
 });
 

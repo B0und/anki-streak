@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
-import { Clock, Deferred, Effect, Result, Schedule, Schema } from 'effect';
+import { type Cause, Clock, Context, Deferred, Effect, Layer, Queue, Schedule, Schema, Stream } from 'effect';
 
 import { agentPolicy } from '../src/agentPolicy';
 
@@ -12,17 +12,12 @@ export type TransferTicket = {
   readonly downloadToken: string;
 };
 
-export type AgentTransfers = {
+export class AgentTransfers extends Context.Service<AgentTransfers, {
   open(sessionId: string, kind: TransferKind, now: number): TransferTicket | null;
   handle(request: Request): Promise<Response>;
   available(sessionId: string, asset: string, now: number): boolean;
   close(sessionId: string): void;
-};
-
-type StreamEvent =
-  | { readonly kind: 'chunk'; readonly chunk: Uint8Array }
-  | { readonly kind: 'end' }
-  | { readonly kind: 'aborted' };
+}>()('anki/server/AgentTransfers') {}
 
 type Transfer = {
   readonly sessionId: string;
@@ -37,14 +32,13 @@ type Transfer = {
   downloadClaimed: boolean;
   settled: boolean;
   aborted: boolean;
-  producerDone: boolean;
-  slot: Uint8Array | null;
-  consumerWaiter: Deferred.Deferred<StreamEvent, never> | null;
-  producerWaiter: Deferred.Deferred<void, never> | null;
+  readonly chunks: Queue.Queue<Uint8Array, Cause.Done>;
   readonly cleanups: Array<() => void>;
 };
 
-class BodyReadError extends Schema.TaggedError<BodyReadError>()('BodyReadError', {}) {}
+class TransferFailure extends Schema.TaggedError<TransferFailure>()('TransferFailure', {
+  status: Schema.Literals([400, 410, 413, 499]),
+}) {}
 
 export const transferPrefix = '/v1/transfer/';
 const maxLiveTransfers = 8;
@@ -72,42 +66,11 @@ function newToken() {
   return randomBytes(32).toString('base64url');
 }
 
-export const makeTransfers = Effect.fn('makeTransfers')(function*() {
+export const transferLayer = Layer.effect(AgentTransfers, Effect.gen(function*() {
   const transfers = new Map<string, Transfer>();
   const uploads = new Map<string, Transfer>();
   const downloads = new Map<string, Transfer>();
   let disposed = false;
-
-  function wakeConsumer(transfer: Transfer) {
-    const waiter = transfer.consumerWaiter;
-    if (!waiter) return;
-    if (transfer.aborted) {
-      transfer.consumerWaiter = null;
-      resolve(waiter, { kind: 'aborted' as const });
-      return;
-    }
-    if (transfer.slot !== null) {
-      const chunk = transfer.slot;
-      transfer.slot = null;
-      transfer.consumerWaiter = null;
-      resolve(waiter, { kind: 'chunk' as const, chunk });
-      wakeProducer(transfer);
-      return;
-    }
-    if (transfer.producerDone) {
-      transfer.consumerWaiter = null;
-      resolve(waiter, { kind: 'end' as const });
-    }
-  }
-
-  function wakeProducer(transfer: Transfer) {
-    const waiter = transfer.producerWaiter;
-    if (!waiter) return;
-    if (transfer.aborted || transfer.slot === null) {
-      transfer.producerWaiter = null;
-      resolve(waiter, undefined);
-    }
-  }
 
   function settle(transfer: Transfer, ok: boolean) {
     if (transfer.settled) return;
@@ -123,60 +86,20 @@ export const makeTransfers = Effect.fn('makeTransfers')(function*() {
   function abortTransfer(transfer: Transfer) {
     if (transfer.aborted || transfer.settled) return;
     transfer.aborted = true;
-    transfer.producerDone = true;
-    transfer.slot = null;
-    wakeConsumer(transfer);
-    wakeProducer(transfer);
+    Queue.endUnsafe(transfer.chunks);
+    Queue.shutdownUnsafe(transfer.chunks);
     settle(transfer, false);
   }
-
-  function finishUpload(transfer: Transfer) {
-    if (transfer.aborted || transfer.settled) return;
-    transfer.producerDone = true;
-    wakeConsumer(transfer);
-  }
-
-  function finishDownload(transfer: Transfer) {
-    if (transfer.aborted) return;
-    settle(transfer, true);
-  }
-
-  const writeChunk = Effect.fnUntraced(function*(transfer: Transfer, chunk: Uint8Array) {
-    while (!transfer.aborted && transfer.slot !== null) {
-      const waiter = Deferred.makeUnsafe<void, never>();
-      transfer.producerWaiter = waiter;
-      yield* Deferred.await(waiter);
-    }
-    if (transfer.aborted || transfer.settled) return false;
-    transfer.slot = chunk;
-    wakeConsumer(transfer);
-    return true;
-  });
-
-  const readChunk = Effect.fnUntraced(function*(transfer: Transfer): Effect.fn.Return<StreamEvent> {
-    if (transfer.aborted) return { kind: 'aborted' };
-    if (transfer.slot !== null) {
-      const chunk = transfer.slot;
-      transfer.slot = null;
-      wakeProducer(transfer);
-      return { kind: 'chunk', chunk };
-    }
-    if (transfer.producerDone) return { kind: 'end' };
-    const waiter = Deferred.makeUnsafe<StreamEvent, never>();
-    transfer.consumerWaiter = waiter;
-    return yield* Deferred.await(waiter);
-  });
 
   function watchAbort(transfer: Transfer, signal: AbortSignal) {
     if (signal.aborted) {
       abortTransfer(transfer);
-      return () => {};
+      return;
     }
     const onAbort = () => abortTransfer(transfer);
     signal.addEventListener('abort', onAbort, { once: true });
     const cleanup = () => signal.removeEventListener('abort', onAbort);
     transfer.cleanups.push(cleanup);
-    return cleanup;
   }
 
   function sweepExpired(now: number) {
@@ -229,10 +152,7 @@ export const makeTransfers = Effect.fn('makeTransfers')(function*() {
       downloadClaimed: false,
       settled: false,
       aborted: false,
-      producerDone: false,
-      slot: null,
-      consumerWaiter: null,
-      producerWaiter: null,
+      chunks: Effect.runSync(Queue.bounded<Uint8Array, Cause.Done>(1)),
       cleanups: [],
     };
     transfers.set(sessionId, transfer);
@@ -252,7 +172,7 @@ export const makeTransfers = Effect.fn('makeTransfers')(function*() {
     if (transfer) abortTransfer(transfer);
   }
 
-  const upload = Effect.fnUntraced(function*(request: Request, token: string) {
+  const upload = Effect.fn('Transfer.upload')(function*(request: Request, token: string) {
     const now = yield* Clock.currentTimeMillis;
     const prepared = yield* Effect.sync(() => {
       if (disposed) return { kind: 'response' as const, response: empty(503) };
@@ -312,57 +232,33 @@ export const makeTransfers = Effect.fn('makeTransfers')(function*() {
     });
     if (prepared.kind === 'response') return prepared.response;
     const { transfer, length, body } = prepared;
+    watchAbort(transfer, request.signal);
+    if (transfer.aborted) return empty(410);
+    let total = 0;
+    const consume = Stream.fromReadableStream({
+      evaluate: () => body,
+      onError: () => new TransferFailure({ status: 499 }),
+    }).pipe(Stream.runForEach((chunk) => Effect.gen(function*() {
+      if (!chunk.byteLength) return;
+      total += chunk.byteLength;
+      if (total > transfer.maxBytes) return yield* new TransferFailure({ status: 413 });
+      if (total > length) return yield* new TransferFailure({ status: 400 });
+      if (!(yield* Queue.offer(transfer.chunks, chunk))) return yield* new TransferFailure({ status: 410 });
+    })));
+    const completed = Deferred.await(transfer.completed);
     return yield* Effect.gen(function*() {
-      const cleanup = watchAbort(transfer, request.signal);
+      yield* Effect.raceFirst(consume, completed);
       if (transfer.aborted) return empty(410);
-      const reader = body.getReader();
-      transfer.cleanups.push(() => {
-        if (transfer.aborted) void reader.cancel().catch(() => undefined);
-      });
-      return yield* Effect.gen(function*() {
-        let total = 0;
-        for (;;) {
-          const next = yield* Effect.result(Effect.tryPromise({
-            try: () => reader.read(),
-            catch: () => new BodyReadError(),
-          }));
-          if (Result.isFailure(next)) {
-            abortTransfer(transfer);
-            return empty(499);
-          }
-          const chunk = next.success;
-          if (chunk.done) break;
-          const value = chunk.value;
-          if (value.byteLength === 0) continue;
-          total += value.byteLength;
-          if (total > transfer.maxBytes || total > length) {
-            abortTransfer(transfer);
-            return empty(total > transfer.maxBytes ? 413 : 400);
-          }
-          if (transfer.aborted) {
-            return empty(410);
-          }
-          const accepted = yield* writeChunk(transfer, value);
-          if (!accepted) {
-            return empty(410);
-          }
-        }
-        if (transfer.aborted) return empty(410);
-        if (total === 0 || total !== length) {
-          abortTransfer(transfer);
-          return empty(400);
-        }
-        finishUpload(transfer);
-        const success = yield* Deferred.await(transfer.completed);
-        return empty(success ? 204 : 410);
-      }).pipe(Effect.ensuring(Effect.gen(function*() {
-        cleanup();
-        yield* Effect.tryPromise(() => reader.cancel()).pipe(Effect.ignore);
-      })));
-    });
+      if (total !== length) return yield* new TransferFailure({ status: 400 });
+      yield* Queue.end(transfer.chunks);
+      return empty((yield* completed) ? 204 : 410);
+    }).pipe(
+      Effect.catchTag('TransferFailure', ({ status }) => Effect.succeed(empty(status))),
+      Effect.ensuring(Effect.sync(() => abortTransfer(transfer))),
+    );
   });
 
-  const download = Effect.fnUntraced(function*(request: Request, token: string) {
+  const download = Effect.fn('Transfer.download')(function*(request: Request, token: string) {
     const now = yield* Clock.currentTimeMillis;
     const prepared = yield* Effect.sync(() => {
       if (disposed) return { kind: 'response' as const, response: empty(503) };
@@ -391,34 +287,14 @@ export const makeTransfers = Effect.fn('makeTransfers')(function*() {
     const { transfer } = prepared;
     watchAbort(transfer, request.signal);
     if (transfer.aborted) return empty(410);
-    const stream = new ReadableStream<Uint8Array>({
-      async pull(controller) {
-        const event = await Effect.runPromise(readChunk(transfer));
-        if (event.kind === 'chunk') {
-          try {
-            controller.enqueue(event.chunk);
-          } catch {
-            abortTransfer(transfer);
-          }
-        } else if (event.kind === 'end') {
-          finishDownload(transfer);
-          try {
-            controller.close();
-          } catch {
-            abortTransfer(transfer);
-          }
-        } else {
-          try {
-            controller.error();
-          } catch {
-            // The response stream is already closed.
-          }
-        }
-      },
-      cancel() {
-        abortTransfer(transfer);
-      },
-    });
+    const stream = Stream.fromQueue(transfer.chunks).pipe(
+      Stream.onEnd(Effect.gen(function*() {
+        if (transfer.aborted) return yield* new TransferFailure({ status: 410 });
+        settle(transfer, true);
+      })),
+      Stream.ensuring(Effect.sync(() => abortTransfer(transfer))),
+      Stream.toReadableStream,
+    );
     return new Response(stream, {
       status: 200,
       headers: {
@@ -429,28 +305,23 @@ export const makeTransfers = Effect.fn('makeTransfers')(function*() {
     });
   });
 
-  function handle(request: Request): Promise<Response> {
-    try {
-      const url = new URL(request.url);
-      if (!url.pathname.startsWith(transferPrefix)) return Promise.resolve(empty(404));
-      const token = url.pathname.slice(transferPrefix.length);
-      if (!token || token.includes('/')) return Promise.resolve(empty(404));
-      const method = request.method.toUpperCase();
-      let effect: Effect.Effect<Response>;
-      if (method === 'PUT') {
-        effect = upload(request, token);
-      } else if (method === 'GET') {
-        effect = download(request, token);
-      } else {
-        return Promise.resolve(empty(405, { allow: 'GET, PUT' }));
-      }
-      return Effect.runPromise(effect, { signal: request.signal }).catch(() => {
-        if (request.signal.aborted) return empty(499);
-        return empty(500);
-      });
-    } catch {
-      return Promise.resolve(empty(400));
+  const route = Effect.fn('Transfer.route')(function*(request: Request) {
+    const url = URL.parse(request.url);
+    if (!url) return empty(400);
+    if (!url.pathname.startsWith(transferPrefix)) return empty(404);
+    const token = url.pathname.slice(transferPrefix.length);
+    if (!token || token.includes('/')) return empty(404);
+    switch (request.method.toUpperCase()) {
+      case 'PUT': return yield* upload(request, token);
+      case 'GET': return yield* download(request, token);
+      default: return empty(405, { allow: 'GET, PUT' });
     }
+  });
+
+  function handle(request: Request) {
+    return Effect.runPromise(route(request).pipe(
+      Effect.tapCause(() => request.signal.aborted ? Effect.void : Effect.logError('Transfer request failed')),
+    ), { signal: request.signal }).catch(() => empty(request.signal.aborted ? 499 : 500));
   }
 
   function dispose() {
@@ -467,5 +338,5 @@ export const makeTransfers = Effect.fn('makeTransfers')(function*() {
     Effect.tap((now) => Effect.sync(() => sweepExpired(now))),
     Effect.repeat(Schedule.spaced(sweepIntervalMs)),
   ));
-  return { open, handle, available, close } satisfies AgentTransfers;
-});
+  return AgentTransfers.of({ open, handle, available, close });
+}));

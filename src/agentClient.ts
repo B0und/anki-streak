@@ -1,4 +1,4 @@
-import { Clock, Deferred, Effect, Schema } from 'effect';
+import { Clock, Deferred, Effect, Exit, FiberSet, Schema, Scope } from 'effect';
 import { createActor, setup, types } from 'xstate';
 import { agentPolicy } from './agentPolicy';
 import { AgentLoginExpired, AgentSessionConflict } from './friendsTransport';
@@ -6,7 +6,7 @@ import {
   type AgentCommand, agentSessionId, customCharacter, type CustomCharacter, phoneMessage,
   agentProtocolVersion as protocolVersion, agentRoutes as routes, theme, transparency, widgetPatch as agentPatch,
 } from './agentProtocol';
-import type { NativeFailure } from './native';
+import { native, type NativeFailure } from './native';
 import { themeOrder } from './themes';
 
 const inactivity = agentPolicy.inactivityMs;
@@ -142,7 +142,14 @@ export function makeAgentClient(options: AgentClientOptions) {
   let active = false;
   let session: string | null = null;
   let generation = 0;
-  let fiber: ReturnType<typeof Effect.runFork> | undefined;
+  const scope = Scope.makeUnsafe();
+  const jobs = Effect.runSync(FiberSet.make<unknown, never>().pipe(Scope.provide(scope)));
+  const run = Effect.runSync(FiberSet.runtime(jobs)());
+  let fiber: ReturnType<typeof run> | undefined;
+  const remove = (sessionId: string) => request('DELETE', routes.session, sessionId).pipe(
+    Effect.timeout('10 seconds'),
+    Effect.catch(() => Effect.logWarning('Agent session cleanup failed')),
+  );
   let approval: Deferred.Deferred<Decision> | undefined;
   let approved = false;
 
@@ -152,7 +159,10 @@ export function makeAgentClient(options: AgentClientOptions) {
 
   const invalidate = () => {
     active = false;
-    void guard(null).catch(() => undefined);
+    run(native('clearAgentGuard', () => guard(null)).pipe(
+      Effect.timeout('10 seconds'),
+      Effect.catch((error) => Effect.logWarning('Agent guard cleanup failed', { reason: error._tag })),
+    ));
     generation += 1;
     const ended = session;
     session = null;
@@ -161,21 +171,17 @@ export function makeAgentClient(options: AgentClientOptions) {
     return ended;
   };
 
-  const remove = (sessionId: string) => {
-    Effect.runFork(request('DELETE', routes.session, sessionId).pipe(Effect.ignore));
-  };
-
   const release = () => {
     if (!active) return;
     const ended = invalidate();
     fiber?.interruptUnsafe();
     fiber = undefined;
-    if (ended) remove(ended);
+    if (ended) run(remove(ended));
   };
 
   const abandon = () => {
     const ended = invalidate();
-    if (ended) remove(ended);
+    if (ended) run(remove(ended));
   };
 
   actor.subscribe(({ value, context }) => {
@@ -193,11 +199,11 @@ export function makeAgentClient(options: AgentClientOptions) {
   });
   actor.start();
 
-  const post = Effect.fnUntraced(function*(sessionId: string, requestId: string, result: Result) {
+  const post = Effect.fn('Agent.post')(function*(sessionId: string, requestId: string, result: Result) {
     yield* request('POST', routes.result, sessionId, { requestId, result });
   });
 
-  const dispatch = Effect.fnUntraced(function*(command: AgentCommand, sessionId: string, current: number) {
+  const dispatch = Effect.fn('Agent.dispatch')(function*(command: AgentCommand, sessionId: string, current: number) {
     if (approved === (command.kind === 'approve')) return yield* Effect.fail('unexpected-command' as const);
     if (command.deadline <= (yield* Clock.currentTimeMillis)) return yield* Effect.fail('expired-command' as const);
     switch (command.kind) {
@@ -290,7 +296,7 @@ export function makeAgentClient(options: AgentClientOptions) {
     }
   });
 
-  const poll = Effect.fnUntraced(function*(sessionId: string, current: number) {
+  const poll = Effect.fn('Agent.poll')(function*(sessionId: string, current: number) {
     while (active && current === generation) {
       const reply = yield* request('GET', routes.next, sessionId);
       if (!active || current !== generation) return;
@@ -304,12 +310,12 @@ export function makeAgentClient(options: AgentClientOptions) {
     }
   });
 
-  const cycle = Effect.fnUntraced(function*(current: number) {
+  const cycle = Effect.fn('Agent.cycle')(function*(current: number) {
     const started = yield* Clock.currentTimeMillis;
     const reply = yield* request('POST', routes.connect, undefined, { version: protocolVersion, device, images: true });
     const { sessionId, code, pairingExpiresAt, serverTime } = yield* Schema.decodeUnknownEffect(connection)(reply);
     if (!active || current !== generation) {
-      yield* request('DELETE', routes.session, sessionId).pipe(Effect.ignore);
+      yield* remove(sessionId);
       return;
     }
     session = sessionId;
@@ -330,7 +336,7 @@ export function makeAgentClient(options: AgentClientOptions) {
     generation += 1;
     const current = generation;
     actor.send({ type: 'enable' });
-    fiber = Effect.runFork(cycle(current).pipe(
+    fiber = run(cycle(current).pipe(
       Effect.catch((error) => Effect.sync(() => {
         if (current !== generation) return;
         if (Schema.is(AgentLoginExpired)(error)) {
@@ -350,6 +356,7 @@ export function makeAgentClient(options: AgentClientOptions) {
     actor.send({ type: 'end' });
     release();
     actor.stop();
+    Effect.runFork(FiberSet.awaitEmpty(jobs).pipe(Effect.ensuring(Scope.close(scope, Exit.void))));
   }
 
   function decide(value: Decision) {

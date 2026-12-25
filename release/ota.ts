@@ -97,7 +97,7 @@ const verifyPrepared = Effect.fn('Release.verifyPrepared')(function*(dir: string
   yield* verifyPreparedApk(dir, metadataFile, track, env);
 });
 
-const downloadManifests = Effect.fn('Release.downloadManifests')(function*(url: string, dir: string) {
+export const downloadManifests = Effect.fn('Release.downloadManifests')(function*(url: string, dir: string) {
   const fs = yield* FileSystem.FileSystem;
   yield* fs.makeDirectory(dir, { recursive: true });
   yield* Effect.forEach(manifests, (name) => download(new URL(name, url).href, join(dir, name)),

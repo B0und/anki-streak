@@ -1,5 +1,6 @@
 // @effect-diagnostics unstableApiUsage:off -- Pinned Bun platform services for release commands.
 import { BunRuntime, BunServices } from '@effect/platform-bun';
+import { deploy, requireCurrentBackend } from './deploy';
 import { releaseOta } from './ota';
 import { capture, ReleaseError, run } from './command';
 import { dirname, join, resolve } from 'node:path';
@@ -30,6 +31,8 @@ function usage() {
   process.stderr.write(`Usage: bun run release -- [--track ID] <target> [options]
 
 Targets:
+  status                  Show live versions and the two latest deployment snapshots
+  auto | rollback         Plan a coordinated deployment or restore the previous snapshot
   patch | minor | major   Next stable version derived from the track's latest tag
   vX.Y.Z                  Explicit stable version
   beta                    Next beta for the track's latest stable version
@@ -117,29 +120,10 @@ const { values, positionals } = parseArgs({
   },
 });
 
-const release = Effect.gen(function*() {
-  const [target] = positionals;
-  if (positionals.length !== 1 || !target) {
-    usage();
-    process.exit(1);
-  }
-  const publish = values.publish === true;
-  const skipChecks = values['skip-checks'] === true;
-  const dryRun = values['dry-run'] === true;
-  const notes = values.notes ? resolve(process.cwd(), values.notes) : undefined;
+const releaseApk = Effect.fn('Release.apk')(function*(
+  track: ReleaseTrack, target: string, publish: boolean, dryRun: boolean, skipChecks: boolean, notes: string | undefined,
+) {
   const fs = yield* FileSystem.FileSystem;
-  const config = yield* parseTracksConfigText(yield* fs.readFileString(tracksPath));
-  const track = yield* trackById(config, values.track ?? config.defaultTrack);
-  if (target === 'ota') {
-    if (notes) return yield* new ReleaseError({ message: 'OTA keeps the existing release notes; --notes is only for APK releases.' });
-    yield* releaseOta(track, { publish, dryRun, skipChecks, resume: values.resume });
-    return;
-  }
-  if (values.resume) return yield* new ReleaseError({ message: '--resume is only supported for OTA releases.' });
-  if (publish && skipChecks) {
-    return yield* new ReleaseError({ message: '--skip-checks cannot be used with --publish.' });
-  }
-
   if ((yield* git(['rev-parse', '--abbrev-ref', 'HEAD'])) !== 'main') {
     return yield* new ReleaseError({ message: 'Release from the main branch; beta releases are built from main without a separate branch.' });
   }
@@ -194,6 +178,38 @@ const release = Effect.gen(function*() {
   }).pipe(Effect.ensuring(Effect.suspend(() =>
     stable && tagged ? Effect.void : fs.writeFileString(metadataPath, originalMetadata).pipe(Effect.orDie),
   )));
+});
+
+const release = Effect.gen(function*() {
+  const [target] = positionals;
+  if (positionals.length !== 1 || !target) {
+    usage();
+    process.exit(1);
+  }
+  const publish = values.publish === true;
+  const skipChecks = values['skip-checks'] === true;
+  const dryRun = values['dry-run'] === true;
+  const notes = values.notes ? resolve(process.cwd(), values.notes) : undefined;
+  const fs = yield* FileSystem.FileSystem;
+  const config = yield* parseTracksConfigText(yield* fs.readFileString(tracksPath));
+  const track = yield* trackById(config, values.track ?? config.defaultTrack);
+  if (target === 'status' || target === 'auto' || target === 'rollback') {
+    if (skipChecks || notes || (publish && dryRun)) return yield* new ReleaseError({ message: 'Use --dry-run or --publish without --notes or --skip-checks.' });
+    return yield* deploy(track, target, publish, values.resume, (file) => releaseApk(track, 'patch', true, false, false, file));
+  }
+  if (publish && dryRun) return yield* new ReleaseError({ message: 'Choose either --publish or --dry-run.' });
+  if (publish) yield* requireCurrentBackend();
+  if (target === 'ota') {
+    if (notes) return yield* new ReleaseError({ message: 'OTA keeps the existing release notes; --notes is only for APK releases.' });
+    yield* releaseOta(track, { publish, dryRun, skipChecks, resume: values.resume });
+    return;
+  }
+  if (values.resume) return yield* new ReleaseError({ message: '--resume is only supported for OTA releases.' });
+  if (publish && skipChecks) {
+    return yield* new ReleaseError({ message: '--skip-checks cannot be used with --publish.' });
+  }
+
+  yield* releaseApk(track, target, publish, dryRun, skipChecks, notes);
 });
 
 BunRuntime.runMain(release.pipe(

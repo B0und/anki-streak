@@ -91,6 +91,34 @@ The launcher and the in-app preview share the same AndroidX Glance layout. Use t
 
 Release builds report selected Android failures to the existing Anki Streak Sentry project. Set SENTRY_DSN to use a separate project. Events include the operation, error category, version, Android API level and device model. Reports omit raw exceptions, credentials and request bodies.
 
+## Coordinated deployments
+
+Run from the repository root with a full Git checkout, authenticated GitHub CLI, and SSH access to `netcup_vps`. Use a clean, committed `main` to publish. Preview commands compare committed source only.
+
+```sh
+bun run release -- status
+bun run release -- auto --dry-run
+bun run release -- auto --publish
+bun run release -- status
+```
+
+Status reads the two newest numbered `deploy/N` tags from origin and compares them with the signed stable feed and running Docker image. Each annotated tag points to the app source including version metadata and names the backend commit. The first publication records the existing live combination as a baseline. Later unchanged runs create no tags. Never move or reuse a deployment tag.
+
+The command checks backend types and the real Friends API before deploying changed server code. It builds the Bun bundle and Docker image, stops the old container, backs up its data on the VPS, and starts the replacement with the existing environment, network and persistent volume. Failed startup restores the previous container. Active in-memory sessions end during a restart. Keep database migrations backward-compatible. The publisher checks both listeners and the public API before releasing the app. Keep the shared source list in [deploy.ts](release/deploy.ts) current when adding server imports from `src`.
+
+Interface changes use the existing signed OTA process. Native, runtime, dependency and capability changes use a new patch APK. The command waits for the signed APK workflow and verifies downloads before recording success. A backend-only deployment leaves the app version and build alone. Backend deployment pushes its source to main before the container switch so an interrupted rollout can be identified from another checkout. The final push records the deployment tag and any new app commit atomically.
+
+### Rollback and recovery
+
+```sh
+bun run release -- rollback --dry-run
+bun run release -- rollback --publish
+```
+
+Rollback requires two recorded deployments and no pending product changes. It restores the previous product source in a new commit, keeps release tooling and current version numbering, and publishes changed components through the same pipeline. Android receives a higher build or version. The database stays in place. A second rollback targets the deployment before the last rollback.
+
+If the backend succeeded but app preparation failed, rerun `auto --publish`. A running backend with matching source is skipped. For a prepared OTA use `bun run release -- auto --resume "$prepared_dir" --publish`. If publication finished but recording failed, inspect the live feed, source and backend before reconciling history. A mismatch blocks automatic publication. Only remove a stale `refs/tags/deploy-lock` after confirming the publisher stopped. The low-level build commands below do not record coordinated deployments.
+
 ## Build an APK
 
 For local Android end-to-end testing, see the [Maestro setup and flows](docs/maestro.md).
@@ -110,7 +138,7 @@ Use `bun run android` to build the unsigned release APK without the full test su
 
 Signed release APKs must stay within 40,000,000 bytes. The release size check measures the whole signed APK and requires exactly one NSH runtime (`lib/*/libnsh.so`) and its bytecode bundle (`assets/nsh/bundle.nshc`). Portraits must be unique lossless WebP files of at most 800,000 bytes each. Run `bun run check:portraits` to validate them.
 
-For a stable release on `main` that cannot ship as an OTA interface update (see [Publish signed NSH updates](#publish-signed-nsh-updates)), commit or stash all changes (including untracked source files) and use the release command:
+Use [coordinated deployments](#coordinated-deployments) for stable publication. The underlying APK commands support explicit versions and release notes on clean main:
 
 ```sh
 bun run release -- patch --dry-run

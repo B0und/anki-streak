@@ -50,3 +50,5 @@ staging_commit=$(git commit-tree "$(git write-tree)" -p "$tag_commit" -m "Stage 
 staging_ref="refs/heads/release-assets/$tag"
 previous_staging=$(git ls-remote origin "$staging_ref" | cut -f1)
 git push --force-with-lease="$staging_ref:$previous_staging" origin "$staging_commit:$staging_ref"
+
+printf "%s\n" "$staging_commit" > "dist/$tag/staging.txt"

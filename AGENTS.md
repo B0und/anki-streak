@@ -8,9 +8,11 @@ Keep repository docs focused on current behavior and procedures. Share one-off r
 
 # Releases
 
-Use OTA whenever it can deliver the change. If only NSH interface code, translations, or assets changed and the package runs on the already released runtime and host capabilities, publish a signed interface OTA on the current stable release: bump only the NSH build in `native-shell/nsh.json`, keep the app version, `versionCode`, update tag/URL, and `host/build.gradle` unchanged, upload a fresh `interface-<build>.nshpkg` to that release, rebuild/sign/verify the stable APK with the bumped metadata so it bundles the matching interface, refresh `SHA256SUMS.txt` and the stable APK on the same tag, version and `versionCode`, then replace `latest.json` and `latest.json.sig`. Do not create a newer stable APK release for an OTA-eligible change; the app checks APK releases before OTA packages and would bypass the OTA. Use `bun run release -- ota --dry-run` to check eligibility and `bun run release -- ota --publish` to prepare, publish and publicly verify the OTA plus the refreshed stable APK and checksum. Follow the [OTA publishing steps](README.md#publish-signed-nsh-updates).
+Use `bun run release -- status` to identify the current and previous deployments. For stable releases, run `bun run release -- auto --dry-run` and then `bun run release -- auto --publish` from clean, committed main. This deploys and verifies changed backend code before any app publication, skips unchanged components, and selects OTA whenever possible. Use the same command for backend-only changes. Do not bypass a failed backend check with a standalone app release.
 
-When OTA cannot deliver the change (native Android, runtime, host capability, permission, or widget-renderer changes, or a package that cannot run on the released runtime), publish a new stable GitHub release/APK and follow the [release requirements](README.md#build-an-apk) for the version bump, signing key, tag, and APK filename. Verify the public OTA package and manifests plus the refreshed APK and checksums, or the public new release and APK, are downloadable, then include the release link in the handoff. Report the exact blocker if publication fails.
+When asked to roll back, inspect status, then use `rollback --dry-run` and `rollback --publish` with the same CLI. Keep migrations backward-compatible. Never restore a production database as part of a code rollback. See [coordinated deployments](README.md#coordinated-deployments) for recovery.
+
+Verify the resulting deployment with status. Include the deployment tag and any public app release link in the handoff. Report the exact blocker and live component versions on partial failure.
 
 # Pixel ADB
 

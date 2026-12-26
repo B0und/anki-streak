@@ -38,6 +38,8 @@ ApplicationWindow {
         property string tallLayout: "current"
         property int transparency: 0
         property bool pinned: false
+        property bool positionLocked: false
+        property point position: Qt.point(1, 0)
         property string milestone: "firstReview"
         property int reviewTarget: Number(catalog.dailyGoals.reviewTarget)
         property int newTarget: Number(catalog.dailyGoals.newTarget)
@@ -90,22 +92,54 @@ ApplicationWindow {
         visible: options.pinned
         title: "Anki Streak"
         color: "transparent"
-        width: face.implicitWidth + 40
-        height: face.implicitHeight + 40
+        width: screen.width
+        height: screen.height
         flags: Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
         Layer.Window.layer: Layer.Window.LayerBottom
         Layer.Window.anchors: Layer.Window.AnchorRight | Layer.Window.AnchorTop
+                            | Layer.Window.AnchorLeft | Layer.Window.AnchorBottom
         Layer.Window.exclusionZone: 0
         Layer.Window.keyboardInteractivity: Layer.Window.KeyboardInteractivityNone
         Layer.Window.scope: "anki-streak"
+        // A fixed Wayland coordinate space keeps the cursor over the same point during a drag.
+        // Hyprland ends a fast drag if the pointer outruns a moving input region.
+        readonly property rect hitArea: move.active || (tap.pressed && !options.positionLocked)
+            ? Qt.rect(0, 0, width, height) : Qt.rect(face.x, face.y, face.width, face.height)
+        onHitAreaChanged: backend.widgetMask(widget, hitArea)
         StudyCard {
             id: face
             characters: app.characters
-            anchors.centerIn: parent
             study: app.study
             prefs: options
-            TapHandler { onTapped: app.activate(false) }
-            HoverHandler { cursorShape: Qt.PointingHandCursor }
+            readonly property int insetX: Math.min(20, Math.max(0, (widget.width - width) / 2))
+            readonly property int insetY: Math.min(20, Math.max(0, (widget.height - height) / 2))
+            readonly property int travelX: Math.max(0, widget.width - width - 2 * insetX)
+            readonly property int travelY: Math.max(0, widget.height - height - 2 * insetY)
+            function offset(fraction, travel, delta) {
+                const value = Math.round(fraction * travel + delta)
+                if (value <= 16) return 0
+                if (value >= travel - 16) return travel
+                return value
+            }
+            x: insetX + offset(options.position.x, travelX, move.active ? move.persistentTranslation.x : 0)
+            y: insetY + offset(options.position.y, travelY, move.active ? move.persistentTranslation.y : 0)
+            TapHandler { id: tap; onTapped: app.activate(false) }
+            HoverHandler { cursorShape: options.positionLocked ? Qt.PointingHandCursor : Qt.OpenHandCursor }
+            DragHandler {
+                id: move
+                enabled: !options.positionLocked
+                target: null
+                cursorShape: Qt.ClosedHandCursor
+                onActiveChanged: {
+                    if (active) return
+                    const x = face.offset(options.position.x, face.travelX, persistentTranslation.x)
+                    const y = face.offset(options.position.y, face.travelY, persistentTranslation.y)
+                    options.position = Qt.point(face.travelX ? x / face.travelX : options.position.x,
+                                                face.travelY ? y / face.travelY : options.position.y)
+                    persistentTranslation = Qt.vector2d(0, 0)
+                    options.sync()
+                }
+            }
         }
     }
     Rectangle {
@@ -198,6 +232,20 @@ ApplicationWindow {
                         id: preview
                         anchors.centerIn: parent
                         characters: app.characters; study: app.study; prefs: options
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Toggle {
+                        text: labels.lockPosition
+                        checked: options.positionLocked
+                        onToggled: options.positionLocked = checked
+                    }
+                    Item { Layout.fillWidth: true }
+                    ActionButton {
+                        text: labels.resetPosition
+                        enabled: !options.positionLocked
+                        onClicked: options.position = Qt.point(1, 0)
                     }
                 }
                 GridLayout {

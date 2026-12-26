@@ -212,6 +212,10 @@ msgid "Leaderboard"
 msgstr "Таблица лидеров"
 
 #: src/desktopMessages.ts
+msgid "Lock position"
+msgstr "Закрепить положение"
+
+#: src/desktopMessages.ts
 msgid "Milestone"
 msgstr "Повод для награды"
 
@@ -262,6 +266,10 @@ msgstr "Удалить"
 #: src/desktopMessages.ts
 msgid "Remove this friend?"
 msgstr "Удалить друга?"
+
+#: src/desktopMessages.ts
+msgid "Reset position"
+msgstr "Сбросить положение"
 
 #: src/desktopMessages.ts
 msgid "Restart now"

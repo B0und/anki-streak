@@ -212,6 +212,10 @@ msgid "Leaderboard"
 msgstr "Leaderboard"
 
 #: src/desktopMessages.ts
+msgid "Lock position"
+msgstr "Lock position"
+
+#: src/desktopMessages.ts
 msgid "Milestone"
 msgstr "Milestone"
 
@@ -262,6 +266,10 @@ msgstr "Remove"
 #: src/desktopMessages.ts
 msgid "Remove this friend?"
 msgstr "Remove this friend?"
+
+#: src/desktopMessages.ts
+msgid "Reset position"
+msgstr "Reset position"
 
 #: src/desktopMessages.ts
 msgid "Restart now"

@@ -30,9 +30,15 @@ run `desktop/build/anki-streak`.
    opens the `anki` command from your session PATH. Under **Settings → Review queue**,
    choose which decks count toward clearing the queue.
 3. Open **Widget**, choose a character and a layout for each size, and enable
-   **Show on desktop** or run `anki-streak --widget`. Click the card
-   to reopen the app. Closing the window leaves a pinned widget running.
+   **Show on desktop** or run `anki-streak --widget`. Closing the window leaves
+   a pinned widget running.
    Use Ctrl+Q to quit.
+
+Drag the pinned card to move it within its display. Near an edge it snaps into
+place with a small gap. The position is saved across restarts and adjusts when
+you switch sizes. Click without dragging to reopen the app. In **Widget**, turn
+on **Lock position** to prevent dragging. Unlock it and choose **Reset position**
+to return to the top right.
 
 For login startup, add `~/.local/bin/anki-streak --widget` to KDE Autostart
 or your Hyprland autostart commands, using the full path to the executable.

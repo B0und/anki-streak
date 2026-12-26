@@ -17,6 +17,8 @@ export const desktopMessages = {
   refresh: msg`Refresh`,
   offline: msg`Open Anki with AnkiConnect enabled, then refresh.`,
   widget: msg`Widget`,
+  lockPosition: msg`Lock position`,
+  resetPosition: msg`Reset position`,
   pinned: msg`Show on desktop`,
   character: msg`Character`,
   compact: msg`Compact`,

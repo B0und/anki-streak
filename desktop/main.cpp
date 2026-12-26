@@ -11,6 +11,7 @@
 #include <QQmlContext>
 #include <QSettings>
 #include <QQuickStyle>
+#include <QQuickWindow>
 #include <QtConcurrent>
 
 extern "C" char *streak_evaluate(const char *);
@@ -89,6 +90,12 @@ class Desktop : public QObject {
         });
     }
     QJsonObject labels;
+    Q_INVOKABLE void widgetMask(QQuickWindow *window, const QRect &card) {
+        if (window && !card.isEmpty()) {
+            window->setMask(QRegion(card));
+            window->update(); // Commit the Wayland input region even if the card did not move.
+        }
+    }
     Q_INVOKABLE bool openAnki() { return QProcess::startDetached("anki", QStringList{}); }
     Q_INVOKABLE void restart() {
         auto bus = QDBusConnection::sessionBus();

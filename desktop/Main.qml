@@ -39,6 +39,8 @@ ApplicationWindow {
         property int transparency: 0
         property bool pinned: false
         property bool positionLocked: false
+        property size compactSize: Qt.size(0, 0)
+        property size tallSize: Qt.size(0, 0)
         property point position: Qt.point(1, 0)
         property string milestone: "firstReview"
         property int reviewTarget: Number(catalog.dailyGoals.reviewTarget)
@@ -101,45 +103,13 @@ ApplicationWindow {
         Layer.Window.exclusionZone: 0
         Layer.Window.keyboardInteractivity: Layer.Window.KeyboardInteractivityNone
         Layer.Window.scope: "anki-streak"
-        // A fixed Wayland coordinate space keeps the cursor over the same point during a drag.
-        // Hyprland ends a fast drag if the pointer outruns a moving input region.
-        readonly property rect hitArea: move.active || (tap.pressed && !options.positionLocked)
-            ? Qt.rect(0, 0, width, height) : Qt.rect(face.x, face.y, face.width, face.height)
-        onHitAreaChanged: backend.widgetMask(widget, hitArea)
-        StudyCard {
+        WidgetPlacement {
             id: face
             characters: app.characters
             study: app.study
             prefs: options
-            readonly property int insetX: Math.min(20, Math.max(0, (widget.width - width) / 2))
-            readonly property int insetY: Math.min(20, Math.max(0, (widget.height - height) / 2))
-            readonly property int travelX: Math.max(0, widget.width - width - 2 * insetX)
-            readonly property int travelY: Math.max(0, widget.height - height - 2 * insetY)
-            function offset(fraction, travel, delta) {
-                const value = Math.round(fraction * travel + delta)
-                if (value <= 16) return 0
-                if (value >= travel - 16) return travel
-                return value
-            }
-            x: insetX + offset(options.position.x, travelX, move.active ? move.persistentTranslation.x : 0)
-            y: insetY + offset(options.position.y, travelY, move.active ? move.persistentTranslation.y : 0)
-            TapHandler { id: tap; onTapped: app.activate(false) }
-            HoverHandler { cursorShape: options.positionLocked ? Qt.PointingHandCursor : Qt.OpenHandCursor }
-            DragHandler {
-                id: move
-                enabled: !options.positionLocked
-                target: null
-                cursorShape: Qt.ClosedHandCursor
-                onActiveChanged: {
-                    if (active) return
-                    const x = face.offset(options.position.x, face.travelX, persistentTranslation.x)
-                    const y = face.offset(options.position.y, face.travelY, persistentTranslation.y)
-                    options.position = Qt.point(face.travelX ? x / face.travelX : options.position.x,
-                                                face.travelY ? y / face.travelY : options.position.y)
-                    persistentTranslation = Qt.vector2d(0, 0)
-                    options.sync()
-                }
-            }
+            onOpenApp: app.activate(false)
+            onHitAreaChanged: backend.widgetMask(widget, hitArea)
         }
     }
     Rectangle {
@@ -226,22 +196,37 @@ ApplicationWindow {
                 }
                 Rectangle {
                     Layout.fillWidth: true
-                    implicitHeight: preview.implicitHeight + 36
+                    readonly property real fit: Math.min(1, (width - 24) / face.width, 270 / face.height)
+                    implicitHeight: face.height * fit + 36
                     color: app.colors.background; radius: 16
                     StudyCard {
                         id: preview
+                        readonly property real factor: Math.min(face.width / implicitWidth, face.height / implicitHeight)
+                        width: face.width / factor
+                        height: face.height / factor
+                        scale: factor * parent.fit
                         anchors.centerIn: parent
                         characters: app.characters; study: app.study; prefs: options
                     }
                 }
-                RowLayout {
+                GridLayout {
                     Layout.fillWidth: true
+                    columns: parent.width < 520 ? 2 : 4
                     Toggle {
+                        Layout.columnSpan: parent.columns === 2 ? 2 : 1
                         text: labels.lockPosition
                         checked: options.positionLocked
                         onToggled: options.positionLocked = checked
                     }
-                    Item { Layout.fillWidth: true }
+                    Item { Layout.fillWidth: true; visible: parent.columns === 4 }
+                    ActionButton {
+                        text: labels.resetSize
+                        enabled: !options.positionLocked && face.saved.width > 0
+                        onClicked: {
+                            if (options.tall) options.tallSize = Qt.size(0, 0)
+                            else options.compactSize = Qt.size(0, 0)
+                        }
+                    }
                     ActionButton {
                         text: labels.resetPosition
                         enabled: !options.positionLocked

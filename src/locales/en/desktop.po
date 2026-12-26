@@ -272,6 +272,10 @@ msgid "Reset position"
 msgstr "Reset position"
 
 #: src/desktopMessages.ts
+msgid "Reset size"
+msgstr "Reset size"
+
+#: src/desktopMessages.ts
 msgid "Restart now"
 msgstr "Restart now"
 

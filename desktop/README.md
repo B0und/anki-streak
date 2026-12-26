@@ -34,11 +34,14 @@ run `desktop/build/anki-streak`.
    a pinned widget running.
    Use Ctrl+Q to quit.
 
-Drag the pinned card to move it within its display. Near an edge it snaps into
-place with a small gap. The position is saved across restarts and adjusts when
-you switch sizes. Click without dragging to reopen the app. In **Widget**, turn
-on **Lock position** to prevent dragging. Unlock it and choose **Reset position**
-to return to the top right.
+Hover over the pinned card and drag any of the four corner handles to resize
+it. Compact and Tall remember their sizes separately across restarts. Drag
+the middle to move the card within its display. It snaps near the edges.
+Click without dragging to reopen the app.
+
+In **Widget**, **Lock position** prevents both moving and resizing. Unlock it
+to use **Reset size** for the selected layout or **Reset position** to move
+the card back to the top right.
 
 For login startup, add `~/.local/bin/anki-streak --widget` to KDE Autostart
 or your Hyprland autostart commands, using the full path to the executable.

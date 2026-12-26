@@ -97,6 +97,12 @@ const boundsSchema = Schema.Struct({
   size: Schema.Literals(['compact', 'tall']),
   id: Schema.Int,
 });
+export const progressSchema = Schema.Struct({
+  awards: Schema.Array(Schema.String),
+  completed: nonNegative,
+  remaining: nonNegative,
+  interval: nonNegative,
+});
 const activitySchema = Schema.Struct({
   kind: Schema.Literals(['ready', 'loading', 'unavailable', 'missing', 'permission', 'unsupported']),
   streak: Schema.optionalKey(nonNegative),
@@ -104,12 +110,7 @@ const activitySchema = Schema.Struct({
   newToday: Schema.optionalKey(nonNegative),
   dueReviews: Schema.optionalKey(nonNegative),
   queueCleared: Schema.optionalKey(Schema.Boolean),
-  progress: Schema.optionalKey(Schema.Struct({
-    awards: Schema.Array(Schema.String),
-    completed: nonNegative,
-    remaining: nonNegative,
-    interval: nonNegative,
-  })),
+  progress: Schema.optionalKey(progressSchema),
   activeExclusions: Schema.optionalKey(Schema.Array(Schema.String)),
   configuredExclusions: Schema.optionalKey(Schema.Array(Schema.String)),
   dailyReviewed: Schema.optionalKey(nonNegative),

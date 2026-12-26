@@ -12,8 +12,18 @@ ApplicationWindow {
     minimumWidth: 440
     minimumHeight: 460
     visible: !widgetOnly
+    header: TabBar {
+        id: tabs
+        TabButton { text: labels.progress }
+        TabButton { text: labels.friends }
+        TabButton { text: labels.agent }
+        TabButton { text: labels.updates }
+    }
+    property var characters: catalog.characters
+    readonly property string paletteId: characters[options.character]?.palette
+        ?? (catalog.palettes[options.character] ? options.character : "miku")
     SystemPalette { id: systemColors }
-    readonly property var colors: catalog.palettes[options.character].app[
+    readonly property var colors: catalog.palettes[paletteId].app[
         systemColors.window.hslLightness < 0.5 ? "dark" : "light"]
     color: colors.background
     palette.window: colors.background
@@ -40,6 +50,7 @@ ApplicationWindow {
         property int streakTarget: catalog.policy.streakTarget
         property string excludedIds: ""
         property bool notifications: false
+        property bool automatic: true
     }
     readonly property var excluded: options.excludedIds ? options.excludedIds.split(",") : []
     function refresh(force) {
@@ -57,6 +68,7 @@ ApplicationWindow {
         }
     }
     Component.onCompleted: {
+        online.start()
         if (widgetOnly) options.pinned = true
         refresh(false)
     }
@@ -68,7 +80,11 @@ ApplicationWindow {
     }
     Connections {
         target: backend
-        function onUpdated(result) { app.study = result; app.busy = false }
+        function onUpdated(result) {
+            app.study = result
+            app.busy = false
+            services.send({action: "study", study: {kind: result.kind, streak: result.streak, clock: result.clock}})
+        }
         function onRequested(widget) { app.activate(widget) }
     }
     Timer { interval: 60000; repeat: true; running: true; onTriggered: app.refresh(false) }
@@ -90,6 +106,7 @@ ApplicationWindow {
         Layer.Window.scope: "anki-streak"
         StudyCard {
             id: face
+            characters: app.characters
             anchors.centerIn: parent
             study: app.study
             prefs: options
@@ -97,7 +114,22 @@ ApplicationWindow {
             HoverHandler { cursorShape: Qt.PointingHandCursor }
         }
     }
+    Online {
+        id: online
+        anchors.fill: parent
+        visible: tab !== 0
+        tab: tabs.currentIndex
+        prefs: options
+        characters: app.characters
+        foreground: app.visible && app.visibility !== Window.Minimized
+        onPortraitsChanged: items => {
+            const all = Object.assign({}, catalog.characters)
+            for (const item of items) all[item.id] = item
+            app.characters = all
+        }
+    }
     ScrollView {
+        visible: tabs.currentIndex === 0
         anchors.fill: parent
         contentWidth: availableWidth
         ColumnLayout {
@@ -112,7 +144,7 @@ ApplicationWindow {
                     Label { text: labels.progress; font.pixelSize: 24; font.bold: true; Layout.fillWidth: true }
                     Button { text: app.busy ? labels.refreshing : labels.refresh; enabled: !app.busy; onClicked: app.refresh(true) }
                 }
-                StudyCard { Layout.alignment: Qt.AlignHCenter; study: app.study; prefs: options }
+                StudyCard { characters: app.characters; Layout.alignment: Qt.AlignHCenter; study: app.study; prefs: options }
                 Label {
                     visible: app.study.kind === "unavailable"
                     Layout.fillWidth: true
@@ -158,11 +190,11 @@ ApplicationWindow {
                     Label { text: labels.character }
                     ComboBox {
                         Layout.fillWidth: true
-                        model: Object.keys(catalog.characters)
+                        model: Object.keys(app.characters)
                         currentIndex: model.indexOf(options.character)
-                        displayText: catalog.characters[options.character].name
-                        delegate: ItemDelegate { required property string modelData; width: parent.width; text: catalog.characters[modelData].name }
-                        onActivated: options.character = model[currentIndex]
+                        displayText: app.characters[options.character]?.name ?? ""
+                        delegate: ItemDelegate { required property string modelData; width: parent.width; text: app.characters[modelData].name }
+                        onActivated: { options.character = model[currentIndex]; online.config() }
                     }
                     Label { text: labels.layout }
                     ColumnLayout {
@@ -185,7 +217,7 @@ ApplicationWindow {
                         }
                     }
                     Label { text: labels.transparency }
-                    Slider { Layout.fillWidth: true; to: 100; stepSize: 5; value: options.transparency; onMoved: options.transparency = value }
+                    Slider { Layout.fillWidth: true; to: 100; stepSize: 5; value: options.transparency; onMoved: { options.transparency = value; online.config() } }
                     Label { text: labels.milestone }
                     ComboBox {
                         Layout.fillWidth: true

@@ -253,7 +253,6 @@ msgstr "Back to step 1"
 
 #: native-shell/Agent.tsx
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Background transparency"
 msgstr "Background transparency"
 
@@ -283,7 +282,6 @@ msgid "Changes from your agent apply to the widget right away."
 msgstr "Changes from your agent apply to the widget right away."
 
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Character"
 msgstr "Character"
 
@@ -333,7 +331,6 @@ msgid "Code expired. Linked agents can still connect. End the session and enable
 msgstr "Code expired. Linked agents can still connect. End the session and enable Agent mode again for a new code."
 
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Compact"
 msgstr "Compact"
 
@@ -456,33 +453,22 @@ msgid "Custom character"
 msgstr "Custom character"
 
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Daily Focus"
 msgstr "Daily Focus"
 
-#: src/desktopMessages.ts
-msgid "Daily new-card target"
-msgstr "Daily new-card target"
-
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Daily Progress"
 msgstr "Daily Progress"
 
 #: native-shell/App.tsx
 #: native-shell/Settings.tsx
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Daily quests"
 msgstr "Daily quests"
 
 #: native-shell/App.tsx
 msgid "Daily quests give you something to aim for. Over time, your study streak earns permanent achievements."
 msgstr "Daily quests give you something to aim for. Over time, your study streak earns permanent achievements."
-
-#: src/desktopMessages.ts
-msgid "Daily review target"
-msgstr "Daily review target"
 
 #: native-shell/Settings.tsx
 msgid "Dark"
@@ -576,7 +562,6 @@ msgid "Finish a day’s due reviews."
 msgstr "Finish a day’s due reviews."
 
 #: native-shell/Settings.tsx
-#: src/desktopMessages.ts
 msgid "Finish due reviews"
 msgstr "Finish due reviews"
 
@@ -586,7 +571,6 @@ msgstr "First review"
 
 #: native-shell/App.tsx
 #: native-shell/Settings.tsx
-#: src/desktopMessages.ts
 msgid "First review of the day"
 msgstr "First review of the day"
 
@@ -712,7 +696,6 @@ msgid "Later"
 msgstr "Later"
 
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Layout"
 msgstr "Layout"
 
@@ -760,12 +743,10 @@ msgid "MCP server URL"
 msgstr "MCP server URL"
 
 #: native-shell/Settings.tsx
-#: src/desktopMessages.ts
 msgid "Milestone"
 msgstr "Milestone"
 
 #: native-shell/Settings.tsx
-#: src/desktopMessages.ts
 msgid "Milestone target"
 msgstr "Milestone target"
 
@@ -863,10 +844,6 @@ msgstr "Open Accessibility settings and try to turn on “Anki Streak automatic 
 msgid "Open Accessibility settings, turn on “Anki Streak automatic refresh”, then tap Allow. Your widget will update as soon as AnkiDroid opens or closes."
 msgstr "Open Accessibility settings, turn on “Anki Streak automatic refresh”, then tap Allow. Your widget will update as soon as AnkiDroid opens or closes."
 
-#: src/desktopMessages.ts
-msgid "Open Anki with AnkiConnect enabled, then refresh."
-msgstr "Open Anki with AnkiConnect enabled, then refresh."
-
 #: native-shell/Home.tsx
 msgid "Open AnkiDroid"
 msgstr "Open AnkiDroid"
@@ -909,7 +886,6 @@ msgstr "Profile and invites"
 
 #: native-shell/App.tsx
 #: native-shell/Settings.tsx
-#: src/desktopMessages.ts
 msgid "Progress"
 msgstr "Progress"
 
@@ -931,7 +907,6 @@ msgstr "Recent activity"
 
 #: native-shell/Settings.tsx
 #: native-shell/Social.tsx
-#: src/desktopMessages.ts
 msgid "Refresh"
 msgstr "Refresh"
 
@@ -997,12 +972,10 @@ msgid "Review goal · {count}"
 msgstr "Review goal · {count}"
 
 #: native-shell/Home.tsx
-#: src/desktopMessages.ts
 msgid "Review history"
 msgstr "Review history"
 
 #: native-shell/Settings.tsx
-#: src/desktopMessages.ts
 msgid "Review queue"
 msgstr "Review queue"
 
@@ -1056,7 +1029,6 @@ msgid "Selected reviews complete"
 msgstr "Selected reviews complete"
 
 #: native-shell/Settings.tsx
-#: src/desktopMessages.ts
 msgid "Send a notification"
 msgstr "Send a notification"
 
@@ -1081,10 +1053,6 @@ msgstr "Settings"
 #: native-shell/Social.tsx
 msgid "Share invite link"
 msgstr "Share invite link"
-
-#: src/desktopMessages.ts
-msgid "Show on desktop"
-msgstr "Show on desktop"
 
 #: native-shell/Social.tsx
 msgid "Sign in to compare streaks with friends."
@@ -1137,12 +1105,10 @@ msgid "Still blocked? Go back to step 2"
 msgstr "Still blocked? Go back to step 2"
 
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Streak First"
 msgstr "Streak First"
 
 #: native-shell/Settings.tsx
-#: src/desktopMessages.ts
 msgid "Streak interval in days"
 msgstr "Streak interval in days"
 
@@ -1159,7 +1125,6 @@ msgid "Study history, friends and account settings stay private."
 msgstr "Study history, friends and account settings stay private."
 
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Study Pulse"
 msgstr "Study Pulse"
 
@@ -1180,7 +1145,6 @@ msgid "System"
 msgstr "System"
 
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Tall"
 msgstr "Tall"
 
@@ -1340,7 +1304,6 @@ msgstr "When you reach it"
 #: native-shell/App.tsx
 #: native-shell/Settings.tsx
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Widget"
 msgstr "Widget"
 

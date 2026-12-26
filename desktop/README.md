@@ -42,4 +42,26 @@ including edits or syncs to earlier days. After a disconnect, reopen Anki and
 refresh or wait for the next poll. The app stores preferences and a snapshot
 under `$XDG_CONFIG_HOME/AnkiStreak` (normally `~/.config/AnkiStreak`).
 English and Russian follow your system locale. Desktop notifications are
-opt-in. Friends, Agent mode and the signed app updater are Android-only.
+opt-in.
+
+## Friends and Agent mode
+
+Keep Bun available on the desktop session PATH. Anki Streak starts the
+bundled TypeScript clients as a child process. Closing the app stops them.
+
+Open **Friends**, sign in with Google and choose a display name to share your
+streak. Create a one-use invite link or paste someone else's link, check the
+name and confirm. Use the same tab to manage friends, sign out or delete your
+account. See [desktop sign-in](login.md) for setup.
+
+Open **Agent mode** and sign in. A leaderboard profile is optional. Enable
+the session, pair your [MCP client](../README.md#agent-mode) and approve the
+named client in Anki Streak. The client can read widget appearance, change
+the character and transparency, upload portraits and request sample previews.
+Hiding or minimizing the app ends the session even when the widget stays pinned.
+
+## Updates
+
+The **Updates** tab controls automatic downloads and lets you check manually.
+Install a verified update and restart from this tab. The executable must be
+writable by your user. See [signed Linux releases](updates.md).

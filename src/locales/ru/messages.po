@@ -253,7 +253,6 @@ msgstr "Вернуться к шагу 1"
 
 #: native-shell/Agent.tsx
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Background transparency"
 msgstr "Прозрачность фона"
 
@@ -283,7 +282,6 @@ msgid "Changes from your agent apply to the widget right away."
 msgstr "Изменения агента сразу применяются к виджету."
 
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Character"
 msgstr "Персонаж"
 
@@ -333,7 +331,6 @@ msgid "Code expired. Linked agents can still connect. End the session and enable
 msgstr "Срок действия кода истёк. Привязанные агенты могут подключаться. Для нового кода завершите сеанс и включите режим агента снова."
 
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Compact"
 msgstr "Компактный"
 
@@ -456,33 +453,22 @@ msgid "Custom character"
 msgstr "Свой персонаж"
 
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Daily Focus"
 msgstr "Фокус на сегодня"
 
-#: src/desktopMessages.ts
-msgid "Daily new-card target"
-msgstr "Новых карточек в день"
-
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Daily Progress"
 msgstr "Прогресс за день"
 
 #: native-shell/App.tsx
 #: native-shell/Settings.tsx
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Daily quests"
 msgstr "Ежедневные задания"
 
 #: native-shell/App.tsx
 msgid "Daily quests give you something to aim for. Over time, your study streak earns permanent achievements."
 msgstr "Ежедневные задания помогают выбрать цель, а серии занятий открывают достижения."
-
-#: src/desktopMessages.ts
-msgid "Daily review target"
-msgstr "Повторов в день"
 
 #: native-shell/Settings.tsx
 msgid "Dark"
@@ -576,7 +562,6 @@ msgid "Finish a day’s due reviews."
 msgstr "Заверши все повторы за день."
 
 #: native-shell/Settings.tsx
-#: src/desktopMessages.ts
 msgid "Finish due reviews"
 msgstr "Завершение повторов на сегодня"
 
@@ -586,7 +571,6 @@ msgstr "Первое повторение"
 
 #: native-shell/App.tsx
 #: native-shell/Settings.tsx
-#: src/desktopMessages.ts
 msgid "First review of the day"
 msgstr "Первая карточка за день"
 
@@ -712,7 +696,6 @@ msgid "Later"
 msgstr "Позже"
 
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Layout"
 msgstr "Макет"
 
@@ -760,12 +743,10 @@ msgid "MCP server URL"
 msgstr "Адрес MCP-сервера"
 
 #: native-shell/Settings.tsx
-#: src/desktopMessages.ts
 msgid "Milestone"
 msgstr "Повод для награды"
 
 #: native-shell/Settings.tsx
-#: src/desktopMessages.ts
 msgid "Milestone target"
 msgstr "Значение цели"
 
@@ -863,10 +844,6 @@ msgstr "Откройте «Специальные возможности» и п
 msgid "Open Accessibility settings, turn on “Anki Streak automatic refresh”, then tap Allow. Your widget will update as soon as AnkiDroid opens or closes."
 msgstr "Откройте «Специальные возможности», включите «Автообновление Anki Streak» и нажмите «Разрешить». Виджет будет обновляться сразу при открытии или закрытии AnkiDroid."
 
-#: src/desktopMessages.ts
-msgid "Open Anki with AnkiConnect enabled, then refresh."
-msgstr "Откройте Anki с включённым AnkiConnect и обновите данные."
-
 #: native-shell/Home.tsx
 msgid "Open AnkiDroid"
 msgstr "Открыть AnkiDroid"
@@ -909,7 +886,6 @@ msgstr "Профиль и приглашения"
 
 #: native-shell/App.tsx
 #: native-shell/Settings.tsx
-#: src/desktopMessages.ts
 msgid "Progress"
 msgstr "Прогресс"
 
@@ -931,7 +907,6 @@ msgstr "Последние действия"
 
 #: native-shell/Settings.tsx
 #: native-shell/Social.tsx
-#: src/desktopMessages.ts
 msgid "Refresh"
 msgstr "Обновить"
 
@@ -997,12 +972,10 @@ msgid "Review goal · {count}"
 msgstr "Повторения · {count}"
 
 #: native-shell/Home.tsx
-#: src/desktopMessages.ts
 msgid "Review history"
 msgstr "История занятий"
 
 #: native-shell/Settings.tsx
-#: src/desktopMessages.ts
 msgid "Review queue"
 msgstr "Очередь повторений"
 
@@ -1056,7 +1029,6 @@ msgid "Selected reviews complete"
 msgstr "Выбранные повторы завершены"
 
 #: native-shell/Settings.tsx
-#: src/desktopMessages.ts
 msgid "Send a notification"
 msgstr "Присылать уведомление"
 
@@ -1081,10 +1053,6 @@ msgstr "Настройки"
 #: native-shell/Social.tsx
 msgid "Share invite link"
 msgstr "Поделиться ссылкой"
-
-#: src/desktopMessages.ts
-msgid "Show on desktop"
-msgstr "Показывать на рабочем столе"
 
 #: native-shell/Social.tsx
 msgid "Sign in to compare streaks with friends."
@@ -1137,12 +1105,10 @@ msgid "Still blocked? Go back to step 2"
 msgstr "Всё ещё блокирует? Вернуться к шагу 2"
 
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Streak First"
 msgstr "Серия на первом плане"
 
 #: native-shell/Settings.tsx
-#: src/desktopMessages.ts
 msgid "Streak interval in days"
 msgstr "Интервал в днях"
 
@@ -1159,7 +1125,6 @@ msgid "Study history, friends and account settings stay private."
 msgstr "История занятий, друзья и настройки аккаунта остаются закрытыми."
 
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Study Pulse"
 msgstr "Пульс занятий"
 
@@ -1180,7 +1145,6 @@ msgid "System"
 msgstr "Системный"
 
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Tall"
 msgstr "Высокий"
 
@@ -1340,7 +1304,6 @@ msgstr "При достижении цели"
 #: native-shell/App.tsx
 #: native-shell/Settings.tsx
 #: native-shell/Widget.tsx
-#: src/desktopMessages.ts
 msgid "Widget"
 msgstr "Виджет"
 

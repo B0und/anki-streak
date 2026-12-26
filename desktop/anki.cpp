@@ -111,13 +111,7 @@ QJsonObject readAnki(const QJsonObject &prefs, const QString &saved, bool force,
             queries.append(findCards(policy["ratedDaysAgoPrefix"].toString() + QString::number(day)));
         return queries;
     };
-    const auto firstDay = actions.size();
     const bool live = force || saved.isEmpty();
-    if (live) {
-        const auto history = historyQueries(1, policy["historyWeeks"].toInt() * 7 - 1);
-        for (auto query : history)
-            actions.append(query);
-    }
     const auto replies = batch(actions);
     QJsonObject observed{{"today", count(replies[0])},
                          {"newToday", count(replies[1])},
@@ -129,12 +123,13 @@ QJsonObject readAnki(const QJsonObject &prefs, const QString &saved, bool force,
     QJsonObject history;
     if (live) {
         QJsonArray days;
-        for (auto i = firstDay; i < replies.size(); ++i)
-            days.append(count(replies[i]));
-        while (!days.contains(0)) {
-            for (const auto &cards : batch(historyQueries(days.size() + 1, 32))) {
+        const int required = policy["historyWeeks"].toInt() * 7 - 1;
+        while (days.size() < required || !days.contains(0)) {
+            const int remaining = required - days.size();
+            const auto length = remaining > 0 ? qMin(remaining, 32) : 32;
+            for (const auto &cards : batch(historyQueries(days.size() + 1, length))) {
                 days.append(count(cards));
-                if (days.last() == 0)
+                if (days.size() >= required && days.last() == 0)
                     break;
             }
         }

@@ -10,14 +10,14 @@ type Invoke<Result> = (name: string, args: unknown) => Effect.Effect<Result>;
 
 const instructions = [
   'Check get_connection_status before any operation.',
-  'If unavailable, ask the user to open Anki Streak → Settings → Agent mode, enable it and keep the app open. Wait for them.',
-  'If awaiting approval, ask them to approve your client on the phone and wait. Never ask for their pairing code.',
+  'If unavailable, ask the user to enable Agent mode in Anki Streak (under Settings on Android) and keep the app open. Wait for them.',
+  'If awaiting approval, ask them to approve your client on the device and wait. Never ask for their pairing code.',
   'Check again after approval and after each read. Use a fresh readiness token for each edit.',
-  'If the ready phone lacks create_character, ask the user to update Anki Streak before importing images.',
+  'If the ready device lacks create_character, ask the user to update Anki Streak before importing images.',
   'For custom portraits read get_character_requirements. Check ready before each upload, preview, creation and widget update.',
   'PUT the raw image immediately to each uploadUrl. GET each preview downloadUrl immediately. Never print transfer URLs.',
   'Creating a character saves it privately. Use update_widget_settings separately to activate it only with user permission.',
-  'Only report saved values confirmed by the phone. For an unknown outcome reconnect and read back before proposing another edit.',
+  'Only report saved values confirmed by the device. For an unknown outcome reconnect and read back before proposing another edit.',
 ].join(' ');
 
 export const serveMcp = Effect.fn('serveMcp')(function*<Result>(request: Request, invoke: Invoke<Result>) {
@@ -38,7 +38,7 @@ export const serveMcp = Effect.fn('serveMcp')(function*<Result>(request: Request
   const mutation = { sessionId: id, requestId: id, readinessToken: id };
   const asset = z.string().regex(/^[A-Za-z0-9_-]{32}$/u);
   server.registerTool('get_character_requirements', {
-    description: 'Learn how to prepare a portrait and import it into an approved phone.',
+    description: 'Learn how to prepare a portrait and import it into an approved device.',
     inputSchema: z.strictObject({}), annotations: { readOnlyHint: true },
   }, () => ({ content: [{ type: 'text', text: JSON.stringify({
     formats: ['PNG', 'JPEG', 'WebP'], edgePixels: [agentPolicy.minEdge, agentPolicy.maxEdge], maxBytesPerImage: agentPolicy.maxPortraitBytes,
@@ -58,7 +58,7 @@ export const serveMcp = Effect.fn('serveMcp')(function*<Result>(request: Request
     inputSchema: z.strictObject({ ...mutation, theme, transparency, happy: z.boolean() }),
   }, (args) => call('preview_widget', args));
   server.registerTool('get_connection_status', {
-    description: 'Ask the phone for approval or confirm it is ready for one operation.',
+    description: 'Ask the device for approval or confirm it is ready for one operation.',
     inputSchema: z.strictObject({}),
   }, () => call('get_connection_status', {}));
   server.registerTool('get_widget_settings', {

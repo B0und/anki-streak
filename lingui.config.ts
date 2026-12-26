@@ -7,10 +7,13 @@ export default defineConfig({
   catalogs: [{
     path: '<rootDir>/src/locales/{locale}/messages',
     include: ['src', 'native-shell'],
-    exclude: ['src/widgetMessages.ts', 'src/locales/**', 'native-shell/generated/**', 'native-shell/.nsh/**'],
+    exclude: ['src/desktopMessages.ts', 'src/widgetMessages.ts', 'src/locales/**', 'native-shell/generated/**', 'native-shell/.nsh/**'],
   }, {
     path: '<rootDir>/src/locales/{locale}/widget',
     include: ['src/widgetMessages.ts'],
+  }, {
+    path: '<rootDir>/src/locales/{locale}/desktop',
+    include: ['src/desktopMessages.ts'],
   }],
   compileNamespace: 'ts',
   format: formatter({ lineNumbers: false }),

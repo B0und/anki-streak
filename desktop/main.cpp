@@ -1,3 +1,4 @@
+#include "Services.h"
 #include "anki.h"
 #include <QDBusConnection>
 #include <QDBusInterface>
@@ -46,6 +47,7 @@ class Desktop : public QObject {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "com.ankistreak.Desktop")
     QFutureWatcher<QJsonObject> watcher;
+    const QString executable = QCoreApplication::applicationFilePath();
     QSettings settings;
     QJsonObject current;
     bool pending = false;
@@ -87,6 +89,14 @@ class Desktop : public QObject {
         });
     }
     QJsonObject labels;
+    Q_INVOKABLE void restart() {
+        auto bus = QDBusConnection::sessionBus();
+        bus.unregisterService("com.ankistreak.Desktop");
+        if (QProcess::startDetached(executable, QStringList{}))
+            QCoreApplication::quit();
+        else
+            bus.registerService("com.ankistreak.Desktop");
+    }
     Q_INVOKABLE void refresh(QJsonObject prefs, bool force) {
         prefs.insert("lastNotificationDay", settings.value("lastNotificationDay").toString());
         if (watcher.isRunning()) {
@@ -129,9 +139,11 @@ int main(int argc, char **argv) {
     const auto catalog = QJsonDocument::fromJson(file.readAll()).object();
     const QString locale = QLocale().language() == QLocale::Russian ? "ru" : "en";
     desktop.labels = catalog[locale].toObject();
+    Services services;
     QQmlApplicationEngine engine;
     auto context = engine.rootContext();
     context->setContextProperty("backend", &desktop);
+    context->setContextProperty("services", &services);
     context->setContextProperty("catalog", catalog);
     context->setContextProperty("labels", desktop.labels);
     context->setContextProperty("widgetOnly", widget);

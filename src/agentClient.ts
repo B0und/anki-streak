@@ -257,7 +257,7 @@ export function makeAgentClient(options: AgentClientOptions) {
           const character = yield* Schema.decodeUnknownEffect(customCharacter)(value);
           options.created(character);
           return { status: 'applied' as const, theme: character.id };
-        }).pipe(Effect.catch(() => Effect.succeed({ status: 'failed' as const, message: 'Phone could not process the image.' })));
+        }).pipe(Effect.catch(() => Effect.succeed({ status: 'failed' as const, message: 'Device could not process the image.' })));
         record(result.status === 'failed' ? 'failed' : command.kind);
         yield* post(sessionId, command.requestId, result);
         return;

@@ -12,7 +12,7 @@ snapshot and QML component. No separate daemon, timer service or Plasma fork.
 | streak-core | Pure Rust. Validate refresh, progress and fallback requests, choose history, compute the study day, streak, averages, exclusions, queue completion, milestones and reward decisions. |
 | Android | Read AnkiDroid, call Rust through JNI, persist the returned snapshot, publish Glance widgets, route accessibility events and post allowed notifications. |
 | Linux | Query AnkiConnect on loopback, pass observations to the same Rust library, persist per-user settings and snapshot, render the app and widget. |
-| UI and assets | Use Lingui catalogs for English and Russian. Share widget copy, palettes and portrait files at build time. Keep Android account, permissions, launcher and updater integrations platform-specific. |
+| UI and assets | Use Lingui catalogs for English and Russian. Share widget copy, palettes and portrait files at build time. Share the Friends and Agent clients and release-check actor. Keep credentials, permissions, launcher and binary installation platform-specific. |
 
 The JSON contract carries an explicit clock, settings before and after the
 provider read, observations and saved or live history. Preserve the existing
@@ -22,10 +22,12 @@ until a real incompatible change requires version negotiation.
 
 ## Migration order and gates
 
-1. Try the pinned NSH mixed package with Glance. Replace the Gradle host only
-   when a generated host can load its AndroidX dependencies, services, launcher
-   aliases and existing platform integrations. Otherwise retain the working host
-   and link Rust independently so background work never needs an NSH view.
+1. Keep the Gradle host for Glance, Credential Manager, native calls, links and
+   signed interface trials. Link Rust independently so background work needs no
+   NSH view. Give only the selected launcher alias a launcher entry. If switching
+   to the generated host, use its AppActivity as the default icon, start with
+   aliases disabled, then switch the enabled component when a character changes.
+   Route deep links independently of a component that can be disabled.
 2. Compare the Rust implementation with the old TypeScript on rollover, offsets,
    long streaks, stale reads, exclusions, rewards and failure recovery before
    retiring the old calculator. Build both Android ABIs and the Linux library.
@@ -37,7 +39,12 @@ until a real incompatible change requires version negotiation.
    Read only from AnkiConnect. Refresh periodically while running and on demand.
    Show connection failures and allow recovery without restarting. Keep user
    preferences local. Do not copy or open a live collection database.
-5. Verify the installed Android app and launcher on an isolated emulator,
+5. Run the existing Friends and Agent clients in an app-owned Bun child process
+   over private pipes. Only the account adapter handles credentials. Require
+   explicit approval for each Agent session and render previews from sample data.
+   Check for signed Linux releases while the app window is open. Ask before
+   replacing the executable and restarting.
+6. Verify the installed Android app and launcher on an isolated emulator,
    including a cold refresh, reward delivery, persisted settings and upgrades.
    Run the formal publication model, repository checks, release size and
    signature checks. Exercise the desktop app with Anki open and closed, inspect

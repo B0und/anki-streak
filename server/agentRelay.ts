@@ -303,7 +303,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
     if (!flight || !flight.transfer || now < flight.deadline) return;
     session.inFlight = null;
     session.lastSeen = now;
-    settleTransfer(session, flight, false, 'The phone did not finish the transfer in time.');
+    settleTransfer(session, flight, false, 'The device did not finish the transfer in time.');
     resolve(flight.deferred, { ok: false, reason: 'expired' });
   }
 
@@ -636,7 +636,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
         session.inFlight = null;
         resolve(flight.deferred, { ok: false, reason: 'expired' });
         if (flight.transfer) {
-          settleTransfer(session, flight, false, 'The transfer expired before the phone replied.');
+          settleTransfer(session, flight, false, 'The transfer expired before the device replied.');
           return 409;
         }
         closeSession(session);
@@ -848,8 +848,8 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
     });
     if (prepared.kind === 'result') return prepared.result;
     return yield* awaitFlight(prepared.session, prepared.flight, {
-      timeout: 'The phone did not reply. Reconnect before reading again.',
-      closed: 'The session ended before the phone replied.',
+      timeout: 'The device did not reply. Reconnect before reading again.',
+      closed: 'The session ended before the device replied.',
     });
   });
 
@@ -897,7 +897,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
       ) {
         return {
           kind: 'result' as const,
-          result: { status: 'rejected' as const, message: 'Custom characters are not supported by this phone.' },
+          result: { status: 'rejected' as const, message: 'Custom characters are not supported by this device.' },
         };
       }
       if (session.requests.size >= maxRequests) {
@@ -1130,7 +1130,7 @@ export const makeAgentRelay = Effect.fn('makeAgentRelay')(function*(options: Age
     });
     if (prepared.kind === 'result') return prepared.result;
     const result = yield* awaitFlight(prepared.session, prepared.flight, {
-      timeout: 'The phone did not reply. Reconnect and check the character list before trying again.',
+      timeout: 'The device did not reply. Reconnect and check the character list before trying again.',
       closed: 'The session ended after dispatch. Reconnect and check the character list before trying again.',
     });
     if (result.status === 'applied') {

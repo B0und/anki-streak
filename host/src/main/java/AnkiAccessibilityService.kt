@@ -70,7 +70,7 @@ class AnkiAccessibilityService : AccessibilityService() {
     notifyStateChanged()
     foregroundPackage = null
     cancelLeaveRefresh()
-    Study.refresh(this) { _, _ -> }
+    Study.refresh(this, trigger = Study.Trigger.RECONNECT) { _, _ -> }
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {

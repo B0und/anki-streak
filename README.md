@@ -2,6 +2,8 @@
 
 A study companion and widget for Android and [Linux desktops](desktop/README.md) running KDE Plasma or Omarchy on Wayland. The stable companion UI uses Native Shell (NSH). Your chosen character looks sad until you answer a card in AnkiDroid, then smiles. Choose a widget layout to highlight your reviews, streak, or review history.
 
+On KDE Plasma and Omarchy, see [Linux setup](desktop/README.md) for AnkiConnect, desktop pinning, Friends, Agent mode and signed updates. The Android instructions below use AnkiDroid.
+
 ## Add the widget
 
 1. Install Anki Streak on the same phone as AnkiDroid 2.24 or later.
@@ -42,9 +44,9 @@ See [Google sign-in with Turso](docs/turso-oauth.md#run-the-leaderboard-server) 
 
 ## Agent mode
 
-Use OpenCode or another desktop MCP client to add a character, preview both moods or change your widget’s character and background transparency. Your phone must be open and connected for every change. The agent can see widget appearance and sample previews. It has no access to study history, friends or account controls.
+Use OpenCode or another desktop MCP client to add a character, preview both moods or change your widget’s character and background transparency. Keep Anki Streak open and connected on the device whose widget you want to change. The agent can see widget appearance and sample previews. It has no access to study history, friends or account controls.
 
-1. Open **Settings → Agent mode** and sign in. You can skip creating a Friends profile.
+1. Open **Settings → Agent mode** on Android or **Agent mode** on Linux and sign in. You can skip creating a Friends profile.
 2. Enable Agent mode. Keep Anki Streak in the foreground.
 3. Add `https://192.145.45.73/mcp` to a Streamable HTTP client with OAuth and a loopback callback. For OpenCode, merge this entry into your configuration and run `opencode mcp auth anki-streak`.
 
@@ -60,8 +62,8 @@ Use OpenCode or another desktop MCP client to add a character, preview both mood
 }
 ```
 
-4. On your computer, check the page address starts with `https://192.145.45.73/`. Enter your phone’s one-time code there within five minutes. Never send the code to a chat.
-5. Ask your agent to “Set my character to Emilia and background transparency to 50%.” Approve the named client on your phone. The agent checks that your phone is ready before each change.
+4. On your computer, check the page address starts with `https://192.145.45.73/`. Enter the app’s one-time code there within five minutes. Never send the code to a chat.
+5. Ask your agent to “Set my character to Emilia and background transparency to 50%.” Approve the named client in Anki Streak. The agent checks that the device is ready before each change.
 
 End the session at any time or switch away from the app. There’s no queue for later. On your next session the linked client needs your approval again. Hosted clients that require a public OAuth callback aren't supported yet.
 

@@ -89,7 +89,7 @@ internal object Study {
     return if (currentReady(appContext, data)) data else JSONObject().put("kind","loading")
   }
   private val callbacks = mutableListOf<(JSONObject,Boolean) -> Unit>()
-  enum class Trigger { WIDGET, APP, ANKI }
+  enum class Trigger { WIDGET, APP, ANKI, RECONNECT }
   private val triggers = mutableSetOf<Trigger>()
 
   fun refresh(context: Context, force: Boolean = false, trigger: Trigger = Trigger.WIDGET, done: (JSONObject,Boolean) -> Unit) {
@@ -120,7 +120,7 @@ internal object Study {
           callbacks.clear(); rebuild = false; triggers.clear()
         }
       }
-      val eventOnly = batch.singleOrNull() == Trigger.ANKI
+      val eventOnly = batch.all { it == Trigger.ANKI || it == Trigger.RECONNECT }
       val ticket = publication.begin()
       val fresh = runCatching {
         StudyReader(app).readActivity(full)
@@ -181,7 +181,7 @@ internal object Study {
       runCatching {
         app.settings.edit().putString("last-review-activity", policy.getString("snapshot"))
           .putLong("lastCheck", System.currentTimeMillis()).apply()
-        if (batch.singleOrNull() != Trigger.WIDGET) policy.optJSONObject("reward")?.let {
+        if (Trigger.APP in batch || Trigger.ANKI in batch) policy.optJSONObject("reward")?.let {
           val labels = app.widgetLabels()
           Rewards(app).record(it, Trigger.ANKI in batch, labels.getString("rewardToast"), labels.getString("cheers"), labels.getString("rewards"))
         }

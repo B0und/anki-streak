@@ -12,7 +12,10 @@ const git = (...args: string[]) => capture(['git', ...args]);
 const backend = (...args: string[]) => ['bash', 'release/backend.sh', ...args];
 const shared = ['src/agentPolicy.ts', 'src/agentProtocol.ts', 'src/friendsProtocol.ts', 'src/themes.ts'];
 const server = ['server', ':(exclude)server/e2e', ':(exclude)server/*.md'];
-const app = [...nativeInputs, 'src', 'native-shell', 'lingui.config.ts', 'tsconfig.json'];
+const app = [
+  ...nativeInputs, 'src', 'native-shell', 'lingui.config.ts', 'tsconfig.json',
+  ':(exclude)src/desktopMessages.ts', ':(exclude)src/locales/*/desktop.*',
+];
 type RuntimePin = { file: string; version: string };
 type RuntimePinSpec = { file: string; pattern: RegExp; label?: string; optional?: boolean };
 const allMatches = (pattern: RegExp, text: string) =>

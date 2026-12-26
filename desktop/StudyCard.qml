@@ -4,8 +4,10 @@ Item {
     id: card
     required property var study
     required property var prefs
-    readonly property var theme: catalog.themes[prefs.character]
-    readonly property var portrait: catalog.characters[prefs.character]
+    required property var characters
+    readonly property var portrait: characters[prefs.character] ?? characters.miku
+    readonly property var theme: catalog.themes[portrait.palette ?? prefs.character] ?? catalog.themes.miku
+    property bool happy: ready && study.today > 0
     readonly property bool ready: study.kind === "ready"
     readonly property string layout: prefs.tall ? prefs.tallLayout : prefs.compactLayout
     readonly property bool pulse: layout === "studyPulse"
@@ -40,7 +42,8 @@ Item {
         anchors.bottomMargin: card.footer
         height: parent.height - anchors.bottomMargin - 6
         width: parent.width * 0.48
-        source: "qrc:/" + (card.ready && card.study.today > 0 ? card.portrait.happy : card.portrait.waiting) + ".webp"
+        readonly property string asset: card.happy ? card.portrait.happy : card.portrait.waiting
+        source: card.portrait.palette ? asset : "qrc:/" + asset + ".webp"
         fillMode: Image.PreserveAspectFit
         verticalAlignment: Image.AlignBottom
         mipmap: true
@@ -54,7 +57,7 @@ Item {
         Text {
             width: parent.width
             color: card.ink
-            font.pixelSize: card.pulse ? 50 : 58
+            font.pixelSize: card.height < 150 ? 39 : card.pulse ? 50 : 58
             font.bold: true
             fontSizeMode: Text.HorizontalFit
             minimumPixelSize: 24

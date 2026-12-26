@@ -60,10 +60,7 @@ Item {
     StudyCard {
         id: card
         study: frame.study; prefs: frame.prefs; characters: frame.characters
-        transformOrigin: Item.TopLeft
-        scale: Math.min(frame.width / implicitWidth, frame.height / implicitHeight)
-        width: frame.width / scale
-        height: frame.height / scale
+        anchors.fill: parent
     }
     Repeater {
         model: !frame.prefs.positionLocked && (hover.hovered || drag.active) ? 4 : 0

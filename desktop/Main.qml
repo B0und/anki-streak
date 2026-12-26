@@ -200,11 +200,8 @@ ApplicationWindow {
                     implicitHeight: face.height * fit + 36
                     color: app.colors.background; radius: 16
                     StudyCard {
-                        id: preview
-                        readonly property real factor: Math.min(face.width / implicitWidth, face.height / implicitHeight)
-                        width: face.width / factor
-                        height: face.height / factor
-                        scale: factor * parent.fit
+                        width: Math.round(face.width * parent.fit)
+                        height: Math.round(face.height * parent.fit)
                         anchors.centerIn: parent
                         characters: app.characters; study: app.study; prefs: options
                     }

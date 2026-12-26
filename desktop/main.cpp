@@ -69,7 +69,7 @@ class Desktop : public QObject {
             }
             const auto policy = result.take("policy").toObject();
             if (policy.contains("snapshot")) {
-                const auto profile = result.take("profile").toString();
+                const auto profile = result.value("profile").toString();
                 if (profile != settings.value("profile").toString())
                     settings.remove("lastNotificationDay");
                 settings.setValue("profile", profile);

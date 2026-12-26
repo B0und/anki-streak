@@ -46,6 +46,7 @@ ApplicationWindow {
         property int reviewTarget: Number(catalog.dailyGoals.reviewTarget)
         property int newTarget: Number(catalog.dailyGoals.newTarget)
         property int streakTarget: catalog.policy.streakTarget
+        property string friendsProfile: ""
         property string excludedIds: ""
         property bool notifications: false
         property bool automatic: true
@@ -81,7 +82,7 @@ ApplicationWindow {
         function onUpdated(result) {
             app.study = result
             app.busy = false
-            services.send({action: "study", study: {kind: result.kind, streak: result.streak, clock: result.clock}})
+            online.updateStudy()
         }
         function onRequested(widget) { app.activate(widget) }
     }
@@ -324,6 +325,7 @@ ApplicationWindow {
         }
         Online {
             id: online
+            study: app.study
             anchors.fill: parent
             visible: ["friends", "agent", "settings"].includes(screen)
             preferences: preferencesPage

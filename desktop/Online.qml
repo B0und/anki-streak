@@ -8,6 +8,9 @@ ScrollView {
     required property string heading
     required property Component preferences
     clip: true
+    required property var study
+    readonly property string activeProfile: study.kind === "ready" ? study.profile ?? "" : ""
+    readonly property bool sharing: !!activeProfile && activeProfile === prefs.friendsProfile
     required property var prefs
     required property bool foreground
     required property var characters
@@ -26,6 +29,16 @@ ScrollView {
     readonly property bool connected: !["off", "disconnected"].includes(agent.status)
     contentWidth: availableWidth
     function send(action, value = "") { services.send({ action, value }) }
+    function updateStudy() {
+        // Clear the cached report too, since profile edits can include a streak.
+        services.send({ action: "study", study: sharing
+            ? {kind: study.kind, streak: study.streak, clock: study.clock} : {kind: "loading"} })
+    }
+    function shareCurrent() {
+        prefs.friendsProfile = activeProfile
+        prefs.sync()
+        updateStudy()
+    }
     function friends(action, value = "") {
         if (busy) return
         busy = true
@@ -52,6 +65,9 @@ ScrollView {
         busy = false
         failure = value.failure ?? ""
         if (value.signedOut) {
+            prefs.friendsProfile = ""
+            prefs.sync()
+            updateStudy()
             signedIn = false
             board = null
             invite = ""
@@ -176,7 +192,7 @@ ScrollView {
                     ActionButton {
                         Layout.alignment: Qt.AlignHCenter
                         text: labels.signIn; enabled: !page.busy; highlighted: true
-                        onClicked: page.friends("signin")
+                        onClicked: { page.shareCurrent(); page.friends("signin") }
                     }
                 }
             }
@@ -189,23 +205,32 @@ ScrollView {
                     Label { text: labels.leaderboard; font.bold: true; Layout.fillWidth: true }
                     ActionButton { text: labels.refresh; onClicked: page.friends("load") }
                 }
+                RowLayout {
+                    visible: !!page.activeProfile && !page.sharing
+                    Label { text: labels.sharingPaused; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                    ActionButton { text: labels.shareProfile; onClicked: page.shareCurrent() }
+                }
                 Repeater {
-                    model: page.board?.me ? [page.board.me, ...page.board.friends].sort((a,b) =>
-                        (b.report?.streak ?? -1) - (a.report?.streak ?? -1)) : []
-                    RowLayout {
+                    model: page.board?.scores ?? []
+                    ColumnLayout {
+                        id: entry
                         required property var modelData
-                        required property int index
+                        readonly property var friend: modelData.friend
                         Layout.fillWidth: true
-                        Label {
-                            Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText
-                            font.bold: !parent.modelData.id
-                            text: (parent.index + 1) + ". " + parent.modelData.name
-                        }
-                        Label { text: parent.modelData.report ? labels.widgetStreak.replace("{count}", parent.modelData.report.streak) : "–" }
-                        ActionButton {
-                            visible: !!parent.modelData.id
-                            text: labels.remove
-                            onClicked: page.confirm("remove", parent.modelData.id, parent.modelData.name)
+                        Label { visible: !!entry.modelData.heading; text: labels[entry.modelData.heading] ?? ""; font.bold: true }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label {
+                                Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText
+                                font.bold: entry.friend.id === "me"
+                                text: (entry.modelData.rank ? entry.modelData.rank + ". " : "") + entry.friend.name
+                            }
+                            Label { text: entry.friend.report ? labels.widgetStreak.replace("{count}", entry.friend.report.streak) : "–" }
+                            ActionButton {
+                                visible: entry.friend.id !== "me"
+                                text: labels.remove
+                                onClicked: page.confirm("remove", entry.friend.id, entry.friend.name)
+                            }
                         }
                     }
                 }

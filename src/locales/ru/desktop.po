@@ -232,6 +232,10 @@ msgid "No friends yet."
 msgstr "Друзей пока нет."
 
 #: src/desktopMessages.ts
+msgid "Older streaks"
+msgstr "Устаревшие серии"
+
+#: src/desktopMessages.ts
 msgid "Open Anki with AnkiConnect enabled, then refresh."
 msgstr "Откройте Anki с включённым AnkiConnect и обновите данные."
 
@@ -312,6 +316,10 @@ msgid "Settings"
 msgstr "Настройки"
 
 #: src/desktopMessages.ts
+msgid "Share this profile’s streak"
+msgstr "Делиться серией профиля"
+
+#: src/desktopMessages.ts
 msgid "Show on desktop"
 msgstr "Показывать на рабочем столе"
 
@@ -338,6 +346,10 @@ msgstr "Серия на первом плане"
 #: src/desktopMessages.ts
 msgid "Streak interval in days"
 msgstr "Интервал в днях"
+
+#: src/desktopMessages.ts
+msgid "Streak sharing is paused for this Anki profile."
+msgstr "Для этого профиля Anki отправка серии приостановлена."
 
 #: src/desktopMessages.ts
 msgid "Study now"
@@ -380,6 +392,10 @@ msgid "Updates"
 msgstr "Обновления"
 
 #: src/desktopMessages.ts
+msgid "Waiting for streaks"
+msgstr "Ждём данные о сериях"
+
+#: src/desktopMessages.ts
 msgid "Waiting for your agent"
 msgstr "Ждём агента"
 
@@ -390,3 +406,11 @@ msgstr "Виджет"
 #: src/desktopMessages.ts
 msgid "You’re up to date."
 msgstr "Установлена последняя версия."
+
+#: src/desktopMessages.ts
+msgid "Your login expired. To make sure your agents are unlinked, sign in again and sign out online."
+msgstr "Срок действия сеанса истёк. Чтобы отвязать агентов, войдите снова и выйдите при подключении к интернету."
+
+#: src/desktopMessages.ts
+msgid "Your session expired. Sign in again."
+msgstr "Срок действия сеанса истёк. Войдите снова."

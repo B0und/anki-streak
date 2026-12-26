@@ -1,4 +1,6 @@
-import type { Board, Friend } from './state';
+import type { friendsBoard } from './friendsProtocol';
+type Board = typeof friendsBoard.Type;
+type Friend = Board['friends'][number];
 type Score = { friend: Friend; rank?: number; heading?: string };
 export function scores(board: Board | undefined, you: string) {
   if (!board) return [];

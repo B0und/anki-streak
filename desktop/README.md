@@ -65,6 +65,11 @@ streak. Create a one-use invite link or paste someone else's link, check the
 name and confirm. Use the same screen to manage friends, sign out or delete your
 account. See [desktop sign-in](login.md) for setup.
 
+Sharing follows the Anki profile active at sign-in. Switching profiles pauses
+reporting. Switch back to resume, or choose **Share this profile’s streak** in
+**Friends** to change the linked profile. Use the same button if you signed in
+before connecting Anki or upgraded from a version without profile linking.
+
 Open **Agent mode** and sign in. A leaderboard profile is optional. Enable
 the session, pair your [MCP client](../README.md#agent-mode) and approve the
 named client in Anki Streak. The client can read widget appearance, change

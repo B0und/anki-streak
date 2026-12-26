@@ -232,6 +232,10 @@ msgid "No friends yet."
 msgstr "No friends yet."
 
 #: src/desktopMessages.ts
+msgid "Older streaks"
+msgstr "Older streaks"
+
+#: src/desktopMessages.ts
 msgid "Open Anki with AnkiConnect enabled, then refresh."
 msgstr "Open Anki with AnkiConnect enabled, then refresh."
 
@@ -312,6 +316,10 @@ msgid "Settings"
 msgstr "Settings"
 
 #: src/desktopMessages.ts
+msgid "Share this profile’s streak"
+msgstr "Share this profile’s streak"
+
+#: src/desktopMessages.ts
 msgid "Show on desktop"
 msgstr "Show on desktop"
 
@@ -338,6 +346,10 @@ msgstr "Streak First"
 #: src/desktopMessages.ts
 msgid "Streak interval in days"
 msgstr "Streak interval in days"
+
+#: src/desktopMessages.ts
+msgid "Streak sharing is paused for this Anki profile."
+msgstr "Streak sharing is paused for this Anki profile."
 
 #: src/desktopMessages.ts
 msgid "Study now"
@@ -380,6 +392,10 @@ msgid "Updates"
 msgstr "Updates"
 
 #: src/desktopMessages.ts
+msgid "Waiting for streaks"
+msgstr "Waiting for streaks"
+
+#: src/desktopMessages.ts
 msgid "Waiting for your agent"
 msgstr "Waiting for your agent"
 
@@ -390,3 +406,11 @@ msgstr "Widget"
 #: src/desktopMessages.ts
 msgid "You’re up to date."
 msgstr "You’re up to date."
+
+#: src/desktopMessages.ts
+msgid "Your login expired. To make sure your agents are unlinked, sign in again and sign out online."
+msgstr "Your login expired. To make sure your agents are unlinked, sign in again and sign out online."
+
+#: src/desktopMessages.ts
+msgid "Your session expired. Sign in again."
+msgstr "Your session expired. Sign in again."

@@ -3,6 +3,7 @@ import { Effect, Schema } from 'effect';
 import { makeAgentClient, type AgentView } from '../src/agentClient';
 import { agentRequest, runFriends, reportActivity, inviteCodeFromLink, friendInviteLink } from '../src/friendsClient';
 import { native } from '../src/native';
+import { scores } from '../src/scores';
 import { themes } from '../src/themes';
 import { watchReleases } from '../src/watchReleases';
 import { createImages } from './images';
@@ -43,10 +44,10 @@ function disconnect() {
   emit('agent', { status: 'off' });
 }
 
-function logout() {
+function logout(failure = 'unauthorized') {
   signedIn = false;
   disconnect();
-  emit('friends', { signedOut: true });
+  emit('friends', { signedOut: true, failure });
 }
 
 function connect() {
@@ -118,8 +119,15 @@ async function handle({ action, value = '', id, theme, transparency, study }: Re
   if (['signout', 'forget', 'delete'].includes(action)) disconnect();
   const code = action === 'preview' ? inviteCodeFromLink(value.trim()) ?? value.trim() : value;
   const reply = await Effect.runPromise(runFriends(call, action, code, activity));
-  if ('signedOut' in reply) return logout();
+  if ('signedOut' in reply) {
+    if (action === 'signout' && 'expired' in reply && reply.expired) return logout('signoutExpired');
+    return logout(['signout', 'forget', 'delete'].includes(action) ? '' : 'unauthorized');
+  }
   if ('friends' in reply || ('signedIn' in reply && reply.signedIn)) signedIn = true;
+  if ('friends' in reply) {
+    emit('friends', { ...reply, scores: scores(reply, reply.me?.name ?? '') });
+    return;
+  }
   emit('friends', 'code' in reply ? { link: friendInviteLink(reply.code) }
     : 'name' in reply ? { ...reply, invite: code } : reply);
 }

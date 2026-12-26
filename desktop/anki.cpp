@@ -137,6 +137,8 @@ QJsonObject readAnki(const QJsonObject &prefs, const QString &saved, bool force,
     } else {
         history["saved"] = saved;
     }
+    if (batch({action("getActiveProfile")}).first().toString() != activeProfile)
+        throw std::runtime_error("Anki profile changed during refresh");
     return {{"phase", "refresh"},
             {"force", force},
             {"started", started},

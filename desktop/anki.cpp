@@ -69,8 +69,7 @@ QJsonObject studyClock() {
             {"changes", 0}};
 }
 
-QJsonObject readAnki(const QJsonObject &prefs, const QString &saved, bool force, QJsonObject &decks,
-                     QString &profile) {
+QJsonObject readAnki(const QJsonObject &prefs, QJsonObject &decks, QString &profile) {
     static const auto policy = queries();
     const auto excluded = prefs["excluded"].toArray();
     auto settings = prefs;
@@ -85,7 +84,6 @@ QJsonObject readAnki(const QJsonObject &prefs, const QString &saved, bool force,
         throw std::runtime_error("Missing Anki profile");
     if (activeProfile != profile) {
         profile = activeProfile;
-        force = true;
         settings.remove("lastNotificationDay");
     }
     const auto names = info[1].toObject();
@@ -111,7 +109,6 @@ QJsonObject readAnki(const QJsonObject &prefs, const QString &saved, bool force,
             queries.append(findCards(policy["ratedDaysAgoPrefix"].toString() + QString::number(day)));
         return queries;
     };
-    const bool live = force || saved.isEmpty();
     const auto replies = batch(actions);
     QJsonObject observed{{"today", count(replies[0])},
                          {"newToday", count(replies[1])},
@@ -120,30 +117,25 @@ QJsonObject readAnki(const QJsonObject &prefs, const QString &saved, bool force,
     if (!active.isEmpty())
         observed["includedToday"] = count(replies[4]);
 
-    QJsonObject history;
-    if (live) {
-        QJsonArray days;
-        const int required = policy["historyWeeks"].toInt() * 7 - 1;
-        while (days.size() < required || !days.contains(0)) {
-            const int remaining = required - days.size();
-            const auto length = remaining > 0 ? qMin(remaining, 32) : 32;
-            for (const auto &cards : batch(historyQueries(days.size() + 1, length))) {
-                days.append(count(cards));
-                if (days.size() >= required && days.last() == 0)
-                    break;
-            }
+    // AnkiConnect has no collection change counter. Sync can backfill any earlier day.
+    QJsonArray days;
+    const int required = policy["historyWeeks"].toInt() * 7 - 1;
+    while (days.size() < required || !days.contains(0)) {
+        const int remaining = required - days.size();
+        const auto length = remaining > 0 ? qMin(remaining, 32) : 32;
+        for (const auto &cards : batch(historyQueries(days.size() + 1, length))) {
+            days.append(count(cards));
+            if (days.size() >= required && days.last() == 0)
+                break;
         }
-        history["live"] = days;
-    } else {
-        history["saved"] = saved;
     }
     if (batch({action("getActiveProfile")}).first().toString() != activeProfile)
         throw std::runtime_error("Anki profile changed during refresh");
     return {{"phase", "refresh"},
-            {"force", force},
+            {"force", true},
             {"started", started},
             {"finished", snapshot()},
             {"knownDecks", QJsonArray::fromStringList(decks.keys())},
             {"observed", observed},
-            {"history", history}};
+            {"history", QJsonObject{{"live", days}}}};
 }

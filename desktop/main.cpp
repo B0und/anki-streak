@@ -26,12 +26,12 @@ static QJsonObject evaluate(const QJsonObject &request) {
     return result;
 }
 
-static QJsonObject refreshStudy(QJsonObject prefs, QString saved, bool force, QString profile) {
+static QJsonObject refreshStudy(QJsonObject prefs, QString saved, QString profile) {
     QJsonObject decks;
     try {
-        auto result = evaluate(readAnki(prefs, saved, force, decks, profile));
+        auto result = evaluate(readAnki(prefs, decks, profile));
         if (result["kind"] == "loading")
-            result = evaluate(readAnki(prefs, saved, true, decks, profile));
+            result = evaluate(readAnki(prefs, decks, profile));
         if (result["kind"] == "ready") {
             prefs.remove("excluded");
             result["progress"] = evaluate({{"phase", "progress"}, {"activity", result}, {"prefs", prefs}});
@@ -115,7 +115,7 @@ class Desktop : public QObject {
             return;
         }
         current = prefs;
-        watcher.setFuture(QtConcurrent::run(refreshStudy, prefs, settings.value("snapshot").toString(), force,
+        watcher.setFuture(QtConcurrent::run(refreshStudy, prefs, settings.value("snapshot").toString(),
                                             settings.value("profile").toString()));
     }
   public slots:

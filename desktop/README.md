@@ -47,10 +47,10 @@ For login startup, add `~/.local/bin/anki-streak --widget` to KDE Autostart
 or your Hyprland autostart commands, using the full path to the executable.
 The app does not edit your desktop configuration.
 
-The app reads the active profile through AnkiConnect once a minute while
-running. It never opens the collection database. **Refresh** reloads history,
-including edits or syncs to earlier days. After a disconnect, reopen Anki and
-refresh or wait for the next poll. The app stores preferences and a snapshot
+The app reads the active profile and review history through AnkiConnect once
+a minute. It never opens the collection database. Sync Anki on both devices
+to bring phone reviews to the desktop. Earlier days update on the next poll
+or immediately with **Refresh**. The app stores preferences and a snapshot
 under `$XDG_CONFIG_HOME/AnkiStreak` (normally `~/.config/AnkiStreak`).
 English and Russian follow your system locale. Desktop notifications are
 opt-in.

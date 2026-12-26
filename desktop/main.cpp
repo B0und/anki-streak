@@ -89,6 +89,7 @@ class Desktop : public QObject {
         });
     }
     QJsonObject labels;
+    Q_INVOKABLE bool openAnki() { return QProcess::startDetached("anki", QStringList{}); }
     Q_INVOKABLE void restart() {
         auto bus = QDBusConnection::sessionBus();
         bus.unregisterService("com.ankistreak.Desktop");

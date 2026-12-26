@@ -20,6 +20,14 @@ msgid "An approved agent can change widget appearance and add portraits. Preview
 msgstr "An approved agent can change widget appearance and add portraits. Previews use sample data. Hiding this window ends the session."
 
 #: src/desktopMessages.ts
+msgid "Anki connected"
+msgstr "Anki connected"
+
+#: src/desktopMessages.ts
+msgid "Anki offline"
+msgstr "Anki offline"
+
+#: src/desktopMessages.ts
 msgid "Another session is open on this account."
 msgstr "Another session is open on this account."
 
@@ -42,6 +50,10 @@ msgstr "Background transparency"
 #: src/desktopMessages.ts
 msgid "Cancel"
 msgstr "Cancel"
+
+#: src/desktopMessages.ts
+msgid "Cards reviewed today"
+msgstr "Cards reviewed today"
 
 #: src/desktopMessages.ts
 msgid "Character"
@@ -84,6 +96,10 @@ msgid "Couldn’t confirm sign-out. Try again."
 msgstr "Couldn’t confirm sign-out. Try again."
 
 #: src/desktopMessages.ts
+msgid "Couldn’t launch Anki. Open it from your applications menu."
+msgstr "Couldn’t launch Anki. Open it from your applications menu."
+
+#: src/desktopMessages.ts
 msgid "Couldn’t open Google sign-in."
 msgstr "Couldn’t open Google sign-in."
 
@@ -118,6 +134,10 @@ msgstr "Daily quests"
 #: src/desktopMessages.ts
 msgid "Daily review target"
 msgstr "Daily review target"
+
+#: src/desktopMessages.ts
+msgid "Day streak"
+msgstr "Day streak"
 
 #: src/desktopMessages.ts
 msgid "Delete account"
@@ -180,6 +200,10 @@ msgid "Invite code or link"
 msgstr "Invite code or link"
 
 #: src/desktopMessages.ts
+msgid "Last 17 weeks"
+msgstr "Last 17 weeks"
+
+#: src/desktopMessages.ts
 msgid "Layout"
 msgstr "Layout"
 
@@ -194,6 +218,10 @@ msgstr "Milestone"
 #: src/desktopMessages.ts
 msgid "Milestone target"
 msgstr "Milestone target"
+
+#: src/desktopMessages.ts
+msgid "New cards"
+msgstr "New cards"
 
 #: src/desktopMessages.ts
 msgid "No friends yet."
@@ -218,10 +246,6 @@ msgstr "Please wait…"
 #: src/desktopMessages.ts
 msgid "Profile"
 msgstr "Profile"
-
-#: src/desktopMessages.ts
-msgid "Progress"
-msgstr "Progress"
 
 #: src/desktopMessages.ts
 msgid "Ready to install"
@@ -252,6 +276,10 @@ msgid "Review queue"
 msgstr "Review queue"
 
 #: src/desktopMessages.ts
+msgid "Reviews"
+msgstr "Reviews"
+
+#: src/desktopMessages.ts
 msgid "Save name"
 msgstr "Save name"
 
@@ -266,6 +294,10 @@ msgstr "Session active"
 #: src/desktopMessages.ts
 msgid "Session ended"
 msgstr "Session ended"
+
+#: src/desktopMessages.ts
+msgid "Settings"
+msgstr "Settings"
 
 #: src/desktopMessages.ts
 msgid "Show on desktop"
@@ -296,6 +328,10 @@ msgid "Streak interval in days"
 msgstr "Streak interval in days"
 
 #: src/desktopMessages.ts
+msgid "Study now"
+msgstr "Study now"
+
+#: src/desktopMessages.ts
 msgid "Study Pulse"
 msgstr "Study Pulse"
 
@@ -306,6 +342,10 @@ msgstr "Tall"
 #: src/desktopMessages.ts
 msgid "This invite is invalid or expired."
 msgstr "This invite is invalid or expired."
+
+#: src/desktopMessages.ts
+msgid "Today"
+msgstr "Today"
 
 #: src/desktopMessages.ts
 msgid "Too many attempts. Try again later."

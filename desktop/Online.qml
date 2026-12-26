@@ -4,7 +4,10 @@ import QtQuick.Layouts
 
 ScrollView {
     id: page
-    required property int tab
+    required property string screen
+    required property string heading
+    required property Component preferences
+    clip: true
     required property var prefs
     required property bool foreground
     required property var characters
@@ -63,9 +66,9 @@ ScrollView {
         else if (value.link) invite = value.link
         else if (value.invite) confirm("accept", value.invite, value.name)
     }
-    onTabChanged: {
+    onScreenChanged: {
         contentItem.contentY = 0
-        if (tab === 1 && signedIn && !busy) friends("load")
+        if (screen === "friends" && signedIn && !busy) friends("load")
     }
     onForegroundChanged: {
         if (!foreground && connected) send("disconnect")
@@ -78,7 +81,7 @@ ScrollView {
             switch (event) {
             case "account":
                 page.signedIn = value
-                if (value && page.tab === 1) page.friends("load")
+                if (value && page.screen === "friends") page.friends("load")
                 break
             case "friends": page.result(value); break
             case "agent": page.agent = value; break
@@ -131,34 +134,60 @@ ScrollView {
     }
 
     ColumnLayout {
-        width: Math.min(page.availableWidth, 540)
+        width: Math.min(page.availableWidth, 648)
         x: (page.availableWidth - width) / 2
         ColumnLayout {
             Layout.fillWidth: true
-            Layout.margins: 20
+            Layout.margins: 24
             spacing: 14
             Label {
-                font.pixelSize: 24; font.bold: true
-                text: [labels.progress, labels.friends, labels.agent, labels.updates][page.tab]
+                font.pixelSize: 28; font.bold: true
+                text: page.heading
+            }
+            Loader {
+                Layout.fillWidth: true
+                active: page.screen === "settings"; visible: active
+                sourceComponent: page.preferences
             }
             Label {
                 Layout.fillWidth: true; wrapMode: Text.Wrap
-                visible: page.failed || (page.tab !== 3 && (page.busy || page.failure !== ""))
+                visible: page.failed || (page.screen !== "settings" && (page.busy || page.failure !== ""))
                 text: page.failed ? labels.serviceError : page.busy ? labels.working : labels[page.failure] ?? labels.friendsUnavailable
             }
-            Button {
-                visible: !page.signedIn && page.tab !== 3 && !page.failed
-                text: labels.signIn; enabled: !page.busy
-                onClicked: page.friends("signin")
+            Rectangle {
+                visible: !page.signedIn && page.screen !== "settings" && !page.failed
+                Layout.fillWidth: true
+                implicitHeight: welcome.implicitHeight + 64
+                radius: 18; color: page.palette.button
+                ColumnLayout {
+                    id: welcome
+                    anchors.centerIn: parent
+                    width: Math.min(360, parent.width - 44); spacing: 18
+                    Glyph {
+                        Layout.alignment: Qt.AlignHCenter
+                        name: page.screen === "agent" ? "agent" : "friends"
+                        size: 36; ink: page.palette.highlight
+                    }
+                    Label {
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        horizontalAlignment: Text.AlignHCenter
+                        text: page.screen === "agent" ? labels.agentHelp : labels.sharing
+                    }
+                    ActionButton {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: labels.signIn; enabled: !page.busy; highlighted: true
+                        onClicked: page.friends("signin")
+                    }
+                }
             }
             ColumnLayout {
                 Layout.fillWidth: true
-                visible: page.tab === 1 && page.signedIn
+                visible: page.screen === "friends" && page.signedIn
                 enabled: !page.busy
                 spacing: 12
                 RowLayout {
                     Label { text: labels.leaderboard; font.bold: true; Layout.fillWidth: true }
-                    Button { text: labels.refresh; onClicked: page.friends("load") }
+                    ActionButton { text: labels.refresh; onClicked: page.friends("load") }
                 }
                 Repeater {
                     model: page.board?.me ? [page.board.me, ...page.board.friends].sort((a,b) =>
@@ -173,7 +202,7 @@ ScrollView {
                             text: (parent.index + 1) + ". " + parent.modelData.name
                         }
                         Label { text: parent.modelData.report ? labels.widgetStreak.replace("{count}", parent.modelData.report.streak) : "–" }
-                        Button {
+                        ActionButton {
                             visible: !!parent.modelData.id
                             text: labels.remove
                             onClicked: page.confirm("remove", parent.modelData.id, parent.modelData.name)
@@ -185,7 +214,7 @@ ScrollView {
                 Label { text: labels.sharing; wrapMode: Text.Wrap; Layout.fillWidth: true }
                 RowLayout {
                     TextField { id: name; Layout.fillWidth: true; placeholderText: labels.displayName; maximumLength: 40 }
-                    Button {
+                    ActionButton {
                         text: page.board?.me ? labels.saveName : labels.createProfile
                         enabled: !!name.text.trim() && !!page.board
                         onClicked: page.friends("profile", name.text)
@@ -193,25 +222,25 @@ ScrollView {
                 }
                 ColumnLayout {
                     Layout.fillWidth: true; visible: !!page.board?.me
-                    Button { text: labels.invite; onClicked: page.friends("invite") }
+                    ActionButton { text: labels.invite; onClicked: page.friends("invite") }
                     RowLayout {
                         visible: !!page.invite
                         TextField { readOnly: true; text: page.invite; Layout.fillWidth: true; selectByMouse: true }
-                        Button { text: labels.copyLink; onClicked: services.copy(page.invite) }
+                        ActionButton { text: labels.copyLink; onClicked: services.copy(page.invite) }
                     }
                     RowLayout {
                         TextField { id: code; placeholderText: labels.inviteCode; Layout.fillWidth: true }
-                        Button { text: labels.checkCode; enabled: !!code.text.trim(); onClicked: page.friends("preview", code.text) }
+                        ActionButton { text: labels.checkCode; enabled: !!code.text.trim(); onClicked: page.friends("preview", code.text) }
                     }
                 }
                 RowLayout {
-                    Button { text: labels.signOut; onClicked: page.friends("signout") }
-                    Button { text: labels.deleteAccount; onClicked: page.confirm("delete", "", "") }
+                    ActionButton { text: labels.signOut; onClicked: page.friends("signout") }
+                    ActionButton { text: labels.deleteAccount; onClicked: page.confirm("delete", "", "") }
                 }
-                Button { visible: page.failure === "signoutFailed"; text: labels.forget; onClicked: page.friends("forget") }
+                ActionButton { visible: page.failure === "signoutFailed"; text: labels.forget; onClicked: page.friends("forget") }
             }
             ColumnLayout {
-                Layout.fillWidth: true; spacing: 12; visible: page.tab === 2
+                Layout.fillWidth: true; spacing: 12; visible: page.screen === "agent" && page.signedIn
                 Label { text: labels[page.agent.status]; font.bold: true }
                 Label { text: labels.agentHelp; Layout.fillWidth: true; wrapMode: Text.Wrap }
                 Label {
@@ -226,23 +255,25 @@ ScrollView {
                 RowLayout {
                     visible: !!page.agent.code
                     TextField { readOnly: true; font.family: "monospace"; text: page.agent.code ?? ""; Layout.fillWidth: true }
-                    Button { text: labels.copy; onClicked: services.copy(page.agent.code) }
+                    ActionButton { text: labels.copy; onClicked: services.copy(page.agent.code) }
                 }
                 RowLayout {
                     visible: page.agent.status === "approval"
-                    Button { text: labels.approve; onClicked: page.send("approve") }
-                    Button { text: labels.deny; onClicked: page.send("deny") }
+                    ActionButton { text: labels.approve; onClicked: page.send("approve") }
+                    ActionButton { text: labels.deny; onClicked: page.send("deny") }
                 }
-                Button {
+                ActionButton {
                     visible: page.signedIn; enabled: !page.busy
+                    highlighted: !page.connected
                     text: page.connected ? labels.endSession : labels.enableAgent
                     onClicked: page.send(page.connected ? "disconnect" : "connect")
                 }
             }
             ColumnLayout {
-                Layout.fillWidth: true; spacing: 12; visible: page.tab === 3 && !page.failed
+                Layout.fillWidth: true; spacing: 12; visible: page.screen === "settings" && !page.failed
+                Label { text: labels.updates; font.pixelSize: 18; font.bold: true }
                 Label { text: "Anki Streak · " + catalog.version }
-                CheckBox {
+                Toggle {
                     text: labels.autoUpdates; checked: page.prefs.automatic
                     onToggled: { page.prefs.automatic = checked; page.schedule() }
                 }
@@ -251,7 +282,8 @@ ScrollView {
                     text: (labels[page.update.status === "current" ? "currentVersion" : page.update.status] ?? "")
                         + (page.update.version ? " · " + page.update.version : "")
                 }
-                Button {
+                ActionButton {
+                    highlighted: true
                     enabled: page.update.status !== "checking"
                     text: page.update.status === "installed" ? labels.restart
                         : ["available", "staged"].includes(page.update.status) ? labels.install : labels.checkUpdates
@@ -275,8 +307,8 @@ ScrollView {
             text: page.confirmation === "delete" ? labels.deleteConfirm : page.subject
         }
         footer: DialogButtonBox {
-            Button { text: labels.cancel; onClicked: prompt.close() }
-            Button {
+            ActionButton { text: labels.cancel; onClicked: prompt.close() }
+            ActionButton {
                 text: page.confirmation === "accept" ? labels.addFriend : page.confirmation === "remove" ? labels.remove : labels.deleteAccount
                 onClicked: { prompt.close(); page.friends(page.confirmation, page.argument) }
             }

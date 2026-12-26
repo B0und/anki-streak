@@ -20,6 +20,14 @@ msgid "An approved agent can change widget appearance and add portraits. Preview
 msgstr "Агент с разрешением может менять оформление виджета и добавлять портреты. Для предпросмотра используются примеры данных. При скрытии окна сеанс завершается."
 
 #: src/desktopMessages.ts
+msgid "Anki connected"
+msgstr "Anki подключён"
+
+#: src/desktopMessages.ts
+msgid "Anki offline"
+msgstr "Anki недоступен"
+
+#: src/desktopMessages.ts
 msgid "Another session is open on this account."
 msgstr "В этом аккаунте уже открыт другой сеанс."
 
@@ -42,6 +50,10 @@ msgstr "Прозрачность фона"
 #: src/desktopMessages.ts
 msgid "Cancel"
 msgstr "Отмена"
+
+#: src/desktopMessages.ts
+msgid "Cards reviewed today"
+msgstr "Повторено сегодня"
 
 #: src/desktopMessages.ts
 msgid "Character"
@@ -84,6 +96,10 @@ msgid "Couldn’t confirm sign-out. Try again."
 msgstr "Не удалось подтвердить выход. Повторите попытку."
 
 #: src/desktopMessages.ts
+msgid "Couldn’t launch Anki. Open it from your applications menu."
+msgstr "Не удалось запустить Anki. Откройте его из меню приложений."
+
+#: src/desktopMessages.ts
 msgid "Couldn’t open Google sign-in."
 msgstr "Не удалось открыть вход через Google."
 
@@ -118,6 +134,10 @@ msgstr "Ежедневные задания"
 #: src/desktopMessages.ts
 msgid "Daily review target"
 msgstr "Повторов в день"
+
+#: src/desktopMessages.ts
+msgid "Day streak"
+msgstr "Дней подряд"
 
 #: src/desktopMessages.ts
 msgid "Delete account"
@@ -180,6 +200,10 @@ msgid "Invite code or link"
 msgstr "Код или ссылка приглашения"
 
 #: src/desktopMessages.ts
+msgid "Last 17 weeks"
+msgstr "За 17 недель"
+
+#: src/desktopMessages.ts
 msgid "Layout"
 msgstr "Макет"
 
@@ -194,6 +218,10 @@ msgstr "Повод для награды"
 #: src/desktopMessages.ts
 msgid "Milestone target"
 msgstr "Значение цели"
+
+#: src/desktopMessages.ts
+msgid "New cards"
+msgstr "Новые карточки"
 
 #: src/desktopMessages.ts
 msgid "No friends yet."
@@ -218,10 +246,6 @@ msgstr "Подождите…"
 #: src/desktopMessages.ts
 msgid "Profile"
 msgstr "Профиль"
-
-#: src/desktopMessages.ts
-msgid "Progress"
-msgstr "Прогресс"
 
 #: src/desktopMessages.ts
 msgid "Ready to install"
@@ -252,6 +276,10 @@ msgid "Review queue"
 msgstr "Очередь повторений"
 
 #: src/desktopMessages.ts
+msgid "Reviews"
+msgstr "Повторения"
+
+#: src/desktopMessages.ts
 msgid "Save name"
 msgstr "Сохранить имя"
 
@@ -266,6 +294,10 @@ msgstr "Сеанс активен"
 #: src/desktopMessages.ts
 msgid "Session ended"
 msgstr "Сеанс завершён"
+
+#: src/desktopMessages.ts
+msgid "Settings"
+msgstr "Настройки"
 
 #: src/desktopMessages.ts
 msgid "Show on desktop"
@@ -296,6 +328,10 @@ msgid "Streak interval in days"
 msgstr "Интервал в днях"
 
 #: src/desktopMessages.ts
+msgid "Study now"
+msgstr "Учиться"
+
+#: src/desktopMessages.ts
 msgid "Study Pulse"
 msgstr "Пульс занятий"
 
@@ -306,6 +342,10 @@ msgstr "Высокий"
 #: src/desktopMessages.ts
 msgid "This invite is invalid or expired."
 msgstr "Приглашение недействительно или истекло."
+
+#: src/desktopMessages.ts
+msgid "Today"
+msgstr "Сегодня"
 
 #: src/desktopMessages.ts
 msgid "Too many attempts. Try again later."

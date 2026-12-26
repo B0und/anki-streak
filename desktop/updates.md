@@ -2,7 +2,7 @@
 
 While the app window is open, automatic checks run on opening and every
 five minutes. A pinned widget alone does not run checks. Disable automatic
-downloads in **Updates** to check manually. A download is staged beside the
+downloads in **Settings → Updates** to check manually. A download is staged beside the
 executable as `anki-streak.update`. **Install update** verifies the file and
 atomically replaces the installed executable. **Restart now** opens it.
 

@@ -7,8 +7,8 @@ the Android widget’s portraits, palettes, translations and Rust study policy.
 ## Build and install
 
 Install Bun, stable Rust with Cargo, a C++17 compiler, make, Qt 6 with qmake,
-Quick Controls, WebP support and LayerShellQt. On Arch the desktop packages
-are `base-devel qt6-base qt6-declarative qt6-imageformats layer-shell-qt`.
+Quick Controls, SVG and WebP support and LayerShellQt. On Arch the desktop packages
+are `base-devel qt6-base qt6-declarative qt6-imageformats qt6-svg layer-shell-qt`.
 From the repository root run
 
 ```sh
@@ -26,11 +26,13 @@ run `desktop/build/anki-streak`.
 1. Open desktop Anki with AnkiConnect v6 enabled at `127.0.0.1:8765` using
    its default configuration without an API key. Keep Anki's next day
    start at 4 am to match the shared study day.
-2. Launch **Anki Streak**. Select a character and a layout for each size.
-   **Review queue** controls which decks count toward clearing the queue.
-3. Enable **Show on desktop** or run `anki-streak --widget`. Click the card
-   to reopen settings. Closing settings leaves a pinned widget running.
-   Use Ctrl+Q from settings to quit.
+2. Open **Anki Streak**. **Today** shows reviews, goals and history. **Study now**
+   opens the `anki` command from your session PATH. Under **Settings → Review queue**,
+   choose which decks count toward clearing the queue.
+3. Open **Widget**, choose a character and a layout for each size, and enable
+   **Show on desktop** or run `anki-streak --widget`. Click the card
+   to reopen the app. Closing the window leaves a pinned widget running.
+   Use Ctrl+Q to quit.
 
 For login startup, add `~/.local/bin/anki-streak --widget` to KDE Autostart
 or your Hyprland autostart commands, using the full path to the executable.
@@ -51,7 +53,7 @@ bundled TypeScript clients as a child process. Closing the app stops them.
 
 Open **Friends**, sign in with Google and choose a display name to share your
 streak. Create a one-use invite link or paste someone else's link, check the
-name and confirm. Use the same tab to manage friends, sign out or delete your
+name and confirm. Use the same screen to manage friends, sign out or delete your
 account. See [desktop sign-in](login.md) for setup.
 
 Open **Agent mode** and sign in. A leaderboard profile is optional. Enable
@@ -62,6 +64,6 @@ Hiding or minimizing the app ends the session even when the widget stays pinned.
 
 ## Updates
 
-The **Updates** tab controls automatic downloads and lets you check manually.
-Install a verified update and restart from this tab. The executable must be
+**Settings → Updates** controls automatic downloads and lets you check manually.
+Install a verified update and restart from this screen. The executable must be
 writable by your user. See [signed Linux releases](updates.md).

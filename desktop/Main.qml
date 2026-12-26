@@ -7,30 +7,24 @@ import org.kde.layershell as Layer
 ApplicationWindow {
     id: app
     title: "Anki Streak"
-    width: 500
-    height: 740
-    minimumWidth: 440
+    width: 730
+    height: 558
+    minimumWidth: 520
     minimumHeight: 460
     visible: !widgetOnly
-    header: TabBar {
-        id: tabs
-        TabButton { text: labels.progress }
-        TabButton { text: labels.friends }
-        TabButton { text: labels.agent }
-        TabButton { text: labels.updates }
-    }
+    property string screen: "today"
+    readonly property var pages: ({today: labels.today, widget: labels.widget, friends: labels.friends,
+                                    agent: labels.agent, settings: labels.settings})
     property var characters: catalog.characters
     readonly property string paletteId: characters[options.character]?.palette
         ?? (catalog.palettes[options.character] ? options.character : "miku")
-    SystemPalette { id: systemColors }
-    readonly property var colors: catalog.palettes[paletteId].app[
-        systemColors.window.hslLightness < 0.5 ? "dark" : "light"]
-    color: colors.background
-    palette.window: colors.background
+    readonly property var colors: catalog.palettes[paletteId].app.light
+    color: "#fbfcfa"
+    palette.window: color
     palette.windowText: colors.text
     palette.text: colors.text
-    palette.base: colors.surface
-    palette.button: colors.surface
+    palette.base: "#ffffff"
+    palette.button: "#eff4ef"
     palette.buttonText: colors.text
     palette.highlight: colors.accent
     palette.highlightedText: colors.onAccent
@@ -88,8 +82,8 @@ ApplicationWindow {
         function onRequested(widget) { app.activate(widget) }
     }
     Timer { interval: 60000; repeat: true; running: true; onTriggered: app.refresh(false) }
-    Shortcut { sequence: StandardKey.Refresh; onActivated: app.refresh(true) }
-    Shortcut { sequence: StandardKey.Quit; onActivated: Qt.quit() }
+    Shortcut { sequences: [StandardKey.Refresh]; onActivated: app.refresh(true) }
+    Shortcut { sequences: [StandardKey.Quit]; onActivated: Qt.quit() }
     Window {
         id: widget
         transientParent: null
@@ -114,82 +108,104 @@ ApplicationWindow {
             HoverHandler { cursorShape: Qt.PointingHandCursor }
         }
     }
-    Online {
-        id: online
-        anchors.fill: parent
-        visible: tab !== 0
-        tab: tabs.currentIndex
-        prefs: options
-        characters: app.characters
-        foreground: app.visible && app.visibility !== Window.Minimized
-        onPortraitsChanged: items => {
-            const all = Object.assign({}, catalog.characters)
-            for (const item of items) all[item.id] = item
-            app.characters = all
+    Rectangle {
+        id: rail
+        width: 66; height: parent.height
+        color: "#eff4ef"
+        Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: "#dce7e1" }
+        ColumnLayout {
+            anchors.fill: parent; anchors.margins: 12
+            spacing: 10
+            Rectangle {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.topMargin: 6; Layout.bottomMargin: 12
+                implicitWidth: 36; implicitHeight: 36; radius: 11; color: app.colors.accent
+                Glyph { anchors.centerIn: parent; name: "layers"; ink: app.colors.onAccent; size: 22 }
+            }
+            Repeater {
+                model: ["today", "widget", "friends", "agent", "settings"]
+                ColumnLayout {
+                    required property string modelData
+                    Layout.fillHeight: modelData === "settings"
+                    Layout.alignment: Qt.AlignHCenter
+                    Item { visible: parent.modelData === "settings"; Layout.fillHeight: true }
+                    ToolButton {
+                        id: nav
+                        readonly property string destination: parent.modelData
+                        readonly property bool selected: app.screen === destination
+                            || (destination === "settings" && app.screen === "queue")
+                        implicitWidth: 42; implicitHeight: 42
+                        Accessible.name: app.pages[destination]
+                        ToolTip.visible: hovered || visualFocus
+                        ToolTip.text: Accessible.name
+                        ToolTip.delay: 300
+                        background: Rectangle {
+                            radius: 11
+                            color: nav.selected ? app.colors.subtle : nav.hovered ? "#e1ece6" : "transparent"
+                            border.color: app.colors.accent; border.width: nav.visualFocus ? 1 : 0
+                        }
+                        Glyph {
+                            anchors.centerIn: parent
+                            name: nav.destination
+                            ink: nav.selected ? app.colors.accent : "#59766e"
+                        }
+                        onClicked: app.screen = destination
+                    }
+                }
+            }
         }
     }
-    ScrollView {
-        visible: tabs.currentIndex === 0
-        anchors.fill: parent
-        contentWidth: availableWidth
-        ColumnLayout {
-            width: Math.min(app.width, 540)
-            x: (app.width - width) / 2
-            spacing: 12
+    Item {
+        anchors.left: rail.right; anchors.right: parent.right
+        height: parent.height
+        ScrollView {
+            anchors.fill: parent
+            id: home
+            contentHeight: dashboard.implicitHeight + 44
+            visible: app.screen === "today"
+            contentWidth: availableWidth
+            clip: true
+            Today {
+                id: dashboard
+                width: Math.min(home.availableWidth - 48, 830)
+                x: (home.availableWidth - width) / 2
+                y: 22
+                study: app.study; prefs: options; colors: app.colors; busy: app.busy
+                portrait: app.characters[options.character] ?? app.characters.miku
+                onRefresh: app.refresh(true)
+            }
+        }
+        ScrollView {
+            id: appearance
+            visible: app.screen === "widget"
+            anchors.fill: parent
+            contentWidth: availableWidth
+            clip: true
             ColumnLayout {
-                Layout.fillWidth: true
-                Layout.margins: 20
-                spacing: 12
+                width: Math.min(appearance.availableWidth - 48, 600)
+                x: (appearance.availableWidth - width) / 2
+                spacing: 20
                 RowLayout {
-                    Label { text: labels.progress; font.pixelSize: 24; font.bold: true; Layout.fillWidth: true }
-                    Button { text: app.busy ? labels.refreshing : labels.refresh; enabled: !app.busy; onClicked: app.refresh(true) }
+                    Layout.topMargin: 22
+                    Label { text: labels.widget; font.pixelSize: 28; font.bold: true; Layout.fillWidth: true }
+                    Toggle { text: labels.pinned; checked: options.pinned; onToggled: options.pinned = checked }
                 }
-                StudyCard { characters: app.characters; Layout.alignment: Qt.AlignHCenter; study: app.study; prefs: options }
-                Label {
-                    visible: app.study.kind === "unavailable"
+                Rectangle {
                     Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    text: "AnkiConnect · 127.0.0.1:8765\n" + labels.offline
-                }
-                Label { visible: history.visible; text: labels.activity; font.bold: true }
-                Grid {
-                    id: history
-                    visible: app.study.kind === "ready"
-                    Layout.alignment: Qt.AlignHCenter
-                    readonly property var counts: app.study.history?.counts.slice(6 - app.study.history.todayRow) ?? []
-                    readonly property var thresholds: {
-                        const sorted = counts.filter(n => n > 0).sort((a,b) => a - b)
-                        return [0.45, 0.72, 0.9].map(p => sorted[Math.floor((sorted.length - 1) * p)] || 0)
+                    implicitHeight: preview.implicitHeight + 36
+                    color: app.colors.background; radius: 16
+                    StudyCard {
+                        id: preview
+                        anchors.centerIn: parent
+                        characters: app.characters; study: app.study; prefs: options
                     }
-                    rows: 7
-                    flow: Grid.TopToBottom
-                    spacing: 4
-                    Repeater {
-                        model: history.counts
-                        Rectangle {
-                            required property int modelData
-                            required property int index
-                            width: 17; height: 12; radius: 3
-                            color: app.colors.heat[modelData ? 1 + history.thresholds.filter(n => modelData > n).length : 0]
-                            border.width: index === history.counts.length - 1 ? 1 : 0
-                            border.color: app.colors.accent
-                            ToolTip.visible: hover.hovered
-                            ToolTip.text: labels.widgetReviewCount.replace("{count}", modelData)
-                            HoverHandler { id: hover }
-                        }
-                    }
-                }
-                RowLayout {
-                    Label { text: labels.widget; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
-                    Switch { text: labels.pinned; checked: options.pinned; onToggled: options.pinned = checked }
                 }
                 GridLayout {
                     Layout.fillWidth: true
                     columns: 2
-                    columnSpacing: 12
+                    columnSpacing: 16; rowSpacing: 14
                     Label { text: labels.character }
-                    ComboBox {
-                        Layout.fillWidth: true
+                    Choice {
                         model: Object.keys(app.characters)
                         currentIndex: model.indexOf(options.character)
                         displayText: app.characters[options.character]?.name ?? ""
@@ -199,14 +215,11 @@ ApplicationWindow {
                     Label { text: labels.layout }
                     ColumnLayout {
                         Layout.fillWidth: true
-                        TabBar {
-                            Layout.fillWidth: true
-                            currentIndex: options.tall ? 1 : 0
-                            TabButton { text: labels.compact; onClicked: options.tall = false }
-                            TabButton { text: labels.tall; onClicked: options.tall = true }
+                        RowLayout {
+                            ActionButton { Layout.fillWidth: true; highlighted: !options.tall; text: labels.compact; onClicked: options.tall = false }
+                            ActionButton { Layout.fillWidth: true; highlighted: options.tall; text: labels.tall; onClicked: options.tall = true }
                         }
-                        ComboBox {
-                            Layout.fillWidth: true
+                        Choice {
                             readonly property var layouts: options.tall ? catalog.layouts.tall : catalog.layouts.compact
                             model: layouts.map(key => labels[key])
                             currentIndex: layouts.indexOf(options.tall ? options.tallLayout : options.compactLayout)
@@ -218,9 +231,19 @@ ApplicationWindow {
                     }
                     Label { text: labels.transparency }
                     Slider { Layout.fillWidth: true; to: 100; stepSize: 5; value: options.transparency; onMoved: { options.transparency = value; online.config() } }
+                }
+                Item { implicitHeight: 4 }
+            }
+        }
+        Component {
+            id: preferencesPage
+            ColumnLayout {
+                spacing: 14
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: 2; columnSpacing: 16
                     Label { text: labels.milestone }
-                    ComboBox {
-                        Layout.fillWidth: true
+                    Choice {
                         readonly property var keys: ["firstReview", "finishDue", "reviewTarget", "newTarget", "streakTarget"]
                         model: keys.map(key => labels[key])
                         currentIndex: keys.indexOf(options.milestone)
@@ -235,37 +258,54 @@ ApplicationWindow {
                         onValueModified: { options[options.milestone] = value; app.refresh(false) }
                     }
                 }
-                CheckBox { text: labels.notifications; checked: options.notifications; onToggled: { options.notifications = checked; app.refresh(false) } }
-                Button {
-                    text: labels.reviewQueue
-                    enabled: app.study.kind === "ready"
-                    onClicked: deckPicker.open()
+                Toggle { text: labels.notifications; checked: options.notifications; onToggled: { options.notifications = checked; app.refresh(false) } }
+                ActionButton { text: labels.reviewQueue; enabled: app.study.kind === "ready"; onClicked: app.screen = "queue" }
+                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: "#dce7e1" }
+            }
+        }
+        ColumnLayout {
+            visible: app.screen === "queue"
+            anchors.fill: parent; anchors.margins: 24
+            RowLayout {
+                ToolButton {
+                    implicitWidth: 34; implicitHeight: 34
+                    Glyph { anchors.centerIn: parent; name: "back"; ink: app.colors.accent }
+                    Accessible.name: labels.settings
+                    onClicked: app.screen = "settings"
                 }
-                Dialog {
-                    id: deckPicker
-                    parent: Overlay.overlay
-                    anchors.centerIn: parent
-                    width: Math.min(app.width - 40, 500)
-                    height: Math.min(440, app.height - 40)
-                    title: labels.reviewQueue
-                    modal: true
-                    standardButtons: Dialog.Close
-                    contentItem: ListView {
-                        clip: true
-                        model: Object.keys(app.study.decks ?? {})
-                        delegate: CheckBox {
-                            required property string modelData
-                            width: ListView.view.width
-                            text: app.study.decks[modelData]
-                            checked: !app.excluded.includes(modelData)
-                            onToggled: {
-                                options.excludedIds = (checked ? app.excluded.filter(id => id !== modelData)
-                                    : app.excluded.concat(modelData)).join(",")
-                                app.refresh(false)
-                            }
-                        }
+                Label { text: labels.reviewQueue; font.pixelSize: 24; font.bold: true }
+            }
+            ListView {
+                Layout.fillWidth: true; Layout.fillHeight: true
+                clip: true
+                model: Object.keys(app.study.decks ?? {})
+                delegate: CheckBox {
+                    required property string modelData
+                    width: ListView.view.width
+                    text: app.study.decks[modelData]
+                    checked: !app.excluded.includes(modelData)
+                    onToggled: {
+                        options.excludedIds = (checked ? app.excluded.filter(id => id !== modelData)
+                            : app.excluded.concat(modelData)).join(",")
+                        app.refresh(false)
                     }
                 }
+            }
+        }
+        Online {
+            id: online
+            anchors.fill: parent
+            visible: ["friends", "agent", "settings"].includes(screen)
+            preferences: preferencesPage
+            screen: app.screen
+            heading: app.pages[app.screen] ?? ""
+            prefs: options
+            characters: app.characters
+            foreground: app.visible && app.visibility !== Window.Minimized
+            onPortraitsChanged: items => {
+                const all = Object.assign({}, catalog.characters)
+                for (const item of items) all[item.id] = item
+                app.characters = all
             }
         }
     }

@@ -1,7 +1,17 @@
 import { msg } from '@lingui/core/runtime-macro';
 
 export const desktopMessages = {
-  progress: msg`Progress`,
+  today: msg`Today`,
+  settings: msg`Settings`,
+  connected: msg`Anki connected`,
+  disconnectedAnki: msg`Anki offline`,
+  studyNow: msg`Study now`,
+  reviewedToday: msg`Cards reviewed today`,
+  dayStreak: msg`Day streak`,
+  newToday: msg`New cards`,
+  reviews: msg`Reviews`,
+  historyPeriod: msg`Last 17 weeks`,
+  launchFailed: msg`Couldn’t launch Anki. Open it from your applications menu.`,
   reviewQueue: msg`Review queue`,
   activity: msg`Review history`,
   refresh: msg`Refresh`,

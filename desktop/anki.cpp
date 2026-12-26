@@ -2,6 +2,7 @@
 #include <QDateTime>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
@@ -69,7 +70,8 @@ QJsonObject studyClock() {
             {"changes", 0}};
 }
 
-QJsonObject readAnki(const QJsonObject &prefs, QJsonObject &decks, QString &profile) {
+QJsonObject readAnki(const QJsonObject &prefs, const QString &saved, bool force, QJsonObject &decks,
+                     QString &profile, QString &collection) {
     static const auto policy = queries();
     const auto excluded = prefs["excluded"].toArray();
     auto settings = prefs;
@@ -84,7 +86,17 @@ QJsonObject readAnki(const QJsonObject &prefs, QJsonObject &decks, QString &prof
         throw std::runtime_error("Missing Anki profile");
     if (activeProfile != profile) {
         profile = activeProfile;
+        force = true;
         settings.remove("lastNotificationDay");
+    }
+    // Only watch filesystem notifications. All study data comes from AnkiConnect.
+    try {
+        const auto media = batch({action("getMediaDirPath")}).first().toString();
+        if (QFileInfo(media).isAbsolute())
+            collection = QFileInfo(media).absolutePath() + "/collection.anki2";
+    } catch (const std::exception &) {
+        // Older providers can still refresh on demand and on the safety timer.
+        collection.clear();
     }
     const auto names = info[1].toObject();
     QStringList active;
@@ -109,6 +121,7 @@ QJsonObject readAnki(const QJsonObject &prefs, QJsonObject &decks, QString &prof
             queries.append(findCards(policy["ratedDaysAgoPrefix"].toString() + QString::number(day)));
         return queries;
     };
+    const bool live = force || collection.isEmpty() || saved.isEmpty();
     const auto replies = batch(actions);
     QJsonObject observed{{"today", count(replies[0])},
                          {"newToday", count(replies[1])},
@@ -117,25 +130,30 @@ QJsonObject readAnki(const QJsonObject &prefs, QJsonObject &decks, QString &prof
     if (!active.isEmpty())
         observed["includedToday"] = count(replies[4]);
 
-    // AnkiConnect has no collection change counter. Sync can backfill any earlier day.
-    QJsonArray days;
-    const int required = policy["historyWeeks"].toInt() * 7 - 1;
-    while (days.size() < required || !days.contains(0)) {
-        const int remaining = required - days.size();
-        const auto length = remaining > 0 ? qMin(remaining, 32) : 32;
-        for (const auto &cards : batch(historyQueries(days.size() + 1, length))) {
-            days.append(count(cards));
-            if (days.size() >= required && days.last() == 0)
-                break;
+    QJsonObject history;
+    if (live) {
+        QJsonArray days;
+        const int required = policy["historyWeeks"].toInt() * 7 - 1;
+        while (days.size() < required || !days.contains(0)) {
+            const int remaining = required - days.size();
+            const auto length = remaining > 0 ? qMin(remaining, 32) : 32;
+            for (const auto &cards : batch(historyQueries(days.size() + 1, length))) {
+                days.append(count(cards));
+                if (days.size() >= required && days.last() == 0)
+                    break;
+            }
         }
+        history["live"] = days;
+    } else {
+        history["saved"] = saved;
     }
     if (batch({action("getActiveProfile")}).first().toString() != activeProfile)
         throw std::runtime_error("Anki profile changed during refresh");
     return {{"phase", "refresh"},
-            {"force", true},
+            {"force", force},
             {"started", started},
             {"finished", snapshot()},
             {"knownDecks", QJsonArray::fromStringList(decks.keys())},
             {"observed", observed},
-            {"history", QJsonObject{{"live", days}}}};
+            {"history", history}};
 }

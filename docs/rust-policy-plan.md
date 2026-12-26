@@ -36,7 +36,9 @@ until a real incompatible change requires version negotiation.
    Let the release CLI bump the bundled build. Native code and widget changes
    require an APK. Signed OTA updates cover the interface and its assets only.
 4. Use the same desktop executable for interactive use and login startup.
-   Read only from AnkiConnect. Refresh periodically while running and on demand.
+   Read study data only through AnkiConnect. Invalidate saved history when the
+   active collection changes. Refresh after writes settle, on demand and on
+   the fallback timer.
    Show connection failures and allow recovery without restarting. Keep user
    preferences local. Do not copy or open a live collection database.
 5. Run the existing Friends and Agent clients in an app-owned Bun child process

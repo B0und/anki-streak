@@ -53,6 +53,7 @@ ApplicationWindow {
     }
     readonly property var excluded: options.excludedIds ? options.excludedIds.split(",") : []
     function refresh(force) {
+        changed.stop()
         busy = true
         backend.refresh({ excluded: app.excluded, milestone: options.milestone, reviewTarget: String(options.reviewTarget),
             newTarget: String(options.newTarget), streakTarget: String(options.streakTarget),
@@ -64,6 +65,7 @@ ApplicationWindow {
             app.showNormal()
             app.raise()
             app.requestActivate()
+            if (!busy && (changed.running || study.kind !== "ready")) refresh(true)
         }
     }
     Component.onCompleted: {
@@ -79,14 +81,18 @@ ApplicationWindow {
     }
     Connections {
         target: backend
+        function onCollectionChanged() { changed.restart() }
         function onUpdated(result) {
+            safety.restart()
             app.study = result
             app.busy = false
             online.updateStudy()
         }
         function onRequested(widget) { app.activate(widget) }
     }
-    Timer { interval: 60000; repeat: true; running: true; onTriggered: app.refresh(false) }
+    // Coalesce writes during study and sync. The safety timer also handles reconnects.
+    Timer { id: changed; interval: 30000; onTriggered: app.refresh(true) }
+    Timer { id: safety; interval: catalog.studyPolicy.refreshIntervalMinutes * 60000; onTriggered: app.refresh(false) }
     Shortcut { sequences: [StandardKey.Refresh]; onActivated: app.refresh(true) }
     Shortcut { sequences: [StandardKey.Quit]; onActivated: Qt.quit() }
     Window {

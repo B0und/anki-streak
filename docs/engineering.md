@@ -1,17 +1,19 @@
 # Engineering guide
 
-## TypeScript and Android responsibilities
+## Shared clients and native adapters
 
-Keep product rules in TypeScript. Use XState actors for app state and lifecycle transitions. Use Effect for requests, cancellation, and scheduled work. Keep platform access, permissions, and credential storage in Android.
+Keep study rules in [streak-core](../crates/streak-core) and UI workflows in TypeScript. Use XState actors for app state and lifecycle transitions. Use Effect for requests, cancellation, and scheduled work. Keep platform access, permissions, and credential storage in each platform adapter.
 
 | Area | TypeScript | Android |
 | --- | --- | --- |
-| Friends and [Agent mode](agent-mode.md) | [Client workflows](../src/friendsClient.ts), [phone sessions](../src/agentClient.ts), and [server workflows](../server/friendsWorkflows.ts) | [Credential Manager](../host/src/main/java/Friends.kt), [token storage](../host/src/main/java/Session.kt), and [restricted HTTP requests](../host/src/main/java/Transport.kt) |
+| Friends and [Agent mode](agent-mode.md) | [Client workflows](../src/friendsClient.ts), [Agent sessions](../src/agentClient.ts), and [server workflows](../server/friendsWorkflows.ts) | [Credential Manager](../host/src/main/java/Friends.kt), [token storage](../host/src/main/java/Session.kt), and [restricted HTTP requests](../host/src/main/java/Transport.kt) |
 | Widget | [Shared settings](../src/widgetSettings.ts) and [layout constants](../src/widgetLayout.ts) | [Session checks and atomic writes](../host/src/main/java/MainActivity.kt), [Glance rendering](../host/src/main/java/WidgetViews.kt), and [publication order](../host/src/main/java/Publication.kt) |
-| Study | [Queries and refresh intervals](../src/studyPolicy.ts), [history, cache, and reward decisions](../src/study.ts) | [AnkiDroid cursors](../host/src/main/java/StudyReader.kt), [scheduling](../host/src/main/java/Widgets.kt), and [notifications](../host/src/main/java/Rewards.kt) |
-| Updates | [Release selection, staging, and retries](../src/updater.ts) | NSH handles signed downloads and installation. Android handles [background scheduling and cache sharing](../host/src/main/java/Updates.kt). |
+| Study | [Queries and refresh intervals](../src/studyPolicy.ts) | [AnkiDroid cursors](../host/src/main/java/StudyReader.kt), [scheduling](../host/src/main/java/Widgets.kt), and [notifications](../host/src/main/java/Rewards.kt) |
+| Updates | [Release selection, staging, and retries](../src/updater.ts) | NSH handles signed downloads and installation. Android stores [download preferences and launch state](../host/src/main/java/Updates.kt). |
 
-Only mounting the app starts the [foreground actor](../src/shellState.ts). [Background calls](../host/src/main/java/PolicyEngine.kt) have access only to their result callback. [Study calculations](../host/src/main/java/StudyEngine.kt) can use an accepted interface update and fall back to the APK bundle. The scheduled update job runs the APK bundle in an isolated directory. Foreground checks use the running interface.
+Mounting the app starts the [foreground actor](../src/watchReleases.ts) and update checks. Widget workers and accessibility events use [JNI](../host/src/main/java/StudyPolicy.kt) without starting NSH. The [Linux app](../desktop/README.md) links the same Rust implementation statically. Both adapters send JSON and persist the returned snapshot unchanged.
+
+[Desktop services](../desktop/services.ts) reuse the Friends and Agent clients and the update-check lifecycle. Qt starts one Bun child with a bundled module and passes JSON over stdin and stdout. The renderer gets account and session state, and supplies a sample card for previews. Credentials stay in the transport adapter.
 
 The study policy checks the clock, goals, and deck exclusions across the AnkiDroid read. Before saving history or recording a reward, Android checks the publication ticket, clock, and configured exclusions again. Each launcher submission also checks the ticket.
 
@@ -47,3 +49,16 @@ The sync script pins shallow checkouts under `.agent_sources/`. The first sync c
 | `executor` | `packages/sdk/src/contracts/executor.ts`, `packages/sdk/src/implementation/runtime.ts`, and `e2e/README.md` for contracts and tests through entry points. |
 | `rat-stack` | `packages/core/src/file-inspector.ts` and `packages/core/src/inspect-machine.ts` for services and Effect-backed actors. |
 | `slack-listener` | `PRINCIPLES.md`, `src/core.ts`, and `src/sim/runtime.ts` for pure decisions and tests with controlled time. |
+
+## Translations
+
+Write English copy at the call site with Lingui’s `msg` and `plural` from
+`@lingui/core/runtime-macro`. Resolve descriptors with the active locale’s
+`i18n._` when rendering. NSH aliases the runtime macro entry to a bundled
+module. The widget and desktop builds resolve descriptors from the same
+compiled widget catalog. Its separate output lets the release CLI identify
+changes requiring an APK while app translations can still ship over OTA.
+
+Run `bun run extract`, translate new entries in the Russian [app](../src/locales/ru/messages.po)
+[desktop](../src/locales/ru/desktop.po) or [widget](../src/locales/ru/widget.po) catalog, then run
+`bun run compile` and `bun run check:locales`.

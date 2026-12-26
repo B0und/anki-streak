@@ -1,6 +1,8 @@
 # Anki Streak
 
-An Android home-screen widget and companion app. The stable companion UI uses Native Shell (NSH). Your chosen character looks sad until you answer a card in AnkiDroid, then smiles. Choose a widget layout to highlight your reviews, streak, or review history.
+A study companion and widget for Android and [Linux desktops](desktop/README.md) running KDE Plasma or Omarchy on Wayland. The stable companion UI uses Native Shell (NSH). Your chosen character looks sad until you answer a card in AnkiDroid, then smiles. Choose a widget layout to highlight your reviews, streak, or review history.
+
+On KDE Plasma and Omarchy, see [Linux setup](desktop/README.md) for AnkiConnect, desktop pinning, Friends, Agent mode and signed updates. The Android instructions below use AnkiDroid.
 
 ## Add the widget
 
@@ -12,7 +14,7 @@ Answering the same card multiple times counts as one card for that study day. Th
 
 The app and widgets count consecutive study days from AnkiDroid’s review history. After a clock or time-zone change, the count follows AnkiDroid’s current grouping of reviews into days. If a manual or background read fails, the last known streak is shown with a sync warning until the next successful read; an automatic refresh failure keeps the last ready widget data.
 
-Home and background refreshes use the same TypeScript rules for streaks, averages, queue completion and celebrations. Android schedules refreshes and reads AnkiDroid. Only opening the app can start a signed update’s trial. Until NSH accepts the update, refreshes use the previous rules. The next refresh after acceptance uses the new rules. If the accepted package cannot run the calculation, the app retries with the rules bundled in the APK.
+Android and Linux use the same Rust library for streaks, history, averages, queue completion and milestones. Android reads AnkiDroid and Linux reads AnkiConnect. A signed interface update can change screens and interface assets. Updating the study rules or the launcher widget requires a new application build.
 
 Tap the widget to open Anki Streak. In **Widget → Character**, choose Miku, 2B, Emilia, Astolfo from Fate/Apocrypha, or one of five Mushoku Tensei characters (Rudeus, Roxy, Sylphiette, Eris, and Ruijerd). Your choice changes the artwork, palette, and launcher icon. Use **Background transparency** to fade the themed panel behind the artwork and stats. Long-press the widget and drag the horizontal or vertical handles to resize it. The theme and background setting apply to every Anki Streak widget on your phone.
 
@@ -32,7 +34,7 @@ Open **Settings → Review queue** to choose which decks count toward due review
 
 Each refresh reads today’s counts and queue from AnkiDroid. The app can reuse completed days within the same local hour. After importing or syncing older reviews, tap **Settings → AnkiDroid sync → Refresh** to rebuild the history immediately. A failed manual or background read shows unavailable data until the next successful refresh; if an automatic refresh cannot read AnkiDroid, the widget keeps its last ready data.
 
-In **AnkiDroid sync**, see how AnkiDroid sync works, the time of the last successful check, and whether automatic refresh is on. Tap **Set up automatic refresh** to walk through enabling **Anki Streak automatic refresh** in Accessibility settings. On Android 13 and later, the setup asks you to try turning the service on, open **App info** → ⋮ → **Allow restricted settings**, then enable the service. If Android still blocks the service, the setup says so and links back to the right step. Automatic refresh only detects when AnkiDroid opens or closes; it does not read screen content. Follow Android's appearance and language or choose a light or dark appearance and English or Russian. You can also choose a celebration for the first review, clearing due reviews, a daily review target, a daily new-card target, or every set number of streak days. Set the target and turn notifications and the count-up animation on or off independently. The app celebrates once per day, using a 4 a.m. local reset for the reward. Android schedules background checks, so notifications can arrive after you finish studying.
+In **AnkiDroid sync**, see how AnkiDroid sync works, the time of the last successful check, and whether automatic refresh is on. Tap **Set up automatic refresh** to walk through enabling **Anki Streak automatic refresh** in Accessibility settings. On Android 13 and later, the setup asks you to try turning the service on, open **App info** → ⋮ → **Allow restricted settings**, then enable the service. If Android still blocks the service, the setup says so and links back to the right step. Automatic refresh only detects when AnkiDroid opens or closes; it does not read screen content. Follow Android's appearance and language or choose a light or dark appearance and English or Russian. You can also choose a celebration for the first review, clearing due reviews, a daily review target, a daily new-card target, or every set number of streak days. Set the target and turn notifications and the count-up animation on or off independently. The app celebrates once per day, using a 4 a.m. local reset for the reward. Enable automatic refresh for milestone notifications when you open or leave AnkiDroid. Periodic widget refreshes do not send them.
 
 ## Leaderboards and friends
 
@@ -42,9 +44,9 @@ See [Google sign-in with Turso](docs/turso-oauth.md#run-the-leaderboard-server) 
 
 ## Agent mode
 
-Use OpenCode or another desktop MCP client to add a character, preview both moods or change your widget’s character and background transparency. Your phone must be open and connected for every change. The agent can see widget appearance and sample previews. It has no access to study history, friends or account controls.
+Use OpenCode or another desktop MCP client to add a character, preview both moods or change your widget’s character and background transparency. Keep Anki Streak open and connected on the device whose widget you want to change. The agent can see widget appearance and sample previews. It has no access to study history, friends or account controls.
 
-1. Open **Settings → Agent mode** and sign in. You can skip creating a Friends profile.
+1. Open **Settings → Agent mode** on Android or **Agent mode** on Linux and sign in. You can skip creating a Friends profile.
 2. Enable Agent mode. Keep Anki Streak in the foreground.
 3. Add `https://192.145.45.73/mcp` to a Streamable HTTP client with OAuth and a loopback callback. For OpenCode, merge this entry into your configuration and run `opencode mcp auth anki-streak`.
 
@@ -60,8 +62,8 @@ Use OpenCode or another desktop MCP client to add a character, preview both mood
 }
 ```
 
-4. On your computer, check the page address starts with `https://192.145.45.73/`. Enter your phone’s one-time code there within five minutes. Never send the code to a chat.
-5. Ask your agent to “Set my character to Emilia and background transparency to 50%.” Approve the named client on your phone. The agent checks that your phone is ready before each change.
+4. On your computer, check the page address starts with `https://192.145.45.73/`. Enter the app’s one-time code there within five minutes. Never send the code to a chat.
+5. Ask your agent to “Set my character to Emilia and background transparency to 50%.” Approve the named client in Anki Streak. The agent checks that the device is ready before each change.
 
 End the session at any time or switch away from the app. There’s no queue for later. On your next session the linked client needs your approval again. Hosted clients that require a public OAuth callback aren't supported yet.
 
@@ -83,7 +85,7 @@ Install the [latest stable APK](https://github.com/B0und/anki-streak/releases/la
 
 To move from the beta to stable, open **Settings → App updates**, select **Stable**, then tap **Switch to Stable** and confirm in Android. To try a compatible prerelease, select **Beta** and tap **Switch to Beta**. The app keeps checking its installed channel when you leave this page. Stable builds read the rolling `releases/latest/download/latest.json` feed. The Beta channel reads the fixed `releases/download/beta-feed/latest.json` prerelease mirror. Both manifests point their APK and interface package URLs at the immutable `releases/download/<tag>/` release, and releases keep the legacy `Anki-Streak.apk` download for existing installs and links.
 
-Anki Streak checks the installed channel at launch and every five minutes while active. By default, Android also schedules a background check about every six hours on unmetered networks. Turn off **Auto-download on unmetered networks** in **Settings → App updates** for manual downloads. Checks for a different channel always require an explicit download. A verified APK can be reused after a restart. Tap **Install update** to confirm in Android. If Android asks for permission, allow installs from Anki Streak and return to the app.
+Anki Streak checks the installed channel at launch and every five minutes while active. Automatic downloads run while the app is active. Turn off **Auto-download on unmetered networks** in **Settings → App updates** for manual downloads. Checks for a different channel always require an explicit download. A verified APK can be reused after a restart. Tap **Install update** to confirm in Android. If Android asks for permission, allow installs from Anki Streak and return to the app.
 
 Tap **Update** above the tabs to install a new APK. When automatic downloads are on, the app quietly prepares signed interface updates on unmetered networks and applies them on the next launch. It never interrupts an active session to restart. NSH can roll back a failed launch. Android host, widget renderer, permission and runtime changes require an APK and Android’s install confirmation.
 
@@ -123,7 +125,7 @@ If the backend succeeded but app preparation failed, rerun `auto --publish`. A r
 
 For local Android end-to-end testing, see the [Maestro setup and flows](docs/maestro.md).
 
-Use Linux x86_64, Bun, Node.js, curl, unzip, JDK 21, Android SDK Platform 37, Build-Tools 37.0.0 and NDK 27.1.12297006. Set JAVA_HOME and ANDROID_HOME.
+Use Linux x86_64, Bun, Node.js, curl, unzip, JDK 21, Android SDK Platform 37, Build-Tools 37.0.0 and NDK 27.1.12297006. Set JAVA_HOME and ANDROID_HOME. Install stable Rust with rustup and run `rustup target add aarch64-linux-android x86_64-linux-android` for the release and emulator builds.
 
 ```sh
 bun install --frozen-lockfile

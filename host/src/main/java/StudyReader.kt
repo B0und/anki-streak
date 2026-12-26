@@ -23,10 +23,10 @@ class StudyReader(private val context: Context) {
   private val cardsUri = Uri.parse("content://$PROVIDER/cards")
   private val decksUri = Uri.parse("content://$PROVIDER/decks")
 
-  internal fun readActivity(force: Boolean): Map<String, Any?> {
-    if (context.packageManager.resolveContentProvider(PROVIDER, 0) == null) return mapOf("kind" to "missing")
+  internal fun readActivity(force: Boolean): JSONObject {
+    if (context.packageManager.resolveContentProvider(PROVIDER, 0) == null) return JSONObject().put("kind", "missing")
     if (context.checkSelfPermission(ANKI_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
-      return mapOf("kind" to "permission")
+      return JSONObject().put("kind", "permission")
     }
 
     return try {
@@ -50,7 +50,7 @@ class StudyReader(private val context: Context) {
 
       val saved = if (force) null else settings.safeString("last-review-activity")
 
-      fun evaluate(history: Map<String, Any?>) = calculateStudy(context, JSONObject(mapOf(
+      fun evaluate(history: Map<String, Any?>) = StudyPolicy.calculate(JSONObject(mapOf(
         "phase" to "refresh",
         "force" to force,
         "started" to started,
@@ -62,12 +62,12 @@ class StudyReader(private val context: Context) {
 
       // Normally one policy call. When it rejects saved history, refill only the history cursors.
       val proposal = evaluate(if (saved == null) mapOf("live" to liveDays()) else mapOf("saved" to saved))
-      val plan = proposal["plan"] as? Map<*, *>
-      if (plan?.get("reread") == "liveHistory") evaluate(mapOf("live" to liveDays())) else proposal
+      val plan = proposal.optJSONObject("plan")
+      if (plan?.optString("reread") == "liveHistory") evaluate(mapOf("live" to liveDays())) else proposal
     } catch (_: SecurityException) {
-      mapOf("kind" to "permission")
+      JSONObject().put("kind", "permission")
     } catch (_: IllegalArgumentException) {
-      mapOf("kind" to "unsupported")
+      JSONObject().put("kind", "unsupported")
     }
   }
 

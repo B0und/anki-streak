@@ -1,4 +1,4 @@
-// Hermes needs plural rules before the app or a background widget formats a message.
+// Install plural rules before QuickJS evaluates the compiled catalogs.
 import '@formatjs/intl-getcanonicallocales/polyfill.js';
 import '@formatjs/intl-locale/polyfill.js';
 import '@formatjs/intl-pluralrules/polyfill-force.js';

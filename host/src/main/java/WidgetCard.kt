@@ -41,8 +41,8 @@ internal data class WidgetCard(
   val today = data.optInt("today")
   val streak = data.optInt("streak")
   val learned = data.optInt("newToday")
-  val completed = listOf(today > 0, today >= reviewGoal, learned >= newGoal,
-    data.optBoolean("queueCleared")).count { it }
+  val completed = if (quests) StudyPolicy.progress(data, JSONObject()
+    .put("reviewTarget", reviewGoal.toString()).put("newTarget", newGoal.toString())).getInt("completed") else 0
   val value = when {
     quests -> "$completed/4"
     layout == "first" -> streak.toString()

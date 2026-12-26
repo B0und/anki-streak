@@ -5,6 +5,7 @@
   "build": 114039500,
   "schemes": ["ankistreak"],
   "links": [{ "host": "calendar.unbound-dev.com", "paths": ["/anki-streak/invite/*"] }],
+  "resolve": { "alias": { "@lingui/core/runtime-macro": "./generated/runtime-macro.js" } },
   "updater": {
     "url": "https://github.com/B0und/anki-streak/releases/latest/download/latest.json",
     "channels": { "beta": "https://github.com/B0und/anki-streak/releases/download/beta-feed/latest.json" },
@@ -14,7 +15,7 @@
   "capabilities": {
     "application": true,
     "clipboard": true,
-    "host": ["connect", "action", "characterAsset", "friends", "studyResult", "updateJob"]
+    "host": ["connect", "action", "characterAsset", "friends"]
   },
   "theme": {
     "cssVars": {

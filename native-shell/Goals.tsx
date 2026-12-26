@@ -1,11 +1,12 @@
 import { View, Text } from 'nsh';
+import { msg } from '@lingui/core/runtime-macro';
 import { Button, Card, Choices, IconButton, Input, Label } from './ui';
-import { state, change, back, go, applyGoals, targets, defaults, local, t } from './store';
+import { state, change, back, go, applyGoals, targets, defaults, t } from './store';
 import { validGoal as valid } from './generated/actor';
 import type { Goals } from './state';
 
 const label = (id: keyof Goals) =>
-  id === 'reviewTarget' ? local('Reviews', 'Повторения') : local('New cards', 'Новые карты');
+  id === 'reviewTarget' ? t(msg`Reviews`) : t(msg`New cards`);
 const fields = ['reviewTarget', 'newTarget'] as const;
 const draft = () => state().goals || targets();
 
@@ -19,7 +20,7 @@ function Field(p: { id: keyof Goals }) {
     <Card title={label(p.id)}>
       <View class="flex-row items-center gap-2.5">
         <IconButton
-          label={local('Decrease', 'Уменьшить')}
+          label={t(msg`Decrease`)}
           icon="minus"
           disabled={Number(value()) <= 1}
           tap={() => edit(String(Number(value()) - 1))}
@@ -35,7 +36,7 @@ function Field(p: { id: keyof Goals }) {
           class="flex-1"
         />
         <IconButton
-          label={local('Increase', 'Увеличить')}
+          label={t(msg`Increase`)}
           icon="plus"
           disabled={Number(value()) >= 9999}
           tap={() => edit(String(Number(value()) + 1))}
@@ -50,8 +51,9 @@ function Field(p: { id: keyof Goals }) {
         accessibleLabel={(n) => label(p.id) + ' ' + n}
       />
       <Label
-        value={valid(value()) ? t('today') + ' · ' + (count() ?? '—') + ' / ' + value()
-          : local('Enter a number from 1 to 9999', 'Введите число от 1 до 9999')}
+        value={valid(value())
+          ? t(msg`Today · ${{ count: count() ?? '—' }} / ${{ total: value() }}`)
+          : t(msg`Enter a number from 1 to 9999`)}
       />
       <View class="h-1.5 rounded-full bg-muted">
         <If when={valid(value()) && state().activity.kind === 'ready'}>
@@ -71,15 +73,12 @@ export function GoalEditor() {
       else={
         <View class="gap-3">
           <Label
-            value={local(
-              'Progress, widgets and matching celebrations use these targets.',
-              'Эти цели используются в заданиях, виджетах и соответствующих наградах.',
-            )}
+            value={t(msg`Progress, widgets and matching celebrations use these targets.`)}
           />
           <Field id="reviewTarget" />
           <Field id="newTarget" />
           <Button
-            label={local('Save goals', 'Сохранить цели')}
+            label={t(msg`Save goals`)}
             primary
             disabled={
               !fields.every((id) => valid(draft()[id])) || fields.every((id) => draft()[id] === targets()[id])
@@ -88,19 +87,19 @@ export function GoalEditor() {
           />
           <View class="flex-row gap-2.5">
             <View class="flex-1">
-              <Button label={t('cancel')} tap={back} />
+              <Button label={t(msg`Cancel`)} tap={back} />
             </View>
             <View class="flex-1">
-              <Button label={local('Defaults', 'Сбросить')} tap={() => change({ goals: defaults })} />
+              <Button label={t(msg`Defaults`)} tap={() => change({ goals: defaults })} />
             </View>
           </View>
         </View>
       }
     >
-      <Card title={local('Discard changes?', 'Отменить изменения?')}>
-        <Button primary label={local('Keep editing', 'Продолжить')} tap={back} />
+      <Card title={t(msg`Discard changes?`)}>
+        <Button primary label={t(msg`Keep editing`)} tap={back} />
         <Button
-          label={local('Discard', 'Отменить изменения')}
+          label={t(msg`Discard`)}
           tap={() => {
             change({ goals: undefined });
             go(state().discardTo || 'settings');
@@ -114,10 +113,10 @@ export function GoalNotice() {
   return (
     <View class="flex-row items-center gap-2.5 bg-card px-4 py-1.5">
       <Text accessibilityLiveRegion="polite" class="flex-1 text-foreground">
-        {local('Goals saved', 'Цели сохранены')}
+        {t(msg`Goals saved`)}
       </Text>
       <Button
-        label={local('Undo', 'Отменить')}
+        label={t(msg`Undo`)}
         tap={() => {
           const old = state().undo;
           if (old) applyGoals(old, true);

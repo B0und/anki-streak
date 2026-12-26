@@ -1,3 +1,4 @@
+import policy from '../crates/streak-core/policy.json';
 import { Effect, Option, Schema } from 'effect';
 import type { Activity, Snapshot } from '../native-shell/state';
 import {
@@ -21,7 +22,7 @@ export const saveWidgetSettings = Effect.fnUntraced(function*(
   return yield* Schema.decodeUnknownEffect(saved)(result);
 });
 
-export const maxGoal = 9999;
+export const maxGoal = policy.maxGoal;
 const count = Schema.String.check(
   Schema.isPattern(/^[1-9]\d*$/u),
   Schema.makeFilter((value) => Number(value) <= maxGoal),
@@ -96,6 +97,12 @@ const boundsSchema = Schema.Struct({
   size: Schema.Literals(['compact', 'tall']),
   id: Schema.Int,
 });
+export const progressSchema = Schema.Struct({
+  awards: Schema.Array(Schema.String),
+  completed: nonNegative,
+  remaining: nonNegative,
+  interval: nonNegative,
+});
 const activitySchema = Schema.Struct({
   kind: Schema.Literals(['ready', 'loading', 'unavailable', 'missing', 'permission', 'unsupported']),
   streak: Schema.optionalKey(nonNegative),
@@ -103,6 +110,7 @@ const activitySchema = Schema.Struct({
   newToday: Schema.optionalKey(nonNegative),
   dueReviews: Schema.optionalKey(nonNegative),
   queueCleared: Schema.optionalKey(Schema.Boolean),
+  progress: Schema.optionalKey(progressSchema),
   activeExclusions: Schema.optionalKey(Schema.Array(Schema.String)),
   configuredExclusions: Schema.optionalKey(Schema.Array(Schema.String)),
   dailyReviewed: Schema.optionalKey(nonNegative),
@@ -151,6 +159,7 @@ function normalizeActivity(raw: typeof activitySchema.Type): Activity {
     ...(raw.today === undefined ? null : { today: raw.today }),
     ...(raw.newToday === undefined ? null : { newToday: raw.newToday }),
     ...(raw.dueReviews === undefined ? null : { dueReviews: raw.dueReviews }),
+    ...(raw.progress === undefined ? null : { progress: raw.progress }),
     ...(raw.queueCleared === undefined ? null : { queueCleared: raw.queueCleared }),
     ...(raw.activeExclusions === undefined ? null : { activeExclusions: [...raw.activeExclusions] }),
     ...(raw.dailyReviewed === undefined ? null : { dailyReviewed: raw.dailyReviewed }),
@@ -201,7 +210,7 @@ export function normalizeHostSnapshot(raw: HostSnapshot, environment: SnapshotEn
     const valid = decodePreference(count, value);
     return typeof valid === 'string' ? valid : fallback;
   };
-  prefs.streakTarget = goal(raw.prefs.streakTarget, '7');
+  prefs.streakTarget = goal(raw.prefs.streakTarget, String(policy.streakTarget));
   prefs.reviewTarget = goal(raw.prefs.reviewTarget, dailyGoals.reviewTarget);
   prefs.newTarget = goal(raw.prefs.newTarget, dailyGoals.newTarget);
   for (const size of ['compact', 'tall'] as const) {

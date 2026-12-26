@@ -1,7 +1,9 @@
+import type { MessageDescriptor } from '@lingui/core';
 import { Icon } from './art';
 import { nativeComponent, View, Text, signal, windowSize, computed, token } from 'nsh';
+import { msg } from '@lingui/core/runtime-macro';
 import { defaultLayout, widgetLayouts } from './generated/data';
-import { state, post, change, save, go, local, t, theme, character, catalog } from './store';
+import { state, post, change, save, go, t, theme, character, catalog } from './store';
 import {
   Button, Card, Choices, IconButton, Label, Portrait, Pressable, RadioCard, RadioList, Slider,
 } from './ui';
@@ -18,6 +20,20 @@ const bounds = computed(
     candidates()[0] ?? { width: 360, height: state().size === 'compact' ? 97 : 202, size: state().size, id: 0 },
 );
 const layout = () => state().prefs['layout-' + state().size] || defaultLayout;
+const layoutMessages: Record<string, MessageDescriptor> = {
+  current: msg`Daily Progress`,
+  focus: msg`Daily Focus`,
+  first: msg`Streak First`,
+  dailyQuests: msg`Daily quests`,
+  studyPulse: msg`Study Pulse`,
+};
+const layoutLabel = (id: string) => t(layoutMessages[id] ?? msg`Layout`);
+const sizeMessages: Record<string, MessageDescriptor> = {
+  compact: msg`Compact`,
+  tall: msg`Tall`,
+};
+const sizeLabel = (id: string) => t(sizeMessages[id] ?? msg`Widget`);
+
 function Sample(p: { layout: string; opacity?: number }) {
   const scale = computed(() =>
     Math.min(
@@ -52,10 +68,11 @@ function Sample(p: { layout: string; opacity?: number }) {
 function Sizes() {
   return (
     <Choices
-      accessibilityLabel={local('Widget size', 'Размер виджета')}
+      accessibilityLabel={t(msg`Widget size`)}
       values={['compact', 'tall']}
       selected={state().size}
       select={(id) => change({ widgetId: undefined, size: id === 'compact' ? 'compact' : 'tall' })}
+      label={sizeLabel}
     />
   );
 }
@@ -79,7 +96,7 @@ export function Widget() {
                 <>
                   <Pressable
                     variant="card"
-                    accessibilityLabel={t('character')}
+                    accessibilityLabel={t(msg`Character`)}
                     onPress={() => go('themes')}
                     class="min-h-16 gap-3 px-4 py-2"
                   >
@@ -90,7 +107,7 @@ export function Widget() {
                       />
                     </View>
                     <View class="flex-1">
-                      <Label value={t('character')} />
+                      <Label value={t(msg`Character`)} />
                       <Text class="text-lg font-bold text-card-foreground">{character().name}</Text>
                     </View>
                     <Icon name="chevron-right" size={20} color={token('muted-foreground')} />
@@ -98,13 +115,13 @@ export function Widget() {
                   <Card>
                     <View class="flex-row items-center gap-2.5">
                       <Text role="header" class="flex-1 text-lg font-bold text-card-foreground">
-                        {t('homeWidgetPreview')}
+                        {t(msg`Home widget preview`)}
                       </Text>
                       <Button
                         primary
                         icon="plus"
-                        label={t('addWidgetShort')}
-                        accessibilityLabel={t('addWidget')}
+                        label={t(msg`Add`)}
+                        accessibilityLabel={t(msg`Add home-screen widget`)}
                         tap={() => post('pin')}
                       />
                     </View>
@@ -113,7 +130,7 @@ export function Widget() {
                         <Sizes />
                       </View>
                       <IconButton
-                        label={t('themePreview')}
+                        label={t(msg`Flip preview mood`)}
                         icon={!!state().activity.today !== state().flip ? 'smile' : 'frown'}
                         tap={() => change({ flip: !state().flip })}
                       />
@@ -121,7 +138,7 @@ export function Widget() {
                     <If when={candidates().length > 1}>
                       <Choices
                         variant="tiles"
-                        accessibilityLabel={local('Widget dimensions', 'Размеры виджета')}
+                        accessibilityLabel={t(msg`Widget dimensions`)}
                         values={candidateValues()}
                         selected={String(bounds().id)}
                         select={(id) => change({ widgetId: Number(id) })}
@@ -134,20 +151,20 @@ export function Widget() {
                     </View>
                     <Pressable
                       variant="quiet"
-                      accessibilityLabel={t('layout')}
+                      accessibilityLabel={t(msg`Layout`)}
                       onPress={() => go('layouts')}
                       class="min-h-12 gap-2.5 border-t border-border px-0"
                     >
-                      <Text class="flex-1 text-base font-bold text-foreground">{t('layout')}</Text>
-                      <Label value={t(layout())} />
+                      <Text class="flex-1 text-base font-bold text-foreground">{t(msg`Layout`)}</Text>
+                      <Label value={layoutLabel(layout())} />
                       <Icon name="chevron-right" size={20} color={token('muted-foreground')} />
                     </Pressable>
                     <View class="flex-row items-center gap-2.5">
-                      <Text class="flex-1 text-base font-semibold text-card-foreground">{t('transparency')}</Text>
+                      <Text class="flex-1 text-base font-semibold text-card-foreground">{t(msg`Background transparency`)}</Text>
                       <Text class="text-primary">{value()}%</Text>
                     </View>
                     <Slider
-                      accessibilityLabel={t('transparency')}
+                      accessibilityLabel={t(msg`Background transparency`)}
                       min={0}
                       max={100}
                       step={1}
@@ -163,18 +180,18 @@ export function Widget() {
               }
             >
               <Sizes />
-              <RadioList variant="cards" accessibilityLabel={t('layout')}>
+              <RadioList variant="cards" accessibilityLabel={t(msg`Layout`)}>
                 <Each of={widgetLayouts[state().size]} key={(id) => id}>
                   {(id) => (
                     <RadioCard
                       variant="tile"
                       checked={layout() === id()}
-                      accessibilityLabel={t(id())}
+                      accessibilityLabel={layoutLabel(id())}
                       onSelect={() => save('layout-' + state().size, id())}
                     >
                       <View class="flex-row items-center gap-2 min-h-6">
                         <Text class="flex-1 text-base font-bold text-foreground group-checked:text-primary">
-                          {t(id())}
+                          {layoutLabel(id())}
                         </Text>
                         <Icon
                           name={layout() === id() ? 'circle-check' : 'circle'}
@@ -191,7 +208,7 @@ export function Widget() {
           </>
         }
       >
-        <RadioList variant="cards" accessibilityLabel={t('character')}>
+        <RadioList variant="cards" accessibilityLabel={t(msg`Character`)}>
           <Each of={catalog()} key={(item) => item.id}>
             {(item) => (
               <RadioCard

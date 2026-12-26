@@ -5,15 +5,17 @@ import { Effect, FileSystem, Option, Schedule, Schema } from 'effect';
 import { capture, download, ReleaseError, run } from './command';
 import { packageAssetName, readOtaManifest, verifyInterface, versionedApkName } from './manifest';
 import { artifactBaseUrl, nshMetadataSchema, parseVersion, releaseMetadata, stableFeedUrl, updatedMetadataText } from './metadata';
-import { downloadManifests, releaseOta } from './ota';
+import { downloadManifests, nativeInputs, releaseOta } from './ota';
 import type { ReleaseTrack } from './tracks';
 
 const git = (...args: string[]) => capture(['git', ...args]);
 const backend = (...args: string[]) => ['bash', 'release/backend.sh', ...args];
 const shared = ['src/agentPolicy.ts', 'src/agentProtocol.ts', 'src/friendsProtocol.ts', 'src/themes.ts'];
 const server = ['server', ':(exclude)server/e2e', ':(exclude)server/*.md'];
-const native = ['host', 'modules', 'assets', 'tools/nsh', 'bun.lock'];
-const app = [...native, 'src', 'native-shell', 'lingui.config.ts', 'tsconfig.json'];
+const app = [
+  ...nativeInputs, 'src', 'native-shell', 'lingui.config.ts', 'tsconfig.json',
+  ':(exclude)src/desktopMessages.ts', ':(exclude)src/locales/*/desktop.*',
+];
 type RuntimePin = { file: string; version: string };
 type RuntimePinSpec = { file: string; pattern: RegExp; label?: string; optional?: boolean };
 const allMatches = (pattern: RegExp, text: string) =>
@@ -129,7 +131,7 @@ const backendChanged = Effect.fn('Deploy.backendChanged')(function*(running: str
 const plan = Effect.fn('Deploy.plan')(function*(track: ReleaseTrack, current: Deployment, running: string, target: string, targetBackend: string) {
   const deps = yield* packages(target);
   const deploy = yield* backendChanged(running, targetBackend);
-  const apk = (yield* changed(current.source, target, native))
+  const apk = (yield* changed(current.source, target, nativeInputs))
     || !isDeepStrictEqual(yield* packages(current.source), deps)
     || !isDeepStrictEqual(settings(track, yield* metadata(current.source, track)), settings(track, yield* metadata(target, track)));
   const ota = yield* changed(current.source, target, [...app, ':(exclude)' + track.metadata]);

@@ -39,7 +39,7 @@ export const transportPolicy = {
 
 const friendDelete = new RegExp(friendDeletePattern, 'u');
 
-function authFor(method: Method, path: string) {
+export function authFor(method: Method, path: string) {
   return routes[`${method} ${path}`]
     ?? (method === 'DELETE' && friendDelete.test(path) ? transportPolicy.friendDeleteAuth : undefined);
 }
@@ -50,7 +50,7 @@ const isAgentRoute = (method: Method, path: string) =>
   agentPaths.has(path) && authFor(method, path) === 'session';
 
 let sequence = 0;
-const transportRequest = Schema.Struct({
+export const transportRequest = Schema.Struct({
   requestId: Schema.String.check(Schema.isPattern(new RegExp(requestIdPattern, 'u'))),
   method: Schema.Literals(['GET', 'POST', 'PUT', 'DELETE']),
   path: Schema.String,

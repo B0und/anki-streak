@@ -121,6 +121,13 @@ const verifyPrepared = Effect.fn('Release.verifyPrepared')(function*(dir: string
   yield* verifyPreparedApk(dir, metadataFile, track, env);
 });
 
+export const nativeInputs = [
+  'crates', 'Cargo.toml', 'Cargo.lock', 'host', 'modules', 'assets', 'tools/nsh', 'bun.lock',
+  'src/widgetSettings.ts', 'src/agentPolicy.ts', 'src/agentProtocol.ts', 'src/transport.ts', 'src/friendsProtocol.ts',
+  'src/locales/en/widget.ts', 'src/locales/ru/widget.ts',
+  'src/studyPolicy.ts', 'src/widgetCatalog.ts', 'src/widgetMessages.ts', 'src/widgetLayout.ts', 'src/character-palettes.ts', 'src/themes.ts',
+];
+
 export const downloadManifests = Effect.fn('Release.downloadManifests')(function*(url: string, dir: string) {
   const fs = yield* FileSystem.FileSystem;
   yield* fs.makeDirectory(dir, { recursive: true });
@@ -199,7 +206,7 @@ export const releaseOta = Effect.fn('Release.releaseOta')(function*(track: Relea
   assert.deepEqual({ ...metadata, build: baseMetadata.build }, baseMetadata,
     'OTA may change only the NSH build in metadata; capabilities, trust and version changes require an APK.');
   const nativeChanges = yield* capture(['git', 'diff', '--name-only', baseCommit, '--',
-    'host', 'modules', 'assets', 'bun.lock', 'tools/nsh']);
+    ...nativeInputs]);
   assert(!nativeChanges, `These changes require an APK release:\n${nativeChanges}`);
   const decodeDependencies = Schema.decodeUnknownEffect(Schema.fromJsonString(packageDependencies));
   assert.deepEqual(yield* decodeDependencies(yield* fs.readFileString(join(root, 'package.json'))),

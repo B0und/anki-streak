@@ -3,1464 +3,1359 @@ msgstr ""
 "Language: ru\n"
 "Content-Type: text/plain; charset=utf-8\n"
 
-#. Length of an Anki study streak in days.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialStreakDays"
+#: native-shell/Home.tsx
+msgid "{count, plural, one {# card reviewed} other {# cards reviewed}}"
+msgstr "Повторено: {count, plural, one {# карточка} few {# карточки} many {# карточек} other {# карточки}}"
+
+#: native-shell/Home.tsx
+msgid "{count, plural, one {# day to the next celebration} other {# days to the next celebration}}"
+msgstr "Дней до награды: {count}"
+
+#: native-shell/Social.tsx
+msgid "{count, plural, one {# day} other {# days}}"
 msgstr "{count, plural, one {# день} few {# дня} many {# дней} other {# дня}}"
 
-#. Number of weeks visible in the review history.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "historyWeeks"
+#: native-shell/Home.tsx
+msgid "{count, plural, one {# week} other {# weeks}}"
 msgstr "{count, plural, one {# неделя} few {# недели} many {# недель} other {# недели}}"
 
-#. Repeat the streak reward at this interval, measured in days.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "every"
-msgstr "Интервал в днях: {count}"
+#: native-shell/Settings.tsx
+msgid "{count, plural, one {Every streak day} other {Every # streak days}}"
+msgstr "Серия · интервал в днях: {count}"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "questsComplete"
+#: native-shell/Settings.tsx
+msgid "{count} excluded"
+msgstr "Исключено · {count}"
+
+#: native-shell/App.tsx
+msgid "{count} left"
+msgstr "Осталось: {count}"
+
+#: native-shell/App.tsx
+msgid "{count} of {total} done"
 msgstr "{count} из {total} выполнено"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "achievementsEarned"
+#: native-shell/App.tsx
+msgid "{count} of {total} earned"
 msgstr "{count} из {total} получено"
 
-#. Number of consecutive study days shown on the widget.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetStreak"
-msgstr "Дней подряд: {count}"
+#: native-shell/Settings.tsx
+msgid "{included} of {total} included"
+msgstr "{included} из {total} выбрано"
 
-#. Accessibility description of the widget. name is the character’s name.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "activityDescription"
-msgstr "{name}. Дней подряд: {streak}. Карточек сегодня: {today}. Повторов в среднем: {reviews}. Новых в среднем: {learned}."
-
-#. received and total are formatted amounts of data in megabytes.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "downloadSize"
+#: native-shell/store.ts
+msgid "{received} / {total} MB"
 msgstr "{received} / {total} МБ"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetAverages"
-msgstr "{reviews} повторов · {learned} новых в день"
+#: native-shell/Settings.tsx
+msgid "{reviews} reviews · {new} new"
+msgstr "Повторы: {reviews} · Новые: {new}"
 
-#. speed is the formatted download rate in kilobytes per second.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "downloadSpeedKb"
+#: native-shell/store.ts
+msgid "{speed} kB/s"
 msgstr "{speed} КБ/с"
 
-#. speed is the formatted download rate in megabytes per second.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "downloadSpeedMb"
+#: native-shell/store.ts
+msgid "{speed} MB/s"
 msgstr "{speed} МБ/с"
 
-#. Button that opens Android Accessibility settings for the Anki Streak refresh service.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "accessibilitySettings"
-msgstr "Специальные возможности"
+#: native-shell/store.ts
+msgid "{version} · {size} MB"
+msgstr "{version} · {size} МБ"
 
-#. Heading for sign-out and account deletion.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialAccount"
-msgstr "Аккаунт"
+#: native-shell/Agent.tsx
+msgid "A client is waiting for your decision."
+msgstr "Клиент ждёт вашего решения."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "achievement"
+#: native-shell/Agent.tsx
+msgid "Access in this session"
+msgstr "Доступ в этом сеансе"
+
+#: native-shell/App.tsx
+msgid "Achievement"
 msgstr "Достижение"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "awardUnlocked"
-msgstr "Достижение получено"
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "achievements"
+#: native-shell/App.tsx
+msgid "Achievements"
 msgstr "Достижения"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "addWidgetShort"
+#: native-shell/Widget.tsx
+msgid "Add"
 msgstr "Добавить"
 
-#. Confirmation where {name} is the inviter's display name.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialConfirmFriend"
+#: native-shell/Social.tsx
+msgid "Add {name} as a friend?"
 msgstr "Добавить в друзья? {name}"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "onboardingWidget"
+#: native-shell/App.tsx
+msgid "Add a character to your home screen from the Widget tab."
 msgstr "Добавь персонажа на главный экран во вкладке «Виджет»."
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialAcceptInvite"
+#: native-shell/Social.tsx
+msgid "Add friend"
 msgstr "Добавить друга"
 
-#. Opens friend management from the Leaderboards tab.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialAddFriends"
+#: native-shell/Social.tsx
+msgid "Add friends"
 msgstr "Добавить друзей"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "addWidget"
+#: native-shell/Widget.tsx
+msgid "Add home-screen widget"
 msgstr "Добавить виджет на главный экран"
 
-#. Text sent through Android sharing. {link} is the full HTTPS invite link.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialInviteMessage"
+#: native-shell/store.ts
+msgid "Add me as a friend in Anki Streak: {link}"
 msgstr "Добавь меня в друзья в Anki Streak: {link}"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "clearQueueAward"
+#: native-shell/Agent.tsx
+msgid "Add this URL to your desktop MCP client. Follow its sign-in link on your computer and keep this screen open."
+msgstr "Добавьте адрес в MCP-клиент на компьютере и откройте ссылку для входа. Оставьте этот экран открытым."
+
+#: native-shell/Settings.tsx
+msgid "Agent mode"
+msgstr "Режим агента"
+
+#: native-shell/Agent.tsx
+msgid "Agent mode is off"
+msgstr "Режим агента выключен"
+
+#: native-shell/Agent.tsx
+msgid "Agent mode uses the same account as Friends. Sign in with Google, then return here."
+msgstr "Режим агента использует тот же аккаунт, что и «Друзья». Войдите через Google и вернитесь сюда."
+
+#: native-shell/App.tsx
+msgid "All Caught Up"
 msgstr "Всё повторено"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "permission"
+#: native-shell/Settings.tsx
+msgid "All decks"
+msgstr "Все колоды"
+
+#: native-shell/store.ts
+msgid "Allow access to read your review activity."
 msgstr "Разреши чтение статистики AnkiDroid."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "onboardingConnectDetail"
+#: native-shell/App.tsx
+msgid "Allow Anki Streak to read your review counts and due cards from AnkiDroid."
 msgstr "Разреши Anki Streak читать количество повторов и карточек на сегодня из AnkiDroid."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "installPermission"
-msgstr "Разреши установку из Anki Streak в настройках Android, затем нажми «Установить обновление»."
+#: native-shell/store.ts
+msgid "Allow installs from Anki Streak, then return to the app."
+msgstr "Разрешите установку из Anki Streak и вернитесь в приложение."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "notificationsBlocked"
+#: native-shell/Settings.tsx
+msgid "Allow notifications for Anki Streak in Android settings."
 msgstr "Разреши уведомления Anki Streak в настройках Android."
 
-#. Step 2 of the Android 13+ automatic refresh setup.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "setupAllowTitle"
+#: native-shell/RefreshSetup.tsx
+msgid "Allow restricted settings"
 msgstr "Разрешить ограниченные настройки"
 
-#. Status heading when the accessibility service is switched on but Android has not connected it.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "automaticRefreshBlockedTitle"
+#: native-shell/RefreshSetup.tsx
+#: native-shell/Settings.tsx
+msgid "Android is blocking automatic refresh"
 msgstr "Android блокирует автообновление"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "permissions"
+#: native-shell/Settings.tsx
+msgid "Android permissions"
 msgstr "Разрешения Android"
 
-#. Explains why Android Accessibility is needed for automatic widget refresh and what it observes.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "accessibilityPromptDetail"
+#: native-shell/Accessibility.tsx
+msgid "Android uses Accessibility to tell Anki Streak when AnkiDroid opens or closes, so your widget can refresh right away. It only watches window changes and never reads your screen."
 msgstr "Android сообщает Anki Streak об открытии и закрытии AnkiDroid через специальные возможности. Разрешите доступ, чтобы виджет обновлялся сразу. Отслеживаются только смены окон, содержимое экрана не читается."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "animate"
+#: native-shell/Settings.tsx
+msgid "Animate the celebration"
 msgstr "Показывать анимацию"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "updateAvailable"
-msgstr "Доступна Anki Streak {version}"
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "onboardingConnected"
+#: native-shell/App.tsx
+msgid "AnkiDroid connected"
 msgstr "AnkiDroid подключён"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "sync"
+#: native-shell/Settings.tsx
+msgid "AnkiDroid sync"
 msgstr "Синхронизация с AnkiDroid"
 
-#. Button that opens Android's app info screen for Anki Streak.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "appInfo"
-msgstr "О приложении"
+#: native-shell/Agent.tsx
+msgid "Another session is open on this account. End it on the other phone and try again."
+msgstr "В этом аккаунте уже открыт сеанс. Завершите его на другом телефоне и повторите попытку."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "updates"
+#: native-shell/Settings.tsx
+msgid "App"
+msgstr "Приложение"
+
+#: native-shell/Settings.tsx
+#: native-shell/Update.tsx
+msgid "App updates"
 msgstr "Обновления"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "appearance"
+#: native-shell/Settings.tsx
+msgid "Appearance"
 msgstr "Оформление"
 
-#. Title of the setting that refreshes the widget when AnkiDroid opens or closes.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "automaticRefresh"
+#: native-shell/Agent.tsx
+msgid "Approval needed"
+msgstr "Нужно подтверждение"
+
+#: native-shell/Agent.tsx
+msgid "Approval required"
+msgstr "Нужно подтверждение"
+
+#: native-shell/Agent.tsx
+msgid "Approve"
+msgstr "Подтвердить"
+
+#: native-shell/Agent.tsx
+msgid "Approve only if you started this request in your agent. Denying ends the session."
+msgstr "Подтвердите, только если вы сами начали этот запрос в агенте. Отказ завершит сеанс."
+
+#: native-shell/Agent.tsx
+msgid "Approve this agent?"
+msgstr "Подтвердить доступ агента?"
+
+#: native-shell/Settings.tsx
+msgid "Auto-download on unmetered networks"
+msgstr "Автозагрузка в безлимитных сетях"
+
+#: native-shell/Settings.tsx
+msgid "Auto-download updates"
+msgstr "Автозагрузка обновлений"
+
+#: native-shell/Settings.tsx
+msgid "Automatic refresh"
 msgstr "Автообновление"
 
-#. Status heading when the Android accessibility service is disabled.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "automaticRefreshOffTitle"
+#: native-shell/RefreshSetup.tsx
+#: native-shell/Settings.tsx
+msgid "Automatic refresh is off"
 msgstr "Автообновление выключено"
 
-#. Status heading when the Android accessibility service is enabled and connected.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "automaticRefreshOnTitle"
+#: native-shell/RefreshSetup.tsx
+#: native-shell/Settings.tsx
+msgid "Automatic refresh is on"
 msgstr "Автообновление включено"
 
-#. Header of the guided automatic refresh setup screen.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "refreshSetupTitle"
+#: native-shell/Settings.tsx
+msgid "Automatic refresh setup"
 msgstr "Настройка автообновления"
 
-#. Compact widget label for average new cards answered per day. Keep it short.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "pulseNew"
-msgstr "ср. новые"
+#: native-shell/Home.tsx
+msgid "Avg. {value} / day"
+msgstr "Ср. {value} в день"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "avgNew"
-msgstr "Новых в день"
-
-#. Compact widget label for average card reviews per day. Keep it short.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "pulseReviews"
-msgstr "ср. повторы"
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "avgReviews"
-msgstr "Повторов в день"
-
-#. Button to return to the previous screen.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "back"
+#: native-shell/App.tsx
+msgid "Back"
 msgstr "Назад"
 
-#. Button that returns to the first automatic refresh setup step.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "setupBackToStep1"
+#: native-shell/RefreshSetup.tsx
+msgid "Back to step 1"
 msgstr "Вернуться к шагу 1"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "transparency"
+#: native-shell/Agent.tsx
+#: native-shell/Widget.tsx
+msgid "Background transparency"
 msgstr "Прозрачность фона"
 
-#. The Android app release channel for testing beta builds.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "beta"
+#: native-shell/Settings.tsx
+msgid "Beta"
 msgstr "Бета"
 
-#. Dismiss a friend or account confirmation.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialCancel"
+#: native-shell/Agent.tsx
+msgid "Can change your widget, import images and preview your saved portraits with sample statistics."
+msgstr "Может менять виджет, добавлять изображения и просматривать сохранённые портреты с вымышленной статистикой."
+
+#: native-shell/Goals.tsx
+#: native-shell/Social.tsx
+msgid "Cancel"
 msgstr "Отмена"
 
-#. Short label for the number of Anki cards reviewed today.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "shortReviews"
-msgstr "Карточки"
-
-#. Captions the large count of cards reviewed today in Study Pulse. Use lowercase.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "pulseToday"
-msgstr "карточек сегодня"
-
-#. Captions the large count of cards reviewed today in the tall Daily Progress widget. Use lowercase.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetReviewed"
-msgstr "карточек сегодня"
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "reviewed"
+#: native-shell/Home.tsx
+msgid "Cards today"
 msgstr "Карточек сегодня"
 
-#. Compact metric showing the number of Anki cards reviewed today.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetReviewCount"
-msgstr "Карточки: {count}"
+#: native-shell/Settings.tsx
+msgid "Celebrations"
+msgstr "Празднования"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "character"
+#: native-shell/Agent.tsx
+msgid "Changes from your agent apply to the widget right away."
+msgstr "Изменения агента сразу применяются к виджету."
+
+#: native-shell/Widget.tsx
+msgid "Character"
 msgstr "Персонаж"
 
-#. Looks up the friend who sent an invite, before confirming it.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialCheckCode"
+#: native-shell/store.ts
+msgid "Character saved"
+msgstr "Персонаж сохранён"
+
+#: native-shell/Agent.tsx
+msgid "Characters, portrait imports and sample previews"
+msgstr "Персонажи, импорт и предпросмотр"
+
+#: native-shell/Social.tsx
+msgid "Check code"
 msgstr "Проверить код"
 
-#. Button to check for an app update.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "check"
+#: native-shell/Settings.tsx
+msgid "Check for updates"
 msgstr "Проверить обновления"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "excludedDueDecksDetail"
-msgstr "Отмеченные колоды не учитываются для этой награды. Подколоды выбираются отдельно."
+#: native-shell/Settings.tsx
+msgid "Checked decks count toward due reviews. New decks are included automatically. Uncheck a deck to leave it out until you add it back. Subdecks are separate."
+msgstr "Отмеченные колоды входят в очередь повторений. Новые колоды включаются автоматически. Снимите отметку, чтобы исключить колоду до повторного выбора. Подколоды выбираются отдельно."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "checking"
+#: native-shell/Settings.tsx
+#: native-shell/store.ts
+msgid "Checking for updates…"
 msgstr "Проверяем обновления…"
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialLoadingInvite"
-msgstr "Проверяем приглашение…"
+#: native-shell/Settings.tsx
+msgid "Choose one milestone per study day."
+msgstr "Выберите одно событие на учебный день."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "questDue"
+#: native-shell/App.tsx
+msgid "Clear due reviews"
 msgstr "Заверши повторы на сегодня"
 
-#. Hide the app update dialog while the download continues.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "closeUpdatePrompt"
-msgstr "Закрыть"
+#: native-shell/Agent.tsx
+msgid "Client: {client}"
+msgstr "Клиент: {client}"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "compact"
+#: native-shell/Agent.tsx
+msgid "Code accepted. Ask your agent to connect, then approve its request here."
+msgstr "Код принят. Попросите агента подключиться и подтвердите его запрос здесь."
+
+#: native-shell/Agent.tsx
+msgid "Code expired. Linked agents can still connect. End the session and enable Agent mode again for a new code."
+msgstr "Срок действия кода истёк. Привязанные агенты могут подключаться. Для нового кода завершите сеанс и включите режим агента снова."
+
+#: native-shell/Widget.tsx
+msgid "Compact"
 msgstr "Компактный"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "connect"
+#: native-shell/App.tsx
+#: native-shell/Home.tsx
+#: native-shell/Settings.tsx
+msgid "Connect AnkiDroid"
 msgstr "Подключить AnkiDroid"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "questsUnavailable"
-msgstr "Подключи AnkiDroid, чтобы отслеживать задания на сегодня."
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "onboardingLater"
+#: native-shell/App.tsx
+msgid "Connect later"
 msgstr "Подключить позже"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "onboardingConnect"
+#: native-shell/App.tsx
+msgid "Connect your reviews"
 msgstr "Подключи повторы"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "awardContinue"
+#: native-shell/Settings.tsx
+msgid "Connected"
+msgstr "Подключено"
+
+#: native-shell/Agent.tsx
+msgid "Connecting…"
+msgstr "Подключаемся…"
+
+#: native-shell/App.tsx
+msgid "Continue"
 msgstr "Продолжить"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "onboardingContinue"
-msgstr "Продолжить"
+#: native-shell/Home.tsx
+msgid "Continue reviewing"
+msgstr "Продолжить повторение"
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialCopyInviteLink"
+#: native-shell/Agent.tsx
+msgid "Copy code"
+msgstr "Скопировать код"
+
+#: native-shell/Social.tsx
+msgid "Copy invite link"
 msgstr "Скопировать ссылку"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "themeError"
+#: native-shell/Agent.tsx
+msgid "Copy URL"
+msgstr "Скопировать адрес"
+
+#: native-shell/Settings.tsx
+msgid "Could not check for OTA updates."
+msgstr "Не удалось проверить обновления OTA."
+
+#: native-shell/store.ts
+msgid "Couldn’t apply the theme. Try refreshing."
 msgstr "Не удалось применить тему. Попробуй обновить."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetAppearanceFailed"
+#: native-shell/store.ts
+msgid "Couldn’t apply the widget appearance. Tap Refresh to retry."
 msgstr "Не удалось обновить оформление виджета. Нажми «Обновить» и попробуй ещё раз."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "checkFailed"
+#: native-shell/store.ts
+msgid "Couldn’t check for updates. Try again."
 msgstr "Не удалось проверить обновления. Попробуй ещё раз."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "unavailableDueDecks"
+#: native-shell/store.ts
+msgid "Couldn’t confirm account deletion. Check your connection and try again."
+msgstr "Не удалось подтвердить удаление аккаунта. Проверьте подключение и повторите попытку."
+
+#: native-shell/store.ts
+msgid "Couldn’t confirm sign-out. Retry online to unlink your agents. If you sign out only on this device, agents may stay linked."
+msgstr "Не удалось подтвердить выход. Повторите попытку в сети, чтобы отключить агентов. Если выйти только на этом устройстве, агенты могут остаться привязанными."
+
+#: native-shell/store.ts
+msgid "Couldn’t load decks. Open AnkiDroid and check its access permissions."
 msgstr "Не удалось загрузить колоды. Откройте AnkiDroid и проверьте разрешения доступа."
 
-#. Error when Android Accessibility settings cannot be opened.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "accessibilityError"
+#: native-shell/store.ts
+msgid "Couldn’t open Accessibility settings."
 msgstr "Не удалось открыть специальные возможности."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "settingsError"
+#: native-shell/store.ts
+msgid "Couldn’t open Android settings."
 msgstr "Не удалось открыть настройки Android."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "openError"
+#: native-shell/store.ts
+msgid "Couldn’t open AnkiDroid."
 msgstr "Не удалось открыть AnkiDroid."
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialInviteShareFailed"
+#: native-shell/store.ts
+msgid "Couldn’t open sharing. Copy the invite link instead."
 msgstr "Не удалось открыть меню «Поделиться». Скопируйте ссылку на приглашение."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "permissionError"
+#: native-shell/store.ts
+msgid "Couldn’t open the permission prompt. Check Android permissions."
 msgstr "Не удалось запросить доступ. Проверь разрешения Android."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "updateFailed"
+#: native-shell/store.ts
+msgid "Couldn’t prepare the update. Try again."
 msgstr "Не удалось подготовить обновление. Попробуй ещё раз."
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialUnavailable"
+#: native-shell/store.ts
+msgid "Couldn’t reach Leaderboards. Try again."
 msgstr "Не удалось загрузить рейтинг. Попробуйте ещё раз."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "refreshError"
+#: native-shell/store.ts
+msgid "Couldn’t refresh the widget. Try again."
 msgstr "Не удалось обновить виджет. Попробуй ещё раз."
 
-#. Shown when Android could not reopen Anki Streak for a staged update.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "restartError"
+#: native-shell/store.ts
+msgid "Couldn’t restart. Try again."
 msgstr "Не удалось перезапустить. Попробуйте ещё раз."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "transparencyError"
-msgstr "Не удалось изменить фон. Попробуй ещё раз."
-
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialCreateProfile"
+#: native-shell/Social.tsx
+msgid "Create profile"
 msgstr "Создать профиль"
 
-#. Name of a widget layout.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "focus"
+#: native-shell/Settings.tsx
+msgid "Custom"
+msgstr "Своё"
+
+#: native-shell/store.ts
+msgid "Custom character"
+msgstr "Свой персонаж"
+
+#: native-shell/Widget.tsx
+msgid "Daily Focus"
 msgstr "Фокус на сегодня"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "newTarget"
-msgstr "Цель по новым карточкам"
-
-#. Name of a widget layout.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "current"
+#: native-shell/Widget.tsx
+msgid "Daily Progress"
 msgstr "Прогресс за день"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "dailyQuests"
+#: native-shell/App.tsx
+#: native-shell/Settings.tsx
+#: native-shell/Widget.tsx
+msgid "Daily quests"
 msgstr "Ежедневные задания"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetDailyQuests"
-msgstr "Задания дня"
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "onboardingRoutineDetail"
+#: native-shell/App.tsx
+msgid "Daily quests give you something to aim for. Over time, your study streak earns permanent achievements."
 msgstr "Ежедневные задания помогают выбрать цель, а серии занятий открывают достижения."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "reviewTarget"
-msgstr "Цель по повторам за день"
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "dark"
+#: native-shell/Settings.tsx
+msgid "Dark"
 msgstr "Тёмное"
 
-#. Consecutive days with at least one completed Anki review.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "streak"
+#: native-shell/Home.tsx
+msgid "Day streak"
 msgstr "Дней подряд"
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialDeleteAccount"
+#: native-shell/Goals.tsx
+msgid "Decrease"
+msgstr "Уменьшить"
+
+#: native-shell/Goals.tsx
+msgid "Defaults"
+msgstr "Сбросить"
+
+#: native-shell/Social.tsx
+msgid "Delete account"
 msgstr "Удалить аккаунт"
 
-#. Name displayed to friends. It can differ from the user's Google name.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialDisplayName"
+#: native-shell/Agent.tsx
+msgid "Deny"
+msgstr "Отклонить"
+
+#: native-shell/Goals.tsx
+msgid "Discard"
+msgstr "Отменить изменения"
+
+#: native-shell/Goals.tsx
+msgid "Discard changes?"
+msgstr "Отменить изменения?"
+
+#: native-shell/Social.tsx
+msgid "Display name"
 msgstr "Имя в рейтинге"
 
-#. Closes the friend invite screen.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialInviteDone"
+#: native-shell/App.tsx
+#: native-shell/RefreshSetup.tsx
+#: native-shell/Social.tsx
+msgid "Done"
 msgstr "Готово"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "questDone"
-msgstr "Готово"
+#: native-shell/store.ts
+msgid "Download complete"
+msgstr "Загрузка завершена"
 
-#. Button that closes the automatic refresh setup after it succeeds.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "setupDone"
-msgstr "Готово"
+#: native-shell/Update.tsx
+msgid "Download failed"
+msgstr "Сбой загрузки"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "downloadInstall"
-msgstr "Скачать и установить"
+#: native-shell/Settings.tsx
+msgid "Downloading OTA {build}…"
+msgstr "Загрузка OTA {build}…"
 
-#. Size is the APK size in megabytes, already formatted for the locale.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "updatePromptSize"
-msgstr "Размер загрузки: {size} МБ"
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "downloading"
+#: native-shell/store.ts
+msgid "Downloading update…"
 msgstr "Скачиваем обновление…"
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialInviteDetail"
+#: native-shell/Social.tsx
+msgid "Each invite link works once and expires in 24 hours."
 msgstr "Ссылку можно использовать один раз в течение 24 часов."
 
-#. Title of the launch prompt explaining why Anki Streak needs Android Accessibility access.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "accessibilityPromptTitle"
+#: native-shell/Agent.tsx
+msgid "Enable agent mode"
+msgstr "Включить режим агента"
+
+#: native-shell/Accessibility.tsx
+msgid "Enable automatic refresh?"
 msgstr "Включить автообновление?"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "excludedDueDecks"
-msgstr "Исключённые колоды"
+#: native-shell/Agent.tsx
+#: native-shell/App.tsx
+msgid "End session"
+msgstr "Завершить сеанс"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "clearQueueAwardDetail"
+#: native-shell/Goals.tsx
+msgid "Enter a number from 1 to 9999"
+msgstr "Введите число от 1 до 9999"
+
+#: native-shell/Agent.tsx
+msgid "Enter this code only on https://192.145.45.73 within five minutes. Never paste it into chat. To get a new code, end the session and enable Agent mode again."
+msgstr "Введите код только на https://192.145.45.73 в течение пяти минут. Не отправляйте его в чат. Чтобы получить новый код, завершите сеанс и включите режим агента снова."
+
+#: native-shell/Settings.tsx
+msgid "Find a deck"
+msgstr "Найти колоду"
+
+#: native-shell/App.tsx
+msgid "Finish a day’s due reviews."
 msgstr "Заверши все повторы за день."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "finishDue"
+#: native-shell/Settings.tsx
+msgid "Finish due reviews"
 msgstr "Завершение повторов на сегодня"
 
-#. Celebrate the first Anki card reviewed that day.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "firstReview"
+#: native-shell/Settings.tsx
+msgid "First review"
+msgstr "Первое повторение"
+
+#: native-shell/App.tsx
+#: native-shell/Settings.tsx
+msgid "First review of the day"
 msgstr "Первая карточка за день"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "firstReviewAward"
+#: native-shell/App.tsx
+msgid "First Steps"
 msgstr "Первые шаги"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "themePreview"
+#: native-shell/Widget.tsx
+msgid "Flip preview mood"
 msgstr "Сменить настроение в предпросмотре"
 
-#. Status detail when automatic refresh is off.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "automaticRefreshOffDetail"
+#: native-shell/RefreshSetup.tsx
+#: native-shell/Settings.tsx
+msgid "Follow these steps so your widget updates as soon as AnkiDroid opens or closes."
 msgstr "Выполните шаги ниже, чтобы виджет обновлялся сразу при открытии или закрытии AnkiDroid."
 
-#. Short lowercase form of friday under the widget week bar.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetFriday"
-msgstr "пт"
-
-#. Short form of friday in the review history.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "friday"
+#: native-shell/Home.tsx
+msgid "Fri"
 msgstr "Пт"
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialFriendAdded"
+#: native-shell/store.ts
+msgid "Friend added."
 msgstr "Друг добавлен."
 
-#. Title of the screen opened by a friend invite link.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialFriendInvite"
-msgstr "Приглашение в друзья"
-
-#. Settings section for friend invitations and streak sharing.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "friends"
+#: native-shell/Settings.tsx
+msgid "Friends"
 msgstr "Друзья"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "onboardingRoutine"
+#: native-shell/App.tsx
+msgid "Give today a goal"
 msgstr "Поставь цель на сегодня"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "onboardingFinish"
+#: native-shell/App.tsx
+msgid "Go to Home"
 msgstr "На главную"
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialSignInFailed"
+#: native-shell/Goals.tsx
+msgid "Goals saved"
+msgstr "Цели сохранены"
+
+#: native-shell/store.ts
+msgid "Google sign-in failed. Try again."
 msgstr "Не удалось войти через Google. Попробуйте ещё раз."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "happyMood"
-msgstr "Радость"
+#: native-shell/store.ts
+msgid "Google sign-in is unavailable. Check that Google Play services are enabled and up to date."
+msgstr "Вход через Google недоступен. Проверьте, включены ли сервисы Google Play и установлены ли обновления."
 
-#. First tab in the main navigation.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "home"
+#: native-shell/App.tsx
+msgid "Home"
 msgstr "Главная"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "homeWidgetPreview"
+#: native-shell/Widget.tsx
+msgid "Home widget preview"
 msgstr "Предпросмотр виджета"
 
-#. Where to find the Anki Streak service in Android Accessibility settings.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "setupEnableFind"
+#: native-shell/RefreshSetup.tsx
+msgid "If you don’t see it, check under “Downloaded apps”."
 msgstr "Если службы нет в списке, проверьте раздел «Загруженные приложения»."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "missing"
+#: native-shell/Settings.tsx
+msgid "Include all"
+msgstr "Включить все"
+
+#: native-shell/Goals.tsx
+msgid "Increase"
+msgstr "Увеличить"
+
+#: native-shell/Settings.tsx
+msgid "Install AnkiDroid"
+msgstr "Установите AnkiDroid"
+
+#: native-shell/store.ts
+msgid "Install AnkiDroid to see your review activity."
 msgstr "Установи AnkiDroid, чтобы увидеть статистику."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "installUpdate"
+#: native-shell/store.ts
+msgid "Install update"
 msgstr "Установить обновление"
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialEmptyBoard"
+#: native-shell/Social.tsx
+msgid "Invite a friend to compare your Anki streaks."
 msgstr "Пригласите друга, чтобы сравнить серии в Anki."
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialCode"
+#: native-shell/Social.tsx
+msgid "Invite code"
 msgstr "Код приглашения"
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialCopied"
+#: native-shell/Social.tsx
+msgid "Invite code or link"
+msgstr "Код или ссылка приглашения"
+
+#: native-shell/store.ts
+msgid "Invite link copied"
 msgstr "Ссылка на приглашение скопирована"
 
-#. Heading for making or redeeming a friend invite.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialInvites"
+#: native-shell/Social.tsx
+msgid "Invites"
 msgstr "Приглашения"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "cheers"
-msgstr "Так держать!"
+#: native-shell/Agent.tsx
+msgid "Keep Anki Streak open while the session starts."
+msgstr "Держите Anki Streak открытым, пока начинается сеанс."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "language"
+#: native-shell/Goals.tsx
+msgid "Keep editing"
+msgstr "Продолжить"
+
+#: native-shell/Settings.tsx
+msgid "Language"
 msgstr "Язык"
 
-#. time is the formatted timestamp of the last AnkiDroid refresh.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "lastCheck"
+#: native-shell/Settings.tsx
+msgid "Last check: {time}"
 msgstr "Последняя проверка: {time}"
 
-#. Dismiss the app update dialog without starting the download.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "updateLater"
+#: native-shell/Home.tsx
+msgid "Last known streak"
+msgstr "Последняя серия"
+
+#: native-shell/Update.tsx
+msgid "Later"
 msgstr "Позже"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "layout"
+#: native-shell/Widget.tsx
+msgid "Layout"
 msgstr "Макет"
 
-#. Bottom tab for comparing Anki streaks with friends.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "leaderboards"
+#: native-shell/App.tsx
+#: native-shell/Settings.tsx
+msgid "Leaderboards"
 msgstr "Рейтинг"
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialNotConfigured"
-msgstr "Рейтинг недоступен в этой сборке."
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "questNew"
+#: native-shell/App.tsx
+#: native-shell/Home.tsx
+msgid "Learn new cards"
 msgstr "Выучи новые карточки"
 
-#. Show fewer weeks in the review history.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "less"
+#: native-shell/Home.tsx
+msgid "Less"
 msgstr "Меньше"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "light"
+#: native-shell/Settings.tsx
+msgid "Light"
 msgstr "Светлое"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "loadingDueDecks"
+#: native-shell/Settings.tsx
+#: native-shell/store.ts
+msgid "Loading AnkiDroid decks…"
 msgstr "Загружаем колоды AnkiDroid…"
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialLoading"
+#: native-shell/Social.tsx
+msgid "Loading friends…"
 msgstr "Загружаем друзей…"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "awardLocked"
+#: native-shell/App.tsx
+msgid "Locked"
 msgstr "Пока закрыто"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "onboardingWelcome"
+#: native-shell/App.tsx
+msgid "Make it a streak"
 msgstr "Начни свою серию"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "resizeWidget"
-msgstr "Для высокого макета увеличь высоту виджета на главном экране."
+#: native-shell/Settings.tsx
+msgid "Manual checks download interface updates even on mobile data. Automatic downloads use unmetered networks. Android asks before installing an APK."
+msgstr "При ручной проверке обновления интерфейса скачиваются и по мобильной сети. Автозагрузка работает только в безлимитных сетях. Установку APK нужно подтвердить в Android."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "milestone"
+#: native-shell/Agent.tsx
+msgid "MCP server URL"
+msgstr "Адрес MCP-сервера"
+
+#: native-shell/Settings.tsx
+msgid "Milestone"
 msgstr "Повод для награды"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "rewardToast"
-msgstr "Цель достигнута!"
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "targetInput"
+#: native-shell/Settings.tsx
+msgid "Milestone target"
 msgstr "Значение цели"
 
-#. Short lowercase form of monday under the widget week bar.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetMonday"
-msgstr "пн"
-
-#. Short form of monday in the review history.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "monday"
+#: native-shell/Home.tsx
+msgid "Mon"
 msgstr "Пн"
 
-#. Show more weeks in the review history.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "more"
+#: native-shell/Home.tsx
+msgid "More"
 msgstr "Больше"
 
-#. Short label for Anki cards reviewed for the first time.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "newCards"
-msgstr "Новые"
+#: native-shell/Settings.tsx
+msgid "New card goal · {count}"
+msgstr "Новые карты · {count}"
 
-#. Number of cards answered for the first time today.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "learned"
+#: native-shell/Goals.tsx
+msgid "New cards"
+msgstr "Новые карты"
+
+#: native-shell/Home.tsx
+msgid "New cards today"
 msgstr "Новых сегодня"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "channelUnavailable"
-msgstr "Для этого канала пока нет совместимой версии."
+#: native-shell/store.ts
+msgid "No compatible beta is available."
+msgstr "Нет подходящей бета-версии."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "emptyDueDecks"
+#: native-shell/store.ts
+msgid "No compatible stable release is available."
+msgstr "Нет подходящей стабильной версии."
+
+#: native-shell/store.ts
+msgid "No decks found in AnkiDroid."
 msgstr "В AnkiDroid не найдено ни одной колоды."
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialNoFriends"
+#: native-shell/Social.tsx
+msgid "No friends yet."
 msgstr "Друзей пока нет."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "noReviewsDue"
+#: native-shell/store.ts
+msgid "No Google account is available. Check your account and Google Play services in Android settings."
+msgstr "Нет доступного аккаунта Google. Проверьте аккаунт и сервисы Google Play в настройках Android."
+
+#: native-shell/Settings.tsx
+msgid "No matching decks"
+msgstr "Колоды не найдены"
+
+#: native-shell/store.ts
+msgid "No reviews due today"
 msgstr "На сегодня повторов нет"
 
-#. Button that dismisses the automatic refresh permission prompt for this launch.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "notNow"
+#: native-shell/Accessibility.tsx
+#: native-shell/RefreshSetup.tsx
+msgid "Not now"
 msgstr "Не сейчас"
 
-#. Automatic refresh status when the Android accessibility service is disabled.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "automaticRefreshOff"
+#: native-shell/Settings.tsx
+msgid "Notifications blocked"
+msgstr "Уведомления запрещены"
+
+#: native-shell/Agent.tsx
+#: native-shell/Settings.tsx
+msgid "Off"
 msgstr "Выкл."
 
-#. Section for reports too old to rank.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialStaleScores"
+#: native-shell/store.ts
+msgid "Offline"
+msgstr "Офлайн"
+
+#: native-shell/Social.tsx
+msgid "Older streaks"
 msgstr "Устаревшие серии"
 
-#. Automatic refresh status when the Android accessibility service is enabled.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "automaticRefreshOn"
-msgstr "Вкл."
+#: native-shell/Settings.tsx
+msgid "One celebration per day. Enable automatic refresh for notifications when you open or leave AnkiDroid."
+msgstr "Одна награда в день. Включите автообновление, чтобы получать уведомления при входе в AnkiDroid или выходе из него."
 
-#. Instructions for allowing restricted settings on sideloaded Android 13+ apps.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "automaticRefreshRestricted"
-msgstr "В Android 13+ при ограничении доступа: «О приложении» → ⋮ → «Разрешить ограниченные настройки», затем включите службу «Автообновление Anki Streak»."
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "rewardTiming"
-msgstr "Одна награда в день. Уведомление придёт, когда Android проверит статистику."
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "weekStreakAward"
+#: native-shell/App.tsx
+msgid "One Full Week"
 msgstr "Целая неделя"
 
-#. Button that opens Android Accessibility settings for an automatic refresh setup step.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "openAccessibilitySettings"
+#: native-shell/Agent.tsx
+msgid "One-time code"
+msgstr "Одноразовый код"
+
+#: native-shell/RefreshSetup.tsx
+msgid "Open Accessibility settings"
 msgstr "Открыть «Специальные возможности»"
 
-#. Explains why the first setup step intentionally triggers Android’s restricted-setting dialog.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "setupTryDetail"
+#: native-shell/RefreshSetup.tsx
+msgid "Open Accessibility settings and try to turn on “Anki Streak automatic refresh”. Android will show a restricted-setting warning. Dismiss the warning and return to Anki Streak."
 msgstr "Откройте «Специальные возможности» и попробуйте включить «Автообновление Anki Streak». Android покажет предупреждение об ограниченной настройке. Закройте предупреждение и вернитесь в Anki Streak."
 
-#. Instructions for enabling the accessibility service after restricted settings are allowed.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "setupEnableDetail"
+#: native-shell/RefreshSetup.tsx
+msgid "Open Accessibility settings, turn on “Anki Streak automatic refresh”, then tap Allow. Your widget will update as soon as AnkiDroid opens or closes."
 msgstr "Откройте «Специальные возможности», включите «Автообновление Anki Streak» и нажмите «Разрешить». Виджет будет обновляться сразу при открытии или закрытии AnkiDroid."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "connectWidget"
-msgstr "Открой Anki Streak для подключения"
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "openAnki"
+#: native-shell/Home.tsx
+msgid "Open AnkiDroid"
 msgstr "Открыть AnkiDroid"
 
-#. Button that opens Android’s App info screen for Anki Streak.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "openAppInfo"
+#: native-shell/RefreshSetup.tsx
+msgid "Open App info"
 msgstr "Открыть «О приложении»"
 
-#. Instructions for allowing restricted settings in Android app info.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "setupAllowDetail"
+#: native-shell/RefreshSetup.tsx
+msgid "Open App info, tap the ⋮ button at the top right, then tap “Allow restricted settings” and confirm if prompted."
 msgstr "Откройте «О приложении», нажмите ⋮ в правом верхнем углу, затем «Разрешить ограниченные настройки» и при необходимости подтвердите действие."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "unavailable"
+#: native-shell/Agent.tsx
+msgid "Open Friends"
+msgstr "Открыть «Друзья»"
+
+#: native-shell/store.ts
+msgid "Open your collection in AnkiDroid, then refresh."
 msgstr "Открой коллекцию в AnkiDroid и обнови статистику."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "installer"
-msgstr "Открываем установщик Android…"
+#: native-shell/Settings.tsx
+msgid "OTA download failed."
+msgstr "Не удалось загрузить OTA."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "previewUnavailable"
-msgstr "Предпросмотр недоступен"
+#: native-shell/Settings.tsx
+msgid "Personal"
+msgstr "Личное"
 
-#. Settings heading for the user's display name and streak privacy.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialProfile"
+#: native-shell/store.ts
+msgid "Portrait received"
+msgstr "Изображение получено"
+
+#: native-shell/Social.tsx
+msgid "Profile"
 msgstr "Профиль"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "progress"
+#: native-shell/Settings.tsx
+msgid "Profile and invites"
+msgstr "Профиль и приглашения"
+
+#: native-shell/App.tsx
+#: native-shell/Settings.tsx
+msgid "Progress"
 msgstr "Прогресс"
 
-#. Accessibility label for a numerical rank in a leaderboard.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialRank"
-msgstr "Место {rank}"
+#: native-shell/Goals.tsx
+msgid "Progress, widgets and matching celebrations use these targets."
+msgstr "Эти цели используются в заданиях, виджетах и соответствующих наградах."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "waiting"
-msgstr "Начнём, когда будешь готов."
+#: native-shell/store.ts
+msgid "Read widget settings"
+msgstr "Чтение настроек виджета"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "refresh"
+#: native-shell/store.ts
+msgid "Ready to install"
+msgstr "Готово к установке"
+
+#: native-shell/Agent.tsx
+msgid "Recent activity"
+msgstr "Последние действия"
+
+#: native-shell/Settings.tsx
+#: native-shell/Social.tsx
+msgid "Refresh"
 msgstr "Обновить"
 
-#. Explains what the Android accessibility service does and does not observe.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "automaticRefreshDetail"
+#: native-shell/RefreshSetup.tsx
+#: native-shell/Settings.tsx
+msgid "Refreshes the widget when AnkiDroid opens or closes. Only window changes are observed; screen content is not read."
 msgstr "Обновляет виджет, когда AnkiDroid открывается или закрывается. Отслеживаются только смены окон; содержимое экрана не читается."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "refreshing"
+#: native-shell/App.tsx
+#: native-shell/Home.tsx
+#: native-shell/Settings.tsx
+#: native-shell/Social.tsx
+#: native-shell/store.ts
+msgid "Refreshing…"
 msgstr "Обновляем…"
 
-#. Choose which Android app releases to check for.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "releaseChannel"
+#: native-shell/Settings.tsx
+msgid "Release channel"
 msgstr "Канал обновлений"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "reloadDueDecks"
+#: native-shell/Settings.tsx
+msgid "Reload decks"
 msgstr "Обновить список колод"
 
-#. Button that removes an existing friend.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialRemoveFriend"
+#: native-shell/Social.tsx
+msgid "Remove"
 msgstr "Удалить"
 
-#. Confirmation where {name} is the friend's display name.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialConfirmRemove"
+#: native-shell/Social.tsx
+msgid "Remove {name}?"
 msgstr "Удалить из друзей? {name}"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "replayAward"
+#: native-shell/App.tsx
+msgid "Replay celebration"
 msgstr "Повторить анимацию"
 
-#. Button that restarts Anki Streak to apply a ready interface update.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "updateRestart"
+#: native-shell/store.ts
+msgid "Request failed"
+msgstr "Ошибка запроса"
+
+#: native-shell/Update.tsx
+msgid "Restart now"
 msgstr "Перезапустить сейчас"
 
-#. Retry a failed app update download.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "retryUpdate"
-msgstr "Повторить"
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "questReviews"
+#: native-shell/App.tsx
+msgid "Review cards"
 msgstr "Повтори карточки"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "rewards"
-msgstr "Награды за занятия"
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "syncDetail"
+#: native-shell/Settings.tsx
+msgid "Review data is read from AnkiDroid when you open or return to Anki Streak, when you tap Refresh, and in the background. Android schedules background checks at least 15 minutes apart. With automatic refresh enabled, the widget also updates when AnkiDroid opens or closes."
 msgstr "Anki Streak читает данные при запуске, при возврате в приложение, по кнопке «Обновить» и в фоне. Интервал между фоновыми проверками — не меньше 15 минут, точное время выбирает Android. Если включено автообновление, виджет также обновляется при открытии и закрытии AnkiDroid."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "monthStreakAwardDetail"
+#: native-shell/App.tsx
+msgid "Review for 30 days in a row."
 msgstr "Занимайся 30 дней подряд."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "weekStreakAwardDetail"
+#: native-shell/App.tsx
+msgid "Review for 7 days in a row."
 msgstr "Занимайся 7 дней подряд."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "activity"
+#: native-shell/Settings.tsx
+msgid "Review goal · {count}"
+msgstr "Повторения · {count}"
+
+#: native-shell/Home.tsx
+msgid "Review history"
 msgstr "История занятий"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "firstReviewAwardDetail"
+#: native-shell/Settings.tsx
+msgid "Review queue"
+msgstr "Очередь повторений"
+
+#: native-shell/App.tsx
+msgid "Review your first card."
 msgstr "Повтори первую карточку."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "refreshSuccess"
+#: native-shell/Goals.tsx
+msgid "Reviews"
+msgstr "Повторения"
+
+#: native-shell/store.ts
+msgid "Reviews and widget refreshed."
 msgstr "Статистика и виджет обновлены."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "reviewsUnavailable"
+#: native-shell/Settings.tsx
+#: native-shell/store.ts
+msgid "Reviews unavailable"
 msgstr "Повторы недоступны"
 
-#. Short lowercase form of saturday under the widget week bar.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetSaturday"
-msgstr "сб"
+#: native-shell/store.ts
+msgid "Sample preview sent"
+msgstr "Пример виджета отправлен"
 
-#. Short form of saturday in the review history.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "saturday"
+#: native-shell/Home.tsx
+msgid "Sat"
 msgstr "Сб"
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialSaveName"
+#: native-shell/Goals.tsx
+msgid "Save goals"
+msgstr "Сохранить цели"
+
+#: native-shell/Social.tsx
+msgid "Save name"
 msgstr "Сохранить имя"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "onboardingWelcomeDetail"
+#: native-shell/store.ts
+msgid "Saved {name} · {transparency}%"
+msgstr "Сохранено {name} · {transparency}%"
+
+#: native-shell/App.tsx
+msgid "Sections"
+msgstr "Разделы"
+
+#: native-shell/App.tsx
+msgid "See what you’ve studied, keep your streak going, and give your favorite character a reason to smile."
 msgstr "Следи за занятиями, продолжай серию и радуй любимого персонажа своими успехами."
 
-#. State of the selected character in the character picker.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "choose"
-msgstr "Выбрано"
+#: native-shell/Home.tsx
+msgid "Selected reviews complete"
+msgstr "Выбранные повторы завершены"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "notifications"
+#: native-shell/Settings.tsx
+msgid "Send a notification"
 msgstr "Присылать уведомление"
 
-#. Button that opens the guided automatic refresh setup.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "setupAutomaticRefresh"
+#: native-shell/Agent.tsx
+msgid "Session active"
+msgstr "Сеанс активен"
+
+#: native-shell/Agent.tsx
+msgid "Session ended"
+msgstr "Сеанс завершён"
+
+#: native-shell/Accessibility.tsx
+#: native-shell/Settings.tsx
+msgid "Set up automatic refresh"
 msgstr "Настроить автообновление"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "settings"
+#: native-shell/App.tsx
+#: native-shell/Settings.tsx
+msgid "Settings"
 msgstr "Настройки"
 
-#. Opens Android’s share menu with a new friend invite link.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialShareInvite"
+#: native-shell/Social.tsx
+msgid "Share invite link"
 msgstr "Поделиться ссылкой"
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialSignInDetail"
+#: native-shell/Social.tsx
+msgid "Sign in to compare streaks with friends."
 msgstr "Войдите, чтобы сравнить серии с друзьями."
 
-#. Accessibility label for Google's native sign-in button.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialGoogle"
+#: native-shell/Agent.tsx
+msgid "Sign in to use Agent mode"
+msgstr "Войдите, чтобы использовать режим агента"
+
+#: native-shell/Agent.tsx
+#: native-shell/Social.tsx
+msgid "Sign in with Google"
 msgstr "Войти через Google"
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialSignOut"
+#: native-shell/Social.tsx
+msgid "Sign out"
 msgstr "Выйти"
 
-#. Skip onboarding and open the app.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "onboardingSkip"
+#: native-shell/Social.tsx
+msgid "Sign out on this device only"
+msgstr "Выйти только на этом устройстве"
+
+#: native-shell/Agent.tsx
+#: native-shell/Social.tsx
+msgid "Signing in…"
+msgstr "Входим…"
+
+#: native-shell/App.tsx
+msgid "Skip"
 msgstr "Пропустить"
 
-#. The regular Android app release channel.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "stable"
+#: native-shell/Settings.tsx
+msgid "Stable"
 msgstr "Стабильный"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "startReviews"
+#: native-shell/Home.tsx
+msgid "Start today’s reviews"
 msgstr "Начать повторения"
 
-#. Progress label in the automatic refresh setup. step and total are numbers.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "setupStepOf"
+#: native-shell/RefreshSetup.tsx
+msgid "Step {step} of {total}"
 msgstr "Шаг {step} из {total}"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "onboardingStep"
+#: native-shell/App.tsx
+msgid "Step {step} of 3"
 msgstr "Шаг {step} из 3"
 
-#. Button shown on the final setup step to return to allowing restricted settings.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "setupBlockedStep2"
+#: native-shell/RefreshSetup.tsx
+msgid "Still blocked? Go back to step 2"
 msgstr "Всё ещё блокирует? Вернуться к шагу 2"
 
-#. Compact widget label for consecutive study days. Use lowercase.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "pulseStreak"
-msgstr "серия"
-
-#. Short label for consecutive Anki study days.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "shortStreak"
-msgstr "Серия"
-
-#. Name of a widget layout that emphasizes the review streak.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "first"
+#: native-shell/Widget.tsx
+msgid "Streak First"
 msgstr "Серия на первом плане"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "streakTarget"
-msgstr "Длина серии"
+#: native-shell/Settings.tsx
+msgid "Streak interval in days"
+msgstr "Интервал в днях"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "currentDetail"
-msgstr "Серия, история занятий и средние показатели"
+#: native-shell/Home.tsx
+msgid "Streak milestone reached"
+msgstr "Цель серии достигнута"
 
-#. Compact metric showing the number of consecutive study days.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetStreakCount"
-msgstr "Серия: {count}"
+#: native-shell/Settings.tsx
+msgid "Study"
+msgstr "Учёба"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "studyPulse"
+#: native-shell/Agent.tsx
+msgid "Study history, friends and account settings stay private."
+msgstr "История занятий, друзья и настройки аккаунта остаются закрытыми."
+
+#: native-shell/Widget.tsx
+msgid "Study Pulse"
 msgstr "Пульс занятий"
 
-#. Short lowercase form of sunday under the widget week bar.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetSunday"
-msgstr "вс"
-
-#. Short form of sunday in the review history.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "sunday"
+#: native-shell/Home.tsx
+msgid "Sun"
 msgstr "Вс"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "system"
+#: native-shell/store.ts
+msgid "Switch to Beta"
+msgstr "Перейти на бета-версию"
+
+#: native-shell/store.ts
+msgid "Switch to Stable"
+msgstr "Перейти на стабильную версию"
+
+#: native-shell/Settings.tsx
+msgid "System"
 msgstr "Системный"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "tall"
+#: native-shell/Widget.tsx
+msgid "Tall"
 msgstr "Высокий"
 
-#. Fallback hint when Android’s Allow restricted settings menu item is not visible yet.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "setupAllowMissing"
+#: native-shell/RefreshSetup.tsx
+msgid "The menu item only appears after you try turning the service on once. If it isn’t there, go back to step 1."
 msgstr "Этот пункт меню появляется только после первой попытки включить службу. Если его нет, вернитесь к шагу 1."
 
-#. Status detail when Android lists the accessibility service but has not connected it.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "automaticRefreshBlockedDetail"
+#: native-shell/RefreshSetup.tsx
+#: native-shell/Settings.tsx
+msgid "The service is switched on, but Android has not allowed it to run yet. Follow these steps to unblock it."
 msgstr "Служба включена, но Android пока не разрешает ей работать. Выполните шаги ниже, чтобы снять блокировку."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "theme"
-msgstr "Тема"
+#: native-shell/Agent.tsx
+msgid "The session ends when you leave the app, sign out, lose the connection, or after 15 minutes without activity. Agent mode starts off whenever Anki Streak opens."
+msgstr "Сеанс завершается при выходе из приложения, выходе из аккаунта, потере связи или после 15 минут без действий. При каждом запуске Anki Streak режим агента выключен."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "themes"
+#: native-shell/Agent.tsx
+msgid "The session is closed. Turn agent mode on again to reconnect."
+msgstr "Сеанс закрыт. Включите режим агента снова, чтобы подключиться."
+
+#: native-shell/Agent.tsx
+msgid "The session is open on this phone. Your agent can ask for one change at a time."
+msgstr "Сеанс открыт на этом телефоне. Агент может попросить об одном изменении за раз."
+
+#: native-shell/Settings.tsx
+msgid "Themes"
 msgstr "Темы"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "monthStreakAward"
+#: native-shell/App.tsx
+msgid "Thirty Strong"
 msgstr "Тридцать дней"
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialInvalidCode"
+#: native-shell/store.ts
+msgid "This invite can’t be used. Ask your friend for a new link."
 msgstr "Это приглашение недействительно. Попросите друга прислать новую ссылку."
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialDeleteDetail"
+#: native-shell/Social.tsx
+msgid "This removes your profile, friends, and shared streak. Your AnkiDroid data stays on your phone."
 msgstr "Ваш профиль, список друзей и общая серия будут удалены. Данные AnkiDroid останутся на телефоне."
 
-#. Short lowercase form of thursday under the widget week bar.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetThursday"
-msgstr "чт"
-
-#. Short form of thursday in the review history.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "thursday"
+#: native-shell/Home.tsx
+msgid "Thu"
 msgstr "Чт"
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialDeleteFailed"
+#: native-shell/store.ts
+msgid "To delete your account, sign out and sign in again first."
 msgstr "Чтобы удалить аккаунт, выйдите и войдите снова."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "today"
+#: native-shell/Home.tsx
+msgid "Today"
 msgstr "Сегодня"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "focusDetail"
-msgstr "Карточки за сегодня"
+#: native-shell/Goals.tsx
+msgid "Today · {count} / {total}"
+msgstr "Сегодня · {count} / {total}"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "currentTallDetail"
-msgstr "Карточки за сегодня, серия и активность за неделю"
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "reviewsComplete"
+#: native-shell/Home.tsx
+msgid "Today’s reviews complete"
 msgstr "Повторения на сегодня завершены"
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialRateLimited"
+#: native-shell/store.ts
+msgid "Too many attempts. Try again in a minute."
 msgstr "Слишком много попыток. Попробуйте через минуту."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "pinFallback"
+#: native-shell/store.ts
+msgid "Touch and hold your home screen, then choose Widgets → Anki Streak."
 msgstr "Нажми и удерживай главный экран, затем выбери «Виджеты → Anki Streak»."
 
-#. Step 1 of the Android 13+ automatic refresh setup.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "setupTryTitle"
+#: native-shell/App.tsx
+#: native-shell/Settings.tsx
+#: native-shell/Social.tsx
+#: native-shell/store.ts
+msgid "Try again"
+msgstr "Повторить"
+
+#: native-shell/RefreshSetup.tsx
+msgid "Try turning it on"
 msgstr "Попробуйте включить"
 
-#. Short lowercase form of tuesday under the widget week bar.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetTuesday"
-msgstr "вт"
-
-#. Short form of tuesday in the review history.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "tuesday"
+#: native-shell/Home.tsx
+msgid "Tue"
 msgstr "Вт"
 
-#. Final step of the automatic refresh setup.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "setupEnableTitle"
+#: native-shell/Agent.tsx
+msgid "Turn it on, then ask your agent to make a change. Nothing is shared until you turn it on."
+msgstr "Включите режим, затем попросите агента внести изменения. Пока режим выключен, ничего не передаётся."
+
+#: native-shell/RefreshSetup.tsx
+msgid "Turn on automatic refresh"
 msgstr "Включите автообновление"
 
-#. Shown when the Android host is too old to report automatic refresh status.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "automaticRefreshUpdate"
+#: native-shell/Goals.tsx
+msgid "Undo"
+msgstr "Отменить"
+
+#: native-shell/Agent.tsx
+msgid "Unknown client"
+msgstr "Неизвестный клиент"
+
+#: native-shell/store.ts
+msgid "Update"
+msgstr "Обновить"
+
+#: native-shell/RefreshSetup.tsx
+#: native-shell/Settings.tsx
+msgid "Update Anki Streak to enable automatic refresh."
 msgstr "Обновите Anki Streak, чтобы включить автообновление."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "unsupported"
+#: native-shell/Settings.tsx
+msgid "Update AnkiDroid"
+msgstr "Обновите AnkiDroid"
+
+#: native-shell/store.ts
+msgid "Update AnkiDroid to a version that supports card searches."
 msgstr "Обнови AnkiDroid до версии с поддержкой поиска карточек."
 
-#. Banner label when a signed interface update is ready to apply.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "updateReady"
+#: native-shell/Update.tsx
+msgid "Update available"
+msgstr "Доступно обновление"
+
+#: native-shell/Update.tsx
+msgid "Update ready"
 msgstr "Обновление готово"
 
-#. Timestamp for the last Anki streak observation, formatted in the viewer’s locale.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialUpdated"
+#: native-shell/Social.tsx
+msgid "Updated {time}"
 msgstr "Обновлено {time}"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "verifyingUpdate"
+#: native-shell/store.ts
+msgid "Verifying update…"
 msgstr "Проверяем обновление…"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "version"
-msgstr "Версия {version}"
-
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "upToDate"
+#: native-shell/store.ts
+msgid "Version {version} is up to date."
 msgstr "Установлена актуальная версия {version}."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "waitingMood"
-msgstr "Ждёт"
+#: native-shell/Agent.tsx
+msgid "Waiting for agent"
+msgstr "Ждём агента"
 
-#. Section for friends whose app has not reported an Anki streak yet.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialMissingScores"
+#: native-shell/Social.tsx
+msgid "Waiting for streaks"
 msgstr "Ожидаем данные о сериях"
 
-#. Short lowercase form of wednesday under the widget week bar.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetWednesday"
-msgstr "ср"
+#: native-shell/Agent.tsx
+msgid "Waiting for your agent"
+msgstr "Ждём агента"
 
-#. Short form of wednesday in the review history.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "wednesday"
+#: native-shell/Home.tsx
+msgid "Wed"
 msgstr "Ср"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widget"
+#: native-shell/Settings.tsx
+msgid "When you reach it"
+msgstr "При достижении цели"
+
+#: native-shell/App.tsx
+#: native-shell/Settings.tsx
+#: native-shell/Widget.tsx
+msgid "Widget"
 msgstr "Виджет"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "widgetLayouts"
+#: native-shell/Widget.tsx
+msgid "Widget dimensions"
+msgstr "Размеры виджета"
+
+#: native-shell/Settings.tsx
+msgid "Widget layouts"
 msgstr "Макеты виджета"
 
-#. Identifies the signed-in user in a leaderboard row.
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialYou"
+#: native-shell/Widget.tsx
+msgid "Widget size"
+msgstr "Размер виджета"
+
+#: native-shell/Home.tsx
+msgid "Yesterday"
+msgstr "Вчера"
+
+#: native-shell/Social.tsx
+msgid "You"
 msgstr "Вы"
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "additionalAwards"
+#: native-shell/App.tsx
+msgid "You unlocked {count} more"
 msgstr "Ещё открыто — {count}"
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialInviteAcceptanceDetail"
+#: native-shell/Social.tsx
+msgid "You’ll be able to see each other’s Anki streaks."
 msgstr "Вы сможете видеть серии занятий друг друга."
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialRemoveDetail"
+#: native-shell/Social.tsx
+msgid "You’ll stop seeing each other’s streaks."
 msgstr "Вы больше не будете видеть серии друг друга."
 
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "firstDetail"
-msgstr "Сколько дней подряд ты занимаешься"
-
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialSharingDetail"
+#: native-shell/Social.tsx
+msgid "Your friends can see your Anki streak. Your review history stays on your phone."
 msgstr "Друзья могут видеть вашу серию занятий в Anki. История повторений хранится на вашем телефоне."
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialExpired"
+#: native-shell/store.ts
+msgid "Your login expired. To make sure your agents are unlinked, sign in again and sign out online."
+msgstr "Срок действия сеанса истёк. Чтобы отключить агентов, войдите в аккаунт снова и выйдите при подключении к сети."
+
+#: native-shell/store.ts
+msgid "Your session expired. Sign in again."
 msgstr "Срок сеанса истёк. Войдите снова."
 
-#. js-lingui-explicit-id
-#: src/friendsMessages.ts
-msgid "socialYourStreak"
+#: native-shell/Social.tsx
+msgid "Your streak"
 msgstr "Ваша серия"
 
-#. Status detail when automatic refresh is working.
-#. js-lingui-explicit-id
-#: src/messages.ts
-msgid "automaticRefreshOnDetail"
+#: native-shell/RefreshSetup.tsx
+#: native-shell/Settings.tsx
+msgid "Your widget now updates as soon as AnkiDroid opens or closes."
 msgstr "Теперь виджет обновляется сразу при открытии или закрытии AnkiDroid."

@@ -1,0 +1,380 @@
+msgid ""
+msgstr ""
+"Language: en\n"
+"Content-Type: text/plain; charset=utf-8\n"
+
+#: src/desktopMessages.ts
+msgid "Add friend"
+msgstr "Add friend"
+
+#: src/desktopMessages.ts
+msgid "Agent mode"
+msgstr "Agent mode"
+
+#: src/desktopMessages.ts
+msgid "Agent mode is off"
+msgstr "Agent mode is off"
+
+#: src/desktopMessages.ts
+msgid "An approved agent can change widget appearance and add portraits. Previews use sample data. Hiding this window ends the session."
+msgstr "An approved agent can change widget appearance and add portraits. Previews use sample data. Hiding this window ends the session."
+
+#: src/desktopMessages.ts
+msgid "Anki connected"
+msgstr "Anki connected"
+
+#: src/desktopMessages.ts
+msgid "Anki offline"
+msgstr "Anki offline"
+
+#: src/desktopMessages.ts
+msgid "Another session is open on this account."
+msgstr "Another session is open on this account."
+
+#: src/desktopMessages.ts
+msgid "Approval required"
+msgstr "Approval required"
+
+#: src/desktopMessages.ts
+msgid "Approve"
+msgstr "Approve"
+
+#: src/desktopMessages.ts
+msgid "Automatically download signed updates"
+msgstr "Automatically download signed updates"
+
+#: src/desktopMessages.ts
+msgid "Background transparency"
+msgstr "Background transparency"
+
+#: src/desktopMessages.ts
+msgid "Cancel"
+msgstr "Cancel"
+
+#: src/desktopMessages.ts
+msgid "Cards reviewed today"
+msgstr "Cards reviewed today"
+
+#: src/desktopMessages.ts
+msgid "Character"
+msgstr "Character"
+
+#: src/desktopMessages.ts
+msgid "Check code"
+msgstr "Check code"
+
+#: src/desktopMessages.ts
+msgid "Check for updates"
+msgstr "Check for updates"
+
+#: src/desktopMessages.ts
+msgid "Checking for updates…"
+msgstr "Checking for updates…"
+
+#: src/desktopMessages.ts
+msgid "Compact"
+msgstr "Compact"
+
+#: src/desktopMessages.ts
+msgid "Connecting…"
+msgstr "Connecting…"
+
+#: src/desktopMessages.ts
+msgid "Copy"
+msgstr "Copy"
+
+#: src/desktopMessages.ts
+msgid "Copy invite link"
+msgstr "Copy invite link"
+
+#: src/desktopMessages.ts
+msgid "Couldn’t confirm account deletion. Try again."
+msgstr "Couldn’t confirm account deletion. Try again."
+
+#: src/desktopMessages.ts
+msgid "Couldn’t confirm sign-out. Try again."
+msgstr "Couldn’t confirm sign-out. Try again."
+
+#: src/desktopMessages.ts
+msgid "Couldn’t launch Anki. Open it from your applications menu."
+msgstr "Couldn’t launch Anki. Open it from your applications menu."
+
+#: src/desktopMessages.ts
+msgid "Couldn’t open Google sign-in."
+msgstr "Couldn’t open Google sign-in."
+
+#: src/desktopMessages.ts
+msgid "Couldn’t reach Friends. Try again."
+msgstr "Couldn’t reach Friends. Try again."
+
+#: src/desktopMessages.ts
+msgid "Create invite link"
+msgstr "Create invite link"
+
+#: src/desktopMessages.ts
+msgid "Create profile"
+msgstr "Create profile"
+
+#: src/desktopMessages.ts
+msgid "Daily Focus"
+msgstr "Daily Focus"
+
+#: src/desktopMessages.ts
+msgid "Daily new-card target"
+msgstr "Daily new-card target"
+
+#: src/desktopMessages.ts
+msgid "Daily Progress"
+msgstr "Daily Progress"
+
+#: src/desktopMessages.ts
+msgid "Daily quests"
+msgstr "Daily quests"
+
+#: src/desktopMessages.ts
+msgid "Daily review target"
+msgstr "Daily review target"
+
+#: src/desktopMessages.ts
+msgid "Day streak"
+msgstr "Day streak"
+
+#: src/desktopMessages.ts
+msgid "Delete account"
+msgstr "Delete account"
+
+#: src/desktopMessages.ts
+msgid "Delete your account, friends and shared streak? Your Anki collection stays on this device."
+msgstr "Delete your account, friends and shared streak? Your Anki collection stays on this device."
+
+#: src/desktopMessages.ts
+msgid "Deny"
+msgstr "Deny"
+
+#: src/desktopMessages.ts
+msgid "Desktop services could not start. Check that Bun is installed and on your PATH."
+msgstr "Desktop services could not start. Check that Bun is installed and on your PATH."
+
+#: src/desktopMessages.ts
+msgid "Display name"
+msgstr "Display name"
+
+#: src/desktopMessages.ts
+msgid "Enable agent mode"
+msgstr "Enable agent mode"
+
+#: src/desktopMessages.ts
+msgid "End session"
+msgstr "End session"
+
+#: src/desktopMessages.ts
+msgid "Enter this code only on https://192.145.45.73 within five minutes. Never paste it into chat."
+msgstr "Enter this code only on https://192.145.45.73 within five minutes. Never paste it into chat."
+
+#: src/desktopMessages.ts
+msgid "Finish due reviews"
+msgstr "Finish due reviews"
+
+#: src/desktopMessages.ts
+msgid "First review of the day"
+msgstr "First review of the day"
+
+#: src/desktopMessages.ts
+msgid "Friends"
+msgstr "Friends"
+
+#: src/desktopMessages.ts
+msgid "Friends can see your streak. Review history stays on this device."
+msgstr "Friends can see your streak. Review history stays on this device."
+
+#: src/desktopMessages.ts
+msgid "Google sign-in failed. Try again."
+msgstr "Google sign-in failed. Try again."
+
+#: src/desktopMessages.ts
+msgid "Install update"
+msgstr "Install update"
+
+#: src/desktopMessages.ts
+msgid "Invite code or link"
+msgstr "Invite code or link"
+
+#: src/desktopMessages.ts
+msgid "Last 17 weeks"
+msgstr "Last 17 weeks"
+
+#: src/desktopMessages.ts
+msgid "Layout"
+msgstr "Layout"
+
+#: src/desktopMessages.ts
+msgid "Leaderboard"
+msgstr "Leaderboard"
+
+#: src/desktopMessages.ts
+msgid "Milestone"
+msgstr "Milestone"
+
+#: src/desktopMessages.ts
+msgid "Milestone target"
+msgstr "Milestone target"
+
+#: src/desktopMessages.ts
+msgid "New cards"
+msgstr "New cards"
+
+#: src/desktopMessages.ts
+msgid "No friends yet."
+msgstr "No friends yet."
+
+#: src/desktopMessages.ts
+msgid "Open Anki with AnkiConnect enabled, then refresh."
+msgstr "Open Anki with AnkiConnect enabled, then refresh."
+
+#: src/desktopMessages.ts
+msgid "Paired. Waiting for an approval request."
+msgstr "Paired. Waiting for an approval request."
+
+#: src/desktopMessages.ts
+msgid "Pairing code expired. Start a new session."
+msgstr "Pairing code expired. Start a new session."
+
+#: src/desktopMessages.ts
+msgid "Please wait…"
+msgstr "Please wait…"
+
+#: src/desktopMessages.ts
+msgid "Profile"
+msgstr "Profile"
+
+#: src/desktopMessages.ts
+msgid "Ready to install"
+msgstr "Ready to install"
+
+#: src/desktopMessages.ts
+msgid "Refresh"
+msgstr "Refresh"
+
+#: src/desktopMessages.ts
+msgid "Remove"
+msgstr "Remove"
+
+#: src/desktopMessages.ts
+msgid "Remove this friend?"
+msgstr "Remove this friend?"
+
+#: src/desktopMessages.ts
+msgid "Restart now"
+msgstr "Restart now"
+
+#: src/desktopMessages.ts
+msgid "Review history"
+msgstr "Review history"
+
+#: src/desktopMessages.ts
+msgid "Review queue"
+msgstr "Review queue"
+
+#: src/desktopMessages.ts
+msgid "Reviews"
+msgstr "Reviews"
+
+#: src/desktopMessages.ts
+msgid "Save name"
+msgstr "Save name"
+
+#: src/desktopMessages.ts
+msgid "Send a notification"
+msgstr "Send a notification"
+
+#: src/desktopMessages.ts
+msgid "Session active"
+msgstr "Session active"
+
+#: src/desktopMessages.ts
+msgid "Session ended"
+msgstr "Session ended"
+
+#: src/desktopMessages.ts
+msgid "Settings"
+msgstr "Settings"
+
+#: src/desktopMessages.ts
+msgid "Show on desktop"
+msgstr "Show on desktop"
+
+#: src/desktopMessages.ts
+msgid "Sign in again before deleting your account."
+msgstr "Sign in again before deleting your account."
+
+#: src/desktopMessages.ts
+msgid "Sign in with Google"
+msgstr "Sign in with Google"
+
+#: src/desktopMessages.ts
+msgid "Sign out"
+msgstr "Sign out"
+
+#: src/desktopMessages.ts
+msgid "Sign out on this device only"
+msgstr "Sign out on this device only"
+
+#: src/desktopMessages.ts
+msgid "Streak First"
+msgstr "Streak First"
+
+#: src/desktopMessages.ts
+msgid "Streak interval in days"
+msgstr "Streak interval in days"
+
+#: src/desktopMessages.ts
+msgid "Study now"
+msgstr "Study now"
+
+#: src/desktopMessages.ts
+msgid "Study Pulse"
+msgstr "Study Pulse"
+
+#: src/desktopMessages.ts
+msgid "Tall"
+msgstr "Tall"
+
+#: src/desktopMessages.ts
+msgid "This invite is invalid or expired."
+msgstr "This invite is invalid or expired."
+
+#: src/desktopMessages.ts
+msgid "Today"
+msgstr "Today"
+
+#: src/desktopMessages.ts
+msgid "Too many attempts. Try again later."
+msgstr "Too many attempts. Try again later."
+
+#: src/desktopMessages.ts
+msgid "Update available"
+msgstr "Update available"
+
+#: src/desktopMessages.ts
+msgid "Update failed. Check your connection and installation permissions."
+msgstr "Update failed. Check your connection and installation permissions."
+
+#: src/desktopMessages.ts
+msgid "Update installed. Restart to finish."
+msgstr "Update installed. Restart to finish."
+
+#: src/desktopMessages.ts
+msgid "Updates"
+msgstr "Updates"
+
+#: src/desktopMessages.ts
+msgid "Waiting for your agent"
+msgstr "Waiting for your agent"
+
+#: src/desktopMessages.ts
+msgid "Widget"
+msgstr "Widget"
+
+#: src/desktopMessages.ts
+msgid "You’re up to date."
+msgstr "You’re up to date."

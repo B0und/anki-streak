@@ -1,8 +1,8 @@
 import { View, Text } from 'nsh';
+import { msg } from '@lingui/core/runtime-macro';
 import { Button, Card, IconBadge, Label, StatusCard } from './ui';
 import {
   state,
-  local,
   socialMessage,
   t,
   friends,
@@ -17,62 +17,53 @@ const active = () => ['connecting', 'waiting', 'approval', 'ready'].includes(age
 
 export function agentSummary() {
   switch (agentView().status) {
-    case 'connecting': return local('Connecting…', 'Подключаемся…');
-    case 'waiting': return local('Waiting for agent', 'Ждём агента');
-    case 'approval': return local('Approval needed', 'Нужно подтверждение');
-    case 'ready': return local('Session active', 'Сеанс активен');
-    case 'disconnected': return local('Session ended', 'Сеанс завершён');
-    case 'off': return local('Off', 'Выкл.');
-    default: return local('Off', 'Выкл.');
+    case 'connecting': return t(msg`Connecting…`);
+    case 'waiting': return t(msg`Waiting for agent`);
+    case 'approval': return t(msg`Approval needed`);
+    case 'ready': return t(msg`Session active`);
+    case 'disconnected': return t(msg`Session ended`);
+    case 'off': return t(msg`Off`);
+    default: return t(msg`Off`);
   }
 }
 
 function title() {
   switch (agentView().status) {
-    case 'connecting': return local('Connecting…', 'Подключаемся…');
-    case 'waiting': return local('Waiting for your agent', 'Ждём агента');
-    case 'approval': return local('Approval required', 'Нужно подтверждение');
-    case 'ready': return local('Session active', 'Сеанс активен');
-    case 'disconnected': return local('Session ended', 'Сеанс завершён');
-    case 'off': return local('Agent mode is off', 'Режим агента выключен');
-    default: return local('Agent mode is off', 'Режим агента выключен');
+    case 'connecting': return t(msg`Connecting…`);
+    case 'waiting': return t(msg`Waiting for your agent`);
+    case 'approval': return t(msg`Approval required`);
+    case 'ready': return t(msg`Session active`);
+    case 'disconnected': return t(msg`Session ended`);
+    case 'off': return t(msg`Agent mode is off`);
+    default: return t(msg`Agent mode is off`);
   }
 }
 
 function detail() {
   switch (agentView().status) {
     case 'off':
-      return local('Turn it on, then ask your agent to make a change. Nothing is shared until you turn it on.', 'Включите режим, затем попросите агента внести изменения. Пока режим выключен, ничего не передаётся.');
+      return t(msg`Turn it on, then ask your agent to make a change. Nothing is shared until you turn it on.`);
     case 'connecting':
-      return local('Keep Anki Streak open while the session starts.', 'Держите Anki Streak открытым, пока начинается сеанс.');
+      return t(msg`Keep Anki Streak open while the session starts.`);
     case 'waiting':
       if (agentView().reason === 'paired') {
-        return local(
-          'Code accepted. Ask your agent to connect, then approve its request here.',
-          'Код принят. Попросите агента подключиться и подтвердите его запрос здесь.',
-        );
+        return t(msg`Code accepted. Ask your agent to connect, then approve its request here.`);
       }
       if (agentView().reason === 'expired') {
-        return local(
-          'Code expired. Linked agents can still connect. End the session and enable Agent mode again for a new code.',
-          'Срок действия кода истёк. Привязанные агенты могут подключаться. Для нового кода завершите сеанс и включите режим агента снова.',
-        );
+        return t(msg`Code expired. Linked agents can still connect. End the session and enable Agent mode again for a new code.`);
       }
-      return local('The session is open on this phone. Your agent can ask for one change at a time.', 'Сеанс открыт на этом телефоне. Агент может попросить об одном изменении за раз.');
+      return t(msg`The session is open on this phone. Your agent can ask for one change at a time.`);
     case 'approval':
-      return local('A client is waiting for your decision.', 'Клиент ждёт вашего решения.');
+      return t(msg`A client is waiting for your decision.`);
     case 'ready':
-      return local('Changes from your agent apply to the widget right away.', 'Изменения агента сразу применяются к виджету.');
+      return t(msg`Changes from your agent apply to the widget right away.`);
     case 'disconnected':
       if (agentView().reason === 'conflict') {
-        return local(
-          'Another session is open on this account. End it on the other phone and try again.',
-          'В этом аккаунте уже открыт сеанс. Завершите его на другом телефоне и повторите попытку.',
-        );
+        return t(msg`Another session is open on this account. End it on the other phone and try again.`);
       }
-      return local('The session is closed. Turn agent mode on again to reconnect.', 'Сеанс закрыт. Включите режим агента снова, чтобы подключиться.');
+      return t(msg`The session is closed. Turn agent mode on again to reconnect.`);
     default:
-      return local('Turn it on, then ask your agent to make a change. Nothing is shared until you turn it on.', 'Включите режим, затем попросите агента внести изменения. Пока режим выключен, ничего не передаётся.');
+      return t(msg`Turn it on, then ask your agent to make a change. Nothing is shared until you turn it on.`);
   }
 }
 
@@ -98,7 +89,7 @@ function Status() {
       detail={detail()}
     >
       <If when={agentView().client && agentView().status !== 'off'}>
-        <Text class="text-sm text-muted-foreground">{local('Client: ', 'Клиент: ') + agentView().client}</Text>
+        <Text class="text-sm text-muted-foreground">{t(msg`Client: ${{ client: agentView().client }}`)}</Text>
       </If>
     </StatusCard>
   );
@@ -106,28 +97,25 @@ function Status() {
 
 function Approval() {
   return (
-    <Card title={local('Approve this agent?', 'Подтвердить доступ агента?')}>
+    <Card title={t(msg`Approve this agent?`)}>
       <View class="flex-row items-center gap-3">
         <IconBadge icon="globe-2" tone="accent" shape="circle" size="md" iconSize={20} />
         <View class="flex-1 gap-1">
           <Text class="text-base font-bold text-card-foreground">
-            {agentView().client || local('Unknown client', 'Неизвестный клиент')}
+            {agentView().client || t(msg`Unknown client`)}
           </Text>
-          <Label value={local('Can change your widget, import images and preview your saved portraits with sample statistics.', 'Может менять виджет, добавлять изображения и просматривать сохранённые портреты с вымышленной статистикой.')} />
+          <Label value={t(msg`Can change your widget, import images and preview your saved portraits with sample statistics.`)} />
         </View>
       </View>
       <Label
-        value={local(
-          'Approve only if you started this request in your agent. Denying ends the session.',
-          'Подтвердите, только если вы сами начали этот запрос в агенте. Отказ завершит сеанс.',
-        )}
+        value={t(msg`Approve only if you started this request in your agent. Denying ends the session.`)}
       />
       <View class="flex-row gap-2.5">
         <View class="flex-1">
-          <Button label={local('Deny', 'Отклонить')} tap={() => agentAction('deny')} />
+          <Button label={t(msg`Deny`)} tap={() => agentAction('deny')} />
         </View>
         <View class="flex-1">
-          <Button primary icon="circle-check" label={local('Approve', 'Подтвердить')} tap={() => agentAction('approve')} />
+          <Button primary icon="circle-check" label={t(msg`Approve`)} tap={() => agentAction('approve')} />
         </View>
       </View>
     </Card>
@@ -136,16 +124,13 @@ function Approval() {
 
 function Code() {
   return (
-    <Card title={local('One-time code', 'Одноразовый код')}>
+    <Card title={t(msg`One-time code`)}>
       <Text class="text-center text-2xl font-bold tracking-wider text-card-foreground">
         {agentView().code}
       </Text>
-      <Button label={local('Copy code', 'Скопировать код')} tap={() => copyText(agentView().code)} />
+      <Button label={t(msg`Copy code`)} tap={() => copyText(agentView().code)} />
       <Label
-        value={local(
-          'Enter this code only on https://192.145.45.73 within five minutes. Never paste it into chat. To get a new code, end the session and enable Agent mode again.',
-          'Введите код только на https://192.145.45.73 в течение пяти минут. Не отправляйте его в чат. Чтобы получить новый код, завершите сеанс и включите режим агента снова.',
-        )}
+        value={t(msg`Enter this code only on https://192.145.45.73 within five minutes. Never paste it into chat. To get a new code, end the session and enable Agent mode again.`)}
       />
     </Card>
   );
@@ -153,14 +138,11 @@ function Code() {
 
 function Connection() {
   return (
-    <Card title={local('MCP server URL', 'Адрес MCP-сервера')}>
+    <Card title={t(msg`MCP server URL`)}>
       <Text class="text-base tracking-wide text-card-foreground">{mcpUrl}</Text>
-      <Button label={local('Copy URL', 'Скопировать адрес')} tap={() => copyText(mcpUrl)} />
+      <Button label={t(msg`Copy URL`)} tap={() => copyText(mcpUrl)} />
       <Label
-        value={local(
-          'Add this URL to your desktop MCP client. Follow its sign-in link on your computer and keep this screen open.',
-          'Добавьте адрес в MCP-клиент на компьютере и откройте ссылку для входа. Оставьте этот экран открытым.',
-        )}
+        value={t(msg`Add this URL to your desktop MCP client. Follow its sign-in link on your computer and keep this screen open.`)}
       />
     </Card>
   );
@@ -168,26 +150,23 @@ function Connection() {
 
 function Access() {
   return (
-    <Card title={local('Access in this session', 'Доступ в этом сеансе')}>
+    <Card title={t(msg`Access in this session`)}>
       <View class="flex-row items-center gap-3">
         <IconBadge icon="palette" tone="accent" shape="circle" size="sm" iconSize={19} />
         <Text class="flex-1 text-base text-card-foreground">
-          {local('Characters, portrait imports and sample previews', 'Персонажи, импорт и предпросмотр')}
+          {t(msg`Characters, portrait imports and sample previews`)}
         </Text>
       </View>
       <View class="flex-row items-center gap-3">
         <IconBadge icon="layout-panel-top" tone="accent" shape="circle" size="sm" iconSize={19} />
         <Text class="flex-1 text-base text-card-foreground">
-          {local('Background transparency', 'Прозрачность фона')}
+          {t(msg`Background transparency`)}
         </Text>
       </View>
       <View class="flex-row items-center gap-3">
         <IconBadge icon="lock" tone="muted" shape="circle" size="sm" iconSize={19} />
         <Text class="flex-1 text-base text-muted-foreground">
-          {local(
-            'Study history, friends and account settings stay private.',
-            'История занятий, друзья и настройки аккаунта остаются закрытыми.',
-          )}
+          {t(msg`Study history, friends and account settings stay private.`)}
         </Text>
       </View>
     </Card>
@@ -196,7 +175,7 @@ function Access() {
 
 function Recent() {
   return (
-    <Card title={local('Recent activity', 'Последние действия')}>
+    <Card title={t(msg`Recent activity`)}>
       <Text class="text-sm leading-5 text-card-foreground">{agentView().recent}</Text>
     </Card>
   );
@@ -205,20 +184,17 @@ function Recent() {
 
 function SignIn() {
   return (
-    <Card title={local('Sign in to use Agent mode', 'Войдите, чтобы использовать режим агента')}>
+    <Card title={t(msg`Sign in to use Agent mode`)}>
       <Label
-        value={local(
-          'Agent mode uses the same account as Friends. Sign in with Google, then return here.',
-          'Режим агента использует тот же аккаунт, что и «Друзья». Войдите через Google и вернитесь сюда.',
-        )}
+        value={t(msg`Agent mode uses the same account as Friends. Sign in with Google, then return here.`)}
       />
       <Button
         primary
-        label={t('google')}
-        busyLabel={state().busy ? local('Signing in…', 'Входим…') : undefined}
+        label={t(msg`Sign in with Google`)}
+        busyLabel={state().busy ? t(msg`Signing in…`) : undefined}
         tap={() => void friends('signin')}
       />
-      <Button label={local('Open Friends', 'Открыть «Друзья»')} tap={() => go('friends')} />
+      <Button label={t(msg`Open Friends`)} tap={() => go('friends')} />
       <If when={socialMessage()}>
         <Text accessibilityLiveRegion="polite" class="text-sm leading-5 text-card-foreground">
           {socialMessage()}
@@ -244,11 +220,11 @@ export function Agent() {
             primary
             icon="play"
             size="large"
-            label={local('Enable agent mode', 'Включить режим агента')}
+            label={t(msg`Enable agent mode`)}
             tap={() => agentAction('start')}
           />
         }>
-          <Button label={local('End session', 'Завершить сеанс')} tap={() => agentAction('stop')} />
+          <Button label={t(msg`End session`)} tap={() => agentAction('stop')} />
         </If>
         <Connection />
         <Access />
@@ -256,10 +232,7 @@ export function Agent() {
           <Recent />
         </If>
         <Label
-          value={local(
-            'The session ends when you leave the app, sign out, lose the connection, or after 15 minutes without activity. Agent mode starts off whenever Anki Streak opens.',
-            'Сеанс завершается при выходе из приложения, выходе из аккаунта, потере связи или после 15 минут без действий. При каждом запуске Anki Streak режим агента выключен.',
-          )}
+          value={t(msg`The session ends when you leave the app, sign out, lose the connection, or after 15 minutes without activity. Agent mode starts off whenever Anki Streak opens.`)}
         />
         <If when={socialMessage()}>
           <Text accessibilityLiveRegion="polite" class="text-sm leading-5 text-card-foreground">

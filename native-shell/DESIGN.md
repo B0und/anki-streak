@@ -133,8 +133,10 @@ only URLs and external resources would use a link style.
   `SwitchRow`, inputs, sheet actions, `Slider`). Rows are 56–60 pt and cards 64 pt. The 17-week
   history heatmap is a dense data grid exception; cells keep their chart geometry
   with hit slop and selection border and are still exposed as named buttons.
-- Translations and accessibility labels remain in `store.ts` (`t`, `local`) and the
-  generated locale table; visual refactors do not change copy or test selectors.
+- Translations and accessibility labels use Lingui runtime macros (`msg`, `plural`)
+  at callsites with the compiled catalogs in `src/locales`; `store.ts` exposes the
+  locale-bound `t` helper for NSH callsites. Visual refactors do not change copy or
+  test selectors.
 
 ## Motion inventory
 

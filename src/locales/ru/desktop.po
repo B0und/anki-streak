@@ -1,0 +1,380 @@
+msgid ""
+msgstr ""
+"Language: ru\n"
+"Content-Type: text/plain; charset=utf-8\n"
+
+#: src/desktopMessages.ts
+msgid "Add friend"
+msgstr "Добавить друга"
+
+#: src/desktopMessages.ts
+msgid "Agent mode"
+msgstr "Режим агента"
+
+#: src/desktopMessages.ts
+msgid "Agent mode is off"
+msgstr "Режим агента выключен"
+
+#: src/desktopMessages.ts
+msgid "An approved agent can change widget appearance and add portraits. Previews use sample data. Hiding this window ends the session."
+msgstr "Агент с разрешением может менять оформление виджета и добавлять портреты. Для предпросмотра используются примеры данных. При скрытии окна сеанс завершается."
+
+#: src/desktopMessages.ts
+msgid "Anki connected"
+msgstr "Anki подключён"
+
+#: src/desktopMessages.ts
+msgid "Anki offline"
+msgstr "Anki недоступен"
+
+#: src/desktopMessages.ts
+msgid "Another session is open on this account."
+msgstr "В этом аккаунте уже открыт другой сеанс."
+
+#: src/desktopMessages.ts
+msgid "Approval required"
+msgstr "Нужно подтверждение"
+
+#: src/desktopMessages.ts
+msgid "Approve"
+msgstr "Подтвердить"
+
+#: src/desktopMessages.ts
+msgid "Automatically download signed updates"
+msgstr "Автоматически загружать подписанные обновления"
+
+#: src/desktopMessages.ts
+msgid "Background transparency"
+msgstr "Прозрачность фона"
+
+#: src/desktopMessages.ts
+msgid "Cancel"
+msgstr "Отмена"
+
+#: src/desktopMessages.ts
+msgid "Cards reviewed today"
+msgstr "Повторено сегодня"
+
+#: src/desktopMessages.ts
+msgid "Character"
+msgstr "Персонаж"
+
+#: src/desktopMessages.ts
+msgid "Check code"
+msgstr "Проверить код"
+
+#: src/desktopMessages.ts
+msgid "Check for updates"
+msgstr "Проверить обновления"
+
+#: src/desktopMessages.ts
+msgid "Checking for updates…"
+msgstr "Проверяем обновления…"
+
+#: src/desktopMessages.ts
+msgid "Compact"
+msgstr "Компактный"
+
+#: src/desktopMessages.ts
+msgid "Connecting…"
+msgstr "Подключаемся…"
+
+#: src/desktopMessages.ts
+msgid "Copy"
+msgstr "Копировать"
+
+#: src/desktopMessages.ts
+msgid "Copy invite link"
+msgstr "Скопировать ссылку"
+
+#: src/desktopMessages.ts
+msgid "Couldn’t confirm account deletion. Try again."
+msgstr "Не удалось подтвердить удаление аккаунта. Повторите попытку."
+
+#: src/desktopMessages.ts
+msgid "Couldn’t confirm sign-out. Try again."
+msgstr "Не удалось подтвердить выход. Повторите попытку."
+
+#: src/desktopMessages.ts
+msgid "Couldn’t launch Anki. Open it from your applications menu."
+msgstr "Не удалось запустить Anki. Откройте его из меню приложений."
+
+#: src/desktopMessages.ts
+msgid "Couldn’t open Google sign-in."
+msgstr "Не удалось открыть вход через Google."
+
+#: src/desktopMessages.ts
+msgid "Couldn’t reach Friends. Try again."
+msgstr "Не удалось подключиться к сервису друзей. Повторите попытку."
+
+#: src/desktopMessages.ts
+msgid "Create invite link"
+msgstr "Создать ссылку-приглашение"
+
+#: src/desktopMessages.ts
+msgid "Create profile"
+msgstr "Создать профиль"
+
+#: src/desktopMessages.ts
+msgid "Daily Focus"
+msgstr "Фокус на сегодня"
+
+#: src/desktopMessages.ts
+msgid "Daily new-card target"
+msgstr "Новых карточек в день"
+
+#: src/desktopMessages.ts
+msgid "Daily Progress"
+msgstr "Прогресс за день"
+
+#: src/desktopMessages.ts
+msgid "Daily quests"
+msgstr "Ежедневные задания"
+
+#: src/desktopMessages.ts
+msgid "Daily review target"
+msgstr "Повторов в день"
+
+#: src/desktopMessages.ts
+msgid "Day streak"
+msgstr "Дней подряд"
+
+#: src/desktopMessages.ts
+msgid "Delete account"
+msgstr "Удалить аккаунт"
+
+#: src/desktopMessages.ts
+msgid "Delete your account, friends and shared streak? Your Anki collection stays on this device."
+msgstr "Удалить аккаунт, друзей и общую статистику? Коллекция Anki останется на устройстве."
+
+#: src/desktopMessages.ts
+msgid "Deny"
+msgstr "Отклонить"
+
+#: src/desktopMessages.ts
+msgid "Desktop services could not start. Check that Bun is installed and on your PATH."
+msgstr "Не удалось запустить службы приложения. Убедитесь, что Bun установлен и доступен в PATH."
+
+#: src/desktopMessages.ts
+msgid "Display name"
+msgstr "Имя в рейтинге"
+
+#: src/desktopMessages.ts
+msgid "Enable agent mode"
+msgstr "Включить режим агента"
+
+#: src/desktopMessages.ts
+msgid "End session"
+msgstr "Завершить сеанс"
+
+#: src/desktopMessages.ts
+msgid "Enter this code only on https://192.145.45.73 within five minutes. Never paste it into chat."
+msgstr "Введите код только на https://192.145.45.73 в течение пяти минут. Никогда не отправляйте его в чат."
+
+#: src/desktopMessages.ts
+msgid "Finish due reviews"
+msgstr "Завершение повторов на сегодня"
+
+#: src/desktopMessages.ts
+msgid "First review of the day"
+msgstr "Первая карточка за день"
+
+#: src/desktopMessages.ts
+msgid "Friends"
+msgstr "Друзья"
+
+#: src/desktopMessages.ts
+msgid "Friends can see your streak. Review history stays on this device."
+msgstr "Друзья видят вашу серию. История занятий остаётся на устройстве."
+
+#: src/desktopMessages.ts
+msgid "Google sign-in failed. Try again."
+msgstr "Не удалось войти через Google. Попробуйте ещё раз."
+
+#: src/desktopMessages.ts
+msgid "Install update"
+msgstr "Установить обновление"
+
+#: src/desktopMessages.ts
+msgid "Invite code or link"
+msgstr "Код или ссылка приглашения"
+
+#: src/desktopMessages.ts
+msgid "Last 17 weeks"
+msgstr "За 17 недель"
+
+#: src/desktopMessages.ts
+msgid "Layout"
+msgstr "Макет"
+
+#: src/desktopMessages.ts
+msgid "Leaderboard"
+msgstr "Таблица лидеров"
+
+#: src/desktopMessages.ts
+msgid "Milestone"
+msgstr "Повод для награды"
+
+#: src/desktopMessages.ts
+msgid "Milestone target"
+msgstr "Значение цели"
+
+#: src/desktopMessages.ts
+msgid "New cards"
+msgstr "Новые карточки"
+
+#: src/desktopMessages.ts
+msgid "No friends yet."
+msgstr "Друзей пока нет."
+
+#: src/desktopMessages.ts
+msgid "Open Anki with AnkiConnect enabled, then refresh."
+msgstr "Откройте Anki с включённым AnkiConnect и обновите данные."
+
+#: src/desktopMessages.ts
+msgid "Paired. Waiting for an approval request."
+msgstr "Соединение установлено. Ожидание запроса на подтверждение."
+
+#: src/desktopMessages.ts
+msgid "Pairing code expired. Start a new session."
+msgstr "Срок действия кода истёк. Начните новый сеанс."
+
+#: src/desktopMessages.ts
+msgid "Please wait…"
+msgstr "Подождите…"
+
+#: src/desktopMessages.ts
+msgid "Profile"
+msgstr "Профиль"
+
+#: src/desktopMessages.ts
+msgid "Ready to install"
+msgstr "Готово к установке"
+
+#: src/desktopMessages.ts
+msgid "Refresh"
+msgstr "Обновить"
+
+#: src/desktopMessages.ts
+msgid "Remove"
+msgstr "Удалить"
+
+#: src/desktopMessages.ts
+msgid "Remove this friend?"
+msgstr "Удалить друга?"
+
+#: src/desktopMessages.ts
+msgid "Restart now"
+msgstr "Перезапустить сейчас"
+
+#: src/desktopMessages.ts
+msgid "Review history"
+msgstr "История занятий"
+
+#: src/desktopMessages.ts
+msgid "Review queue"
+msgstr "Очередь повторений"
+
+#: src/desktopMessages.ts
+msgid "Reviews"
+msgstr "Повторения"
+
+#: src/desktopMessages.ts
+msgid "Save name"
+msgstr "Сохранить имя"
+
+#: src/desktopMessages.ts
+msgid "Send a notification"
+msgstr "Присылать уведомление"
+
+#: src/desktopMessages.ts
+msgid "Session active"
+msgstr "Сеанс активен"
+
+#: src/desktopMessages.ts
+msgid "Session ended"
+msgstr "Сеанс завершён"
+
+#: src/desktopMessages.ts
+msgid "Settings"
+msgstr "Настройки"
+
+#: src/desktopMessages.ts
+msgid "Show on desktop"
+msgstr "Показывать на рабочем столе"
+
+#: src/desktopMessages.ts
+msgid "Sign in again before deleting your account."
+msgstr "Перед удалением аккаунта войдите снова."
+
+#: src/desktopMessages.ts
+msgid "Sign in with Google"
+msgstr "Войти через Google"
+
+#: src/desktopMessages.ts
+msgid "Sign out"
+msgstr "Выйти"
+
+#: src/desktopMessages.ts
+msgid "Sign out on this device only"
+msgstr "Выйти только на этом устройстве"
+
+#: src/desktopMessages.ts
+msgid "Streak First"
+msgstr "Серия на первом плане"
+
+#: src/desktopMessages.ts
+msgid "Streak interval in days"
+msgstr "Интервал в днях"
+
+#: src/desktopMessages.ts
+msgid "Study now"
+msgstr "Учиться"
+
+#: src/desktopMessages.ts
+msgid "Study Pulse"
+msgstr "Пульс занятий"
+
+#: src/desktopMessages.ts
+msgid "Tall"
+msgstr "Высокий"
+
+#: src/desktopMessages.ts
+msgid "This invite is invalid or expired."
+msgstr "Приглашение недействительно или истекло."
+
+#: src/desktopMessages.ts
+msgid "Today"
+msgstr "Сегодня"
+
+#: src/desktopMessages.ts
+msgid "Too many attempts. Try again later."
+msgstr "Слишком много попыток. Повторите позже."
+
+#: src/desktopMessages.ts
+msgid "Update available"
+msgstr "Доступно обновление"
+
+#: src/desktopMessages.ts
+msgid "Update failed. Check your connection and installation permissions."
+msgstr "Не удалось обновить приложение. Проверьте подключение и права на установку."
+
+#: src/desktopMessages.ts
+msgid "Update installed. Restart to finish."
+msgstr "Обновление установлено. Перезапустите приложение."
+
+#: src/desktopMessages.ts
+msgid "Updates"
+msgstr "Обновления"
+
+#: src/desktopMessages.ts
+msgid "Waiting for your agent"
+msgstr "Ждём агента"
+
+#: src/desktopMessages.ts
+msgid "Widget"
+msgstr "Виджет"
+
+#: src/desktopMessages.ts
+msgid "You’re up to date."
+msgstr "Установлена последняя версия."

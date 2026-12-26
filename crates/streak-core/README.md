@@ -6,7 +6,8 @@ offset in milliseconds and zone change counter), settings and observations.
 
 - `refresh` compares the start and end of a read. Pass completed days newest
   first, extending through the first gap, or the previous saved snapshot.
-- `read` accepts the earlier two-phase history proposal format.
+- `progress` computes quests, awards and milestone progress from activity and
+  preferences without issuing rewards or fetching history.
 - `fallback` retains a valid streak on failure. Event reads may reuse a current
   snapshot when the exclusions still match.
 

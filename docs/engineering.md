@@ -47,3 +47,16 @@ The sync script pins shallow checkouts under `.agent_sources/`. The first sync c
 | `executor` | `packages/sdk/src/contracts/executor.ts`, `packages/sdk/src/implementation/runtime.ts`, and `e2e/README.md` for contracts and tests through entry points. |
 | `rat-stack` | `packages/core/src/file-inspector.ts` and `packages/core/src/inspect-machine.ts` for services and Effect-backed actors. |
 | `slack-listener` | `PRINCIPLES.md`, `src/core.ts`, and `src/sim/runtime.ts` for pure decisions and tests with controlled time. |
+
+## Translations
+
+Write English copy at the call site with Lingui’s `msg` and `plural` from
+`@lingui/core/runtime-macro`. Resolve descriptors with the active locale’s
+`i18n._` when rendering. NSH aliases the runtime macro entry to a bundled
+module. The widget and desktop builds resolve descriptors from the same
+compiled widget catalog. Its separate output lets the release CLI identify
+changes requiring an APK while app translations can still ship over OTA.
+
+Run `bun run extract`, translate new entries in the Russian [app](../src/locales/ru/messages.po)
+or [widget](../src/locales/ru/widget.po) catalog, then run
+`bun run compile` and `bun run check:locales`.

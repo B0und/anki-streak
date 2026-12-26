@@ -7,6 +7,9 @@ internal object StudyPolicy {
   init { System.loadLibrary("streak_native") }
   private external fun evaluate(input: String): String?
 
+  fun progress(activity: JSONObject, prefs: JSONObject) =
+    calculate(JSONObject().put("phase", "progress").put("activity", activity).put("prefs", prefs))
+
   fun calculate(input: JSONObject) =
     JSONObject(checkNotNull(evaluate(input.toString())) { "Invalid study request" })
 }

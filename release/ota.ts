@@ -123,7 +123,9 @@ const verifyPrepared = Effect.fn('Release.verifyPrepared')(function*(dir: string
 
 export const nativeInputs = [
   'crates', 'Cargo.toml', 'Cargo.lock', 'host', 'modules', 'assets', 'tools/nsh', 'bun.lock',
-  'src/studyPolicy.ts', 'src/widgetLayout.ts', 'src/character-palettes.ts', 'src/themes.ts',
+  'src/widgetSettings.ts', 'src/agentPolicy.ts', 'src/agentProtocol.ts', 'src/transport.ts', 'src/friendsProtocol.ts',
+  'src/locales/en/widget.ts', 'src/locales/ru/widget.ts',
+  'src/studyPolicy.ts', 'src/widgetCatalog.ts', 'src/widgetMessages.ts', 'src/widgetLayout.ts', 'src/character-palettes.ts', 'src/themes.ts',
 ];
 
 export const downloadManifests = Effect.fn('Release.downloadManifests')(function*(url: string, dir: string) {

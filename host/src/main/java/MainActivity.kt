@@ -89,7 +89,11 @@ class MainActivity : ComponentActivity() {
             null
           }
           "widgetSettings" -> saveWidgetSettings(request["value"] as Map<*, *>, request)
-          else -> { action(request); null }
+          else -> {
+            action(request)
+            if (request["id"] == "streakTarget" || request["id"] == "goals") shell.send("snapshot", snapshot())
+            null
+          }
         }
       }.onSuccess { reply.resolve(it) }.onFailure { failure ->
         Reporting.failure("android.action", failure)
@@ -150,12 +154,16 @@ class MainActivity : ComponentActivity() {
     for (key in PREFERENCE_KEYS + listOf("reviewTarget", "newTarget", "layout")) {
       settings.safeString(key)?.let { rawPrefs.put(key, it) }
     }
+    val activity = Study.current()
+    val view = if (activity.optString("kind") == "ready") {
+      JSONObject(activity.toString()).put("progress", StudyPolicy.progress(activity, rawPrefs))
+    } else activity
     val widget = widgetPrefs.all
     val data = JSONObject()
       .put("customCharacters", CustomCharacters.list(this))
       .put("prefs", rawPrefs)
       .put("sizes", pinnedSizes())
-      .put("activity", Study.current())
+      .put("activity", view)
       .put("firstInstall", app.firstInstallTime)
       .put("lastUpdate", app.lastUpdateTime)
       .put("signedIn", friends.signedIn)
@@ -173,7 +181,7 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun refresh(manual: Boolean = false) {
-    Study.refresh(this, manual) { result, success ->
+    Study.refresh(this, manual, Study.Trigger.APP) { result, success ->
       runOnUiThread {
         if (isDestroyed) return@runOnUiThread
         if (connected) {

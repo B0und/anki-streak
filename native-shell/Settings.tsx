@@ -1,7 +1,8 @@
+import type { MessageDescriptor } from '@lingui/core';
 import { RestartNotice, UpdateAction } from './Update';
 import { version, installedChannel } from './generated/data';
 import { View, Text, computed, windowSize } from 'nsh';
-import { msg, plural, type MessageDescriptor } from '@lingui/core/runtime-macro';
+import { msg, plural } from '@lingui/core/runtime-macro';
 import {
   state,
   post,
@@ -377,7 +378,7 @@ function Rewards() {
         <If when={checked('notifications') && state().notificationsAllowed === false}>
           <Button label={t(msg`Allow notifications for Anki Streak in Android settings.`)} tap={() => post('notificationSettings')} />
         </If>
-        <Label value={t(msg`One celebration per day. Background notifications arrive when Android checks your progress.`)} />
+        <Label value={t(msg`One celebration per day. Enable automatic refresh for notifications when you open or leave AnkiDroid.`)} />
       </Card>
     </View>
   );

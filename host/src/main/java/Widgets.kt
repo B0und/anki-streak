@@ -89,22 +89,12 @@ internal object Study {
     return if (currentReady(appContext, data)) data else JSONObject().put("kind","loading")
   }
   private val callbacks = mutableListOf<(JSONObject,Boolean) -> Unit>()
-  @Volatile private var lastReadAt = 0L
-  private var pendingEventOnly = false
+  enum class Trigger { WIDGET, APP, ANKI }
+  private val triggers = mutableSetOf<Trigger>()
 
-  fun refresh(context: Context, force: Boolean = false, event: Boolean = false, done: (JSONObject,Boolean) -> Unit) {
+  fun refresh(context: Context, force: Boolean = false, trigger: Trigger = Trigger.WIDGET, done: (JSONObject,Boolean) -> Unit) {
     appContext = context.applicationContext
-    if (event) {
-      val snapshot = synchronized(this) {
-        val elapsed = System.currentTimeMillis() - lastReadAt
-        if (elapsed in 0 until EVENT_COALESCE_MS) current() else null
-      }
-      if (snapshot != null) {
-        done(snapshot, snapshot.optString("kind") == "ready")
-        return
-      }
-    }
-    refreshInternal(context, force, event, done)
+    refreshInternal(context, force, setOf(trigger), done)
   }
 
   fun timezoneChanged(context: Context) {
@@ -113,60 +103,54 @@ internal object Study {
   }
 
   private fun refreshInternal(
-    context: Context, force: Boolean, event: Boolean, done: (JSONObject,Boolean) -> Unit,
+    context: Context, force: Boolean, sources: Set<Trigger>, done: (JSONObject,Boolean) -> Unit,
     loadingRetries: Int = 0,
   ) {
     synchronized(this) {
       rebuild = rebuild || force
       callbacks.add(done)
-      if (callbacks.size > 1) {
-        pendingEventOnly = pendingEventOnly && event
-        return
-      }
-      pendingEventOnly = event
-      lastReadAt = System.currentTimeMillis()
+      triggers.addAll(sources)
+      if (callbacks.size > 1) return
     }
     val app = context.applicationContext
     worker.execute {
-      try {
-        // Requests arriving after this point may carry new Anki permission or deck choices.
-        val (listeners, full, eventOnly) = synchronized(this) {
-          Triple(callbacks.toList(), rebuild, pendingEventOnly).also {
-            callbacks.clear(); rebuild = false; pendingEventOnly = false
-          }
+      // Preserve an Anki event even when a widget request joins the same read.
+      val (listeners, full, batch) = synchronized(this) {
+        Triple(callbacks.toList(), rebuild, triggers.toSet()).also {
+          callbacks.clear(); rebuild = false; triggers.clear()
         }
-        val ticket = publication.begin()
-        val fresh = runCatching {
-          StudyReader(app).readActivity(full)
-        }.onFailure { Reporting.failure("ankidroid.read",it) }.getOrNull()
-        val data = fresh ?: fallbackStudy(app, eventOnly, last)
-        val kind = data.optString("kind")
-        if (fresh == null && eventOnly && kind == "ready") {
-          last = data
-          notify(listeners, data, false)
-          return@execute
-        }
-        val committed = kind != "ready" || (fresh != null && commit(app, data, ticket, eventOnly))
-        if (kind == "loading" || !committed) {
-          // Deck, reward or timezone changes can invalidate a read while it is running.
-          if (loadingRetries < MAX_LOADING_RETRIES) {
-            refreshInternal(app, full, eventOnly, { latest, success ->
-              notify(listeners, latest, success)
-            }, loadingRetries + 1)
-          } else {
-            val result = if (kind == "ready") JSONObject().put("kind","loading") else data
-            notify(listeners, result, false)
-          }
-          return@execute
-        }
-        if (kind != "ready") last = data
-        val success = runCatching { publish(app, data, ticket) }.getOrDefault(false) && fresh != null
-        notify(listeners, data, success)
-      } finally {
-        lastReadAt = System.currentTimeMillis()
       }
+      val eventOnly = batch.singleOrNull() == Trigger.ANKI
+      val ticket = publication.begin()
+      val fresh = runCatching {
+        StudyReader(app).readActivity(full)
+      }.onFailure { Reporting.failure("ankidroid.read",it) }.getOrNull()
+      val data = fresh ?: fallbackStudy(app, eventOnly, last)
+      val kind = data.optString("kind")
+      if (fresh == null && eventOnly && kind == "ready") {
+        last = data
+        notify(listeners, data, false)
+        return@execute
+      }
+      val committed = kind != "ready" || (fresh != null && commit(app, data, ticket, batch))
+      if (kind == "loading" || !committed) {
+        // Deck, reward or timezone changes can invalidate a read while it is running.
+        if (loadingRetries < MAX_LOADING_RETRIES) {
+          refreshInternal(app, full, batch, { latest, success ->
+            notify(listeners, latest, success)
+          }, loadingRetries + 1)
+        } else {
+          val result = if (kind == "ready") JSONObject().put("kind","loading") else data
+          notify(listeners, result, false)
+        }
+        return@execute
+      }
+      if (kind != "ready") last = data
+      val success = runCatching { publish(app, data, ticket) }.getOrDefault(false) && fresh != null
+      notify(listeners, data, success)
     }
   }
+
   fun setExcluded(context: Context, ids: Set<String>) {
     publication.invalidate { context.storeExcludedDecks(ids) }
   }
@@ -189,7 +173,7 @@ internal object Study {
     listeners.forEach { runCatching { it(data, success) } }
   }
 
-  private fun commit(app: Context, data: JSONObject, ticket: Long, event: Boolean): Boolean =
+  private fun commit(app: Context, data: JSONObject, ticket: Long, batch: Set<Trigger>): Boolean =
     synchronized(publication) {
       if (!publication.isCurrent(ticket) || !currentReady(app, data)) return@synchronized false
       val policy = data.remove("policy") as? JSONObject ?: return@synchronized false
@@ -197,9 +181,9 @@ internal object Study {
       runCatching {
         app.settings.edit().putString("last-review-activity", policy.getString("snapshot"))
           .putLong("lastCheck", System.currentTimeMillis()).apply()
-        val labels = app.widgetLabels()
-        policy.optJSONObject("reward")?.let {
-          Rewards(app).record(it, event, labels.getString("rewardToast"), labels.getString("cheers"), labels.getString("rewards"))
+        if (batch.singleOrNull() != Trigger.WIDGET) policy.optJSONObject("reward")?.let {
+          val labels = app.widgetLabels()
+          Rewards(app).record(it, Trigger.ANKI in batch, labels.getString("rewardToast"), labels.getString("cheers"), labels.getString("rewards"))
         }
       }.onFailure { Reporting.failure("ankidroid.save", it) }
       true

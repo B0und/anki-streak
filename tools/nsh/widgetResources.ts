@@ -16,7 +16,6 @@ await Bun.write('.nsh-build/kotlin/WidgetResources.kt', `package com.ankistreak.
 
 internal val STUDY_PREFERENCE_KEYS = listOf(${studyPolicy.preferenceKeys.map(key => JSON.stringify(key)).join(', ')})
 internal const val LEAVE_REFRESH_DELAY_MS = ${studyPolicy.leaveRefreshDelayMs}L
-internal const val EVENT_COALESCE_MS = ${studyPolicy.eventCoalesceMs}L
 internal const val REFRESH_INTERVAL_MINUTES = ${studyPolicy.refreshIntervalMinutes}L
 internal const val HISTORY_DAYS = ${studyPolicy.historyWeeks * 7}
 internal const val HISTORY_READ_DAYS = ${studyPolicy.historyWeeks * 7 - 1}

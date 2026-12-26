@@ -1,0 +1,118 @@
+msgid ""
+msgstr ""
+"Language: ru\n"
+"Content-Type: text/plain; charset=utf-8\n"
+
+#: src/widgetMessages.ts
+msgid "{count}-day streak"
+msgstr "Дней подряд: {count}"
+
+#: src/widgetMessages.ts
+msgid "{reviews} reviews · {learned} new per day"
+msgstr "{reviews} повторов · {learned} новых в день"
+
+#: src/widgetMessages.ts
+msgid "avg. new"
+msgstr "ср. новые"
+
+#: src/widgetMessages.ts
+msgid "avg. reviews"
+msgstr "ср. повторы"
+
+#: src/widgetMessages.ts
+msgid "Cards"
+msgstr "Карточки"
+
+#: src/widgetMessages.ts
+msgid "cards today"
+msgstr "карточек сегодня"
+
+#: src/widgetMessages.ts
+msgid "Cards today"
+msgstr "Карточек сегодня"
+
+#: src/widgetMessages.ts
+msgid "Cards: {count}"
+msgstr "Карточки: {count}"
+
+#. Daily quests caption on the home-screen widget.
+#: src/widgetMessages.ts
+msgctxt "widget"
+msgid "Daily quests"
+msgstr "Задания дня"
+
+#: src/widgetMessages.ts
+msgid "Day streak"
+msgstr "Дней подряд"
+
+#: src/widgetMessages.ts
+msgid "fri"
+msgstr "пт"
+
+#: src/widgetMessages.ts
+msgid "Keep up the great reviews!"
+msgstr "Так держать!"
+
+#: src/widgetMessages.ts
+msgid "Milestone reached!"
+msgstr "Цель достигнута!"
+
+#: src/widgetMessages.ts
+msgid "mon"
+msgstr "пн"
+
+#: src/widgetMessages.ts
+msgid "New"
+msgstr "Новые"
+
+#: src/widgetMessages.ts
+msgid "Open Anki Streak to connect"
+msgstr "Открой Anki Streak для подключения"
+
+#: src/widgetMessages.ts
+msgid "Refreshing…"
+msgstr "Обновляем…"
+
+#: src/widgetMessages.ts
+msgid "Review celebrations"
+msgstr "Награды за занятия"
+
+#: src/widgetMessages.ts
+msgid "Reviews unavailable"
+msgstr "Повторы недоступны"
+
+#: src/widgetMessages.ts
+msgid "sat"
+msgstr "сб"
+
+#: src/widgetMessages.ts
+msgid "streak"
+msgstr "серия"
+
+#: src/widgetMessages.ts
+msgid "Streak"
+msgstr "Серия"
+
+#: src/widgetMessages.ts
+msgid "Streak: {count}"
+msgstr "Серия: {count}"
+
+#: src/widgetMessages.ts
+msgid "sun"
+msgstr "вс"
+
+#: src/widgetMessages.ts
+msgid "thu"
+msgstr "чт"
+
+#: src/widgetMessages.ts
+msgid "Touch and hold your home screen, then choose Widgets → Anki Streak."
+msgstr "Нажми и удерживай главный экран, затем выбери «Виджеты → Anki Streak»."
+
+#: src/widgetMessages.ts
+msgid "tue"
+msgstr "вт"
+
+#: src/widgetMessages.ts
+msgid "wed"
+msgstr "ср"

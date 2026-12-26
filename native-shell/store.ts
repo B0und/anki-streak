@@ -1,7 +1,8 @@
+import type { MessageDescriptor } from '@lingui/core';
 import { Clipboard, Storage, UrlScheme, effect, host, lifecycle, locale, localeSettings, network, platform, signal, computed, cleanup } from 'nsh';
 import { AppSettings, BackHandler } from 'nsh/mobile';
 import { runningPackage, shellInfo } from 'nsh/updater';
-import { msg, type MessageDescriptor } from '@lingui/core/runtime-macro';
+import { msg } from '@lingui/core/runtime-macro';
 import {
   agentRequest, decodeHostSnapshot, makeAgentClient, normalizeHostSnapshot, parseDecks, parseStudyRead,
   runFriends, reportActivity, friendInviteLink, inviteCodeFromLink, start, watchReleases,
@@ -328,19 +329,7 @@ function snapshot(data: Snapshot, first: boolean, previous = state().savedHome) 
   if (first && step === 0 && !data.updateRestart) askAccessibility();
   if (state().foreground && activity.kind === 'ready') {
     const earned = new Set((settings['earned-achievements'] || '').split(',').filter(Boolean));
-    let longest = activity.streak || 0,
-      run = 0;
-    for (const n of activity.history?.counts || []) {
-      run = n ? run + 1 : 0;
-      longest = Math.max(longest, run);
-    }
-    const hits = [
-      longest > 0,
-      !!activity.queueCleared,
-      longest >= 7,
-      longest >= 30,
-    ];
-    const fresh = awards.filter((id, i) => hits[i] && !earned.has(id));
+    const fresh = awards.filter((id) => activity.progress?.awards.includes(id) && !earned.has(id));
     if (fresh.length) {
       save('earned-achievements', [...earned, ...fresh].join(','));
       change({ award: fresh.at(-1) ?? '', extraAwards: fresh.length - 1 });

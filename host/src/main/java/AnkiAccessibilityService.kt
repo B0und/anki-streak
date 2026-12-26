@@ -102,7 +102,7 @@ class AnkiAccessibilityService : AccessibilityService() {
   private fun cancelLeaveRefresh() = handler.removeCallbacksAndMessages(null)
 
   private fun refresh() {
-    Study.refresh(this, event = true) { _, _ -> }
+    Study.refresh(this, trigger = Study.Trigger.ANKI) { _, _ -> }
   }
 
   private fun notifyStateChanged() {

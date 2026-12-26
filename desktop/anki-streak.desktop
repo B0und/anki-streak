@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Anki Streak
+Comment=Review progress and desktop widget
+Comment[ru]=Статистика повторений и виджет рабочего стола
+Exec=anki-streak
+Icon=anki-streak
+Categories=Education;
+Terminal=false
+Actions=ShowWidget;
+
+[Desktop Action ShowWidget]
+Name=Show on desktop
+Name[ru]=Показывать на рабочем столе
+Exec=anki-streak --widget

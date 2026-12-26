@@ -9,7 +9,7 @@ snapshot and QML component. No separate daemon, timer service or Plasma fork.
 
 | Boundary | Responsibility |
 | --- | --- |
-| streak-core | Pure Rust. Validate read, refresh and fallback requests, choose history, compute the study day, streak, averages, exclusions, queue completion, milestones and reward decisions. |
+| streak-core | Pure Rust. Validate refresh, progress and fallback requests, choose history, compute the study day, streak, averages, exclusions, queue completion, milestones and reward decisions. |
 | Android | Read AnkiDroid, call Rust through JNI, persist the returned snapshot, publish Glance widgets, route accessibility events and post allowed notifications. |
 | Linux | Query AnkiConnect on loopback, pass observations to the same Rust library, persist per-user settings and snapshot, render the app and widget. |
 | UI and assets | Use Lingui catalogs for English and Russian. Share widget copy, palettes and portrait files at build time. Keep Android account, permissions, launcher and updater integrations platform-specific. |
@@ -31,7 +31,7 @@ until a real incompatible change requires version negotiation.
    retiring the old calculator. Build both Android ABIs and the Linux library.
 3. Limit Android notifications to AnkiDroid accessibility events. Keep periodic
    widget refresh independent. Check for software updates while the app is active.
-   Bump the bundled interface build. Native code and widget resource changes
+   Let the release CLI bump the bundled build. Native code and widget changes
    require an APK. Signed OTA updates cover the interface and its assets only.
 4. Use the same desktop executable for interactive use and login startup.
    Read only from AnkiConnect. Refresh periodically while running and on demand.

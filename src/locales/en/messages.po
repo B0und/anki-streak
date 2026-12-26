@@ -39,10 +39,6 @@ msgstr "{count} of {total} done"
 msgid "{count} of {total} earned"
 msgstr "{count} of {total} earned"
 
-#: src/widgetMessages.ts
-msgid "{count}-day streak"
-msgstr "{count}-day streak"
-
 #: native-shell/Settings.tsx
 msgid "{included} of {total} included"
 msgstr "{included} of {total} included"
@@ -50,10 +46,6 @@ msgstr "{included} of {total} included"
 #: native-shell/store.ts
 msgid "{received} / {total} MB"
 msgstr "{received} / {total} MB"
-
-#: src/widgetMessages.ts
-msgid "{reviews} reviews · {learned} new per day"
-msgstr "{reviews} reviews · {learned} new per day"
 
 #: native-shell/Settings.tsx
 msgid "{reviews} reviews · {new} new"
@@ -251,14 +243,6 @@ msgstr "Automatic refresh setup"
 msgid "Avg. {value} / day"
 msgstr "Avg. {value} / day"
 
-#: src/widgetMessages.ts
-msgid "avg. new"
-msgstr "avg. new"
-
-#: src/widgetMessages.ts
-msgid "avg. reviews"
-msgstr "avg. reviews"
-
 #: native-shell/App.tsx
 msgid "Back"
 msgstr "Back"
@@ -269,6 +253,7 @@ msgstr "Back to step 1"
 
 #: native-shell/Agent.tsx
 #: native-shell/Widget.tsx
+#: src/desktopMessages.ts
 msgid "Background transparency"
 msgstr "Background transparency"
 
@@ -285,22 +270,9 @@ msgstr "Can change your widget, import images and preview your saved portraits w
 msgid "Cancel"
 msgstr "Cancel"
 
-#: src/widgetMessages.ts
-msgid "Cards"
-msgstr "Cards"
-
-#: src/widgetMessages.ts
-msgid "cards today"
-msgstr "cards today"
-
 #: native-shell/Home.tsx
-#: src/widgetMessages.ts
 msgid "Cards today"
 msgstr "Cards today"
-
-#: src/widgetMessages.ts
-msgid "Cards: {count}"
-msgstr "Cards: {count}"
 
 #: native-shell/Settings.tsx
 msgid "Celebrations"
@@ -311,6 +283,7 @@ msgid "Changes from your agent apply to the widget right away."
 msgstr "Changes from your agent apply to the widget right away."
 
 #: native-shell/Widget.tsx
+#: src/desktopMessages.ts
 msgid "Character"
 msgstr "Character"
 
@@ -360,6 +333,7 @@ msgid "Code expired. Linked agents can still connect. End the session and enable
 msgstr "Code expired. Linked agents can still connect. End the session and enable Agent mode again for a new code."
 
 #: native-shell/Widget.tsx
+#: src/desktopMessages.ts
 msgid "Compact"
 msgstr "Compact"
 
@@ -482,22 +456,23 @@ msgid "Custom character"
 msgstr "Custom character"
 
 #: native-shell/Widget.tsx
+#: src/desktopMessages.ts
 msgid "Daily Focus"
 msgstr "Daily Focus"
 
+#: src/desktopMessages.ts
+msgid "Daily new-card target"
+msgstr "Daily new-card target"
+
 #: native-shell/Widget.tsx
+#: src/desktopMessages.ts
 msgid "Daily Progress"
 msgstr "Daily Progress"
 
 #: native-shell/App.tsx
 #: native-shell/Settings.tsx
 #: native-shell/Widget.tsx
-msgid "Daily quests"
-msgstr "Daily quests"
-
-#. Daily quests caption on the home-screen widget.
-#: src/widgetMessages.ts
-msgctxt "widget"
+#: src/desktopMessages.ts
 msgid "Daily quests"
 msgstr "Daily quests"
 
@@ -505,12 +480,15 @@ msgstr "Daily quests"
 msgid "Daily quests give you something to aim for. Over time, your study streak earns permanent achievements."
 msgstr "Daily quests give you something to aim for. Over time, your study streak earns permanent achievements."
 
+#: src/desktopMessages.ts
+msgid "Daily review target"
+msgstr "Daily review target"
+
 #: native-shell/Settings.tsx
 msgid "Dark"
 msgstr "Dark"
 
 #: native-shell/Home.tsx
-#: src/widgetMessages.ts
 msgid "Day streak"
 msgstr "Day streak"
 
@@ -598,6 +576,7 @@ msgid "Finish a day’s due reviews."
 msgstr "Finish a day’s due reviews."
 
 #: native-shell/Settings.tsx
+#: src/desktopMessages.ts
 msgid "Finish due reviews"
 msgstr "Finish due reviews"
 
@@ -607,6 +586,7 @@ msgstr "First review"
 
 #: native-shell/App.tsx
 #: native-shell/Settings.tsx
+#: src/desktopMessages.ts
 msgid "First review of the day"
 msgstr "First review of the day"
 
@@ -622,10 +602,6 @@ msgstr "Flip preview mood"
 #: native-shell/Settings.tsx
 msgid "Follow these steps so your widget updates as soon as AnkiDroid opens or closes."
 msgstr "Follow these steps so your widget updates as soon as AnkiDroid opens or closes."
-
-#: src/widgetMessages.ts
-msgid "fri"
-msgstr "fri"
 
 #: native-shell/Home.tsx
 msgid "Fri"
@@ -719,10 +695,6 @@ msgstr "Keep Anki Streak open while the session starts."
 msgid "Keep editing"
 msgstr "Keep editing"
 
-#: src/widgetMessages.ts
-msgid "Keep up the great reviews!"
-msgstr "Keep up the great reviews!"
-
 #: native-shell/Settings.tsx
 msgid "Language"
 msgstr "Language"
@@ -740,6 +712,7 @@ msgid "Later"
 msgstr "Later"
 
 #: native-shell/Widget.tsx
+#: src/desktopMessages.ts
 msgid "Layout"
 msgstr "Layout"
 
@@ -787,20 +760,14 @@ msgid "MCP server URL"
 msgstr "MCP server URL"
 
 #: native-shell/Settings.tsx
+#: src/desktopMessages.ts
 msgid "Milestone"
 msgstr "Milestone"
 
-#: src/widgetMessages.ts
-msgid "Milestone reached!"
-msgstr "Milestone reached!"
-
 #: native-shell/Settings.tsx
+#: src/desktopMessages.ts
 msgid "Milestone target"
 msgstr "Milestone target"
-
-#: src/widgetMessages.ts
-msgid "mon"
-msgstr "mon"
 
 #: native-shell/Home.tsx
 msgid "Mon"
@@ -809,10 +776,6 @@ msgstr "Mon"
 #: native-shell/Home.tsx
 msgid "More"
 msgstr "More"
-
-#: src/widgetMessages.ts
-msgid "New"
-msgstr "New"
 
 #: native-shell/Settings.tsx
 msgid "New card goal · {count}"
@@ -877,8 +840,8 @@ msgid "Older streaks"
 msgstr "Older streaks"
 
 #: native-shell/Settings.tsx
-msgid "One celebration per day. Background notifications arrive when Android checks your progress."
-msgstr "One celebration per day. Background notifications arrive when Android checks your progress."
+msgid "One celebration per day. Enable automatic refresh for notifications when you open or leave AnkiDroid."
+msgstr "One celebration per day. Enable automatic refresh for notifications when you open or leave AnkiDroid."
 
 #: native-shell/App.tsx
 msgid "One Full Week"
@@ -900,9 +863,9 @@ msgstr "Open Accessibility settings and try to turn on “Anki Streak automatic 
 msgid "Open Accessibility settings, turn on “Anki Streak automatic refresh”, then tap Allow. Your widget will update as soon as AnkiDroid opens or closes."
 msgstr "Open Accessibility settings, turn on “Anki Streak automatic refresh”, then tap Allow. Your widget will update as soon as AnkiDroid opens or closes."
 
-#: src/widgetMessages.ts
-msgid "Open Anki Streak to connect"
-msgstr "Open Anki Streak to connect"
+#: src/desktopMessages.ts
+msgid "Open Anki with AnkiConnect enabled, then refresh."
+msgstr "Open Anki with AnkiConnect enabled, then refresh."
 
 #: native-shell/Home.tsx
 msgid "Open AnkiDroid"
@@ -946,6 +909,7 @@ msgstr "Profile and invites"
 
 #: native-shell/App.tsx
 #: native-shell/Settings.tsx
+#: src/desktopMessages.ts
 msgid "Progress"
 msgstr "Progress"
 
@@ -967,6 +931,7 @@ msgstr "Recent activity"
 
 #: native-shell/Settings.tsx
 #: native-shell/Social.tsx
+#: src/desktopMessages.ts
 msgid "Refresh"
 msgstr "Refresh"
 
@@ -980,7 +945,6 @@ msgstr "Refreshes the widget when AnkiDroid opens or closes. Only window changes
 #: native-shell/Settings.tsx
 #: native-shell/Social.tsx
 #: native-shell/store.ts
-#: src/widgetMessages.ts
 msgid "Refreshing…"
 msgstr "Refreshing…"
 
@@ -1016,10 +980,6 @@ msgstr "Restart now"
 msgid "Review cards"
 msgstr "Review cards"
 
-#: src/widgetMessages.ts
-msgid "Review celebrations"
-msgstr "Review celebrations"
-
 #: native-shell/Settings.tsx
 msgid "Review data is read from AnkiDroid when you open or return to Anki Streak, when you tap Refresh, and in the background. Android schedules background checks at least 15 minutes apart. With automatic refresh enabled, the widget also updates when AnkiDroid opens or closes."
 msgstr "Review data is read from AnkiDroid when you open or return to Anki Streak, when you tap Refresh, and in the background. Android schedules background checks at least 15 minutes apart. With automatic refresh enabled, the widget also updates when AnkiDroid opens or closes."
@@ -1037,10 +997,12 @@ msgid "Review goal · {count}"
 msgstr "Review goal · {count}"
 
 #: native-shell/Home.tsx
+#: src/desktopMessages.ts
 msgid "Review history"
 msgstr "Review history"
 
 #: native-shell/Settings.tsx
+#: src/desktopMessages.ts
 msgid "Review queue"
 msgstr "Review queue"
 
@@ -1058,17 +1020,12 @@ msgstr "Reviews and widget refreshed."
 
 #: native-shell/Settings.tsx
 #: native-shell/store.ts
-#: src/widgetMessages.ts
 msgid "Reviews unavailable"
 msgstr "Reviews unavailable"
 
 #: native-shell/store.ts
 msgid "Sample preview sent"
 msgstr "Sample preview sent"
-
-#: src/widgetMessages.ts
-msgid "sat"
-msgstr "sat"
 
 #: native-shell/Home.tsx
 msgid "Sat"
@@ -1099,6 +1056,7 @@ msgid "Selected reviews complete"
 msgstr "Selected reviews complete"
 
 #: native-shell/Settings.tsx
+#: src/desktopMessages.ts
 msgid "Send a notification"
 msgstr "Send a notification"
 
@@ -1123,6 +1081,10 @@ msgstr "Settings"
 #: native-shell/Social.tsx
 msgid "Share invite link"
 msgstr "Share invite link"
+
+#: src/desktopMessages.ts
+msgid "Show on desktop"
+msgstr "Show on desktop"
 
 #: native-shell/Social.tsx
 msgid "Sign in to compare streaks with friends."
@@ -1174,29 +1136,19 @@ msgstr "Step {step} of 3"
 msgid "Still blocked? Go back to step 2"
 msgstr "Still blocked? Go back to step 2"
 
-#: src/widgetMessages.ts
-msgid "streak"
-msgstr "streak"
-
-#: src/widgetMessages.ts
-msgid "Streak"
-msgstr "Streak"
-
 #: native-shell/Widget.tsx
+#: src/desktopMessages.ts
 msgid "Streak First"
 msgstr "Streak First"
 
 #: native-shell/Settings.tsx
+#: src/desktopMessages.ts
 msgid "Streak interval in days"
 msgstr "Streak interval in days"
 
 #: native-shell/Home.tsx
 msgid "Streak milestone reached"
 msgstr "Streak milestone reached"
-
-#: src/widgetMessages.ts
-msgid "Streak: {count}"
-msgstr "Streak: {count}"
 
 #: native-shell/Settings.tsx
 msgid "Study"
@@ -1207,12 +1159,9 @@ msgid "Study history, friends and account settings stay private."
 msgstr "Study history, friends and account settings stay private."
 
 #: native-shell/Widget.tsx
+#: src/desktopMessages.ts
 msgid "Study Pulse"
 msgstr "Study Pulse"
-
-#: src/widgetMessages.ts
-msgid "sun"
-msgstr "sun"
 
 #: native-shell/Home.tsx
 msgid "Sun"
@@ -1231,6 +1180,7 @@ msgid "System"
 msgstr "System"
 
 #: native-shell/Widget.tsx
+#: src/desktopMessages.ts
 msgid "Tall"
 msgstr "Tall"
 
@@ -1271,10 +1221,6 @@ msgstr "This invite can’t be used. Ask your friend for a new link."
 msgid "This removes your profile, friends, and shared streak. Your AnkiDroid data stays on your phone."
 msgstr "This removes your profile, friends, and shared streak. Your AnkiDroid data stays on your phone."
 
-#: src/widgetMessages.ts
-msgid "thu"
-msgstr "thu"
-
 #: native-shell/Home.tsx
 msgid "Thu"
 msgstr "Thu"
@@ -1300,7 +1246,6 @@ msgid "Too many attempts. Try again in a minute."
 msgstr "Too many attempts. Try again in a minute."
 
 #: native-shell/store.ts
-#: src/widgetMessages.ts
 msgid "Touch and hold your home screen, then choose Widgets → Anki Streak."
 msgstr "Touch and hold your home screen, then choose Widgets → Anki Streak."
 
@@ -1314,10 +1259,6 @@ msgstr "Try again"
 #: native-shell/RefreshSetup.tsx
 msgid "Try turning it on"
 msgstr "Try turning it on"
-
-#: src/widgetMessages.ts
-msgid "tue"
-msgstr "tue"
 
 #: native-shell/Home.tsx
 msgid "Tue"
@@ -1388,10 +1329,6 @@ msgstr "Waiting for streaks"
 msgid "Waiting for your agent"
 msgstr "Waiting for your agent"
 
-#: src/widgetMessages.ts
-msgid "wed"
-msgstr "wed"
-
 #: native-shell/Home.tsx
 msgid "Wed"
 msgstr "Wed"
@@ -1403,6 +1340,7 @@ msgstr "When you reach it"
 #: native-shell/App.tsx
 #: native-shell/Settings.tsx
 #: native-shell/Widget.tsx
+#: src/desktopMessages.ts
 msgid "Widget"
 msgstr "Widget"
 

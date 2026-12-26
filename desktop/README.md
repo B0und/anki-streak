@@ -1,0 +1,45 @@
+# Anki Streak for Linux
+
+Run the app on KDE Plasma Wayland or Omarchy (Hyprland). The same Qt Quick
+card appears in the app and on the desktop, behind normal windows. Both use
+the Android widget’s portraits, palettes, translations and Rust study policy.
+
+## Build and install
+
+Install Bun, stable Rust with Cargo, a C++17 compiler, make, Qt 6 with qmake,
+Quick Controls, WebP support and LayerShellQt. On Arch the desktop packages
+are `base-devel qt6-base qt6-declarative qt6-imageformats layer-shell-qt`.
+From the repository root run
+
+```sh
+bun install --frozen-lockfile
+desktop/build.sh
+desktop/install.sh
+```
+
+The installer copies the executable, icon and launcher into `~/.local`.
+Include `~/.local/bin` in your session PATH. To try the app without installing,
+run `desktop/build/anki-streak`.
+
+## Connect and pin
+
+1. Open desktop Anki with AnkiConnect v6 enabled at `127.0.0.1:8765` using
+   its default configuration without an API key. Keep Anki's next day
+   start at 4 am to match the shared study day.
+2. Launch **Anki Streak**. Select a character and a layout for each size.
+   **Review queue** controls which decks count toward clearing the queue.
+3. Enable **Show on desktop** or run `anki-streak --widget`. Click the card
+   to reopen settings. Closing settings leaves a pinned widget running.
+   Use Ctrl+Q from settings to quit.
+
+For login startup, add `~/.local/bin/anki-streak --widget` to KDE Autostart
+or your Hyprland autostart commands, using the full path to the executable.
+The app does not edit your desktop configuration.
+
+The app reads the active profile through AnkiConnect once a minute while
+running. It never opens the collection database. **Refresh** reloads history,
+including edits or syncs to earlier days. After a disconnect, reopen Anki and
+refresh or wait for the next poll. The app stores preferences and a snapshot
+under `$XDG_CONFIG_HOME/AnkiStreak` (normally `~/.config/AnkiStreak`).
+English and Russian follow your system locale. Desktop notifications are
+opt-in. Friends, Agent mode and the signed app updater are Android-only.

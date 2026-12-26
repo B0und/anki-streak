@@ -1,6 +1,7 @@
+import type { MessageDescriptor } from '@lingui/core';
 import { Icon } from './art';
 import { nativeComponent, View, Text, signal, windowSize, computed, token } from 'nsh';
-import { msg, type MessageDescriptor } from '@lingui/core/runtime-macro';
+import { msg } from '@lingui/core/runtime-macro';
 import { defaultLayout, widgetLayouts } from './generated/data';
 import { state, post, change, save, go, t, theme, character, catalog } from './store';
 import {

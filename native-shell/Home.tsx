@@ -1,5 +1,7 @@
+import type { MessageDescriptor } from '@lingui/core';
 import { View, Text, computed, signal, cleanup, effect, reduceMotion, windowSize, token } from 'nsh';
-import { msg, plural, type MessageDescriptor } from '@lingui/core/runtime-macro';
+import { msg, plural } from '@lingui/core/runtime-macro';
+import { historyWeeks, rolloverHour } from './generated/data';
 import { Laurels, ReviewStamp } from './art';
 import { colors as c, t, state, character, post, change, excludedCount, russian, activityMessage } from './store';
 import { Button, Label, Portrait, Pressable, display } from './ui';
@@ -38,17 +40,17 @@ const metricMessages: MessageDescriptor[] = [
 ];
 
 function History() {
-  // Page insets, weekday labels and 17 gaps.
+  // Page insets, weekday labels and one gap per week.
   const side = computed(() => {
-    const width = Math.min(windowSize().width, 640) - 40 - 26 - 17 * 3;
-    return Math.max(1, Math.floor(width / 17));
+    const width = Math.min(windowSize().width, 640) - 40 - 26 - historyWeeks * 3;
+    return Math.max(1, Math.floor(width / historyWeeks));
   });
   const history = computed(() => activity().history);
-  const today = computed(() => 112 + (history()?.todayRow ?? 6));
+  const today = computed(() => (historyWeeks - 1) * 7 + (history()?.todayRow ?? 6));
   // Shift the observation to local wall time, then apply Anki's 4 a.m. rollover.
   const studyDay = computed(() => {
     const clock = activity().clock;
-    return clock && Math.floor((clock.at + clock.offset - 4 * 3_600_000) / dayMs);
+    return clock && Math.floor((clock.at + clock.offset - rolloverHour * 3_600_000) / dayMs);
   });
   const cells = computed(() => {
     const values = history()?.counts.slice(-today() - 1) ?? [];
@@ -82,7 +84,7 @@ function History() {
           testID="review-history-summary"
           class={selection() ? 'text-sm text-foreground' : 'text-sm text-muted-foreground'}
         >
-          {selection()?.reviews ?? t(msg`${plural({ count: 17 }, { one: '# week', other: '# weeks' })}`)}
+          {selection()?.reviews ?? t(msg`${plural({ count: historyWeeks }, { one: '# week', other: '# weeks' })}`)}
         </Text>
       </View>
       <View class="gap-0.75">
@@ -90,7 +92,7 @@ function History() {
           {(day, y) => (
             <View class="flex-row items-center gap-0.75">
               <Text class="w-6.5 text-xs text-muted-foreground">{t(day())}</Text>
-              <Each of={Array.from({ length: 17 }, (_, i) => i)} key="index">
+              <Each of={Array.from({ length: historyWeeks }, (_, i) => i)} key="index">
                 {(x) => {
                   const index = () => x() * 7 + y();
                   const cell = () => cells()[index()];
@@ -140,7 +142,6 @@ function History() {
 
 const openLabel = () => t(msg`Open AnkiDroid`);
 
-const streakTarget = () => Number(state().prefs.streakTarget) || 7;
 const portraitWidth = () => (Math.min(windowSize().width, 640) - 40) * 0.48;
 
 function StreakMilestone() {
@@ -149,20 +150,15 @@ function StreakMilestone() {
     return prefs.milestone === 'streakTarget' &&
       (prefs.animate !== 'off' || (prefs.notifications === 'on' && notificationsAllowed !== false));
   });
-  const remaining = computed(() => {
-    const { streak = 0, today } = activity();
-    const progress = streak % streakTarget();
-    // At a multiple carried over from yesterday, today's review begins a new interval.
-    return progress === 0 && streak > 0 && today ? 0 : streakTarget() - progress;
-  });
+  const remaining = () => activity().progress?.remaining ?? 0;
   return (
     <If when={enabled()}>
       <View class="min-h-16 w-[84%] gap-2">
-        <If when={activity().kind === 'ready'}>
+        <If when={activity().kind === 'ready' && !!activity().progress}>
           <View class="h-1.5 rounded-full bg-border">
             <View
               class="h-1.5 rounded-full bg-primary"
-              style={{ width: `${100 * (1 - remaining() / streakTarget())}%` }}
+              style={{ width: `${100 * (1 - remaining() / (activity().progress?.interval || 1))}%` }}
             />
           </View>
           <Text class="text-center text-sm leading-5 text-foreground">

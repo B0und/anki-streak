@@ -1,4 +1,6 @@
 //! Platform-independent study decisions. All time comes from the request clock.
+mod progress;
+
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
@@ -65,18 +67,16 @@ struct Snapshot {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Policy<'a> {
+struct Policy {
     snapshot: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    history_days: Option<&'a [i64]>,
     reward: Option<RewardDecision>,
 }
 
 #[derive(Serialize)]
-struct Ready<'a> {
+struct Ready {
     #[serde(flatten)]
     snapshot: Snapshot,
-    policy: Policy<'a>,
+    policy: Policy,
 }
 
 #[derive(Serialize)]
@@ -112,15 +112,11 @@ struct Observed {
     included_today: Option<i64>,
 }
 
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Decks {
     excluded: Vec<String>,
     known: Vec<String>,
 }
 
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ReadPrefs {
     milestone: String,
     target: i64,
@@ -130,8 +126,6 @@ struct ReadPrefs {
     last_notification_day: String,
 }
 
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Finished {
     clock: Clock,
     excluded: Vec<String>,
@@ -139,33 +133,12 @@ struct Finished {
     target: i64,
 }
 
-#[derive(Clone)]
 struct EvaluatedRead {
     clock: Clock,
     finished: Finished,
     prefs: ReadPrefs,
     decks: Decks,
     observed: Observed,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "source", rename_all = "camelCase", deny_unknown_fields)]
-enum Proposed {
-    Live { days: Vec<i64> },
-    Memo { clock: Clock, days: Vec<i64> },
-    Saved { saved: String },
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ReadRequest {
-    force: bool,
-    clock: Clock,
-    finished: Finished,
-    prefs: ReadPrefs,
-    decks: Decks,
-    observed: Observed,
-    proposed: Proposed,
 }
 
 #[derive(Deserialize)]
@@ -211,9 +184,9 @@ struct FallbackRequest {
 #[derive(Deserialize)]
 #[serde(tag = "phase", rename_all = "camelCase", deny_unknown_fields)]
 enum Request {
-    Read(ReadRequest),
-    Refresh(RefreshRequest),
+    Refresh(Box<RefreshRequest>),
     Fallback(FallbackRequest),
+    Progress(progress::Progress),
 }
 
 #[derive(Deserialize)]
@@ -275,18 +248,6 @@ impl Observed {
 impl Request {
     fn valid(&self) -> bool {
         match self {
-            Self::Read(r) => {
-                r.clock.valid()
-                    && r.finished.clock.valid()
-                    && r.observed.valid()
-                    && count(r.prefs.target)
-                    && count(r.finished.target)
-                    && match &r.proposed {
-                        Proposed::Live { days } => counts(days),
-                        Proposed::Memo { days, clock } => clock.valid() && counts(days),
-                        Proposed::Saved { .. } => true,
-                    }
-            }
             Self::Refresh(r) => {
                 r.started.clock.valid()
                     && r.finished.clock.valid()
@@ -294,6 +255,7 @@ impl Request {
                     && r.history.live.as_deref().is_none_or(counts)
             }
             Self::Fallback(r) => r.clock.valid(),
+            Self::Progress(r) => r.valid(),
         }
     }
 }
@@ -304,9 +266,9 @@ pub fn calculate_study(input: &str) -> R<String> {
         return Err("Invalid clock, target or study count".into());
     }
     match request {
-        Request::Read(read) => read_flow(read),
-        Request::Refresh(refresh) => refresh_flow(refresh),
+        Request::Refresh(refresh) => refresh_flow(*refresh),
         Request::Fallback(fallback) => fallback_flow(fallback),
+        Request::Progress(progress) => progress.evaluate(),
     }
 }
 
@@ -437,32 +399,6 @@ fn settings_of(prefs: &HashMap<String, String>) -> ReadPrefs {
     }
 }
 
-fn accepted_history(input: &ReadRequest) -> Option<Vec<i64>> {
-    if input.force {
-        return match &input.proposed {
-            Proposed::Live { days } if eligible_history(days) => Some(days.clone()),
-            _ => None,
-        };
-    }
-    match &input.proposed {
-        Proposed::Memo { clock, days } => {
-            if same_clock(clock, &input.clock) && eligible_history(days) {
-                Some(days.clone())
-            } else {
-                None
-            }
-        }
-        Proposed::Saved { saved } => saved_history_days(saved, &input.clock),
-        Proposed::Live { days } => {
-            if eligible_history(days) {
-                Some(days.clone())
-            } else {
-                None
-            }
-        }
-    }
-}
-
 fn chosen_history(input: &RefreshRequest, current: &Clock) -> Option<Vec<i64>> {
     if let Some(live) = &input.history.live {
         return if eligible_history(live) {
@@ -559,7 +495,7 @@ fn count_from_f64(value: f64, path: &str) -> R<i64> {
     Ok(value as i64)
 }
 
-fn ready_result_for(input: &EvaluatedRead, days: &[i64], legacy: bool) -> R<String> {
+fn ready_result_for(input: &EvaluatedRead, days: &[i64]) -> R<String> {
     if days.len() < COMPLETED_DAYS {
         return Err("history: expected eligible history".to_owned());
     }
@@ -676,28 +612,10 @@ fn ready_result_for(input: &EvaluatedRead, days: &[i64], legacy: bool) -> R<Stri
         snapshot,
         policy: Policy {
             snapshot: snapshot_json,
-            history_days: legacy.then_some(days),
             reward,
         },
     })
     .map_err(|error| error.to_string())
-}
-
-fn read_flow(input: ReadRequest) -> R<String> {
-    let evaluated = EvaluatedRead {
-        clock: input.clock.clone(),
-        finished: input.finished.clone(),
-        prefs: input.prefs.clone(),
-        decks: input.decks.clone(),
-        observed: input.observed.clone(),
-    };
-    if stale_read(&evaluated) {
-        return loading_plan("fresh");
-    }
-    let Some(days) = accepted_history(&input) else {
-        return loading_plan("liveHistory");
-    };
-    ready_result_for(&evaluated, &days, true)
 }
 
 fn refresh_view(input: &RefreshRequest) -> EvaluatedRead {
@@ -735,7 +653,7 @@ fn refresh_flow(input: RefreshRequest) -> R<String> {
     let Some(days) = chosen_history(&input, &normalized.clock) else {
         return loading_plan("liveHistory");
     };
-    ready_result_for(&normalized, &days, false)
+    ready_result_for(&normalized, &days)
 }
 
 fn current_snapshot_ok(snapshot: &Snapshot, current: &Clock, excluded: Option<&[String]>) -> bool {

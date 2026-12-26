@@ -31,7 +31,7 @@ def installNsh = tasks.register('installNsh', Exec) {
 def hostAssets = ['widgets.json', 'transport.json'].collect { file('../.nsh-build/assets/' + it) }
 def prepareShell = tasks.register('prepareShell', Exec) {
   dependsOn installNsh
-  inputs.files '../tools/nsh/prepare.ts', '../native-shell/nsh.json', '../bun.lock', '../package.json'
+  inputs.files '../tools/nsh/prepare.ts', '../tools/nsh/runtimeMacro.ts', '../native-shell/nsh.json', '../bun.lock', '../package.json'
   inputs.dir '../src'
   inputs.file '../crates/streak-core/policy.json'
   outputs.dir '../native-shell/generated'

@@ -1,4 +1,5 @@
-import { msg, type MessageDescriptor } from '@lingui/core/runtime-macro';
+import type { MessageDescriptor } from '@lingui/core';
+import { msg } from '@lingui/core/runtime-macro';
 import { RestartNotice, UpdateBar } from './Update';
 import { AccessibilityPrompt } from './Accessibility';
 import { type GestureResponderEvent, type ViewRef, createMotion, mount, signal, token, untracked, View, Scroll, Text, computed, effect, safeAreaInsets, setColorScheme, windowSize } from 'nsh';
@@ -100,7 +101,7 @@ function Progress() {
         <Label
           value={
             ready()
-              ? t(msg`${{ count: quests().filter((q) => q.value >= q.target).length }} of ${{ total: 4 }} done`)
+              ? t(msg`${{ count: activity().progress?.completed ?? 0 }} of ${{ total: 4 }} done`)
               : '—'
           }
         />

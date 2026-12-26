@@ -1,6 +1,7 @@
+import type { MessageDescriptor } from '@lingui/core';
 import { scores } from './scores';
 import { View, Text, computed, windowSize } from 'nsh';
-import { msg, plural, type MessageDescriptor } from '@lingui/core/runtime-macro';
+import { msg, plural } from '@lingui/core/runtime-macro';
 import { state, change, go, t, friends, copyText, russian, displayName, socialMessage, dismissConfirmation } from './store';
 import { BottomSheet, Button, Card, Input, Label } from './ui';
 

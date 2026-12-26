@@ -18,7 +18,6 @@ export const studyPolicy = {
   ratedTodaySearch: `${ratedSearch}=0`,
   ratedDaysAgoPrefix: `${ratedSearch}=-`,
   leaveRefreshDelayMs: 500,
-  eventCoalesceMs: 1000,
   refreshIntervalMinutes: 15,
   redrawReadKinds: ['loading', 'unavailable'],
 } as const;

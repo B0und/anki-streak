@@ -28,10 +28,6 @@ msgid "cards today"
 msgstr "карточек сегодня"
 
 #: src/widgetMessages.ts
-msgid "Cards today"
-msgstr "Карточек сегодня"
-
-#: src/widgetMessages.ts
 msgid "Cards: {count}"
 msgstr "Карточки: {count}"
 

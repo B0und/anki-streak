@@ -14,18 +14,22 @@ Item {
     readonly property bool pulse: layout === "studyPulse"
     readonly property bool quests: layout === "dailyQuests"
     readonly property bool first: layout === "first"
-    readonly property var summary: labels.summary[quests ? "quests" : first ? "first" : pulse ? "pulse" : "default"]
+    readonly property var summary: labels.summary[quests ? "quests" : first ? "first" : pulse ? "pulse" : week ? "week" : "default"]
     readonly property color ink: pulse ? theme.pulse.hero : theme.accent
-    readonly property int inset: catalog.widgetLayout.cardMargin
-    readonly property bool daily: ready && !prefs.tall && layout === "current"
     readonly property var metrics: catalog.widgetLayout
-    // The compact launcher reference is 796 × 345 pixels at 420 dpi.
-    readonly property real unit: Math.min(width / 796, height / 345) * 420 / 160
+    readonly property bool daily: ready && !prefs.tall && layout === "current"
+    readonly property bool week: ready && prefs.tall && layout === "current"
+    // Logical Android sizes for the reference Compact and Tall cards.
+    readonly property real unit: prefs.tall ? Math.min(width / 356, height / 210)
+                                            : Math.min(width / 304, height / 132)
+    readonly property real inset: metrics.cardMargin * unit
+    readonly property real footer: (pulse ? 40 : week ? metrics.weekFooterHeight
+        : quests && prefs.tall && ready ? metrics.questFooterHeight : 0) * unit
+    readonly property real bodyHeight: height - footer
+    readonly property color muted: "#bdb5ab"
     implicitWidth: 380
-    readonly property bool week: prefs.tall && layout === "current"
-    readonly property int footer: pulse ? 50 : week || (quests && prefs.tall) ? 58 : 0
-    implicitHeight: prefs.tall ? 244 : 165
-    layer.enabled: daily && GraphicsInfo.api !== GraphicsInfo.Software
+    implicitHeight: prefs.tall ? 225 : 165
+    layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
     layer.effect: MultiEffect {
         maskEnabled: true
         maskSource: clipShape
@@ -35,7 +39,7 @@ Item {
         visible: false
         layer.enabled: card.layer.enabled
         anchors.fill: parent
-        radius: card.daily ? height * 0.18 : card.metrics.cardRadius
+        radius: card.metrics.cardRadius * card.unit
     }
     Rectangle {
         anchors.fill: parent
@@ -46,7 +50,7 @@ Item {
             visible: card.pulse
             anchors.bottom: parent.bottom
             width: parent.width
-            height: 50
+            height: card.footer
             color: card.theme.pulse.footer
             bottomLeftRadius: parent.radius
             bottomRightRadius: parent.radius
@@ -54,109 +58,111 @@ Item {
     }
     Image {
         anchors.right: parent.right
-        anchors.rightMargin: card.metrics.portraitEndPadding * (card.daily ? card.unit : 1)
+        anchors.rightMargin: card.week ? card.inset : card.metrics.portraitEndPadding * card.unit
         anchors.bottom: parent.bottom
         anchors.bottomMargin: card.footer
-        height: parent.height - anchors.bottomMargin - 6
-        width: card.daily ? parent.width * card.metrics.compactImageWidthFactor - card.metrics.portraitFitInset * card.unit
-                          : parent.width * 0.48
+        height: card.bodyHeight - card.metrics.imageHeightInset * card.unit
+        width: card.week ? (card.width - 2 * card.inset - card.metrics.weekPortraitGap * card.unit)
+                            * (1 - card.metrics.weekWidthFactor)
+                         : card.width * card.metrics.compactImageWidthFactor - card.metrics.portraitFitInset * card.unit
+        horizontalAlignment: Image.AlignRight
         readonly property string asset: card.happy ? card.portrait.happy : card.portrait.waiting
         source: card.portrait.palette ? asset : "qrc:/" + asset + ".webp"
         fillMode: Image.PreserveAspectFit
         verticalAlignment: Image.AlignBottom
         mipmap: true
     }
-    // Compact Daily Progress uses the launcher’s four text rows at the Android reference density.
-    Repeater {
-        model: card.daily ? [
-            [card.study.today, 0.248, card.metrics.numberMaxCompact, "#fffdf8", true],
-            [card.summary.caption, 0.54, card.metrics.labelSize, "#ddd7cf", false],
-            [card.summary.secondary.replace("{streak}", card.study.streak), 0.797, card.metrics.secondarySize, card.ink, true],
-            [labels.widgetAverages.replace("{reviews}", card.study.dailyReviewed).replace("{learned}", card.study.dailyLearned),
-                0.94, card.metrics.averagesSize, "#ddd7cf", false]
-        ] : []
-        Text {
-            required property var modelData
-            x: card.inset * card.unit
-            y: parent.height * modelData[1] - height / 2
-            width: parent.width * (1 - card.metrics.compactImageWidthFactor) - x
-            text: modelData[0]
-            font.family: "Roboto"
-            font.pixelSize: modelData[2] * card.unit
-            font.bold: modelData[4]
-            fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: 8
-            color: modelData[3]
-        }
+    component Metric: Text {
+        id: metric
+        font.family: "Roboto"
+        fontSizeMode: Text.HorizontalFit
+        minimumPixelSize: 8
+        width: parent.width
+        color: card.muted
+        // Align visible ink rather than the side bearings of individual digits.
+        readonly property real inkTop: baselineOffset + measure.tightBoundingRect.y
+        x: -measure.tightBoundingRect.x
+        TextMetrics { id: measure; font: metric.font; text: metric.text }
     }
-    Column {
-        visible: !card.daily
+    Item {
         x: card.inset
-        width: parent.width * 0.5 - x
-        anchors.verticalCenter: parent.verticalCenter
-        anchors.verticalCenterOffset: -card.footer / 2
-        spacing: 2
-        Text {
-            width: parent.width
-            color: card.ink
-            font.pixelSize: card.height < 150 ? 39 : card.pulse ? 50 : 58
+        width: card.width * (1 - card.metrics.compactImageWidthFactor) - x
+        height: card.bodyHeight
+        readonly property real groupHeight: count.font.pixelSize + caption.font.pixelSize * card.metrics.captionHeightFactor
+        readonly property real detailHeight: detail.visible
+            ? detail.height + (card.week ? card.metrics.weekGap : card.metrics.secondaryTop) * card.unit : 0
+        readonly property real averagesHeight: averages.visible ? averages.height + card.metrics.averagesTop * card.unit : 0
+        Metric {
+            id: count
+            y: (parent.height - parent.groupHeight - parent.detailHeight - parent.averagesHeight) / 2 - (card.week ? card.metrics.weekAreaGap * card.unit : 0)
+            color: card.pulse ? card.ink : "#fffdf8"
+            font.pixelSize: Math.min((card.prefs.tall ? card.metrics.numberMaxTall : card.metrics.numberMaxCompact) * card.unit,
+                                     parent.height * (card.pulse ? card.metrics.pulseFontHeightFactor : card.metrics.valueHeightFactor))
             font.bold: true
-            fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: 24
             text: !card.ready ? "–" : card.quests ? card.study.progress.completed + "/4" : card.first ? card.study.streak : card.study.today
         }
-        Text {
-            width: parent.width
-            color: card.ink
-            font.pixelSize: 16
-            font.weight: Font.DemiBold
-            fontSizeMode: Text.HorizontalFit
+        Metric {
+            id: caption
+            y: count.y + count.baselineOffset + Math.round(count.font.pixelSize * 0.11) - inkTop
+            font.pixelSize: card.metrics.labelSize * card.unit
             text: card.ready ? card.summary.caption : card.study.kind === "loading" ? labels.refreshing : "AnkiConnect"
         }
-        Text {
-            visible: !card.pulse
-            width: parent.width
+        Metric {
+            id: detail
+            visible: !card.pulse && text.length > 0
+            y: card.week ? parent.height - height - card.metrics.weekGap * card.unit
+                         : count.y + parent.groupHeight + card.metrics.secondaryTop * card.unit
             color: card.ink
-            font.pixelSize: 14
-            fontSizeMode: Text.HorizontalFit
+            font.pixelSize: card.metrics.secondarySize * card.unit
+            font.bold: true
             text: card.ready ? card.summary.secondary.replace("{today}", card.study.today).replace("{streak}", card.study.streak)
                 : card.study.streak !== undefined ? labels.widgetStreak.replace("{count}", card.study.streak) : ""
         }
-        Text {
-            visible: card.week
-            width: parent.width
-            color: card.ink
-            font.pixelSize: 12
-            fontSizeMode: Text.HorizontalFit
-            text: labels.widgetAverages.replace("{reviews}", card.study.dailyReviewed).replace("{learned}", card.study.dailyLearned)
+        Metric {
+            id: averages
+            visible: card.daily
+            y: detail.y + detail.height + card.metrics.averagesTop * card.unit
+            font.pixelSize: card.metrics.averagesSize * card.unit
+            text: card.daily ? labels.widgetAverages.replace("{reviews}", card.study.dailyReviewed).replace("{learned}", card.study.dailyLearned) : ""
         }
     }
+    Rectangle {
+        visible: card.week
+        y: card.bodyHeight
+        width: card.width; height: card.unit
+        color: card.ink; opacity: card.metrics.weekDividerOpacity
+    }
     Row {
-        visible: card.week && card.ready
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 12
+        x: card.inset
+        y: card.bodyHeight + (1 + card.metrics.weekRowTop) * card.unit
+        width: card.width - 2 * x
+        spacing: card.metrics.weekBarGap * card.unit
         Repeater {
-            model: labels.weekdays
+            model: card.week ? labels.weekdays : []
             Column {
                 required property string modelData
                 required property int index
                 readonly property var history: card.study.history
                 readonly property int ago: (history?.todayRow ?? -1) - index
-                width: card.width / 7
-                spacing: 4
+                readonly property bool reviewed: ago === 0 ? card.study.today > 0
+                    : ago > 0 && history.counts[history.counts.length - ago - 1] > 0
+                width: (parent.width - 6 * parent.spacing) / 7
+                spacing: card.metrics.weekLabelTop * card.unit
+                Rectangle {
+                    width: parent.width; height: card.metrics.weekBarHeight * card.unit
+                    color: parent.ago === 0 && !parent.reviewed ? "transparent" : card.ink
+                    border.color: card.ink
+                    border.width: parent.ago === 0 ? 1 : 0
+                    opacity: parent.ago < 0 ? card.metrics.weekFutureAlpha / 255
+                        : parent.reviewed || parent.ago === 0 ? 1 : card.metrics.weekMissedAlpha / 255
+                }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    color: card.ink
+                    color: parent.ago === 0 ? "#d4ccc0" : card.muted
                     text: parent.modelData
-                    font.pixelSize: 12
-                }
-                Rectangle {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: 18; height: 18; radius: 9
-                    color: parent.ago >= 0 && parent.history.counts[parent.history.counts.length - parent.ago - 1] > 0 ? card.ink : "transparent"
-                    border.color: card.ink
-                    border.width: parent.ago === 0 ? 2 : 1
-                    opacity: parent.ago < 0 ? 0.25 : 1
+                    font.family: "Roboto"
+                    font.bold: parent.ago === 0
+                    font.pixelSize: card.metrics.weekLabelSize * card.unit
                 }
             }
         }
@@ -164,7 +170,7 @@ Item {
     Row {
         visible: card.quests && card.prefs.tall && card.ready
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 18
+        anchors.bottomMargin: (card.footer - height) / 2
         Repeater {
             model: [labels.shortReviews, labels.newCards]
             Text {
@@ -173,7 +179,8 @@ Item {
                 width: card.width / 2
                 horizontalAlignment: Text.AlignHCenter
                 color: card.ink
-                font.pixelSize: 15
+                font.family: "Roboto"
+                font.pixelSize: card.metrics.questFont * card.unit
                 text: modelData + "  " + (index ? card.study.newToday + " / " + card.prefs.newTarget
                     : card.study.today + " / " + card.prefs.reviewTarget)
             }
@@ -182,7 +189,7 @@ Item {
     Row {
         visible: card.pulse
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 6
+        anchors.bottomMargin: (card.footer - height) / 2
         Repeater {
             model: labels.pulseLabels
             Column {
@@ -192,14 +199,16 @@ Item {
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     color: card.theme.pulse.value
-                    font.pixelSize: 17
+                    font.family: "Roboto"
+                    font.pixelSize: card.metrics.pulseNumberMax * card.unit
                     font.bold: true
                     text: card.ready ? [card.study.streak, card.study.dailyReviewed, card.study.dailyLearned][parent.index] : "–"
                 }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     color: card.theme.pulse.label
-                    font.pixelSize: 12
+                    font.family: "Roboto"
+                    font.pixelSize: card.metrics.pulseLabelMax * card.unit
                     text: parent.modelData
                 }
             }

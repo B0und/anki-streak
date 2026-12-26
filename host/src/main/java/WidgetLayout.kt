@@ -78,14 +78,24 @@ internal fun WidgetCard.content(portrait: Int, preview: Boolean, portraitBitmap:
 }
 
 @Composable
+private fun WidgetCard.countAndCaption(width: Float, font: Float, captionSize: Float, lines: Int = 1, start: Float = margin) {
+  // Start the caption inside the number's bottom font padding, as in Tall Daily Progress.
+  val top = ceil(font)
+  Box(base.size((width+start).dp,(top+ceil(captionSize*WidgetLayoutModel.captionHeightFactor)*lines).dp)) {
+    metric(value,ivory,font,bold=true,rail=start)
+    metric(caption,muted,captionSize,base.padding(top=top.dp),lines=lines,rail=start)
+  }
+}
+
+@Composable
 private fun WidgetCard.summary() {
-  Box(base.size(w.frameDp,textHeight.frameDp).padding(start=margin.dp), contentAlignment=Alignment.CenterStart) {
-    Column(base.width(textWidth.frameDp)) {
-      metric(value, ivory, valueSize, bold=true)
-      metric(caption, gray, labelSize, lines=if (narrow && !short) 2 else 1)
+  Box(base.size(w.frameDp,textHeight.frameDp), contentAlignment=Alignment.CenterStart) {
+    Column(base.width((textWidth+margin).frameDp)) {
+      val wrap = narrow && !short && caption.length * labelSize * WidgetLayoutModel.captionCharFactor > textWidth
+      countAndCaption(textWidth, valueSize, labelSize, if (wrap) 2 else 1)
       if (quests) {
         val segment = (floor(textWidth/4)-4).coerceIn(WidgetLayoutModel.questSegmentMin,WidgetLayoutModel.questSegmentMax)
-        Row(base.padding(top=(if(short) WidgetLayoutModel.questRowTopShort else WidgetLayoutModel.questRowTop).dp)) {
+        Row(base.padding(start=margin.dp,top=(if(short) WidgetLayoutModel.questRowTopShort else WidgetLayoutModel.questRowTop).dp)) {
           repeat(4) { i ->
             Box(base.padding(end=WidgetLayoutModel.questSegmentEnd.dp)) {
               Box(base.size(segment.dp,(if(short) WidgetLayoutModel.questSegmentHeightShort else WidgetLayoutModel.questSegmentHeight).dp)
@@ -95,9 +105,9 @@ private fun WidgetCard.summary() {
         }
       } else {
         metric(secondary, accent, when { short -> WidgetLayoutModel.secondarySizeShort; narrow -> WidgetLayoutModel.secondarySizeNarrow; else -> WidgetLayoutModel.secondarySize },
-          base.padding(top=(if(short) WidgetLayoutModel.secondaryTopShort else WidgetLayoutModel.secondaryTop).dp), bold=true, lines=if(short) 1 else 2)
+          base.padding(top=(if(short) WidgetLayoutModel.secondaryTopShort else WidgetLayoutModel.secondaryTop).dp), bold=true, lines=if(short) 1 else 2, rail=margin)
       }
-      if (layout == "current") metric(averages, gray, WidgetLayoutModel.averagesSize, base.padding(top=(if(short) WidgetLayoutModel.averagesTopShort else WidgetLayoutModel.averagesTop).dp))
+      if (layout == "current") metric(averages, muted, WidgetLayoutModel.averagesSize, base.padding(top=(if(short) WidgetLayoutModel.averagesTopShort else WidgetLayoutModel.averagesTop).dp),rail=margin)
     }
   }
 }
@@ -133,19 +143,11 @@ private fun WidgetCard.questBars() {
 
 @Composable
 private fun WidgetCard.weekSummary() {
-  val gap = weekGap
-  val captionSize = weekCaptionSize
-  val area = weekArea
-  val font = weekFont
-  val top = ceil(font)
   Box(base.fillMaxSize()) {
-    Box(base.size(w.frameDp,area.frameDp), contentAlignment=Alignment.CenterStart) {
-      Box(base.size((weekWidth+margin).dp,(top+ceil(captionSize*WidgetLayoutModel.weekCaptionHeightFactor)).dp)) {
-        metric(value,ivory,font,bold=true,rail=margin)
-        metric(caption,muted,captionSize,base.padding(top=top.dp),rail=margin)
-      }
+    Box(base.size(w.frameDp,weekArea.frameDp), contentAlignment=Alignment.CenterStart) {
+      countAndCaption(weekWidth, weekFont, weekCaptionSize)
     }
-    Box(base.fillMaxSize().padding(bottom=gap.dp), contentAlignment=Alignment.BottomStart) {
+    Box(base.fillMaxSize().padding(bottom=weekGap.dp), contentAlignment=Alignment.BottomStart) {
       metric(secondary,accent,streakSize,base.width((weekWidth+margin).dp),bold=true,rail=margin)
     }
   }
@@ -195,16 +197,12 @@ private fun WidgetCard.pulseCard(root: GlanceModifier, image: ImageProvider) {
   val number = minOf(WidgetLayoutModel.pulseNumberMax,footer*WidgetLayoutModel.pulseNumberFooterFactor,(cell-icon-WidgetLayoutModel.pulseNumberCellInset)/(metrics.maxOf { it.second.length }*WidgetLayoutModel.pulseNumberCharFactor))
   val portrait = pulsePortrait
   val font = pulseFont
-  val captionWidth = width-ceil(font*value.length*WidgetLayoutModel.pulseValueCharFactor)-WidgetLayoutModel.pulseValueGap
+  val captionSize = min(labelSize, header * WidgetLayoutModel.pulseCaptionHeaderFactor)
   Box(root.appWidgetBackground().cornerRadius(WidgetLayoutModel.pulseRadius.dp), contentAlignment=Alignment.BottomStart) {
     Column {
       Box(base.size(w.frameDp,header.frameDp).background(surface(colors.getString("surface"))).padding(top=WidgetLayoutModel.pulseHeaderTop.dp,end=inset.dp),
         contentAlignment=Alignment.CenterStart) {
-        Row(verticalAlignment=Alignment.Bottom) {
-          metric(value,color(colors.getString("hero")),font,bold=true,rail=rail)
-          metric(caption,labelColor,minOf(WidgetLayoutModel.pulseCaptionMax,header*WidgetLayoutModel.pulseCaptionHeaderFactor,(captionWidth-WidgetLayoutModel.pulseCaptionInset)/(caption.length*WidgetLayoutModel.pulseCaptionCharFactor)),
-            base.width(captionWidth.frameDp).padding(start=WidgetLayoutModel.pulseCaptionStart.dp,bottom=floor(font*WidgetLayoutModel.pulseCaptionBottomFactor).dp))
-        }
+        countAndCaption(width, font, captionSize, start=rail)
       }
       Row(base.size(w.frameDp,footer.frameDp).background(surface(colors.getString("footer"))).padding(start=rail.dp,end=inset.dp),
         verticalAlignment=Alignment.CenterVertically) {

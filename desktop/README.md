@@ -8,7 +8,7 @@ the Android widget’s portraits, palettes, translations and Rust study policy.
 
 Install Bun, stable Rust with Cargo, a C++17 compiler, make, Qt 6 with qmake,
 Quick Controls, SVG and WebP support and LayerShellQt. On Arch the desktop packages
-are `base-devel qt6-base qt6-declarative qt6-imageformats qt6-svg layer-shell-qt`.
+are `base-devel qt6-base qt6-declarative qt6-imageformats qt6-svg layer-shell-qt ttf-roboto`.
 From the repository root run
 
 ```sh

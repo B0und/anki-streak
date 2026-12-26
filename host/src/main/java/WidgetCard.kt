@@ -66,12 +66,12 @@ internal data class WidgetCard(
     textHeight * when { !short -> WidgetLayoutModel.valueHeightFactor; layout == "current" -> WidgetLayoutModel.valueHeightFactorCurrent; else -> WidgetLayoutModel.valueHeightFactorOther })
   val labelSize = if (narrow || short) WidgetLayoutModel.labelSizeSmall else WidgetLayoutModel.labelSize
   val weekGap = if(narrow) WidgetLayoutModel.weekGapNarrow else WidgetLayoutModel.weekGap
-  val weekCaptionSize = min(labelSize,weekWidth/max(1f,caption.length*WidgetLayoutModel.weekCaptionCharFactor))
+  val weekCaptionSize = min(labelSize,weekWidth/max(1f,caption.length*WidgetLayoutModel.captionCharFactor))
   val streakSize = min(if(narrow) WidgetLayoutModel.streakSizeNarrow else WidgetLayoutModel.streakSize,
     weekWidth/max(1f,secondary.length*WidgetLayoutModel.streakCharFactor))
   val weekArea = available-ceil(streakSize*WidgetLayoutModel.weekStreakHeightFactor)-weekGap-WidgetLayoutModel.weekAreaGap
   val weekFont = max(1f,minOf(numberMax,weekWidth/max(1f,value.length*WidgetLayoutModel.valueCharFactor),
-    (weekArea-weekCaptionSize*WidgetLayoutModel.weekCaptionHeightFactor)/WidgetLayoutModel.weekFontHeightFactor))
+    (weekArea-weekCaptionSize*WidgetLayoutModel.captionHeightFactor)/WidgetLayoutModel.weekFontHeightFactor))
   val pulseInset = if(narrow) WidgetLayoutModel.pulseInsetNarrow else WidgetLayoutModel.pulseInset
   val rail = floor(min(w*WidgetLayoutModel.pulseRailWidthFactor,h*WidgetLayoutModel.pulseRailHeightFactor))
   val pulsePortrait = min(h-pulseInset,(rail-pulseInset*WidgetLayoutModel.pulseRailInsetFactor)/aspect)

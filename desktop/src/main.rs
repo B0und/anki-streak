@@ -45,11 +45,15 @@ struct Desktop{
     timer:Option<glib::SourceId>,
     update_timer:Option<glib::SourceId>,
     invalidated:bool,
+    dark:Option<bool>,
     busy:bool,
     pending:bool,
 }
 impl Desktop{
     fn show(&mut self){
+        if self.dark.is_none(){
+            self.dark=Some(gtk4::Settings::default().is_some_and(|s|s.is_gtk_application_prefer_dark_theme()));
+        }
         if self.view.is_none(){
             if self.service.is_none(){
                 self.service=service::Service::start(self.tx.clone()).map_err(|e|eprintln!("Bun service: {e}")).ok();
@@ -83,7 +87,7 @@ impl Desktop{
         if let Some(view)=&self.view{let _=view.host().send(event,value);}
     }
     fn snapshot(&self)->Value{
-        settings::snapshot(&self.prefs,&self.activity,self.account,&self.characters)
+        settings::snapshot(&self.prefs,&self.activity,self.account,&self.characters,self.dark.unwrap_or(false))
     }
     fn publish(&self){
         let mut prefs=self.prefs.clone();
@@ -333,7 +337,7 @@ fn start(app:&Application,tx:async_channel::Sender<Event>,rx:async_channel::Rece
     app.set_accels_for_action("app.quit",&["<Primary>q"]);
     let mut desktop=Desktop{window,widget:widget::Widget::new(app,tx.clone()),view:None,tx,
         service:None,prefs:settings::load(),account:false,characters:json!([]),epoch:0,session:None,
-        monitor:None,revision:Value::Null,timer:None,update_timer:None,invalidated:false,busy:false,pending:false,activity:json!({"kind":"loading"})};
+        monitor:None,revision:Value::Null,timer:None,update_timer:None,invalidated:false,dark:None,busy:false,pending:false,activity:json!({"kind":"loading"})};
     desktop.publish();
     desktop.refresh(false);
     glib::spawn_future_local(async move{while let Ok(event)=rx.recv().await{desktop.event(event)}});

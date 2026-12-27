@@ -250,9 +250,8 @@ fn draw_portrait(
     let _ = cr.restore();
 }
 
-/// Draws a StudyCard within the rectangle beginning at (0, 0) with the given
-/// logical width and height. All geometry scales from the Android reference
-/// card sizes, matching `desktop/StudyCard.qml`.
+/// Draws the desktop StudyCard from the shared layout constants and portrait
+/// assets within the rectangle beginning at (0, 0).
 pub fn draw(cr: &Context, width: f64, height: f64, prefs: &Value, study: &Value) {
     if !(width.is_finite() && height.is_finite()) || width <= 0.0 || height <= 0.0 {
         return;

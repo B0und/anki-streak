@@ -67,7 +67,7 @@ pub fn study(p:&Value)->Value {
     }
     data
 }
-pub fn snapshot(p:&Value,activity:&Value,account:bool,characters:&Value)->Value{
+pub fn snapshot(p:&Value,activity:&Value,account:bool,characters:&Value,dark:bool)->Value{
     let [width,height]=size(p);
     let mut strings=json!({});
     for (key,v) in p.as_object().unwrap(){
@@ -84,8 +84,7 @@ pub fn snapshot(p:&Value,activity:&Value,account:bool,characters:&Value)->Value{
     let mut value=json!({"activity":activity,"prefs":strings,"sizes":sizes,"notificationsAllowed":true,
         "accessibilityEnabled":true,"accessibilityConnected":true,"firstInstall":0,"lastUpdate":1,
         "automatic":p["automatic"],"lastCheck":p["lastCheck"].as_i64().unwrap_or_default(),"signedIn":account,
-        "dark":gtk4::Settings::default().is_some_and(|s|s.is_gtk_application_prefer_dark_theme()),
-        "theme":p["character"],"transparency":p["transparency"],"excluded":p["excluded"],"customCharacters":characters});
+        "dark":dark,"theme":p["character"],"transparency":p["transparency"],"excluded":p["excluded"],"customCharacters":characters});
     if let Some(day)=p["pendingCelebration"].as_str(){value["pendingCelebration"]=json!(day)}
     value
 }

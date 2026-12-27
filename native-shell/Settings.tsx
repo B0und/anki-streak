@@ -26,6 +26,7 @@ import {
   activityMessage,
   deckStatusMessage,
   syncStatusMessage,
+  desktop,
 } from './store';
 import {
   BottomSheet,
@@ -58,13 +59,15 @@ const pageTitleMessages: Record<string, MessageDescriptor> = {
   appearance: msg`Appearance`,
   language: msg`Language`,
   updates: msg`App updates`,
-  sync: msg`AnkiDroid sync`,
 };
 export function settingsTitle(page: string) {
   if (page === 'excludedDueDecks') return t(msg`Review queue`);
   if (page === 'goals') return t(msg`Daily quests`);
   if (page === 'rewards') return t(msg`Celebrations`);
-  if (page === 'refreshSetup') return t(msg`Automatic refresh setup`);
+  if (page === 'refreshSetup') {
+    return t(desktop ? msg`Automatic refresh` : msg`Automatic refresh setup`);
+  }
+  if (page === 'sync') return t(desktop ? msg`AnkiConnect` : msg`AnkiDroid sync`);
   if (page === 'agent') return t(msg`Agent mode`);
   return t(pageTitleMessages[page] ?? msg`Settings`);
 }
@@ -87,6 +90,13 @@ function trigger(id: string) {
   return t(msg`Milestone`);
 }
 function access() {
+  if (desktop) {
+    switch (state().activity.kind) {
+      case 'ready': return t(msg`Connected`);
+      case 'loading': return t(msg`Refreshing…`);
+      default: return t(msg`AnkiConnect unavailable`);
+    }
+  }
   switch (state().activity.kind) {
     case 'ready': return t(msg`Connected`);
     case 'loading': return t(msg`Refreshing…`);
@@ -94,6 +104,16 @@ function access() {
     case 'missing': return t(msg`Install AnkiDroid`);
     case 'unsupported': return t(msg`Update AnkiDroid`);
     default: return t(msg`Reviews unavailable`);
+  }
+}
+function deckStatus(kind: string) {
+  if (!desktop) return deckStatusMessage(kind);
+  switch (kind) {
+    case 'loadingDueDecks': return t(msg`Loading AnkiConnect decks…`);
+    case 'emptyDueDecks': return t(msg`No decks found in Anki.`);
+    case 'unavailableDueDecks':
+      return t(msg`Couldn’t load decks. Open Anki and check AnkiConnect.`);
+    default: return '';
   }
 }
 const appearanceMessages: Record<string, MessageDescriptor> = {
@@ -130,9 +150,9 @@ function summary(id: string) {
     case 'agent':
       return agentSummary();
     default:
-      return state().update
-        ? releaseDetail()
-        : (installedChannel === 'stable' ? t(msg`Stable`) : t(msg`Beta`)) + ' · ' + version.split('-')[0];
+      if (state().update) return releaseDetail();
+      if (desktop) return version.split('-')[0];
+      return (installedChannel === 'stable' ? t(msg`Stable`) : t(msg`Beta`)) + ' · ' + version.split('-')[0];
   }
 }
 const sections: { page: string; icon: keyof typeof iconPaths; tone: BadgeTone }[][] = [
@@ -206,7 +226,7 @@ export function PreferenceSheet() {
 function Overview() {
   return (
     <View class="gap-4 pt-1.5">
-      <If when={state().accessibilityEnabled !== undefined && !refreshWorking()}>
+      <If when={!desktop && state().accessibilityEnabled !== undefined && !refreshWorking()}>
         <Button
           primary
           icon="refresh-ccw"
@@ -214,6 +234,15 @@ function Overview() {
           label={t(msg`Set up automatic refresh`)}
           tap={() => openRefreshSetup('settings')}
         />
+      </If>
+      <If when={desktop && !['ready', 'loading'].includes(state().activity.kind)}>
+        <View class="gap-2 rounded-(--radius-card) border border-border bg-card p-4">
+          <Text class="text-base font-bold text-card-foreground">
+            {t(msg`Connect AnkiConnect`)}
+          </Text>
+          <Label value={t(msg`Open Anki with AnkiConnect enabled, then refresh.`)} />
+          <Button primary icon="refresh-ccw" label={t(msg`Refresh`)} tap={() => post('refresh')} />
+        </View>
       </If>
       <Each of={sections} key={(section) => section[0].page}>
         {(section) => (
@@ -273,11 +302,11 @@ function Decks() {
       <Button
         label={t(msg`Reload decks`)}
         icon="refresh-ccw"
-        busyLabel={state().deckStatus === 'loadingDueDecks' ? t(msg`Loading AnkiDroid decks…`) : undefined}
+        busyLabel={state().deckStatus === 'loadingDueDecks' ? deckStatus('loadingDueDecks') : undefined}
         tap={() => post('decks')}
       />
       <If when={state().deckStatus && state().deckStatus !== 'loadingDueDecks'}>
-        <Label value={deckStatusMessage(state().deckStatus || '')} />
+        <Label value={deckStatus(state().deckStatus || '')} />
       </If>
       <If when={!state().deckStatus && !filtered().length}>
         <Label value={t(msg`No matching decks`)} />
@@ -375,10 +404,14 @@ function Rewards() {
             />
           )}
         </Each>
-        <If when={checked('notifications') && state().notificationsAllowed === false}>
+        <If when={!desktop && checked('notifications') && state().notificationsAllowed === false}>
           <Button label={t(msg`Allow notifications for Anki Streak in Android settings.`)} tap={() => post('notificationSettings')} />
         </If>
-        <Label value={t(msg`One celebration per day. Enable automatic refresh for notifications when you open or leave AnkiDroid.`)} />
+        <Label
+          value={t(desktop
+            ? msg`One celebration per day. Anki Streak checks for milestones when it refreshes from AnkiConnect.`
+            : msg`One celebration per day. Enable automatic refresh for notifications when you open or leave AnkiDroid.`)}
+        />
       </Card>
     </View>
   );
@@ -389,18 +422,20 @@ function Updates() {
       <If when={state().stagedBuild && !state().restartPrompt && !state().update}>
         <RestartNotice />
       </If>
-      <Card title={t(msg`Release channel`)}>
+      <Card title={t(desktop ? msg`Update settings` : msg`Release channel`)}>
         <Label value={version + ' · NSH ' + build()} />
-        <Choices
-          accessibilityLabel={t(msg`Release channel`)}
-          values={['stable', 'beta']}
-          selected={state().channel}
-          disabled={state().updating || state().checking || state().downloadingBuild !== undefined}
-          select={selectChannel}
-          label={(id) => t(id === 'stable' ? msg`Stable` : msg`Beta`)}
-        />
+        <If when={!desktop}>
+          <Choices
+            accessibilityLabel={t(msg`Release channel`)}
+            values={['stable', 'beta']}
+            selected={state().channel}
+            disabled={state().updating || state().checking || state().downloadingBuild !== undefined}
+            select={selectChannel}
+            label={(id) => t(id === 'stable' ? msg`Stable` : msg`Beta`)}
+          />
+        </If>
         <SwitchRow
-          label={t(msg`Auto-download on unmetered networks`)}
+          label={t(desktop ? msg`Automatically download signed updates` : msg`Auto-download on unmetered networks`)}
           accessibilityLabel={t(msg`Auto-download updates`)}
           checked={state().prefs.autoDownload !== 'off'}
           onChange={(on) => save('autoDownload', on ? 'on' : 'off')}
@@ -437,12 +472,19 @@ function Updates() {
         </View>
       </Card>
       <Label
-        value={t(msg`Manual checks download interface updates even on mobile data. Automatic downloads use unmetered networks. Android asks before installing an APK.`)}
+        value={t(desktop
+          ? msg`Automatic downloads use unmetered networks. Anki Streak verifies the signature before installing.`
+          : msg`Manual checks download interface updates even on mobile data. Automatic downloads use unmetered networks. Android asks before installing an APK.`)}
       />
     </View>
   );
 }
-const permission = () => state().activity.kind === 'permission';
+const permission = () => !desktop && state().activity.kind === 'permission';
+const syncNotice = () => state().status || (!['loading', 'ready'].includes(state().activity.kind)
+    ? (desktop
+      ? t(msg`Open Anki with AnkiConnect enabled, then refresh.`)
+      : activityMessage(state().activity.kind))
+    : syncStatusMessage(state().syncStatus || ''));
 function Sync() {
   return (
     <View class="gap-3.5">
@@ -456,59 +498,83 @@ function Sync() {
         busyLabel={state().refreshing ? t(msg`Refreshing…`) : undefined}
         tap={() => post(permission() ? 'permission' : 'refresh')}
       />
-      <Button label={t(msg`Android permissions`)} tap={openSettings} />
+      <If when={!desktop}>
+        <Button label={t(msg`Android permissions`)} tap={openSettings} />
+      </If>
       <View class="min-h-10">
         <Text accessibilityLiveRegion="polite" class="text-sm leading-5 text-foreground">
-          {state().status || (!['loading', 'ready'].includes(state().activity.kind)
-            ? activityMessage(state().activity.kind) : syncStatusMessage(state().syncStatus || ''))}
+          {syncNotice()}
         </Text>
       </View>
-      <Card title={t(msg`Automatic refresh`)}>
-        <If
-          when={state().accessibilityEnabled !== undefined}
-          else={<Label value={t(msg`Update Anki Streak to enable automatic refresh.`)} />}
-        >
+      <If
+        when={desktop}
+        else={
+          <Card title={t(msg`Automatic refresh`)}>
+            <If
+              when={state().accessibilityEnabled !== undefined}
+              else={<Label value={t(msg`Update Anki Streak to enable automatic refresh.`)} />}
+            >
+              <View class="flex-row items-center gap-3">
+                <IconBadge
+                  icon={refreshWorking() ? 'circle-check' : refreshBlocked() ? 'lock' : 'refresh-ccw'}
+                  tone={refreshWorking() ? 'primary' : 'muted'}
+                  size="md"
+                  iconSize={21}
+                />
+                <View class="flex-1 gap-1">
+                  <Text class="text-base font-bold text-card-foreground">
+                    {refreshWorking()
+                      ? t(msg`Automatic refresh is on`)
+                      : refreshBlocked()
+                        ? t(msg`Android is blocking automatic refresh`)
+                        : t(msg`Automatic refresh is off`)}
+                  </Text>
+                  <Label
+                    value={
+                      refreshWorking()
+                        ? t(msg`Your widget now updates as soon as AnkiDroid opens or closes.`)
+                        : refreshBlocked()
+                          ? t(msg`The service is switched on, but Android has not allowed it to run yet. Follow these steps to unblock it.`)
+                          : t(msg`Follow these steps so your widget updates as soon as AnkiDroid opens or closes.`)
+                    }
+                  />
+                </View>
+              </View>
+              <If when={refreshWorking()}>
+                <Label value={t(msg`Refreshes the widget when AnkiDroid opens or closes. Only window changes are observed; screen content is not read.`)} />
+              </If>
+              <If when={!refreshWorking()}>
+                <Button
+                  primary
+                  icon="refresh-ccw"
+                  size="large"
+                  label={t(msg`Set up automatic refresh`)}
+                  tap={() => openRefreshSetup('sync')}
+                />
+              </If>
+            </If>
+          </Card>
+        }
+      >
+        <Card title={t(msg`Automatic refresh`)}>
           <View class="flex-row items-center gap-3">
-            <IconBadge
-              icon={refreshWorking() ? 'circle-check' : refreshBlocked() ? 'lock' : 'refresh-ccw'}
-              tone={refreshWorking() ? 'primary' : 'muted'}
-              size="md"
-              iconSize={21}
-            />
+            <IconBadge icon="circle-check" tone="primary" size="md" iconSize={21} />
             <View class="flex-1 gap-1">
               <Text class="text-base font-bold text-card-foreground">
-                {refreshWorking()
-                  ? t(msg`Automatic refresh is on`)
-                  : refreshBlocked()
-                    ? t(msg`Android is blocking automatic refresh`)
-                    : t(msg`Automatic refresh is off`)}
+                {t(msg`Anki Streak refreshes from AnkiConnect automatically`)}
               </Text>
               <Label
-                value={
-                  refreshWorking()
-                    ? t(msg`Your widget now updates as soon as AnkiDroid opens or closes.`)
-                    : refreshBlocked()
-                      ? t(msg`The service is switched on, but Android has not allowed it to run yet. Follow these steps to unblock it.`)
-                      : t(msg`Follow these steps so your widget updates as soon as AnkiDroid opens or closes.`)
-                }
+                value={t(msg`It watches the active Anki collection and reloads after writes. A 15-minute fallback checks for reconnects and profile changes.`)}
               />
             </View>
           </View>
-          <If when={refreshWorking()}>
-            <Label value={t(msg`Refreshes the widget when AnkiDroid opens or closes. Only window changes are observed; screen content is not read.`)} />
-          </If>
-          <If when={!refreshWorking()}>
-            <Button
-              primary
-              icon="refresh-ccw"
-              size="large"
-              label={t(msg`Set up automatic refresh`)}
-              tap={() => openRefreshSetup('sync')}
-            />
-          </If>
-        </If>
-      </Card>
-      <Label value={t(msg`Review data is read from AnkiDroid when you open or return to Anki Streak, when you tap Refresh, and in the background. Android schedules background checks at least 15 minutes apart. With automatic refresh enabled, the widget also updates when AnkiDroid opens or closes.`)} />
+        </Card>
+      </If>
+      <Label
+        value={t(desktop
+          ? msg`Review data is read from AnkiConnect when you open or return to Anki Streak, when you tap Refresh, and when the active Anki collection changes. A 15-minute fallback checks for reconnects and profile changes.`
+          : msg`Review data is read from AnkiDroid when you open or return to Anki Streak, when you tap Refresh, and in the background. Android schedules background checks at least 15 minutes apart. With automatic refresh enabled, the widget also updates when AnkiDroid opens or closes.`)}
+      />
     </View>
   );
 }

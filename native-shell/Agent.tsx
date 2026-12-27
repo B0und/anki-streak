@@ -52,14 +52,14 @@ function detail() {
       if (agentView().reason === 'expired') {
         return t(msg`Code expired. Linked agents can still connect. End the session and enable Agent mode again for a new code.`);
       }
-      return t(msg`The session is open on this phone. Your agent can ask for one change at a time.`);
+      return t(msg`The session is open on this device. Your agent can ask for one change at a time.`);
     case 'approval':
       return t(msg`A client is waiting for your decision.`);
     case 'ready':
       return t(msg`Changes from your agent apply to the widget right away.`);
     case 'disconnected':
       if (agentView().reason === 'conflict') {
-        return t(msg`Another session is open on this account. End it on the other phone and try again.`);
+        return t(msg`Another session is open on this account. End it on the other device and try again.`);
       }
       return t(msg`The session is closed. Turn agent mode on again to reconnect.`);
     default:

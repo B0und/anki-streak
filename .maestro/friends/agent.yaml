@@ -185,6 +185,10 @@ appId: com.ankistreak.anime
     file: fixture.js
     env:
       ACTION: signout-unavailable
+- scrollUntilVisible:
+    element: "Sign out"
+    direction: DOWN
+    timeout: 10000
 - tapOn: "Sign out"
 - assertVisible: "Couldn’t confirm sign-out.*"
 - assertVisible: "Sign out on this device only"

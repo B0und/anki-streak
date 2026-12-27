@@ -205,6 +205,10 @@ export function normalizeHostSnapshot(raw: HostSnapshot, environment: SnapshotEn
     const valid = decodePreference(preferences[id], value);
     if (typeof valid === 'string') prefs[id] = valid;
   }
+  for (const id of ['pinned', 'positionLocked', 'sharing']) {
+    const value = raw.prefs[id];
+    if (value === 'on' || value === 'off') prefs[id] = value;
+  }
   const goal = (value: string | undefined, fallback: string) => {
     if (value === undefined) return fallback;
     const valid = decodePreference(count, value);

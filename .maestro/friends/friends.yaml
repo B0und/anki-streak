@@ -76,6 +76,10 @@ appId: com.ankistreak.anime
 - assertTrue: ${output.inviteOk}
 
 # Bob signs in, previews Alice's invite, cancels, retries the check and confirms.
+- scrollUntilVisible:
+    element: "Sign out"
+    direction: DOWN
+    timeout: 10000
 - tapOn: "Sign out"
 - assertVisible: "Sign in with Google"
 - runScript:
@@ -121,7 +125,10 @@ appId: com.ankistreak.anime
 
 # Alice signs in and sees Bob in her ranking.
 - tapOn: "Add friends"
-- assertVisible: "Sign out"
+- scrollUntilVisible:
+    element: "Sign out"
+    direction: DOWN
+    timeout: 10000
 - tapOn: "Sign out"
 - assertVisible: "Sign in with Google"
 - runScript:
@@ -165,7 +172,10 @@ appId: com.ankistreak.anime
 
 # Switch to Bob after relaunch and verify the other side is empty too.
 - tapOn: "Add friends"
-- assertVisible: "Sign out"
+- scrollUntilVisible:
+    element: "Sign out"
+    direction: DOWN
+    timeout: 10000
 - tapOn: "Sign out"
 - assertVisible: "Sign in with Google"
 - runScript:
@@ -187,6 +197,10 @@ appId: com.ankistreak.anime
     file: fixture.js
     env:
       ACTION: signout-unavailable
+- scrollUntilVisible:
+    element: "Sign out"
+    direction: DOWN
+    timeout: 10000
 - tapOn: "Sign out"
 - tapOn: "Sign out on this device only"
 - assertVisible: "Sign in with Google"

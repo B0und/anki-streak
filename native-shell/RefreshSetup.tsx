@@ -1,7 +1,7 @@
 import { View, Text, computed, type JSX } from 'nsh';
 import { msg } from '@lingui/core/runtime-macro';
 import { Button, Card, IconBadge, Label, StatusCard } from './ui';
-import { refreshBlocked, refreshWorking, state, change, post, openSettings, back, t } from './store';
+import { refreshBlocked, refreshWorking, state, change, post, openSettings, back, t, desktop } from './store';
 
 const restricted = computed(() => (state().apiLevel ?? 0) >= 33);
 const currentStep = computed(() =>
@@ -144,7 +144,38 @@ function Guide() {
   );
 }
 
-export function RefreshSetup() {
+function DesktopRefreshSetup() {
+  return (
+    <View class="gap-3.5 pt-1.5">
+      <StatusCard
+        active
+        icon="circle-check"
+        tone="primary"
+        title={t(msg`Automatic refresh is on`)}
+        detail={t(msg`Anki Streak refreshes from AnkiConnect while Anki is open.`)}
+      />
+      <Card title={t(msg`AnkiConnect`)}>
+        <Label
+          value={t(msg`Anki Streak watches the active Anki collection and reloads study data from AnkiConnect after writes. A 15-minute fallback checks for reconnects and profile changes.`)}
+        />
+        <Button
+          icon="refresh-ccw"
+          label={t(msg`Refresh`)}
+          busyLabel={state().refreshing ? t(msg`Refreshing…`) : undefined}
+          tap={() => post('refresh')}
+        />
+      </Card>
+      <If when={state().status}>
+        <Text accessibilityLiveRegion="polite" class="text-sm leading-5 text-foreground">
+          {state().status}
+        </Text>
+      </If>
+      <Button primary icon="check" size="large" label={t(msg`Done`)} tap={back} />
+    </View>
+  );
+}
+
+function AndroidRefreshSetup() {
   return (
     <View class="gap-3.5 pt-1.5">
       <If
@@ -173,5 +204,13 @@ export function RefreshSetup() {
         tap={back}
       />
     </View>
+  );
+}
+
+export function RefreshSetup() {
+  return (
+    <If when={desktop} else={<AndroidRefreshSetup />}>
+      <DesktopRefreshSetup />
+    </If>
   );
 }

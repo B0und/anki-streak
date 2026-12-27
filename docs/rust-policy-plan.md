@@ -3,16 +3,17 @@
 ## Scope and ownership
 
 Ship one study policy on Android, Omarchy (Hyprland) and KDE Plasma Wayland.
-Use one Qt Quick app with a LayerShellQt desktop surface on both Linux desktops.
-Keep the widget and the settings preview in the same process, backed by the same
-snapshot and QML component. No separate daemon, timer service or Plasma fork.
+Keep one shared Native Shell TSX app and Rust GTK 4 host on both Linux
+desktops. The widget is a GTK 4 Layer Shell surface rendered by Rust from the
+same snapshot and card model as Android. No separate daemon, timer service or
+Plasma fork is required.
 
 | Boundary | Responsibility |
 | --- | --- |
 | streak-core | Pure Rust. Validate refresh, progress and fallback requests, choose history, compute the study day, streak, averages, exclusions, queue completion, milestones and reward decisions. |
 | Android | Read AnkiDroid, call Rust through JNI, persist the returned snapshot, publish Glance widgets, route accessibility events and post allowed notifications. |
 | Linux | Query AnkiConnect on loopback, pass observations to the same Rust library, persist per-user settings and snapshot, render the app and widget. |
-| UI and assets | Use Lingui catalogs for English and Russian. Share widget copy, palettes and portrait files at build time. Share the Friends and Agent clients and release-check actor. Keep credentials, permissions, launcher and binary installation platform-specific. |
+| UI and assets | Use the shared Native Shell TSX screens and Lingui runtime macros for English and Russian. Share widget copy, palettes, layout constants and portrait files at build time. Share the Friends and Agent clients and release-check actor. Keep credentials, permissions, launcher, GTK integration and binary installation platform-specific. |
 
 The JSON contract carries an explicit clock, settings before and after the
 provider read, observations and saved or live history. Preserve the existing
@@ -35,10 +36,10 @@ until a real incompatible change requires version negotiation.
    widget refresh independent. Check for software updates while the app is active.
    Let the release CLI bump the bundled build. Native code and widget changes
    require an APK. Signed OTA updates cover the interface and its assets only.
-4. Use the same desktop executable for interactive use and login startup.
-   Read study data only through AnkiConnect. Invalidate saved history when the
-   active collection changes. Refresh after writes settle, on demand and on
-   the fallback timer.
+4. Use the same Rust GTK executable for interactive use and login startup,
+   embedding the shared NSH view and a Layer Shell widget. Read study data only
+   through AnkiConnect. Invalidate saved history when the active collection
+   changes. Refresh after writes settle, on demand and on the fallback timer.
    Show connection failures and allow recovery without restarting. Keep user
    preferences local. Do not copy or open a live collection database.
 5. Run the existing Friends and Agent clients in an app-owned Bun child process

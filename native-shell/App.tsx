@@ -11,7 +11,7 @@ import { GoalNotice } from './Goals';
 import { Settings, settingsTitle, PreferenceSheet } from './Settings';
 import { Confirmation, Social, SocialFeedback } from './Social';
 import { useAppTheme } from './theme';
-import { Button, IconButton, Label, Portrait, Pressable, TabBar, TabItem, display, row } from './ui';
+import { Button, IconButton, Label, Portrait, Pressable, TabBar, TabItem, display, row, railWidth } from './ui';
 import {
   state,
   change,
@@ -29,6 +29,7 @@ import {
   agentActive,
   agentAction,
   activityMessage,
+  desktop,
 } from './store';
 
 const tabs = ['home', 'widget', 'progress', 'leaderboards', 'settings'] as const;
@@ -50,11 +51,28 @@ const onboardingTitles: MessageDescriptor[] = [
 const onboardingDetails: MessageDescriptor[] = [
   msg`See what you’ve studied, keep your streak going, and give your favorite character a reason to smile.`,
   msg`See what you’ve studied, keep your streak going, and give your favorite character a reason to smile.`,
-  msg`Allow Anki Streak to read your review counts and due cards from AnkiDroid.`,
+  desktop
+    ? msg`Open Anki with AnkiConnect enabled to read your review counts and due cards.`
+    : msg`Allow Anki Streak to read your review counts and due cards from AnkiDroid.`,
   msg`Daily quests give you something to aim for. Over time, your study streak earns permanent achievements.`,
 ];
 const title = () => onboardingTitles[state().step] ?? onboardingTitles[1];
 const titleDetail = () => onboardingDetails[state().step] ?? onboardingDetails[1];
+function activityHelp(kind: string) {
+  if (desktop) {
+    return kind === 'loading'
+      ? t(msg`Refreshing…`)
+      : t(msg`Open Anki with AnkiConnect enabled, then refresh.`);
+  }
+  return activityMessage(kind);
+}
+const connectLabel = () => {
+  const kind = state().activity.kind;
+  if (kind === 'ready') {
+    return t(desktop ? msg`AnkiConnect connected` : msg`AnkiDroid connected`);
+  }
+  return activityHelp(kind);
+};
 const tabMessages: Record<(typeof tabs)[number], MessageDescriptor> = {
   home: msg`Home`,
   widget: msg`Widget`,
@@ -190,7 +208,29 @@ function Progress() {
         </Each>
       </View>
       <If when={!ready() && activity().kind !== 'loading'}>
-        <Label value={activityMessage(activity().kind)} />
+        <Label value={activityHelp(activity().kind)} />
+      </If>
+    </View>
+  );
+}
+function ConnectionStatus() {
+  if (desktop) {
+    return (
+      <View style={{ minHeight: 48, justifyContent: 'center', gap: 8 }}>
+        <Label value={connectLabel()} />
+        <If when={!['ready', 'loading'].includes(state().activity.kind)}>
+          <Button primary label={t(msg`Refresh`)} tap={() => post('refresh')} />
+        </If>
+      </View>
+    );
+  }
+  return (
+    <View style={{ minHeight: 48, justifyContent: 'center' }}>
+      <If
+        when={state().activity.kind === 'permission'}
+        else={<Label value={connectLabel()} />}
+      >
+        <Button primary label={t(msg`Connect AnkiDroid`)} tap={() => post('permission')} />
       </If>
     </View>
   );
@@ -220,28 +260,23 @@ function Intro() {
         <Text style={{ ...display, fontSize: 32, color: c().text }}>{t(title())}</Text>
         <Label value={t(titleDetail())} />
         <If when={state().step === 2}>
-          <View style={{ minHeight: 48, justifyContent: 'center' }}>
-            <If
-              when={state().activity.kind === 'permission'}
-              else={
-                <Label value={state().activity.kind === 'ready'
-                  ? t(msg`AnkiDroid connected`)
-                  : activityMessage(state().activity.kind)} />
-              }
-            >
-              <Button primary label={t(msg`Connect AnkiDroid`)} tap={() => post('permission')} />
-            </If>
-          </View>
+          <ConnectionStatus />
         </If>
         <If when={state().step === 3}>
-          <Label value={t(msg`Add a character to your home screen from the Widget tab.`)} />
+          <Label
+            value={t(
+              desktop
+                ? msg`Choose a character and show the widget on your desktop from the Widget tab.`
+                : msg`Add a character to your home screen from the Widget tab.`,
+            )}
+          />
         </If>
         <Button
           primary
           label={t(
             state().step === 3
               ? msg`Go to Home`
-              : state().step === 2 && state().activity.kind === 'permission'
+              : state().step === 2 && !desktop && state().activity.kind === 'permission'
                 ? msg`Connect later`
                 : msg`Continue`,
           )}
@@ -285,6 +320,33 @@ function outsideDayTap() {
   };
 }
 
+const railItems = ['home', 'widget', 'progress', 'leaderboards', 'friends', 'agent'] as const;
+const railIcons = { ...icons, friends: 'users', agent: 'sparkles' } as const;
+
+function Rail(p: { selected: string }) {
+  return (
+    <View class="items-center gap-2 border-r border-border bg-card py-4" style={{ width: railWidth }}>
+      <View class="mb-3 size-10 items-center justify-center rounded-(--radius-card) bg-primary">
+        <Icon name="layers" size={23} color={token('primary-foreground')} />
+      </View>
+      <Each of={railItems} key={(id) => id}>
+        {(id) => (
+          <IconButton
+            label={id() === 'home' ? t(msg`Today`) : settingsTitle(id())}
+            icon={railIcons[id()]}
+            selected={p.selected === id()}
+            variant={p.selected === id() ? 'default' : 'ghost'}
+            tap={() => go(id())}
+          />
+        )}
+      </Each>
+      <View class="flex-1" />
+      <IconButton icon="settings" label={t(msg`Settings`)} selected={p.selected === 'settings'}
+        variant={p.selected === 'settings' ? 'default' : 'ghost'} tap={() => go('settings')} />
+    </View>
+  );
+}
+
 function Screen() {
   const page = computed(() => state().page);
   const daySelected = () => page() === 'home' && state().selectedStudyDay !== undefined;
@@ -322,10 +384,15 @@ function Screen() {
       onTouchStartCapture={daySelected() ? outside.start : undefined}
       onTouchMoveCapture={daySelected() ? outside.move : undefined}
       onPress={daySelected() ? outside.press : undefined}
-      style={{ flex: 1 }}
+      style={{ flex: 1, flexDirection: desktop ? 'row' : 'column' }}
     >
-      <View style={{ ...row, minHeight: 62, paddingHorizontal: 20 }}>
-        <If when={sub()}>
+      <If when={desktop}>
+        <Rail selected={['agent', 'friends'].includes(page()) ? page() : selected()} />
+      </If>
+      <View style={{ flex: 1 }}>
+      <View style={{ ...row, minHeight: desktop ? 70 : 62, paddingHorizontal: 20, width: '100%', maxWidth: desktop ? 1000 : undefined, alignSelf: 'center' }}>
+
+        <If when={sub() && !(desktop && ['agent', 'friends'].includes(page()))}>
           <IconButton
             label={t(msg`Back`)}
             icon="arrow-left"
@@ -336,16 +403,23 @@ function Screen() {
         <Text
           role="header"
           style={{
-            ...(['settings', 'progress'].includes(selected()) ? { fontWeight: '700' as const } : display),
-            fontSize: ['settings', 'progress'].includes(selected()) ? (sub() ? 23 : 30) : 28,
+            ...(desktop || ['settings', 'progress'].includes(selected()) ? { fontWeight: '700' as const } : display),
+            fontSize: desktop ? 26 : ['settings', 'progress'].includes(selected()) ? (sub() ? 23 : 30) : 28,
             color: c().text,
             flex: 1,
           }}
         >
           {page() === 'home'
-            ? 'Anki Streak'
+            ? desktop ? t(msg`Today`) : 'Anki Streak'
             : settingsTitle(page() === 'layouts' ? 'widgetLayouts' : page())}
         </Text>
+        <If when={desktop && page() === 'home'}>
+          <View class="size-2 rounded-full bg-primary" />
+          <Label value={state().activity.kind === 'ready' ? t(msg`Anki connected`)
+            : state().activity.kind === 'loading' ? t(msg`Refreshing…`) : t(msg`Anki offline`)} />
+          <IconButton label={t(msg`Refresh`)} icon="refresh-ccw" variant="ghost"
+            disabled={state().refreshing} tap={() => post('refresh')} />
+        </If>
         <If when={agentActive() && page() !== 'agent'}>
           <Button label={t(msg`End session`)} tap={() => agentAction('stop')} />
         </If>
@@ -356,7 +430,7 @@ function Screen() {
       <Each of={[page()]} key={(id) => id}>
         {(id) => (
           <Scroll
-            style={{ flex: 1, width: '100%', maxWidth: 640, alignSelf: 'center' }}
+            style={{ flex: 1, width: '100%', maxWidth: desktop ? 1000 : 640, alignSelf: 'center' }}
             contentStyle={id() === 'home' ? { flexGrow: 1 } : undefined}
           >
             <View
@@ -400,6 +474,7 @@ function Screen() {
       <If when={selected() !== 'settings' && state().prompt && state().update}>
         <UpdateBar />
       </If>
+      <If when={!desktop}>
       <TabBar
         accessibilityLabel={t(msg`Sections`)}
         class="border-t border-border bg-card"
@@ -431,6 +506,8 @@ function Screen() {
           )}
         </Each>
       </TabBar>
+      </If>
+      </View>
       <If when={page() === 'settings'}>
         <PreferenceSheet />
       </If>
@@ -474,7 +551,7 @@ function Content() {
       >
         <Intro />
       </If>
-      <If when={state().accessibilityPrompt && !state().step && !state().award}>
+      <If when={!desktop && state().accessibilityPrompt && !state().step && !state().award}>
         <AccessibilityPrompt />
       </If>
     </View>

@@ -13,6 +13,8 @@ import { locales } from './generated/i18n';
 import { makeUpdates, makeShellWork, native, type CustomCharacter } from './generated/actor';
 import type { State, Snapshot, Goals } from './state';
 import { initialState } from './state';
+import { desktop } from './ui';
+export { desktop };
 const initial = initialState(installedChannel);
 export const state = signal(initial);
 let work: ReturnType<typeof makeShellWork>;
@@ -268,7 +270,7 @@ const actionErrors: Record<string, MessageDescriptor | undefined> = {
   share: msg`Couldn’t open sharing. Copy the invite link instead.`,
   theme: msg`Couldn’t apply the theme. Try refreshing.`,
   permission: msg`Couldn’t open the permission prompt. Check Android permissions.`,
-  open: msg`Couldn’t open AnkiDroid.`,
+  open: desktop ? msg`Couldn’t open Anki.` : msg`Couldn’t open AnkiDroid.`,
   pin: msg`Touch and hold your home screen, then choose Widgets → Anki Streak.`,
   accessibility: msg`Couldn’t open Accessibility settings.`,
   restart: msg`Couldn’t restart. Try again.`,
@@ -379,24 +381,47 @@ export function connect() {
   pendingInvites.length = 0;
   work = makeShellWork(host, Storage, Clipboard, AppSettings);
   actor = start(initial, (next) => state.set(next));
-  const watcher = watchReleases(() => void checkRelease(false), () => post('studyTick'));
+  const watcher = desktop ? undefined : watchReleases(() => checkRelease(false), () => post('studyTick'));
   const syncActive = (active: boolean) => {
     if (!active) agentAction('stop');
     change({ foreground: active });
-    watcher.active(active);
-    if (active) change({ checkingStudy: true });
+    watcher?.active(active);
+    if (active && !desktop) change({ checkingStudy: true });
   };
-  effect(() => syncActive(lifecycle() === 'active'));
+  effect(() => {
+    const state = lifecycle();
+    syncActive(desktop ? state !== 'background' : state === 'active');
+  });
   const stopLinks = UrlScheme.on('open', ({ url }) => openLink(url));
   const stopBack = BackHandler.on('press', () => {
     if (!state().connected) return false;
     back();
     return true;
   });
-  cleanup(() => watcher.stop());
+  cleanup(() => watcher?.stop());
   cleanup(stopLinks);
   cleanup(stopBack);
   cleanup(() => { agentAction('stop'); work.stop(); actor.stop(); });
+  if (desktop) {
+    host.on<{ status: string; version?: string }>('linuxUpdate', ({ status, version }) => {
+    if (status === 'checking') {
+      change({ checking: true, apkStatus: 'checking' });
+      return;
+    }
+    const current = state();
+    const same = current.update?.version === version;
+    const installed = status === 'installed';
+    change({
+      checking: false, updating: false,
+      update: version && !installed ? { version, canInstall: true } : undefined,
+      prompt: !!version && !installed && (!same || !!current.prompt), ready: status === 'staged',
+      apkStatus: status === 'error' ? (state().updating ? 'updateFailed' : 'checkFailed')
+        : status === 'current' ? 'upToDate' : undefined,
+      stagedBuild: installed ? build() + 1 : undefined, restartPrompt: installed,
+    });
+    });
+    host.on<unknown>('updateTick', () => checkRelease(false));
+  }
   host.on<unknown>('snapshot', (raw) => {
     const data = decodeHostSnapshot(raw);
     if (data) snapshot(normalizeHostSnapshot(data, snapshotEnvironment()), false);
@@ -414,7 +439,7 @@ export function connect() {
         syncStatus: result.success && result.activity.kind === 'ready' ? 'refreshSuccess' : 'refreshError',
       });
     }
-    if (!state().signedIn) return;
+    if (!state().signedIn || (desktop && state().prefs.sharing !== 'on')) return;
     const current = session;
     work.submit(reportActivity(callFriends, result.activity), (expired) => {
       if (expired && current === session) signOut('unauthorized');
@@ -459,6 +484,7 @@ export function agentAction(action: 'start' | 'stop' | 'approve' | 'deny') {
     if (run !== current) return;
     agent?.stop();
     agent = makeAgentClient({
+      device: desktop ? 'Linux' : 'android',
       request: (method, path, sessionId, body) => agentRequest(callFriends, method, path, sessionId, body),
       loginExpired: () => { if (run === current) signOut('unauthorized'); },
       guard: (value) => host.call<void>('action', { id: 'agentGuard', epoch, value }),
@@ -506,7 +532,7 @@ export function friends(id: string, value = '') {
   if (leaving) agentAction('stop');
   const current = session;
   change({ busy: true, socialStatus: undefined, status: '', confirm: undefined });
-  work.submit(runFriends(callFriends, id, value, state().activity), (result) => {
+  work.submit(runFriends(callFriends, id, value, desktop && state().prefs.sharing !== 'on' ? { kind: 'loading' } : state().activity), (result) => {
     if (session === current) change({ busy: false });
     if (session !== current || 'cancelled' in result) return;
     if ('failure' in result) {
@@ -565,7 +591,16 @@ const updates = makeUpdates({
   state, change, installedChannel, build, unmetered, skipPackages, rejectedBuild,
   launch: (job) => work.run(job),
 });
-export const { checkRelease, install, selectChannel, restoreChannel } = updates;
+export const { selectChannel, restoreChannel } = updates;
+export function checkRelease(manual = true) {
+  if (!desktop) return updates.checkRelease(manual);
+  if (manual || (state().prefs.autoDownload !== 'off' && unmetered())) post('check', manual ? 'manual' : 'auto');
+}
+export function install(prepare = false) {
+  if (!desktop) return updates.install(prepare);
+  change({ updating: true, apkStatus: 'downloading' });
+  post('install');
+}
 export function releaseDetail() {
   const item = state().update;
   if (!item) return '';

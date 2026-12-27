@@ -20,3 +20,4 @@ dist/
 /native-shell/generated/
 /target/
 /desktop/build/
+/desktop/target/

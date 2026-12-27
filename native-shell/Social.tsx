@@ -2,7 +2,7 @@ import type { MessageDescriptor } from '@lingui/core';
 import { scores } from '../src/scores';
 import { View, Text, computed, windowSize } from 'nsh';
 import { msg, plural } from '@lingui/core/runtime-macro';
-import { state, change, go, t, friends, copyText, russian, displayName, socialMessage, dismissConfirmation } from './store';
+import { desktop, post, state, change, go, t, friends, copyText, russian, displayName, socialMessage, dismissConfirmation } from './store';
 import { BottomSheet, Button, Card, Input, Label } from './ui';
 
 function days(n: number) {
@@ -68,7 +68,10 @@ function Friends() {
             onChange={(value) => change({ draft: value })}
             maxLength={40}
           />
-          <Label value={t(msg`Your friends can see your Anki streak. Your review history stays on your phone.`)} />
+          <Label value={t(desktop ? msg`Your friends can see your streak. Review history stays on this computer.` : msg`Your friends can see your Anki streak. Your review history stays on your phone.`)} />
+          <If when={desktop && state().activity.kind === 'ready' && state().prefs.sharing !== 'on'}>
+            <Button label={t(msg`Share this profile’s streak`)} tap={() => post('shareProfile')} />
+          </If>
           <Button
             label={t(board()?.me ? msg`Save name` : msg`Create profile`)}
             disabled={state().busy || !displayName().trim() || displayName().trim() === board()?.me?.name}
@@ -150,7 +153,7 @@ const confirmationCopy: Record<string, { action: MessageDescriptor; detail: Mess
   },
   delete: {
     action: msg`Delete account`,
-    detail: msg`This removes your profile, friends, and shared streak. Your AnkiDroid data stays on your phone.`,
+    detail: msg`This removes your profile, friends, and shared streak. Your Anki data stays on your device.`,
   },
 };
 const destructive = () => state().confirm?.kind !== 'accept';

@@ -27,10 +27,6 @@ function characters(): CustomCharacter[] {
   return result;
 }
 
-const files = (id: string) => ({
-  happy: Bun.pathToFileURL(join(root, id, "happy.png")).href,
-  waiting: Bun.pathToFileURL(join(root, id, "waiting.png")).href,
-});
 
 async function download(response: Response) {
   if (!response.ok || !response.body) throw new Error('Transfer failed');
@@ -109,5 +105,5 @@ export function createImages(origin: string, ask: (event: string, payload: objec
     if (command.happy) staged.delete(command.happy);
     return item;
   };
-  return { guard, images, characters, files };
+  return { guard, images, characters };
 }

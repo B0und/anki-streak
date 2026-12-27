@@ -169,6 +169,39 @@ msgid "Animate the celebration"
 msgstr "Показывать анимацию"
 
 #: native-shell/App.tsx
+msgid "Anki connected"
+msgstr "Anki подключён"
+
+#: native-shell/App.tsx
+msgid "Anki offline"
+msgstr "Anki не в сети"
+
+#: native-shell/Settings.tsx
+msgid "Anki Streak refreshes from AnkiConnect automatically"
+msgstr "Anki Streak обновляет данные через AnkiConnect автоматически"
+
+#: native-shell/RefreshSetup.tsx
+msgid "Anki Streak refreshes from AnkiConnect while Anki is open."
+msgstr "Anki Streak получает данные через AnkiConnect, пока открыт Anki."
+
+#: native-shell/RefreshSetup.tsx
+msgid "Anki Streak watches the active Anki collection and reloads study data from AnkiConnect after writes. A 15-minute fallback checks for reconnects and profile changes."
+msgstr "Anki Streak отслеживает активную коллекцию Anki и загружает данные через AnkiConnect после изменений. Раз в 15 минут приложение также проверяет подключение и смену профиля."
+
+#: native-shell/RefreshSetup.tsx
+#: native-shell/Settings.tsx
+msgid "AnkiConnect"
+msgstr "AnkiConnect"
+
+#: native-shell/App.tsx
+msgid "AnkiConnect connected"
+msgstr "AnkiConnect подключён"
+
+#: native-shell/Settings.tsx
+msgid "AnkiConnect unavailable"
+msgstr "AnkiConnect недоступен"
+
+#: native-shell/App.tsx
 msgid "AnkiDroid connected"
 msgstr "AnkiDroid подключён"
 
@@ -177,8 +210,8 @@ msgid "AnkiDroid sync"
 msgstr "Синхронизация с AnkiDroid"
 
 #: native-shell/Agent.tsx
-msgid "Another session is open on this account. End it on the other phone and try again."
-msgstr "В этом аккаунте уже открыт сеанс. Завершите его на другом телефоне и повторите попытку."
+msgid "Another session is open on this account. End it on the other device and try again."
+msgstr "У этого аккаунта уже есть активный сеанс. Завершите его на другом устройстве и повторите попытку."
 
 #: native-shell/Settings.tsx
 msgid "App"
@@ -222,6 +255,10 @@ msgid "Auto-download updates"
 msgstr "Автозагрузка обновлений"
 
 #: native-shell/Settings.tsx
+msgid "Automatic downloads use unmetered networks. Anki Streak verifies the signature before installing."
+msgstr "Автоматическая загрузка работает в безлимитных сетях. Перед установкой Anki Streak проверяет подпись обновления."
+
+#: native-shell/Settings.tsx
 msgid "Automatic refresh"
 msgstr "Автообновление"
 
@@ -238,6 +275,10 @@ msgstr "Автообновление включено"
 #: native-shell/Settings.tsx
 msgid "Automatic refresh setup"
 msgstr "Настройка автообновления"
+
+#: native-shell/Settings.tsx
+msgid "Automatically download signed updates"
+msgstr "Автоматически загружать подписанные обновления"
 
 #: native-shell/Home.tsx
 msgid "Avg. {value} / day"
@@ -268,6 +309,10 @@ msgstr "Может менять виджет, добавлять изображ�
 #: native-shell/Social.tsx
 msgid "Cancel"
 msgstr "Отмена"
+
+#: native-shell/Home.tsx
+msgid "Cards reviewed today"
+msgstr "Карточек повторено сегодня"
 
 #: native-shell/Home.tsx
 msgid "Cards today"
@@ -310,6 +355,10 @@ msgstr "Отмеченные колоды входят в очередь пов�
 msgid "Checking for updates…"
 msgstr "Проверяем обновления…"
 
+#: native-shell/App.tsx
+msgid "Choose a character and show the widget on your desktop from the Widget tab."
+msgstr "Выберите персонажа и включите показ на рабочем столе на вкладке «Виджет»."
+
 #: native-shell/Settings.tsx
 msgid "Choose one milestone per study day."
 msgstr "Выберите одно событие на учебный день."
@@ -333,6 +382,10 @@ msgstr "Срок действия кода истёк. Привязанные а
 #: native-shell/Widget.tsx
 msgid "Compact"
 msgstr "Компактный"
+
+#: native-shell/Settings.tsx
+msgid "Connect AnkiConnect"
+msgstr "Подключить AnkiConnect"
 
 #: native-shell/App.tsx
 #: native-shell/Home.tsx
@@ -400,6 +453,10 @@ msgstr "Не удалось подтвердить удаление аккаун
 msgid "Couldn’t confirm sign-out. Retry online to unlink your agents. If you sign out only on this device, agents may stay linked."
 msgstr "Не удалось подтвердить выход. Повторите попытку в сети, чтобы отключить агентов. Если выйти только на этом устройстве, агенты могут остаться привязанными."
 
+#: native-shell/Settings.tsx
+msgid "Couldn’t load decks. Open Anki and check AnkiConnect."
+msgstr "Не удалось загрузить колоды. Откройте Anki и проверьте AnkiConnect."
+
 #: native-shell/store.ts
 msgid "Couldn’t load decks. Open AnkiDroid and check its access permissions."
 msgstr "Не удалось загрузить колоды. Откройте AnkiDroid и проверьте разрешения доступа."
@@ -411,6 +468,10 @@ msgstr "Не удалось открыть специальные возможн
 #: native-shell/store.ts
 msgid "Couldn’t open Android settings."
 msgstr "Не удалось открыть настройки Android."
+
+#: native-shell/store.ts
+msgid "Couldn’t open Anki."
+msgstr "Не удалось открыть Anki."
 
 #: native-shell/store.ts
 msgid "Couldn’t open AnkiDroid."
@@ -493,6 +554,10 @@ msgstr "Удалить аккаунт"
 #: native-shell/Agent.tsx
 msgid "Deny"
 msgstr "Отклонить"
+
+#: native-shell/Widget.tsx
+msgid "Desktop widget preview"
+msgstr "Предпросмотр виджета рабочего стола"
 
 #: native-shell/Goals.tsx
 msgid "Discard"
@@ -671,6 +736,10 @@ msgstr "Ссылка на приглашение скопирована"
 msgid "Invites"
 msgstr "Приглашения"
 
+#: native-shell/Settings.tsx
+msgid "It watches the active Anki collection and reloads after writes. A 15-minute fallback checks for reconnects and profile changes."
+msgstr "Приложение следит за активной коллекцией Anki и обновляет данные после изменений. Раз в 15 минут проверяет подключение и смену профиля."
+
 #: native-shell/Agent.tsx
 msgid "Keep Anki Streak open while the session starts."
 msgstr "Держите Anki Streak открытым, пока начинается сеанс."
@@ -718,6 +787,9 @@ msgid "Light"
 msgstr "Светлое"
 
 #: native-shell/Settings.tsx
+msgid "Loading AnkiConnect decks…"
+msgstr "Загрузка колод через AnkiConnect…"
+
 #: native-shell/store.ts
 msgid "Loading AnkiDroid decks…"
 msgstr "Загружаем колоды AnkiDroid…"
@@ -725,6 +797,10 @@ msgstr "Загружаем колоды AnkiDroid…"
 #: native-shell/Social.tsx
 msgid "Loading friends…"
 msgstr "Загружаем друзей…"
+
+#: native-shell/Widget.tsx
+msgid "Lock position"
+msgstr "Закрепить положение"
 
 #: native-shell/App.tsx
 msgid "Locked"
@@ -763,6 +839,7 @@ msgid "New card goal · {count}"
 msgstr "Новые карты · {count}"
 
 #: native-shell/Goals.tsx
+#: native-shell/Home.tsx
 msgid "New cards"
 msgstr "Новые карты"
 
@@ -777,6 +854,10 @@ msgstr "Нет подходящей бета-версии."
 #: native-shell/store.ts
 msgid "No compatible stable release is available."
 msgstr "Нет подходящей стабильной версии."
+
+#: native-shell/Settings.tsx
+msgid "No decks found in Anki."
+msgstr "В Anki нет колод."
 
 #: native-shell/store.ts
 msgid "No decks found in AnkiDroid."
@@ -821,6 +902,10 @@ msgid "Older streaks"
 msgstr "Устаревшие серии"
 
 #: native-shell/Settings.tsx
+msgid "One celebration per day. Anki Streak checks for milestones when it refreshes from AnkiConnect."
+msgstr "Один раз в день. Anki Streak проверяет достижение целей при обновлении данных через AnkiConnect."
+
+#: native-shell/Settings.tsx
 msgid "One celebration per day. Enable automatic refresh for notifications when you open or leave AnkiDroid."
 msgstr "Одна награда в день. Включите автообновление, чтобы получать уведомления при входе в AnkiDroid или выходе из него."
 
@@ -843,6 +928,16 @@ msgstr "Откройте «Специальные возможности» и п
 #: native-shell/RefreshSetup.tsx
 msgid "Open Accessibility settings, turn on “Anki Streak automatic refresh”, then tap Allow. Your widget will update as soon as AnkiDroid opens or closes."
 msgstr "Откройте «Специальные возможности», включите «Автообновление Anki Streak» и нажмите «Разрешить». Виджет будет обновляться сразу при открытии или закрытии AnkiDroid."
+
+#: native-shell/App.tsx
+msgid "Open Anki with AnkiConnect enabled to read your review counts and due cards."
+msgstr "Откройте Anki с включённым AnkiConnect, чтобы получить статистику повторений и узнать, сколько карточек осталось."
+
+#: native-shell/App.tsx
+#: native-shell/Home.tsx
+#: native-shell/Settings.tsx
+msgid "Open Anki with AnkiConnect enabled, then refresh."
+msgstr "Откройте Anki с включённым AnkiConnect и обновите данные."
 
 #: native-shell/Home.tsx
 msgid "Open AnkiDroid"
@@ -905,6 +1000,8 @@ msgstr "Готово к установке"
 msgid "Recent activity"
 msgstr "Последние действия"
 
+#: native-shell/App.tsx
+#: native-shell/RefreshSetup.tsx
 #: native-shell/Settings.tsx
 #: native-shell/Social.tsx
 msgid "Refresh"
@@ -917,6 +1014,7 @@ msgstr "Обновляет виджет, когда AnkiDroid открывает
 
 #: native-shell/App.tsx
 #: native-shell/Home.tsx
+#: native-shell/RefreshSetup.tsx
 #: native-shell/Settings.tsx
 #: native-shell/Social.tsx
 #: native-shell/store.ts
@@ -947,6 +1045,14 @@ msgstr "Повторить анимацию"
 msgid "Request failed"
 msgstr "Ошибка запроса"
 
+#: native-shell/Widget.tsx
+msgid "Reset position"
+msgstr "Сбросить положение"
+
+#: native-shell/Widget.tsx
+msgid "Reset size"
+msgstr "Сбросить размер"
+
 #: native-shell/Update.tsx
 msgid "Restart now"
 msgstr "Перезапустить сейчас"
@@ -954,6 +1060,10 @@ msgstr "Перезапустить сейчас"
 #: native-shell/App.tsx
 msgid "Review cards"
 msgstr "Повтори карточки"
+
+#: native-shell/Settings.tsx
+msgid "Review data is read from AnkiConnect when you open or return to Anki Streak, when you tap Refresh, and when the active Anki collection changes. A 15-minute fallback checks for reconnects and profile changes."
+msgstr "Приложение получает данные через AnkiConnect при открытии или возврате в Anki Streak, по нажатию «Обновить» и при изменениях в активной коллекции. Раз в 15 минут также проверяет подключение и смену профиля."
 
 #: native-shell/Settings.tsx
 msgid "Review data is read from AnkiDroid when you open or return to Anki Streak, when you tap Refresh, and in the background. Android schedules background checks at least 15 minutes apart. With automatic refresh enabled, the widget also updates when AnkiDroid opens or closes."
@@ -984,6 +1094,7 @@ msgid "Review your first card."
 msgstr "Повтори первую карточку."
 
 #: native-shell/Goals.tsx
+#: native-shell/Home.tsx
 msgid "Reviews"
 msgstr "Повторения"
 
@@ -1055,6 +1166,14 @@ msgid "Share invite link"
 msgstr "Поделиться ссылкой"
 
 #: native-shell/Social.tsx
+msgid "Share this profile’s streak"
+msgstr "Делиться серией этого профиля"
+
+#: native-shell/Widget.tsx
+msgid "Show on desktop"
+msgstr "Показывать на рабочем столе"
+
+#: native-shell/Social.tsx
 msgid "Sign in to compare streaks with friends."
 msgstr "Войдите, чтобы сравнить серии с друзьями."
 
@@ -1124,6 +1243,10 @@ msgstr "Учёба"
 msgid "Study history, friends and account settings stay private."
 msgstr "История занятий, друзья и настройки аккаунта остаются закрытыми."
 
+#: native-shell/Home.tsx
+msgid "Study now"
+msgstr "Начать занятие"
+
 #: native-shell/Widget.tsx
 msgid "Study Pulse"
 msgstr "Пульс занятий"
@@ -1166,8 +1289,8 @@ msgid "The session is closed. Turn agent mode on again to reconnect."
 msgstr "Сеанс закрыт. Включите режим агента снова, чтобы подключиться."
 
 #: native-shell/Agent.tsx
-msgid "The session is open on this phone. Your agent can ask for one change at a time."
-msgstr "Сеанс открыт на этом телефоне. Агент может попросить об одном изменении за раз."
+msgid "The session is open on this device. Your agent can ask for one change at a time."
+msgstr "Сеанс открыт на этом устройстве. Агент может запрашивать по одному изменению за раз."
 
 #: native-shell/Settings.tsx
 msgid "Themes"
@@ -1182,8 +1305,8 @@ msgid "This invite can’t be used. Ask your friend for a new link."
 msgstr "Это приглашение недействительно. Попросите друга прислать новую ссылку."
 
 #: native-shell/Social.tsx
-msgid "This removes your profile, friends, and shared streak. Your AnkiDroid data stays on your phone."
-msgstr "Ваш профиль, список друзей и общая серия будут удалены. Данные AnkiDroid останутся на телефоне."
+msgid "This removes your profile, friends, and shared streak. Your Anki data stays on your device."
+msgstr "Будут удалены ваш профиль, друзья и опубликованная серия. Данные Anki останутся на устройстве."
 
 #: native-shell/Home.tsx
 msgid "Thu"
@@ -1193,6 +1316,7 @@ msgstr "Чт"
 msgid "To delete your account, sign out and sign in again first."
 msgstr "Чтобы удалить аккаунт, выйдите и войдите снова."
 
+#: native-shell/App.tsx
 #: native-shell/Home.tsx
 msgid "Today"
 msgstr "Сегодня"
@@ -1269,6 +1393,10 @@ msgstr "Доступно обновление"
 msgid "Update ready"
 msgstr "Обновление готово"
 
+#: native-shell/Settings.tsx
+msgid "Update settings"
+msgstr "Настройки обновлений"
+
 #: native-shell/Social.tsx
 msgid "Updated {time}"
 msgstr "Обновлено {time}"
@@ -1342,6 +1470,10 @@ msgstr "Вы больше не будете видеть серии друг д�
 #: native-shell/Social.tsx
 msgid "Your friends can see your Anki streak. Your review history stays on your phone."
 msgstr "Друзья могут видеть вашу серию занятий в Anki. История повторений хранится на вашем телефоне."
+
+#: native-shell/Social.tsx
+msgid "Your friends can see your streak. Review history stays on this computer."
+msgstr "Друзья видят вашу серию. История повторений остаётся на этом компьютере."
 
 #: native-shell/store.ts
 msgid "Your login expired. To make sure your agents are unlinked, sign in again and sign out online."

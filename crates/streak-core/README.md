@@ -19,7 +19,8 @@ Persist `policy.snapshot` unchanged. The displayed heatmap omits older days
 needed for long streaks. Apply `policy.reward` only after accepting the read.
 A loading plan requests fresh observations or live history.
 
-The Android and Linux adapters use [streak-native](../streak-native).
+Only the Android adapter uses [streak-native](../streak-native). The Linux GTK
+host links [streak-core](src/lib.rs) directly.
 [policy.json](policy.json) supplies shared constants at build time.
 For direct protocol inspection run
 `cargo run --locked -p streak-core --example study_cli < request.json`.

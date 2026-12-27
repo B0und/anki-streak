@@ -38,9 +38,12 @@ appId: com.ankistreak.anime
 - assertVisible: "This removes your profile, friends, and shared streak.*"
 - pressKey: Back
 - assertNotVisible: "This removes your profile, friends, and shared streak.*"
-- assertVisible: "Sign out"
+- scrollUntilVisible:
+    element: "Sign out"
+    direction: DOWN
+    timeout: 10000
 - tapOn: "Delete account"
-- assertVisible: "This removes your profile, friends, and shared streak. Your AnkiDroid data stays on your phone."
+- assertVisible: "This removes your profile, friends, and shared streak. Your Anki data stays on your device."
 - runScript:
     file: fixture.js
     env:
@@ -65,6 +68,10 @@ appId: com.ankistreak.anime
     file: fixture.js
     env:
       ACTION: reset
+- scrollUntilVisible:
+    element: "Sign out"
+    direction: DOWN
+    timeout: 10000
 - tapOn: "Sign out"
 - assertVisible: "Your login expired.*"
 - assertVisible: "Sign in with Google"

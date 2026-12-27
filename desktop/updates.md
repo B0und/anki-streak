@@ -7,8 +7,8 @@ executable as `anki-streak.update`. **Install update** verifies the file and
 atomically replaces the installed executable. **Restart now** opens it.
 
 Use a user-owned executable and directory such as `~/.local/bin`. The
-directory must not allow group or other users to write. Keep Bun, Qt and
-LayerShellQt installed through your usual package manager.
+directory must not allow group or other users to write. Keep Bun, GTK 4 and
+Layer Shell for GTK 4 installed through your usual package manager.
 
 ## Publishing
 

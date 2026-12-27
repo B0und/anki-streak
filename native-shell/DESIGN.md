@@ -175,3 +175,12 @@ celebration).
    and the celebrate screen in light and dark with at least two character palettes;
    check both languages and keyboard/back behavior where available.
 4. Run the repository `bun run check` and Maestro flows centrally before release.
+
+## Linux desktop
+
+Use a persistent 68 pt navigation rail with a selected icon and a dedicated
+Settings action at the bottom. Each destination replaces the main screen.
+The Today view uses a wide character banner, three horizontal study metrics
+and a 17-week history grid. Compact actions use the existing hover, focus and
+pressed states. Keep the existing celebration and reduced-motion behavior.
+Navigation swaps content without moving the rail or sliding panels over it.

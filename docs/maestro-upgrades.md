@@ -8,23 +8,41 @@ bun .maestro/upgrades/prepare-fixture.ts
 # Use the directory printed by the command.
 export OTA_FIXTURE_DIR=/tmp/anki-upgrades-...
 adb -s "$ANDROID_SERIAL" install "$OTA_FIXTURE_DIR/old.apk"
-bun run e2e .maestro/upgrades/ota-corrupted.yaml .maestro/upgrades/ota-success.yaml
+bun run e2e .maestro/upgrades/ota-corrupted.yaml
 ```
 
-Start each of these journeys from a clean `old.apk` install (restore the snapshot taken just after installing `old.apk`, or uninstall and install it again):
+The corruption check leaves automatic downloads disabled. The success check expects them enabled on first launch. Run the two flows separately and reinstall the fixture on the disposable emulator between them.
 
 ```sh
-# Automatic interface download and staged restart.
-bun run e2e .maestro/upgrades/ota-automatic.yaml
-
-# Installed APK update through the built-in updater and Android installer.
-bun run e2e .maestro/upgrades/apk-baseline.yaml .maestro/upgrades/apk-update.yaml
-
-# Rollback trial from a clean old.apk.
-OTA_FIXTURE_DIR="$OTA_FIXTURE_DIR/rollback" bun run e2e .maestro/upgrades/ota-rollback.yaml
+case "$ANDROID_SERIAL" in
+  emulator-*)
+    adb -s "$ANDROID_SERIAL" uninstall com.ankistreak.anime &&
+      adb -s "$ANDROID_SERIAL" install "$OTA_FIXTURE_DIR/old.apk" &&
+      bun run e2e .maestro/upgrades/ota-success.yaml
+    ;;
+  *) echo "Select a disposable emulator with ANDROID_SERIAL." >&2 ;;
+esac
 ```
 
-The order matters. Corruption leaves the original build installed; the good scenario upgrades it; restart the journey from the clean `old.apk` snapshot between scenarios.
+Start each remaining journey from a clean `old.apk` install. Restore a snapshot taken immediately after installation or uninstall and reinstall the fixture on the disposable emulator. Keep the two APK flows together so the update can verify the baseline settings and pinned widget.
+
+Automatic interface download and staged restart
+
+```sh
+bun run e2e .maestro/upgrades/ota-automatic.yaml
+```
+
+Installed APK update through the built-in updater and Android installer
+
+```sh
+bun run e2e .maestro/upgrades/apk-baseline.yaml .maestro/upgrades/apk-update.yaml
+```
+
+Rollback after a failed trial
+
+```sh
+OTA_FIXTURE_DIR="$OTA_FIXTURE_DIR/rollback" bun run e2e .maestro/upgrades/ota-rollback.yaml
+```
 
 Production defaults automatic downloads to enabled. Manual OTA and APK journeys turn automatic downloads off through the installed **Settings → App updates** switch before any manual check. Flows that could stage or offer the target package first switch the fixture to the corrupt feed before launch so startup cannot act on the real feed; once the switch is off they restore the real feed, and the manual APK journey switches to `apk` immediately before tapping **Check for updates**. The automatic journey starts from the production default, verifies it is enabled, disables it briefly for setup, explicitly enables it again and verifies cold-start staging; keep the emulator online on an unmetered network such as its default Wi-Fi. No fixture source patching changes the production default or update trust.
 

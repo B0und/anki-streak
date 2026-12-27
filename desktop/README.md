@@ -1,15 +1,17 @@
 # Anki Streak for Linux
 
-Run the app on KDE Plasma Wayland or Omarchy (Hyprland). The same Qt Quick
-card appears in the app and on the desktop, behind normal windows. Both use
-the Android widget’s portraits, palettes, translations and Rust study policy.
+Run the shared Native Shell (NSH) app and desktop widget on KDE Plasma Wayland
+or Omarchy (Hyprland). The Android and Linux interfaces come from the same TSX
+screens, Lingui catalogs and widget models. A Rust GTK 4 host connects those
+screens to AnkiConnect, the desktop widget and signed Linux updates. There is no
+Qt or handwritten C++.
 
 ## Build and install
 
-Install Bun, stable Rust with Cargo, a C++17 compiler, make, Qt 6 with qmake,
-Quick Controls, SVG and WebP support and LayerShellQt. On Arch the desktop packages
-are `base-devel qt6-base qt6-declarative qt6-imageformats qt6-svg layer-shell-qt ttf-roboto`.
-From the repository root run
+Install Bun, stable Rust with Cargo, pkg-config, GTK 4, Layer Shell for GTK 4,
+Pango, Cairo and the Roboto font. On Arch the desktop packages are
+`base-devel rust bun gtk4 gtk4-layer-shell pango cairo ttf-roboto`. From the
+repository root run
 
 ```sh
 bun install --frozen-lockfile
@@ -17,9 +19,16 @@ desktop/build.sh
 desktop/install.sh
 ```
 
-The installer copies the executable, icon and launcher into `~/.local`.
+The build prepares the generated NSH data, compiles the shared TSX app, bundles
+the Friends/Agent/update service and builds `desktop/build/anki-streak`. The
+installer copies the executable, 1024px icon and launcher into `~/.local`.
 Include `~/.local/bin` in your session PATH. To try the app without installing,
 run `desktop/build/anki-streak`.
+
+The desktop AR profiles are compiled into the binary from
+`modules/anki-activity/android/src/main/res/drawable-nodpi`. Keep Bun on the
+session PATH at runtime for the app-owned Friends, Agent and signed-update
+service.
 
 ## Connect and pin
 
@@ -31,13 +40,14 @@ run `desktop/build/anki-streak`.
    choose which decks count toward clearing the queue.
 3. Open **Widget**, choose a character and a layout for each size, and enable
    **Show on desktop** or run `anki-streak --widget`. Closing the window leaves
-   a pinned widget running.
-   Use Ctrl+Q to quit.
+   a pinned widget running. Use Ctrl+Q to quit.
 
 Hover over the pinned card and drag any of the four corner handles to resize
 it. Compact and Tall remember their sizes separately across restarts. Drag
 the middle to move the card within its display. It snaps near the edges.
-Click without dragging to reopen the app.
+Click without dragging to reopen the app. The widget is a Layer Shell bottom
+surface, so it sits above the wallpaper and behind normal windows. Use **Show
+Desktop** or minimize the windows above it to see it.
 
 In **Widget**, **Lock position** prevents both moving and resizing. Unlock it
 to use **Reset size** for the selected layout or **Reset position** to move
@@ -59,9 +69,11 @@ zone change, profile switch or manual **Refresh** forces a fresh read.
 If file watching is unavailable, the fallback reloads the history.
 
 Sync Anki on both devices to bring phone reviews to the desktop.
-The app stores preferences and a snapshot
-under `$XDG_CONFIG_HOME/AnkiStreak` (normally `~/.config/AnkiStreak`).
-English and Russian follow your system locale. Desktop notifications are
+The app stores preferences and a snapshot under
+`$XDG_CONFIG_HOME/AnkiStreak/desktop.json` (normally
+`~/.config/AnkiStreak/desktop.json`) and migrates the previous
+`anki-streak.conf` settings on first launch. English and Russian follow your
+system locale or the language selected in Settings. Desktop notifications are
 opt-in.
 
 ## Friends and Agent mode
@@ -78,6 +90,7 @@ Sharing follows the Anki profile active at sign-in. Switching profiles pauses
 reporting. Switch back to resume, or choose **Share this profile’s streak** in
 **Friends** to change the linked profile. Use the same button if you signed in
 before connecting Anki or upgraded from a version without profile linking.
+An expired or cleared session stops reporting immediately.
 
 Open **Agent mode** and sign in. A leaderboard profile is optional. Enable
 the session, pair your [MCP client](../README.md#agent-mode) and approve the
@@ -88,5 +101,6 @@ Hiding or minimizing the app ends the session even when the widget stays pinned.
 ## Updates
 
 **Settings → Updates** controls automatic downloads and lets you check manually.
+Checks run when the window opens and every five minutes while it stays open.
 Install a verified update and restart from this screen. The executable must be
 writable by your user. See [signed Linux releases](updates.md).

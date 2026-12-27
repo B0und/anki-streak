@@ -1,10 +1,10 @@
 import type { MessageDescriptor } from '@lingui/core';
-import { View, Text, computed, signal, cleanup, effect, reduceMotion, windowSize, token } from 'nsh';
+import { View, Text, computed, signal, cleanup, effect, reduceMotion, token } from 'nsh';
 import { msg, plural } from '@lingui/core/runtime-macro';
 import { historyWeeks, rolloverHour } from './generated/data';
-import { Laurels, ReviewStamp } from './art';
-import { colors as c, t, state, character, post, change, excludedCount, russian, activityMessage } from './store';
-import { Button, Label, Portrait, Pressable, display } from './ui';
+import { Icon, Laurels, ReviewStamp } from './art';
+import { colors as c, t, state, character, post, change, excludedCount, russian, activityMessage, desktop } from './store';
+import { contentWidth, Button, Label, Portrait, Pressable, display } from './ui';
 
 // Only Home can display a saved read. Other consumers still see the host's live status.
 const activity = computed(() => {
@@ -39,10 +39,12 @@ const metricMessages: MessageDescriptor[] = [
   msg`Cards today`, msg`New cards today`,
 ];
 
+const split = () => desktop && contentWidth() >= 700;
+const historyWidth = () => Math.min(contentWidth() - 40 - (split() ? 200 : 0), 26 + historyWeeks * 31);
 function History() {
   // Page insets, weekday labels and one gap per week.
   const side = computed(() => {
-    const width = Math.min(windowSize().width, 640) - 40 - 26 - historyWeeks * 3;
+    const width = (desktop ? historyWidth() : contentWidth() - 40) - 26 - historyWeeks * 3;
     return Math.max(1, Math.floor(width / historyWeeks));
   });
   const history = computed(() => activity().history);
@@ -140,9 +142,9 @@ function History() {
   );
 }
 
-const openLabel = () => t(msg`Open AnkiDroid`);
+const openLabel = () => t(desktop ? msg`Study now` : msg`Open AnkiDroid`);
 
-const portraitWidth = () => (Math.min(windowSize().width, 640) - 40) * 0.48;
+const portraitWidth = () => (contentWidth() - 40) * 0.48;
 
 function StreakMilestone() {
   const enabled = computed(() => {
@@ -201,11 +203,56 @@ export function Home() {
     dismissStudyDay();
     post(permission() ? 'permission' : 'open');
   }
-  const permission = () => activity().kind === 'permission';
+  const permission = () => !desktop && activity().kind === 'permission';
   const unavailable = () => ['missing', 'unsupported'].includes(activity().kind);
   const due = () => (activity().dueReviews ?? 0) > 0;
   const learn = () => (activity().newToday ?? 0) < Number(state().prefs.newTarget || 5);
   const mood = () => activity().today ? 'happy' : 'waiting';
+  if (desktop) {
+    return (
+      <View class="gap-5">
+        <View class="justify-center overflow-hidden rounded-(--radius-card) bg-hero px-6" style={{ height: Math.min(230, Math.max(176, contentWidth() * 0.27)) }}>
+          <View class="absolute -bottom-48 right-0 size-100 rounded-full border-[38px] border-primary/5" />
+          <Portrait drawable={character()[mood()]}
+            style={{ position: 'absolute', right: 12, bottom: 0, width: '45%', height: '98%' }} />
+          <View class="items-start gap-1">
+            <Text class="font-bold text-foreground" style={{ fontSize: 50 }}>{count(activity().today, 160)}</Text>
+            <Text class="mb-2 text-base font-bold text-foreground">{t(msg`Cards reviewed today`)}</Text>
+            <Button icon="play" primary label={openLabel()} tap={openAnki} />
+          </View>
+        </View>
+        <View class={split() ? 'flex-row items-start gap-6' : 'gap-5'}>
+        <View class={split() ? 'flex-1 gap-5 border-r border-border pr-5' : 'flex-row border-b border-border pb-5'}>
+          <Each of={['streak', 'new', 'reviews']} key={(id) => id}>
+            {(id) => (
+              <View class={split() ? 'gap-1' : id() === 'streak' ? 'flex-1 gap-1' : 'flex-1 gap-1 border-l border-border pl-4'}>
+                <View class="flex-row items-center gap-2">
+                  <Icon name={id() === 'streak' ? 'flame' : id() === 'new' ? 'sparkles' : 'layers'}
+                    size={16} color={token('primary')} />
+                  <Label value={id() === 'streak' ? t(msg`Day streak`) : id() === 'new' ? t(msg`New cards`) : t(msg`Reviews`)} />
+                </View>
+                <View class="flex-row items-baseline gap-1.5">
+                  <Text class="text-2xl font-bold text-foreground">
+                    {id() === 'streak' ? count(activity().streak, 0) : id() === 'new' ? count(activity().newToday, 305) : count(activity().today, 160)}
+                  </Text>
+                  <If when={id() !== 'streak'}>
+                    <Label value={'/ ' + (id() === 'new' ? state().prefs.newTarget : state().prefs.reviewTarget)} />
+                  </If>
+                </View>
+              </View>
+            )}
+          </Each>
+        </View>
+        <View style={{ width: historyWidth(), alignSelf: 'center' }}>
+          <History />
+        </View>
+        </View>
+        <If when={state().status || activity().kind === 'unavailable'}>
+          <Label value={state().status || t(msg`Open Anki with AnkiConnect enabled, then refresh.`)} />
+        </If>
+      </View>
+    );
+  }
   return (
     <View class="gap-3.5">
       <View class="min-h-52 justify-center overflow-hidden rounded-(--radius-card) bg-hero">
@@ -265,7 +312,11 @@ export function Home() {
             }
           >
             <View class="min-h-15 justify-center">
-              <Label value={activityMessage(activity().kind)} />
+              <Label
+                value={desktop
+                  ? t(msg`Open Anki with AnkiConnect enabled, then refresh.`)
+                  : activityMessage(activity().kind)}
+              />
             </View>
           </If>
         }
@@ -306,7 +357,11 @@ export function Home() {
       </View>
       <History />
       <If when={state().status || activity().kind === 'unavailable' || permission()}>
-        <Label value={state().status || activityMessage(activity().kind)} />
+        <Label
+          value={state().status || (desktop
+            ? t(msg`Open Anki with AnkiConnect enabled, then refresh.`)
+            : activityMessage(activity().kind))}
+        />
       </If>
     </View>
   );

@@ -57,7 +57,7 @@ async function credential(value: unknown, openUrl: (url: string) => void, signal
   }
 }
 
-export function createTransport(openUrl: (url: string) => void): Transport {
+export function createTransport(openUrl: (url: string) => void, onUnauthorized?: () => void): Transport {
   let token: string | null = null;
   let loaded = false;
   let pending: Awaited<ReturnType<typeof credential>> | undefined;
@@ -123,7 +123,10 @@ export function createTransport(openUrl: (url: string) => void): Transport {
             method, headers, body: JSON.stringify(body), redirect: 'error',
             signal: AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)]),
           });
-          if (response.status === 401 && auth === 'session' && current === token) await save(null);
+          if (response.status === 401 && auth === 'session' && current === token) {
+            await save(null);
+            onUnauthorized?.();
+          }
           return { status: response.status, body: await response.text() || null };
         } finally {
           requests.delete(requestId);

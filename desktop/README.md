@@ -25,7 +25,7 @@ installer copies the executable, 1024px icon and launcher into `~/.local`.
 Include `~/.local/bin` in your session PATH. To try the app without installing,
 run `desktop/build/anki-streak`.
 
-The desktop AR profiles are compiled into the binary from
+The character portrait assets are compiled into the binary from
 `modules/anki-activity/android/src/main/res/drawable-nodpi`. Keep Bun on the
 session PATH at runtime for the app-owned Friends, Agent and signed-update
 service.

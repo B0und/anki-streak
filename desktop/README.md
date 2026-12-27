@@ -50,9 +50,13 @@ The app does not edit your desktop configuration.
 Anki Streak reads study data through AnkiConnect. It watches the active
 collection and its write-ahead log for file changes without opening the
 database. After 30 seconds without further writes, it reloads history so
-a sync can fill in earlier days. A 15-minute fallback checks for profile
-changes and reconnects, and also works when file watching is unavailable.
-**Refresh** reloads immediately.
+a sync can fill in earlier days. A 15-minute fallback checks for reconnects,
+profile switches and changes to either file’s size or modification time.
+
+When the collection stays unchanged, the app reuses completed days across
+hour changes until the 4 AM study-day boundary. A clock adjustment, time
+zone change, profile switch or manual **Refresh** forces a fresh read.
+If file watching is unavailable, the fallback reloads the history.
 
 Sync Anki on both devices to bring phone reviews to the desktop.
 The app stores preferences and a snapshot

@@ -152,6 +152,9 @@ struct RefreshSnapshot {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RefreshHistory {
+    // Only adapters that verified the collection has not changed may opt in.
+    #[serde(default)]
+    unchanged: bool,
     #[serde(default, deserialize_with = "present")]
     saved: Option<String>,
     #[serde(default, deserialize_with = "present")]
@@ -329,27 +332,19 @@ fn saved_days(saved: &SavedHistory) -> Option<Vec<i64>> {
     }
 }
 
-fn saved_history_days(saved: &str, current: &Clock) -> Option<Vec<i64>> {
-    let saved = decode_saved_history(saved)?;
-    if !same_clock(&saved.clock, current) {
-        return None;
-    }
-    saved_days(&saved)
-}
-
 fn bucket(clock: &Clock) -> f64 {
     ((clock.at as f64 + clock.offset as f64) / HOUR_MS).floor()
 }
 
-fn same_hour(candidate: &Clock, current: &Clock) -> bool {
+fn continuous_clock(candidate: &Clock, current: &Clock) -> bool {
     current.at >= candidate.at
         && current.zone == candidate.zone
         && current.offset == candidate.offset
-        && bucket(candidate) == bucket(current)
+        && candidate.changes == current.changes
 }
 
 fn same_clock(candidate: &Clock, current: &Clock) -> bool {
-    same_hour(candidate, current) && candidate.changes == current.changes
+    continuous_clock(candidate, current) && bucket(candidate) == bucket(current)
 }
 
 fn valid_goal(value: &str) -> Option<i64> {
@@ -407,13 +402,19 @@ fn chosen_history(input: &RefreshRequest, current: &Clock) -> Option<Vec<i64>> {
             None
         };
     }
-    if input.force || input.history.saved.is_none() {
+    if input.force {
         return None;
     }
-    saved_history_days(
-        input.history.saved.as_ref().expect("saved checked above"),
-        current,
-    )
+    let saved = decode_saved_history(input.history.saved.as_deref()?)?;
+    let valid = if input.history.unchanged {
+        continuous_clock(&saved.clock, current) && local_day(&saved.clock)? == local_day(current)?
+    } else {
+        same_clock(&saved.clock, current)
+    };
+    if !valid {
+        return None;
+    }
+    saved_days(&saved)
 }
 
 fn stale_read(input: &EvaluatedRead) -> bool {
@@ -434,7 +435,7 @@ fn loading_plan(reread: &'static str) -> R<String> {
 }
 
 // JavaScript Date UTC getters for a millisecond timestamp, or None for Invalid Date.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct DateParts {
     year: i64,
     month: i64,

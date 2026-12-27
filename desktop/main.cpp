@@ -28,18 +28,17 @@ static QJsonObject evaluate(const QJsonObject &request) {
     return result;
 }
 
-static QJsonObject refreshStudy(QJsonObject prefs, QString saved, bool force, QString profile) {
+static QJsonObject refreshStudy(QJsonObject prefs, QString saved, bool force, QString profile, QJsonObject revision) {
     QJsonObject decks;
-    QString collection;
     try {
-        auto result = evaluate(readAnki(prefs, saved, force, decks, profile, collection));
+        auto result = evaluate(readAnki(prefs, saved, force, decks, profile, revision));
         if (result["kind"] == "loading")
-            result = evaluate(readAnki(prefs, saved, true, decks, profile, collection));
+            result = evaluate(readAnki(prefs, saved, true, decks, profile, revision));
         if (result["kind"] == "ready") {
             prefs.remove("excluded");
             result["progress"] = evaluate({{"phase", "progress"}, {"activity", result}, {"prefs", prefs}});
         }
-        result.insert("collection", collection);
+        result.insert("revision", revision);
         result.insert("decks", decks);
         result.insert("profile", profile);
         return result;
@@ -57,7 +56,7 @@ class Desktop : public QObject {
     QJsonObject current;
     bool pending = false;
     QFileSystemWatcher changes;
-    bool historyDirty = true;
+    QJsonObject revision;
 
     void watchCollection(const QString &path) {
         if (path.isEmpty()) return;
@@ -72,7 +71,7 @@ class Desktop : public QObject {
   public:
     Desktop() {
         auto invalidate = [this] {
-            historyDirty = true;
+            revision = {};
             emit collectionChanged();
         };
         connect(&changes, &QFileSystemWatcher::fileChanged, this, invalidate);
@@ -89,10 +88,13 @@ class Desktop : public QObject {
             } catch (...) {
                 result.insert("kind", "unavailable");
             }
-            const auto collection = result.take("collection").toString();
+            const auto observed = result.take("revision").toObject();
+            const auto collection = observed["path"].toString();
             watchCollection(collection);
-            if (result["kind"] != "ready" || !changes.files().contains(collection))
-                historyDirty = true;
+            if (result["kind"] == "ready" && changes.files().contains(collection))
+                revision = observed;
+            else
+                revision = {};
             const auto policy = result.take("policy").toObject();
             if (policy.contains("snapshot")) {
                 const auto profile = result.value("profile").toString();
@@ -141,9 +143,8 @@ class Desktop : public QObject {
             return;
         }
         current = prefs;
-        watcher.setFuture(QtConcurrent::run(refreshStudy, prefs, settings.value("snapshot").toString(), force || historyDirty,
-                                            settings.value("profile").toString()));
-        historyDirty = false;
+        watcher.setFuture(QtConcurrent::run(refreshStudy, prefs, settings.value("snapshot").toString(), force,
+                                            settings.value("profile").toString(), revision));
     }
   public slots:
     void activate(bool widget) { emit requested(widget); }

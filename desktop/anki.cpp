@@ -10,6 +10,7 @@
 #include <QNetworkReply>
 #include <QTimeZone>
 #include <stdexcept>
+#include <time.h>
 
 namespace {
 QJsonObject action(const QString &name, const QJsonObject &params = {}) {
@@ -64,14 +65,21 @@ QJsonObject queries() {
 
 QJsonObject studyClock() {
     const auto now = QDateTime::currentDateTime();
+    // CLOCK_BOOTTIME includes suspend. A wall-clock step changes the estimated boot time.
+    timespec elapsed{};
+    clock_gettime(CLOCK_BOOTTIME, &elapsed);
+    const auto boot = now.toMSecsSinceEpoch() - elapsed.tv_sec * 1000 - elapsed.tv_nsec / 1000000;
+    static auto reference = boot;
+    if (qAbs(boot - reference) > 2000)
+        reference = boot;
     return {{"at", now.toMSecsSinceEpoch()},
             {"offset", now.offsetFromUtc() * 1000},
             {"zone", QString::fromUtf8(QTimeZone::systemTimeZoneId())},
-            {"changes", 0}};
+            {"changes", reference}};
 }
 
 QJsonObject readAnki(const QJsonObject &prefs, const QString &saved, bool force, QJsonObject &decks,
-                     QString &profile, QString &collection) {
+                     QString &profile, QJsonObject &revision) {
     static const auto policy = queries();
     const auto excluded = prefs["excluded"].toArray();
     auto settings = prefs;
@@ -89,14 +97,23 @@ QJsonObject readAnki(const QJsonObject &prefs, const QString &saved, bool force,
         force = true;
         settings.remove("lastNotificationDay");
     }
-    // Only watch filesystem notifications. All study data comes from AnkiConnect.
+    // Check metadata as well as notifications, without opening Anki's database.
+    const auto previous = revision;
+    revision = {};
     try {
         const auto media = batch({action("getMediaDirPath")}).first().toString();
-        if (QFileInfo(media).isAbsolute())
-            collection = QFileInfo(media).absolutePath() + "/collection.anki2";
+        if (QFileInfo(media).isAbsolute()) {
+            const auto path = QFileInfo(media).absolutePath() + "/collection.anki2";
+            const QFileInfo database(path), wal(path + "-wal");
+            if (database.isFile()) {
+                revision = {{"path", path}, {"modified", database.lastModified().toMSecsSinceEpoch()},
+                            {"size", database.size()}, {"walModified", wal.lastModified().toMSecsSinceEpoch()},
+                            {"walSize", wal.size()}};
+            }
+        }
     } catch (const std::exception &) {
         // Older providers can still refresh on demand and on the safety timer.
-        collection.clear();
+        revision = {};
     }
     const auto names = info[1].toObject();
     QStringList active;
@@ -121,7 +138,7 @@ QJsonObject readAnki(const QJsonObject &prefs, const QString &saved, bool force,
             queries.append(findCards(policy["ratedDaysAgoPrefix"].toString() + QString::number(day)));
         return queries;
     };
-    const bool live = force || collection.isEmpty() || saved.isEmpty();
+    const bool live = force || revision.isEmpty() || revision != previous || saved.isEmpty();
     const auto replies = batch(actions);
     QJsonObject observed{{"today", count(replies[0])},
                          {"newToday", count(replies[1])},
@@ -146,6 +163,7 @@ QJsonObject readAnki(const QJsonObject &prefs, const QString &saved, bool force,
         history["live"] = days;
     } else {
         history["saved"] = saved;
+        history["unchanged"] = true;
     }
     if (batch({action("getActiveProfile")}).first().toString() != activeProfile)
         throw std::runtime_error("Anki profile changed during refresh");

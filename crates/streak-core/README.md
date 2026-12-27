@@ -6,6 +6,10 @@ offset in milliseconds and zone change counter), settings and observations.
 
 - `refresh` compares the start and end of a read. Pass completed days newest
   first, extending through the first gap, or the previous saved snapshot.
+  Saved history normally expires at the next local hour. An adapter that
+  verifies the same collection is unchanged can set `history.unchanged`
+  with `history.saved` to reuse completed days within the same study day.
+  This does not extend the lifetime of current counts or event snapshots.
 - `progress` computes quests, awards and milestone progress from activity and
   preferences without issuing rewards or fetching history.
 - `fallback` retains a valid streak on failure. Event reads may reuse a current

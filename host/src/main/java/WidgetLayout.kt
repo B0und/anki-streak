@@ -107,7 +107,6 @@ private fun WidgetCard.summary() {
         metric(secondary, accent, when { short -> WidgetLayoutModel.secondarySizeShort; narrow -> WidgetLayoutModel.secondarySizeNarrow; else -> WidgetLayoutModel.secondarySize },
           base.padding(top=(if(short) WidgetLayoutModel.secondaryTopShort else WidgetLayoutModel.secondaryTop).dp), bold=true, lines=if(short) 1 else 2, rail=margin)
       }
-      if (layout == "current") metric(averages, muted, WidgetLayoutModel.averagesSize, base.padding(top=(if(short) WidgetLayoutModel.averagesTopShort else WidgetLayoutModel.averagesTop).dp),rail=margin)
     }
   }
 }

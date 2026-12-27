@@ -69,15 +69,12 @@ export const widgetLayout = {
   unreadyMessageStart: 8,
   unreadyMessageLines: 3,
 
-  // Summary stack: streak or review count, caption, quest pips and averages.
+  // Summary stack: streak or review count, caption and quest pips.
   secondarySizeShort: 11,
   secondarySizeNarrow: 14,
   secondarySize: 18,
   secondaryTopShort: 4,
   secondaryTop: 12,
-  averagesSize: 10,
-  averagesTopShort: 0,
-  averagesTop: 4,
   questRowTopShort: 4,
   questRowTop: 7,
   questSegmentMin: 6,

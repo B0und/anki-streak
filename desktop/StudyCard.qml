@@ -17,7 +17,6 @@ Item {
     readonly property var summary: labels.summary[quests ? "quests" : first ? "first" : pulse ? "pulse" : week ? "week" : "default"]
     readonly property color ink: pulse ? theme.pulse.hero : theme.accent
     readonly property var metrics: catalog.widgetLayout
-    readonly property bool daily: ready && !prefs.tall && layout === "current"
     readonly property bool week: ready && prefs.tall && layout === "current"
     // Logical Android sizes for the reference Compact and Tall cards.
     readonly property real unit: prefs.tall ? Math.min(width / 356, height / 210)
@@ -91,10 +90,9 @@ Item {
         readonly property real groupHeight: count.font.pixelSize + caption.font.pixelSize * card.metrics.captionHeightFactor
         readonly property real detailHeight: detail.visible
             ? detail.height + (card.week ? card.metrics.weekGap : card.metrics.secondaryTop) * card.unit : 0
-        readonly property real averagesHeight: averages.visible ? averages.height + card.metrics.averagesTop * card.unit : 0
         Metric {
             id: count
-            y: (parent.height - parent.groupHeight - parent.detailHeight - parent.averagesHeight) / 2 - (card.week ? card.metrics.weekAreaGap * card.unit : 0)
+            y: (parent.height - parent.groupHeight - parent.detailHeight) / 2 - (card.week ? card.metrics.weekAreaGap * card.unit : 0)
             color: card.pulse ? card.ink : "#fffdf8"
             font.pixelSize: Math.min((card.prefs.tall ? card.metrics.numberMaxTall : card.metrics.numberMaxCompact) * card.unit,
                                      parent.height * (card.pulse ? card.metrics.pulseFontHeightFactor : card.metrics.valueHeightFactor))
@@ -117,13 +115,6 @@ Item {
             font.bold: true
             text: card.ready ? card.summary.secondary.replace("{today}", card.study.today).replace("{streak}", card.study.streak)
                 : card.study.streak !== undefined ? labels.widgetStreak.replace("{count}", card.study.streak) : ""
-        }
-        Metric {
-            id: averages
-            visible: card.daily
-            y: detail.y + detail.height + card.metrics.averagesTop * card.unit
-            font.pixelSize: card.metrics.averagesSize * card.unit
-            text: card.daily ? labels.widgetAverages.replace("{reviews}", card.study.dailyReviewed).replace("{learned}", card.study.dailyLearned) : ""
         }
     }
     Rectangle {

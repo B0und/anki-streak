@@ -8,10 +8,6 @@ msgid "{count}-day streak"
 msgstr "Дней подряд: {count}"
 
 #: src/widgetMessages.ts
-msgid "{reviews} reviews · {learned} new per day"
-msgstr "{reviews} повторов · {learned} новых в день"
-
-#: src/widgetMessages.ts
 msgid "avg. new"
 msgstr "ср. новые"
 

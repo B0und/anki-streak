@@ -17,7 +17,6 @@ export const widgetMessages = {
   shortStreak: msg`Streak`,
   shortReviews: msg`Cards`,
   newCards: msg`New`,
-  widgetAverages: msg`${{ reviews: '{reviews}' }} reviews · ${{ learned: '{learned}' }} new per day`,
   refreshing: msg`Refreshing…`,
   reviewsUnavailable: msg`Reviews unavailable`,
   connectWidget: msg`Open Anki Streak to connect`,

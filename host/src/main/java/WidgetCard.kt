@@ -55,7 +55,6 @@ internal data class WidgetCard(
   val secondary = summary.getString("secondary").replace("{today}", today.toString()).replace("{streak}", streak.toString())
   val reviews = data.optInt("dailyReviewed").toString()
   val newCards = data.optInt("dailyLearned").toString()
-  val averages = label("widgetAverages").replace("{reviews}",reviews).replace("{learned}",newCards)
   val numberMax = when {
     tall && narrow -> WidgetLayoutModel.numberMaxTallNarrow
     tall -> WidgetLayoutModel.numberMaxTall

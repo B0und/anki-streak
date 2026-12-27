@@ -87,7 +87,7 @@ export function createImages(origin: string, ask: (event: string, payload: objec
     }
     const waiting = staged.get(command.waiting);
     const happy = staged.get(command.happy ?? command.waiting);
-    if (!waiting || !happy || characters().length >= agentPolicy.maxCharacters) throw new Error('Cannot save portrait');
+    if (!waiting || !happy) throw new Error('Cannot save portrait');
     const id = 'custom-' + randomBytes(16).toString('hex');
     const item = { id, name: command.name, palette: command.palette, waitingAspect: aspect(waiting), happyAspect: aspect(happy) };
     mkdirSync(root, { recursive: true, mode: 0o700 });

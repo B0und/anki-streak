@@ -77,7 +77,7 @@ Give your agent access to the artwork, or ask it to generate the images if it ha
 
 You can use one image for both moods. Use a PNG, JPEG or WebP up to 2 MiB with each side between 64 and 2048 pixels. The client needs to be able to upload files and download previews. The phone renders previews with sample numbers. Creating a character saves it in **Widget → Character** without changing the active widget.
 
-The phone stores up to 20 custom characters privately, with the longest edge scaled to at most 384 pixels. Choose a built-in palette for the colors and launcher icon. The relay streams the images without saving them. Each session allows four portrait uploads. See the [Agent mode protocol](docs/agent-mode.md).
+The device stores custom characters privately, with the longest edge scaled to at most 384 pixels. Choose a built-in palette for the colors and launcher icon. There is no limit on how many custom characters you can save or the length of their names. The relay streams the images without saving them. Each session allows four portrait uploads. See the [Agent mode protocol](docs/agent-mode.md).
 
 ## Update the app
 

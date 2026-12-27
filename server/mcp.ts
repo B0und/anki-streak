@@ -42,7 +42,7 @@ export const serveMcp = Effect.fn('serveMcp')(function*<Result>(request: Request
     inputSchema: z.strictObject({}), annotations: { readOnlyHint: true },
   }, () => ({ content: [{ type: 'text', text: JSON.stringify({
     formats: ['PNG', 'JPEG', 'WebP'], edgePixels: [agentPolicy.minEdge, agentPolicy.maxEdge], maxBytesPerImage: agentPolicy.maxPortraitBytes,
-    palettes: themeOrder, maxUploadsPerSession: agentPolicy.maxUploadsPerSession, maxCharacters: agentPolicy.maxCharacters,
+    palettes: themeOrder, maxUploadsPerSession: agentPolicy.maxUploadsPerSession,
     instructions: 'Prepare one image or two moods. Use begin_character_upload once per image, then PUT raw bytes with Content-Length within 60 seconds. Keep the returned asset ID. Check status again after each transfer. Create with waiting and optionally happy asset IDs. Preview uses fictional study data.',
   }) }] }));
   server.registerTool('begin_character_upload', {
@@ -51,7 +51,7 @@ export const serveMcp = Effect.fn('serveMcp')(function*<Result>(request: Request
   }, (args) => call('begin_character_upload', args));
   server.registerTool('create_character', {
     description: 'Save a character using staged asset IDs. Omit happy to reuse waiting. Returns the new theme ID without activating it.',
-    inputSchema: z.strictObject({ ...mutation, name: z.string().trim().min(1).max(agentPolicy.maxCharacterName), palette: z.enum(themeOrder), waiting: asset, happy: asset.optional() }),
+    inputSchema: z.strictObject({ ...mutation, name: z.string().trim().min(1), palette: z.enum(themeOrder), waiting: asset, happy: asset.optional() }),
   }, (args) => call('create_character', args));
   server.registerTool('preview_widget', {
     description: 'Render the proposed theme with sample statistics. GET the single-use PNG URL immediately.',

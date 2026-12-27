@@ -150,7 +150,7 @@ internal object CustomCharacters {
 
   suspend fun create(context: Context, session: String, name: String, palette: String,
     waiting: String, happy: String?, valid: () -> Boolean): JSONObject = withContext(Dispatchers.IO) {
-    require(name.isNotBlank() && name.length <= CHARACTER_NAME_LIMIT && WidgetTheme.entries.any { it.id == palette })
+    require(name.isNotBlank() && WidgetTheme.entries.any { it.id == palette })
     val id = "custom-" + UUID.randomUUID().toString().replace("-", "")
     val dir = staging(context, session)
     val pending = File(dir, id)
@@ -168,7 +168,7 @@ internal object CustomCharacters {
         .put("waitingAspect", copy(waiting, "waiting")).put("happyAspect", copy(happy ?: waiting, "happy"))
       File(pending, "info.json").writeText(item.toString())
       withContext(Dispatchers.Main.immediate) {
-        check(list(context).length() < CHARACTER_LIMIT && valid())
+        check(valid())
         check(pending.renameTo(File(root(context), id)))
       }
       File(dir, waiting).delete()

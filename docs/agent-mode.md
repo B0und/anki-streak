@@ -60,7 +60,7 @@ HTTP 401 requires account sign-in. HTTP 410 ends only the editing session. A fai
 
 ## Images and storage
 
-[Portraits](../src/agentPolicy.ts) can be PNG, JPEG, or WebP up to 2 MiB, with each side between 64 and 2048 pixels. The device allows four uploads per session. [Android](../host/src/main/java/CustomCharacters.kt) and [Linux](../desktop/images.ts) re-encode images with a maximum edge of 384 pixels and save them privately. The catalog holds 20 custom characters. There is no removal control, and the device checks capacity at creation time.
+[Portraits](../src/agentPolicy.ts) can be PNG, JPEG, or WebP up to 2 MiB, with each side between 64 and 2048 pixels. The device allows four uploads per session. [Android](../host/src/main/java/CustomCharacters.kt) and [Linux](../desktop/images.ts) re-encode images with a maximum edge of 384 pixels and save them privately. There is no limit on the number of saved custom characters or the length of their names. There is no removal control.
 
 The [transfer service](../server/agentTransfers.ts) streams one transfer per session and up to eight across the server. Each endpoint works once. Keep transfer URLs out of chat and logs. A transfer expires after 60 seconds. The device has another five seconds to acknowledge it. Preview PNGs cannot exceed 1 MiB.
 

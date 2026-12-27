@@ -6,8 +6,6 @@ export const agentPolicy = {
   maxEdge: 2048,
   storedEdge: 384,
   maxUploadsPerSession: 4,
-  maxCharacters: 20,
-  maxCharacterName: 40,
   pairingMs: 5 * 60_000,
   inactivityMs: 15 * 60_000,
   transferMs: 60_000,

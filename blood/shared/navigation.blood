@@ -215,6 +215,12 @@ fn commit_goals(mut s: Model, mut cmds: ui.Cmds<Msg>) {
     timeout(mut s, mut cmds)
 }
 
+@derive(std.Json)
+struct ProfileDraft {
+    profile: str
+    sharing: bool
+}
+
 /// Keep an Android recreation local to this screen. The durable snapshot
 /// always comes from the store. A session never contains a credential.
 @derive(std.Json)
@@ -229,14 +235,18 @@ struct Session {
     medal: u64 = 0
     selected: i64
     discard: i64
+    profile: Option<ProfileDraft> = .None
 }
 
 pub fn session(s: Model) -> str {
     let selected = if s.selected_day is .Some(n) { n.to_i64() } else { -1 }
     let discard = if s.discard is .Some(to) { page_id(to).to_i64() } else { -1 }
+    let profile: Option<ProfileDraft> = if s.page is .Profile {
+        .Some(ProfileDraft { profile: s.friends.profile.clone(), sharing: s.friends.sharing })
+    } else { .None }
     std.json.encode(Session {
         page: page_id(s.page), parent: page_id(s.parent), goal: s.editing, draft: s.draft.clone()
-        text: s.editor.value.clone(), anchor: s.editor.selection.anchor, caret: s.editor.selection.caret, medal: s.medal, selected, discard
+        text: s.editor.value.clone(), anchor: s.editor.selection.anchor, caret: s.editor.selection.caret, medal: s.medal, selected, discard, profile
     })
 }
 
@@ -245,6 +255,13 @@ pub fn restore_session(mut s: Model, json: str) {
     if r.page >= PAGES.len() || (r.parent >= 5 && r.parent != 10 && r.parent != page_id(.Celebrations)) || r.goal > 2 { return }
     enter(mut s, PAGES[r.page])
     s.parent = PAGES[r.parent]
+    if s.page is .Profile {
+        if !s.friends.account { return enter(mut s, .Friends) }
+        // A text-only session predates the sharing choice. Reload before allowing a save.
+        let .Some(draft) = r.profile else { return enter(mut s, .Friends) }
+        s.friends.profile = draft.profile
+        s.friends.sharing = draft.sharing
+    }
     if s.page is .Award {
         if r.medal < 4 && s.prefs.awards.contains(AWARDS[r.medal]) { s.medal = r.medal }
         else { enter(mut s, .Progress) }

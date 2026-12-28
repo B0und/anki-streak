@@ -42,6 +42,8 @@ priv fn routes(platform: Platform, width: f32, height: f32) needs { std.r#test.A
         }
         let restored = create(platform)
         restored.prefs = s.prefs.clone()
+        restored.friends.social = s.friends.social
+        restored.friends.account = s.friends.account
         restore_session(mut restored, session(s))
         assert restored.page == s.page && restored.parent == s.parent
         for _ in 0..4 {
@@ -166,4 +168,64 @@ test "generated goal saves, discards, undos and notice timeouts agree with durab
         assert targets(s.prefs) == committed && targets(load_prefs("", durable)) == committed
         assert s.undo == previous && s.notice_id == id
     }
+}
+
+priv fn profile_start(profile: str, shared: str) -> Model {
+    let s = create(.Android)
+    let prefs = Prefs { profile: profile.clone(), sharedProfile: shared.clone() }
+    let settings = std.json.encode(std.json.encode(prefs))
+    app_step(mut s, .Host("{\"event\":\"start\",\"social\":true,\"account\":true,\"settings\":$settings}"))
+    let _ = take_requests(mut s)
+    move s
+}
+
+priv fn profile_session(shared: str, toggle: bool) -> str {
+    let s = profile_start("Study", shared)
+    app_step(mut s, .Go(.Friends))
+    let id = s.friends.id
+    host_response(mut s, id, r#"{"asOf":1000,"me":{"name":"Alice","sharing":true,"report":null},"friends":[]}"#)
+    app_step(mut s, .Go(.Profile))
+    app_step(mut s, .Text("Alicia"))
+    if toggle { app_step(mut s, .Social(.Toggle)) }
+    session(s)
+}
+
+test "recreated Friends profile submits the edited name and chosen sharing state" {
+    for shared in ["Study", ""] {
+        for toggle in [false, true] {
+            let saved = profile_session(shared, toggle)
+            assert !saved.contains("Alice")
+            let s = profile_start("Study", shared)
+            restore_session(mut s, saved)
+            let sharing = (shared == "Study") != toggle
+            app_step(mut s, .Submit)
+            assert s.requests.len() == 1
+            let call = std.json.decode<HttpRequest>(s.requests[0].body)?
+            assert call.method == "PUT" && call.path == "/v1/profile"
+            assert call.body == "{\"name\":\"Alicia\",\"sharing\":$sharing}"
+        }
+    }
+}
+
+test "recreation cannot retarget sharing to a different Anki profile" {
+    let s = profile_start("Other", "Study")
+    restore_session(mut s, profile_session("Study", false))
+    app_step(mut s, .Submit)
+    assert s.requests.is_empty() && !s.friends.failure.is_empty()
+    assert !s.friends.sharing && s.friends.profile == "Other"
+}
+
+test "a Friends profile draft cannot carry sharing through sign-out" {
+    let s = create(.Android)
+    app_step(mut s, .Host(r#"{"event":"start","social":true,"account":false}"#))
+    restore_session(mut s, profile_session("Study", false))
+    assert s.page is .Friends && s.editor.value.is_empty() && !s.friends.sharing
+}
+
+test "text-only profile sessions reload Friends before saving" {
+    let s = profile_start("Study", "Study")
+    let old = r#"{"page":8,"parent":3,"goal":0,"draft":{},"text":"Alice","anchor":5,"caret":5,"selected":-1,"discard":-1}"#
+    restore_session(mut s, old)
+    app_step(mut s, .Submit)
+    assert s.page is .Friends && s.friends.op is .Board
 }

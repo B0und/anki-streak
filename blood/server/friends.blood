@@ -121,7 +121,7 @@ priv fn friend_invitation(mut limit: FriendLimit, r: Request, route: FriendRoute
         let .Some(invite) = find_invite(r.account, code, now).query_opt<FriendInvite>()? else {
             return friend_error(r, 404, "NotFound")
         }
-        if !invite.accepted { return answer(r, 200, "{\"name\":${quote(invite.name)}}") }
+        if !invite.accepted { return answer(r, 200, "{\"name\":${quote(profile_label(invite.name))}}") }
         if !include { return friend_error(r, 404, "NotFound") }
         return friends_board(r, now)?
     }

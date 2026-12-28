@@ -27,8 +27,8 @@ fn profile_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
         if !profile.is_empty() { label(mut v, "anki", profile, p.accent, 15.0, true) }
         label(mut v, "privacy", tr(s, "Friends can see a shared streak. Your review history stays on this device.",
             "Друзья увидят вашу серию. История занятий останется на устройстве."), p.muted, 14.0)
-        let editing = if s.friends.board is .Some(b) { b.me.is_some() } else { false }
-        let title = if editing { tr(s, "Save profile", "Сохранить профиль") } else { tr(s, "Create profile", "Создать профиль") }
+        let creating = if s.friends.board is .Some(b) { b.me.is_none() } else { false }
+        let title = if creating { tr(s, "Create profile", "Создать профиль") } else { tr(s, "Save profile", "Сохранить профиль") }
         if s.friends.id == 0 { action_button(mut v, p, "save", title, .Social(.Save), true) }
     }
 }

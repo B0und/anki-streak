@@ -63,6 +63,18 @@ priv struct ProfileRow {
     observedAt: Option<i64>
 }
 
+// Older profiles allowed controls and invisible formatting. Repair only the
+// response so the owner can still open the board and choose a new name.
+fn profile_label(name: str) -> str {
+    if streak.core.display_name(name) { return name.clone() }
+    let label = ""
+    for c: u32 in name.chars() {
+        if streak.core.safe_label_char(c) { std.text.push_char(mut label, std.text.Char(c)) } else { label.push(" ") }
+    }
+    let trimmed = label.trim()
+    if streak.core.display_name(trimmed) { trimmed } else { "?" }
+}
+
 fn friends_board(r: Request, now: i64) -> Answer needs { sql.Db } fails { sql.Error } {
     let account = r.account
     let rows = sql"""
@@ -81,9 +93,9 @@ fn friends_board(r: Request, now: i64) -> Answer needs { sql.Db } fails { sql.Er
             report = .Some(FriendReport { streak, observedAt })
         }
         if row.id == account {
-            board.me = .Some(OwnProfile { name: row.name.clone(), sharing: row.sharing, report })
+            board.me = .Some(OwnProfile { name: profile_label(row.name), sharing: row.sharing, report })
         } else {
-            board.friends.push(FriendProfile { id: row.id.clone(), name: row.name.clone(), report })
+            board.friends.push(FriendProfile { id: row.id.clone(), name: profile_label(row.name), report })
         }
     }
     answer(r, 200, std.json.encode(board))

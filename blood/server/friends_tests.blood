@@ -179,3 +179,32 @@ test "Friends rate limits are independent by remote and user and reset at one mi
         let _ = friend_call(mut state, "alice", "POST", "friends/invite", 409, "", 1_060_000)?
     }
 }
+
+test "legacy SQLite names remain readable on both boards and invitation previews" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        setup_accounts()?
+        let state = Friends {}
+        let legacy = "Alice 👩‍💻\nA"
+        let visible = "Alice 👩 💻 A"
+        let _ = sql"""
+            INSERT INTO profile (id, name, sharing, streak, observedAt)
+            VALUES ('alice', $legacy, 1, 9, 900000), ('bob', 'Bob', 0, NULL, NULL),
+                ('carol', char(8205, 8238), 0, NULL, NULL)
+        """.exec()?
+        init_friends()?
+        assert (read_board(mut state, "carol")?).me is .Some(hidden) && hidden.name == "?"
+        let alice = read_board(mut state, "alice")?
+        assert alice.me is .Some(me) && streak.core.display_name(me.name) && me.name == visible
+        let invite = friend_call(mut state, "alice", "POST", "friends/invite", 200)?
+        let preview = friend_call(mut state, "bob", "POST", "friends/preview", 200, invite.body)?
+        assert text_field(as_object(preview.body), "name") == visible
+        let _ = friend_call(mut state, "bob", "POST", "friends/accept", 200, invite.body)?
+        let bob = read_board(mut state, "bob")?
+        assert bob.friends.len() == 1 && bob.friends[0].name == visible && bob.friends[0].id == "alice"
+        assert bob.friends[0].report is .Some(r) && r.streak == 9
+        let _ = friend_call(mut state, "alice", "PUT", "profile", 400, "{\"name\":${quote(legacy)},\"sharing\":true}")?
+        assert sql"SELECT name FROM profile WHERE id = 'alice'".scalar<str>()? == legacy
+        let _ = friend_call(mut state, "alice", "PUT", "profile", 200, r#"{"name":"Alice","sharing":true}"#)?
+        assert (read_board(mut state, "bob")?).friends[0].name == "Alice"
+    }
+}

@@ -141,6 +141,8 @@ struct Friends {
     account: bool = false
     id: u64 = 0
     op: FriendsOp = .Idle
+    reload_board: bool = false
+    sharing_update: str = ""
     report_id: u64 = 0
     reported: i64 = -1
     sending: i64 = -1

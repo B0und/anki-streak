@@ -9,6 +9,7 @@ fn current_report(s: Model) -> Option<StreakReport> {
 
 fn report_activity(mut s: Model) {
     if !s.friends.social || !s.friends.account || s.widget_only || s.background
+        || (s.friends.op is .Update && s.friends.sharing_update.is_empty())
         || s.friends.report_id != 0 || s.prefs.sharedProfile != s.prefs.profile { return }
     let .Some(r) = current_report(s) else { return }
     if r.observedAt <= s.friends.reported { return }
@@ -47,11 +48,16 @@ fn expire_account(mut s: Model) { clear_account(mut s, true) }
 
 fn report_reply(mut s: Model, data: std.json.Value) {
     s.friends.report_id = 0
+    let sent = std.mem.replace(mut s.friends.sending, -1)
     let status = integer(data, "status", 0)
     if status == 401 { return expire_account(mut s) }
+    if s.prefs.sharedProfile.is_empty() || s.prefs.sharedProfile != s.prefs.profile { return }
     if status >= 200 && status < 300 && string(data, "error").is_empty() {
-        s.friends.reported = s.friends.sending
-        if s.page is .Leaders { load_board(mut s) }
+        s.friends.reported = std.num.max(s.friends.reported, sent)
+        if s.page is .Leaders {
+            if s.friends.op is .Board { s.friends.reload_board = true }
+            else { load_board(mut s) }
+        }
         report_activity(mut s)
     }
 }
@@ -94,6 +100,7 @@ fn save_profile(mut s: Model) {
         body.push(",\"report\":${std.json.encode(r)}")
     }
     body.push("}")
+    s.friends.sharing_update = if share { s.friends.profile.clone() } else { "" }
     start_social(mut s, .Update, "PUT", "/v1/profile", body)
 }
 
@@ -204,23 +211,42 @@ fn service_error(s: Model, op: FriendsOp, status: i64, error: str) -> str {
     tr(s, "Couldn’t reach Friends. Try again.", "Не удалось связаться с сервисом. Повторите попытку.")
 }
 
+fn reset_reporting(mut s: Model) {
+    s.prefs.sharedProfile = ""
+    s.friends.report_id = 0
+    s.friends.sending = -1
+    s.friends.reported = -1
+}
+
+fn preview_pending(mut s: Model) {
+    if !(s.page is .Friends) || s.friends.pending.is_empty() || s.background { return }
+    let .Some(board) = s.friends.board else { return }
+    if board.me.is_none() { return }
+    let code = std.mem.replace(mut s.friends.pending, "")
+    enter(mut s, .Invite)
+    set_field(mut s, code)
+    lookup_invite(mut s, code, false)
+}
+
 fn accept_board(mut s: Model, op: FriendsOp, move board: Board) {
     if op is .Update {
-        s.prefs.sharedProfile = ""
-        if board.me is .Some(me) && me.sharing && s.friends.profile == s.prefs.profile {
-            s.prefs.sharedProfile = s.friends.profile.clone()
-            if me.report is .Some(r) { s.friends.reported = r.observedAt }
-        }
+        let profile = std.mem.replace(mut s.friends.sharing_update, "")
+        if board.me is .Some(me) && me.sharing && !profile.is_empty() && profile == s.prefs.profile
+            && (s.read.profile.is_empty() || s.read.profile == profile) && !(s.status is .ProfileChanged) {
+            if s.prefs.sharedProfile != profile { reset_reporting(mut s) }
+            s.prefs.sharedProfile = profile
+            if me.report is .Some(r) { s.friends.reported = std.num.max(s.friends.reported, r.observedAt) }
+            report_activity(mut s)
+        } else { reset_reporting(mut s) }
         save(mut s)
     } else if !s.prefs.sharedProfile.is_empty() {
         let sharing = if board.me is .Some(me) { me.sharing } else { false }
         if !sharing {
-            s.prefs.sharedProfile = ""
+            reset_reporting(mut s)
             save(mut s)
         }
     }
     s.friends.rankings = rank_board(board)
-    let ready = board.me.is_some()
     s.friends.board = .Some(move board)
     if (op is .Update && s.page is .Profile) || (!(op is .Board) && s.page is .Invite) {
         // Already have the current board. No extra GET required on return.
@@ -230,12 +256,7 @@ fn accept_board(mut s: Model, op: FriendsOp, move board: Board) {
         s.friends.preview = ""
         s.friends.code = ""
     }
-    if ready && s.page is .Friends && !s.friends.pending.is_empty() {
-        let code = std.mem.replace(mut s.friends.pending, "")
-        enter(mut s, .Invite)
-        set_field(mut s, code)
-        lookup_invite(mut s, code, false)
-    }
+    preview_pending(mut s)
 }
 
 fn social_reply(mut s: Model, data: std.json.Value) {
@@ -246,6 +267,8 @@ fn social_reply(mut s: Model, data: std.json.Value) {
     let error = string(data, "error")
     let body = string(data, "body")
     if status == 401 && s.friends.account { return expire_account(mut s) }
+    let reload = op is .Board && std.mem.replace(mut s.friends.reload_board, false)
+    defer { if op is .Create { preview_pending(mut s) } }
     if status < 200 || status >= 300 || !error.is_empty() {
         if op is .Accept && (status == 0 || status >= 500) {
             let code = s.friends.code.clone()
@@ -255,6 +278,8 @@ fn social_reply(mut s: Model, data: std.json.Value) {
         return
     }
     s.friends.failure = ""
+    // The outstanding GET can predate one or more successful streak updates.
+    if reload && s.page is .Leaders && !s.background { return load_board(mut s) }
     match op {
         .Idle | .Clear => return
         .Credential => {

@@ -1,0 +1,104 @@
+namespace streak
+
+priv const SAVED_ART: str = "custom-11111111111111111111111111111111"
+priv const OTHER_ART: str = "custom-22222222222222222222222222222222"
+
+priv fn old_portraits(id: str, suffix: str = ".png", root: str = "/config") -> str needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    let dir = "$root/characters/$id"
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("$dir/info.json", "{\"id\":\"$id\",\"name\":\"Blue\",\"palette\":\"miku\"}")?
+    let png = image.png_encode(image.Image { w: 2, h: 1, pixels: [1,2,3,255,4,5,6,255] })?
+    std.sys.Fs.write("$dir/waiting$suffix", png)?
+    std.sys.Fs.write("$dir/happy$suffix", png)?
+    dir
+}
+
+test "Linux imports both poses and restores the selected character despite a broken neighbor" {
+    provide { std.sys.MemFs } {
+        let dir = old_portraits(SAVED_ART)?
+        let broken = old_portraits(OTHER_ART)?
+        std.sys.Fs.remove("$broken/happy.png")?
+        std.sys.Fs.symlink("$dir/happy.png", "$broken/happy.png")?
+        let png = std.sys.Fs.read("$dir/waiting.png")?
+        let legacy = "{\"character\":\"$SAVED_ART\",\"language\":\"ru\"}"
+        let saved = import_linux(legacy, "/config")
+        let p = load_prefs("", saved)
+        assert p.custom.len() == 1 && p.character == SAVED_ART && p.language == "ru"
+        assert p.custom[0].waitingWidth == 2 && p.custom[0].happyHeight == 1
+        assert std.sys.Fs.read("$dir/waiting.png")? == png
+        assert std.sys.Fs.read("$dir/waiting.rgba")?.len() == 16
+        assert std.sys.Fs.read("$dir/happy.rgba")?.len() == 16
+        assert import_linux(legacy, "/config", saved) == saved
+    }
+}
+
+test "Linux adds missing characters without replacing current settings or existing portraits" {
+    provide { std.sys.MemFs } {
+        let dir = old_portraits(SAVED_ART)?
+        let legacy = "{\"character\":\"$SAVED_ART\"}"
+        assert import_linux(legacy, "/config", "broken") == "broken"
+        assert !std.sys.Fs.exists("$dir/waiting.rgba")?
+        let rgba: Vec<u8> = [1,0,0,0,1,0,0,0,1,2,3,255]
+        std.sys.Fs.write("$dir/waiting.rgba", rgba)?
+        let current = std.json.encode(Prefs { pinned: true, profile: "active" })
+        let saved = import_linux(legacy, "/config", current)
+        let p = load_prefs("", saved)
+        assert p.custom.len() == 1 && p.custom[0].waitingWidth == 1
+        assert p.character == "miku" && p.pinned && p.profile == "active"
+        assert std.sys.Fs.read("$dir/waiting.rgba")? == rgba
+        std.sys.Fs.remove("$dir/happy.rgba")?
+        let other = old_portraits(OTHER_ART)?
+        std.sys.write_text("$other/happy.rgba", "bad")?
+        assert import_linux(legacy, "/config", saved) == saved
+        assert !std.sys.Fs.exists("$dir/happy.rgba")?
+        assert std.sys.Fs.read_text("$other/happy.rgba")? == "bad"
+    }
+}
+
+test "Android still imports extensionless poses and the widget theme" {
+    provide { std.sys.MemFs } {
+        let dir = old_portraits(SAVED_ART, "")?
+        let raw = "{\"directory\":\"/config\",\"widget\":{\"theme\":\"$SAVED_ART\"}}"
+        let saved = import_android(raw, |path: str| -> std.sys.FileKind { linux_kind(path) })
+        let p = load_prefs("", saved)
+        assert p.custom.len() == 1 && p.character == SAVED_ART
+        assert std.sys.Fs.read("$dir/waiting.rgba")?.len() == 16
+        assert std.sys.Fs.exists("$dir/happy")?
+    }
+}
+
+test "Linux retains partial current preferences when adding imported characters" {
+    provide { std.sys.MemFs } {
+        let _dir = old_portraits(SAVED_ART)?
+        let saved = import_linux(r#"{"newTarget":45}"#, "/config", r#"{"pinned":true,"language":"ru"}"#)
+        let p = load_prefs("", saved)
+        assert p.custom.len() == 1 && p.pinned && p.language == "ru" && p.newTarget == 45
+    }
+}
+
+priv fn repeat_import() -> bool needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    let scratch = std.r#test.TempDir.new_in("/tmp", "streak-import")?
+    defer std.r#test.TempDir.close(move scratch)?
+    let root = std.r#test.TempDir.path(scratch)
+    let dir = old_portraits(SAVED_ART, ".png", root)?
+    let png = std.sys.Fs.read("$dir/waiting.png")?
+    let expected: Vec<u8> = [2,0,0,0,1,0,0,0,1,2,3,255,4,5,6,255]
+    let saved = import_linux("", root)
+    if load_prefs("", saved).custom.len() != 1 { return false }
+    let waiting = std.sys.Fs.lstat("$dir/waiting.rgba")?
+    let happy = std.sys.Fs.lstat("$dir/happy.rgba")?
+
+    // Retry before preferences have been saved, so the importer opens both poses again.
+    if import_linux("", root) != saved { return false }
+    if std.sys.Fs.lstat("$dir/waiting.rgba")? != waiting || std.sys.Fs.lstat("$dir/happy.rgba")? != happy { return false }
+    for mood in ["waiting", "happy"] {
+        if std.sys.Fs.read("$dir/$mood.png")? != png || std.sys.Fs.read("$dir/$mood.rgba")? != expected { return false }
+    }
+    std.sys.Fs.list(dir)?.len() == 5
+}
+
+test "Linux publishes and reuses both converted poses on the host filesystem" {
+    provide { std.sys.SystemFs } {
+        assert repeat_import()?
+    }
+}

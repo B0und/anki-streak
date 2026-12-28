@@ -2,6 +2,7 @@ Package {
     name: "streak_shared"
     version: "0.1.0"
     caps: []
+    test_caps: [.Fs]
     deps: [
         Dep { name: "streak_core", source: .Path { path: "../core" } }
         Dep { name: "motion", source: .Blood }

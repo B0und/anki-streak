@@ -70,6 +70,11 @@ fn read_prefs(mut p: Prefs, text: str, legacy: bool) {
     let theme = string(v, "character", string(v, "theme", p.character))
     if !legacy { read_characters(mut p, v) }
     p.character = if known_character(p, theme) { theme.clone() } else { CHARACTERS[0].key.clone() }
+    if legacy {
+        let layout = string(v, "layout")
+        if valid_layout(layout, false) { p.compactLayout = layout.clone() }
+        if valid_layout(layout, true) { p.tallLayout = layout }
+    }
     let compact = string(v, "compactLayout", string(v, "layout-compact"))
     let tall = string(v, "tallLayout", string(v, "layout-tall"))
     if valid_layout(compact, false) { p.compactLayout = compact }
@@ -93,6 +98,7 @@ fn read_prefs(mut p: Prefs, text: str, legacy: bool) {
     }
     let earned = string(v, "earned-achievements").split(",")
     if field(v, "awards") is .List { items } {
+        p.awards.clear()
         earned.clear()
         for i in 0..items.len() { if items[i].as_str() is .Some(id) { earned.push(id) } }
     }

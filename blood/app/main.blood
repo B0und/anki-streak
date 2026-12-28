@@ -248,6 +248,7 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
     start.images = !headless && std.sys.which("curl", .BinaryOnly).is_some()
     start.settings = std.sys.Fs.read_text(std.path.join(dir, "desktop-blood.json")) ?? ""
     start.legacy = std.sys.Fs.read_text(std.path.join(dir, "desktop.json")) ?? ""
+    if !start.legacy.is_empty() { start.settings = streak.import_linux(start.legacy, dir, start.settings) }
     d.send(move start)
     // Rendering a card is a view choice, never a request to change startup preferences.
     d.model.widget_only = widget_only || (!headless && action != "show")

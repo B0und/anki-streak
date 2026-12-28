@@ -173,6 +173,13 @@ env:
     duration: 450
 - assertVisible: "0%"
 - tapOn: Character
+- assertVisible: Miku
+- assertVisible: Emilia
+- takeScreenshot: blood-character-picker
+- assertScreenshot:
+    path: baselines/blood-miku.png
+    cropOn: Miku
+    thresholdPercentage: 99
 - tapOn: Emilia
 - tapOn: Back
 - assertVisible: Emilia

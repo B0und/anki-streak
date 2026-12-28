@@ -171,7 +171,8 @@ test "stale Agent decisions and late poll results cannot reactivate a paused ses
 
 test "Study Pulse keeps a prominent count and the localized caption on one line" {
     for platform in NATIVE_PLATFORMS {
-        for (width, height) in [(360.0f32, 104.0f32), (280.0f32, 84.0f32), (140.0f32, 68.0f32)] {
+        for (width, height) in [(360.0f32, 104.0f32), (280.0f32, 84.0f32), (220.0f32, 92.0f32),
+            (219.0f32, 92.0f32), (178.0f32, 77.0f32), (140.0f32, 68.0f32)] {
             let app = create(platform)
             app.widget_only = true
             app.prefs.tall = false
@@ -192,7 +193,8 @@ test "Study Pulse keeps a prominent count and the localized caption on one line"
                     })
                     let _ = scene.step(app, mut window, ui.OutlineText {})
                     let fb = window.core.fb
-                    assert fb.runs.len() == 8
+                    let narrow = width < 220.0
+                    assert fb.runs.len() == if narrow { 3u64 } else { 8u64 }
                     let count = std.simd.f32x4.to_array(fb.runs[0].rect)
                     let label = std.simd.f32x4.to_array(fb.runs[1].rect)
                     let detail = std.simd.f32x4.to_array(fb.runs[2].rect)
@@ -208,6 +210,13 @@ test "Study Pulse keeps a prominent count and the localized caption on one line"
                     let at = fb.runs[1].byte_off.to_u64()
                     let end = at + fb.runs[1].byte_len.to_u64()
                     assert (std.text.from_utf8_slice(data[at..end]) ?? "") == cards_today(app, today)
+                    if narrow {
+                        let start = fb.runs[2].byte_off.to_u64()
+                        let stop = start + fb.runs[2].byte_len.to_u64()
+                        assert (std.text.from_utf8_slice(data[start..stop]) ?? "") == streak_label(app, 4)
+                        assert detail[1] >= height * 0.65 && detail[1] + detail[3] < height - 4.0
+                        assert label[0] - count[0] - count[2] >= 4.5
+                    }
                 }
             }
         }
@@ -299,7 +308,7 @@ test "English and Russian widget text fits every layout at compact and tall size
                     let fb = window.core.fb
                     let runs = fb.runs
                     let bytes = if fb.text.len() > 0 { fb.text } else { scene.slab.v.decl.bytes }
-                    let count = if layout == "studyPulse" { 8u64 } else if layout == "current" && tall { 10u64 }
+                    let count = if layout == "studyPulse" && w >= 220.0 { 8u64 } else if layout == "current" && tall { 10u64 }
                         else if layout == "focus" { 2u64 } else if layout == "dailyQuests" { if tall { 4u64 } else { 2u64 } } else { 3u64 }
                     assert runs.len() == count
                     for i in 0..runs.len() { let _ = check_widget_line(runs[i], bytes, w, h, i == 0) }

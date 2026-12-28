@@ -194,21 +194,29 @@ priv fn compact_caption(d: Desktop) needs { std.sys.Fs, std.sys.Process }
     let frame = render(d, "pulse", 140, 70, 2, "--widget")?
     // Check both sides of the seam away from the portrait and text.
     for (row, color) in [(81u64, [52u8, 48, 55]), (82u64, [43u8, 40, 46])] {
-        let start = (row * frame.w.to_u64() + 95) * 4
+        let start = (row * frame.w.to_u64() + 104) * 4
         for c in 0..3u64 {
             verify(frame.pixels[start + c] == color[c], "Study Pulse background at row $row")?
         }
     }
+    let first = frame.w.to_u64()
+    let last = 0u64
+    let left = frame.w.to_u64()
     let right = 0u64
     let baseline = 0u64
     let top = 82u64
     let bottom = 0u64
     for y in 0..82u64 {
-        for x in 92..frame.w.to_u64() {
+        for x in 104..frame.w.to_u64() {
             let red = frame.pixels[(y * frame.w.to_u64() + x) * 4]
-            if red >= 220 { baseline = y }
-            // Skip the portrait and leading 2 to isolate the caption.
-            if x >= 134 && red >= 120 {
+            if red >= 220 {
+                first = std.num.min<u64>(first, x)
+                last = std.num.max<u64>(last, x)
+                baseline = y
+            }
+            // The caption starts to the right of the count, in warm gray.
+            if x >= 144 && red >= 120 {
+                left = std.num.min<u64>(left, x)
                 right = std.num.max<u64>(right, x)
                 top = std.num.min<u64>(top, y)
                 bottom = y
@@ -216,6 +224,16 @@ priv fn compact_caption(d: Desktop) needs { std.sys.Fs, std.sys.Process }
         }
     }
     verify(right >= 230 && bottom <= top + 20, "Wrapped or missing Study Pulse caption")?
+    verify(first >= 110 && left >= last + 10, "No space around the Study Pulse count")?
+    let streak = frame.w.to_u64()
+    for y in 82..frame.h.to_u64() {
+        for x in 104..frame.w.to_u64() {
+            if frame.pixels[(y * frame.w.to_u64() + x) * 4] < 120 { continue }
+            verify(y >= 96 && y <= 126, "Study Pulse footer has no breathing room")?
+            streak = std.num.min<u64>(streak, x)
+        }
+    }
+    verify(streak <= first + 2 && first <= streak + 2, "Streak and count left edges differ")?
     verify(baseline > 0 && bottom + 6 >= baseline && bottom <= baseline + 6, "Study Pulse baseline mismatch")?
 }
 

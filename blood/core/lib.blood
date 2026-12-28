@@ -35,49 +35,50 @@ enum JValue {
     Object(Vec<(str, JValue)>),
 }
 
-struct Clock {
-    at: i64,
-    zone: str,
-    offset: i64,
-    changes: i64,
+pub struct Clock {
+    pub at: i64,
+    pub zone: str,
+    pub offset: i64,
+    pub changes: i64,
 }
 
-struct History {
-    counts: Vec<i64>,
-    today_row: i64,
+pub struct History {
+    pub counts: Vec<i64>,
+    pub today_row: i64,
 }
 
-struct Snapshot {
-    kind: str,
-    today: i64,
-    new_today: i64,
-    due_reviews: i64,
-    streak: i64,
-    clock: Clock,
-    history: History,
-    active_exclusions: Vec<str>,
-    configured_exclusions: Vec<str>,
-    reward_day: str,
-    expires_at: i64,
-    queue_cleared: bool,
-    daily_reviewed: i64,
-    daily_learned: i64,
-    celebrate: bool,
-    older_days: Option<Vec<i64>>,
+pub struct Snapshot {
+    pub kind: str,
+    pub today: i64,
+    pub new_today: i64,
+    pub due_reviews: i64,
+    pub streak: i64,
+    pub clock: Clock,
+    pub history: History,
+    pub active_exclusions: Vec<str>,
+    pub configured_exclusions: Vec<str>,
+    pub reward_day: str,
+    pub expires_at: i64,
+    pub queue_cleared: bool,
+    pub daily_reviewed: i64,
+    pub daily_learned: i64,
+    pub celebrate: bool,
+    pub older_days: Option<Vec<i64>>,
 }
 
-struct RewardDecision {
-    day: str,
-    animate: bool,
-    notification: bool,
+pub struct RewardDecision {
+    pub day: str,
+    pub animate: bool,
+    pub notification: bool,
 }
 
-struct Observed {
-    today: i64,
-    new_today: i64,
-    introduced: i64,
-    due_reviews: i64,
-    included_today: Option<i64>,
+@derive(Copy)
+pub struct Observed {
+    pub today: i64,
+    pub new_today: i64,
+    pub introduced: i64,
+    pub due_reviews: i64,
+    pub included_today: Option<i64>,
 }
 
 struct Decks {
@@ -109,25 +110,25 @@ struct EvaluatedRead {
     observed: Observed,
 }
 
-struct RefreshSnapshot {
-    clock: Clock,
-    prefs: PrefsMap,
-    excluded: Vec<str>,
+pub struct RefreshSnapshot {
+    pub clock: Clock,
+    pub prefs: PrefsMap,
+    pub excluded: Vec<str>,
 }
 
-struct RefreshHistory {
-    unchanged: bool,
-    saved: Option<str>,
-    live: Option<Vec<i64>>,
+pub struct RefreshHistory {
+    pub unchanged: bool,
+    pub saved: Option<str>,
+    pub live: Option<Vec<i64>>,
 }
 
-struct RefreshRequest {
-    force: bool,
-    started: RefreshSnapshot,
-    finished: RefreshSnapshot,
-    known_decks: Vec<str>,
-    observed: Observed,
-    history: RefreshHistory,
+pub struct RefreshRequest {
+    pub force: bool,
+    pub started: RefreshSnapshot,
+    pub finished: RefreshSnapshot,
+    pub known_decks: Vec<str>,
+    pub observed: Observed,
+    pub history: RefreshHistory,
 }
 
 struct FallbackRequest {
@@ -161,12 +162,13 @@ struct SavedHistory {
     older_days: Option<Vec<i64>>,
 }
 
+@derive(Copy)
 struct SavedFallback {
     streak: Option<i64>,
     streak_pending: Option<bool>,
 }
 
-@derive(std.Eq)
+@derive(Copy, std.Eq)
 struct DateParts {
     year: i64,
     month: i64,
@@ -182,8 +184,8 @@ enum Request {
 
 // A small map of preference strings. Keys are user-controlled, so plain lookup by
 // scanning avoids depending on hash-map ordering or growth behavior.
-struct PrefsMap {
-    entries: Vec<(str, str)>,
+pub struct PrefsMap {
+    pub entries: Vec<(str, str)>,
 }
 
 fn PrefsMap.lookup(p: PrefsMap, key: str) -> Option<str> {
@@ -196,7 +198,7 @@ fn PrefsMap.lookup(p: PrefsMap, key: str) -> Option<str> {
     found
 }
 
-fn PrefsMap.insert(mut p: PrefsMap, key: str, value: str) {
+pub fn PrefsMap.insert(mut p: PrefsMap, key: str, value: str) {
     for i in 0..p.entries.len() {
         if p.entries[i].0 == key {
             p.entries[i].1 = value.clone()
@@ -946,7 +948,7 @@ fn same_clock(candidate: Clock, current: Clock) -> bool {
     continuous_clock(candidate, current) && bucket(candidate) == bucket(current)
 }
 
-fn valid_goal(value: str) -> Option<i64> {
+pub fn valid_goal(value: str) -> Option<i64> {
     let parsed: Result<i64, Failure> = try {
         let n = std.num.parse_i64(value)?
         .Ok(n)
@@ -983,9 +985,9 @@ fn parse_target(milestone: str, value: str) -> i64 {
 fn settings_of(prefs: PrefsMap) -> ReadPrefs {
     let milestone = match prefs.lookup("milestone") {
         .Some(value) => {
-            if !value.is_empty() { value } else { "firstReview".clone() }
+            if !value.is_empty() { value } else { "firstReview" }
         }
-        .None => "firstReview".clone(),
+        .None => "firstReview",
     }
     let target_value = prefs.lookup(milestone) ?? ""
     let target = parse_target(milestone, target_value)
@@ -1204,8 +1206,8 @@ fn chosen_history(input: RefreshRequest, current: Clock) -> Option<Vec<i64>> {
 }
 
 fn refresh_view(input: RefreshRequest) -> EvaluatedRead {
-    let started = settings_of(input.started.prefs.clone())
-    let finished = settings_of(input.finished.prefs.clone())
+    let started = settings_of(input.started.prefs)
+    let finished = settings_of(input.finished.prefs)
     EvaluatedRead {
         clock: input.started.clock.clone(),
         finished: Finished {
@@ -1226,7 +1228,7 @@ fn refresh_view(input: RefreshRequest) -> EvaluatedRead {
             excluded: input.started.excluded.clone(),
             known: input.known_decks.clone(),
         },
-        observed: input.observed.clone(),
+        observed: input.observed,
     }
 }
 
@@ -1323,23 +1325,30 @@ fn encode_snapshot_fields(mut out: str, s: Snapshot, include_older: bool) {
     }
 }
 
-fn encode_snapshot(s: Snapshot) -> str {
+pub fn encode_snapshot(s: Snapshot) -> str {
     let out = "{"
     encode_snapshot_fields(mut out, s, true)
     out.push("}")
     out
 }
 
-fn ready_result_for(input: EvaluatedRead, days: Vec<i64>) -> Result<str, Failure> {
+/// Hosts can refill just the missing history, or start a new read after a clock or preference change.
+pub enum Decision {
+    Fresh
+    LiveHistory
+    Ready(Snapshot, Option<RewardDecision>)
+}
+
+fn ready_result_for(input: EvaluatedRead, days: Vec<i64>) -> Result<Decision, Failure> {
     if days.len() < COMPLETED_DAYS {
         return .Err(.InvalidHistory)
     }
     let observed = input.clock.clone()
     let prefs = input.prefs.clone()
-    let counters = input.observed.clone()
+    let counters = input.observed
 
     let active = active_exclusions(input.decks)
-    let configured = sorted_unique(input.decks.excluded.clone())
+    let configured = sorted_unique(input.decks.excluded)
     for id in active {
         if id.is_empty() { return .Err(.InvalidExclusions) }
     }
@@ -1434,7 +1443,7 @@ fn ready_result_for(input: EvaluatedRead, days: Vec<i64>) -> Result<str, Failure
         older_days = .Some(older)
     }
     let snapshot = Snapshot {
-        kind: "ready".clone(),
+        kind: "ready",
         today,
         new_today,
         due_reviews,
@@ -1451,28 +1460,13 @@ fn ready_result_for(input: EvaluatedRead, days: Vec<i64>) -> Result<str, Failure
         celebrate,
         older_days,
     }
-    let snapshot_json = encode_snapshot(snapshot.clone())
+    .Ok(.Ready(move snapshot, move reward))
+}
 
-    let snapshot_view = Snapshot {
-        kind: snapshot.kind,
-        today: snapshot.today,
-        new_today: snapshot.new_today,
-        due_reviews: snapshot.due_reviews,
-        streak: snapshot.streak,
-        clock: snapshot.clock,
-        history: snapshot.history,
-        active_exclusions: snapshot.active_exclusions,
-        configured_exclusions: snapshot.configured_exclusions,
-        reward_day: snapshot.reward_day,
-        expires_at: snapshot.expires_at,
-        queue_cleared: snapshot.queue_cleared,
-        daily_reviewed: snapshot.daily_reviewed,
-        daily_learned: snapshot.daily_learned,
-        celebrate: snapshot.celebrate,
-        older_days: .None,
-    }
+fn encode_ready(snapshot: Snapshot, reward: Option<RewardDecision>) -> str {
+    let snapshot_json = encode_snapshot(snapshot)
     let out = "{"
-    encode_snapshot_fields(mut out, snapshot_view, false)
+    encode_snapshot_fields(mut out, snapshot, false)
     out.push(",\"policy\":{\"snapshot\":")
     push_json_str(mut out, snapshot_json)
     out.push(",\"reward\":")
@@ -1489,7 +1483,7 @@ fn ready_result_for(input: EvaluatedRead, days: Vec<i64>) -> Result<str, Failure
         .None => out.push("null"),
     }
     out.push("}}")
-    .Ok(out)
+    out
 }
 
 fn loading_result(reread: str) -> str {
@@ -1499,19 +1493,33 @@ fn loading_result(reread: str) -> str {
     out
 }
 
-fn refresh_flow(input: RefreshRequest) -> Result<str, Failure> {
+pub fn refresh(input: RefreshRequest) -> Result<Decision, Failure> {
+    if !input.started.clock.valid() || !input.finished.clock.valid() || !input.observed.valid() {
+        return .Err(.Invalid)
+    }
+    if input.history.live is .Some(live) {
+        if !counts(live) { return .Err(.Invalid) }
+    }
     let normalized = refresh_view(input)
-    if stale_read(normalized) {
-        return .Ok(loading_result("fresh"))
-    }
-    let days = match chosen_history(input, normalized.clock) {
-        .Some(days) => days,
-        .None => return .Ok(loading_result("liveHistory")),
-    }
+    if stale_read(normalized) { return .Ok(.Fresh) }
+    let .Some(days) = chosen_history(input, normalized.clock) else { return .Ok(.LiveHistory) }
     ready_result_for(normalized, days)
 }
 
-fn current_snapshot_ok(snapshot: Snapshot, current: Clock, excluded: Option<Vec<str>>) -> bool {
+pub fn restore(saved: str, clock: Clock, excluded: Vec<str>) -> Option<Snapshot> {
+    if !clock.valid() || saved.is_empty() { return .None }
+    reused_ready(FallbackRequest {
+        saved: saved.clone(), clock: clock.clone(), excluded: .Some(excluded.clone())
+        event_only: .Some(true), last: .None
+    })
+}
+
+pub fn day_at(clock: Clock, ago: u64) -> (i64, i64, i64) {
+    let day = div_euclid(clock.at + clock.offset - ROLLOVER_HOUR * 3_600_000, 86_400_000)
+    civil_from_days(day - ago.to_i64())
+}
+
+pub fn current_snapshot_ok(snapshot: Snapshot, current: Clock, excluded: Option<Vec<str>>) -> bool {
     if snapshot.kind != "ready" {
         return false
     }
@@ -1575,7 +1583,7 @@ fn reused_ready(input: FallbackRequest) -> Option<Snapshot> {
     .None
 }
 
-fn saved_streak(saved: str) -> Option<i64> {
+pub fn saved_streak(saved: str) -> Option<i64> {
     let parsed = parse_json_str(saved)
     let value = match parsed {
         .Ok(v) => v,
@@ -1599,7 +1607,7 @@ fn saved_streak(saved: str) -> Option<i64> {
 
 fn fallback_flow(input: FallbackRequest) -> str {
     if input.event_only == .Some(true) {
-        if reused_ready(input.clone()) is .Some(snapshot) {
+        if reused_ready(input) is .Some(snapshot) {
             return encode_snapshot(snapshot)
         }
     }
@@ -1619,7 +1627,27 @@ fn progress_target(prefs: PrefsMap, key: str) -> i64 {
     parse_target(key, prefs.lookup(key) ?? "")
 }
 
-fn progress_evaluate(progress: Progress) -> str {
+pub struct Achievements {
+    pub awards: Vec<str>
+    pub completed: i64
+    pub interval: i64
+    pub remaining: i64
+    pub longest: i64
+    pub quests: [bool; 4]
+}
+
+pub fn progress(snapshot: Snapshot, prefs: PrefsMap) -> Achievements {
+    progress_evaluate(Progress {
+        prefs: prefs.clone()
+        activity: Activity {
+            today: snapshot.today, new_today: snapshot.new_today
+            streak: snapshot.streak, queue_cleared: snapshot.queue_cleared
+            history: .Some(SavedCounts { counts: snapshot.history.counts.clone() })
+        }
+    })
+}
+
+fn progress_evaluate(progress: Progress) -> Achievements {
     let prefs = progress.prefs.clone()
     let a = progress.activity
     let interval = progress_target(prefs, "streakTarget")
@@ -1656,43 +1684,36 @@ fn progress_evaluate(progress: Progress) -> str {
     if longest >= 7 { awards.push("weekStreak") }
     if longest >= 30 { awards.push("monthStreak") }
 
+    Achievements { awards, completed, interval, remaining, longest, quests }
+}
+
+fn encode_progress(score: Achievements) -> str {
+    let awards = score.awards
     let out = "{\"awards\":["
     for i in 0..awards.len() {
         if i > 0 { out.push(",") }
         push_json_str(mut out, awards[i])
     }
     out.push("],\"completed\":")
-    push_json_i64(mut out, completed)
+    push_json_i64(mut out, score.completed)
     out.push(",\"interval\":")
-    push_json_i64(mut out, interval)
+    push_json_i64(mut out, score.interval)
     out.push(",\"remaining\":")
-    push_json_i64(mut out, remaining)
+    push_json_i64(mut out, score.remaining)
     out.push("}")
     out
 }
 
 fn calculate_inner(input: str) -> Result<str, Failure> {
     let request = parse_request(input)?
-    let valid = match request {
-        .Refresh(r) => {
-            r.started.clock.valid()
-                && r.finished.clock.valid()
-                && r.observed.valid()
-                && match r.history.live {
-                    .Some(live) => counts(live),
-                    .None => true,
-                }
-        }
-        .Fallback(r) => r.clock.valid(),
-        .Progress(p) => p.activity.valid(),
-    }
-    if !valid {
-        return .Err(.Invalid)
-    }
     match request {
-        .Refresh(r) => refresh_flow(r),
-        .Fallback(r) => .Ok(fallback_flow(r)),
-        .Progress(p) => .Ok(progress_evaluate(p)),
+        .Refresh(r) => .Ok(match refresh(r)? {
+            .Fresh => loading_result("fresh")
+            .LiveHistory => loading_result("liveHistory")
+            .Ready(snapshot, reward) => encode_ready(snapshot, reward)
+        })
+        .Fallback(r) => if r.clock.valid() { .Ok(fallback_flow(r)) } else { .Err(.Invalid) }
+        .Progress(p) => if p.activity.valid() { .Ok(encode_progress(progress_evaluate(p))) } else { .Err(.Invalid) }
     }
 }
 
@@ -1700,13 +1721,13 @@ pub fn calculate_study(input: str) -> Result<str, str> {
     match calculate_inner(input) {
         .Ok(output) => .Ok(output),
         .Err(failure) => .Err(match failure {
-            .BadJson => "invalid request".clone(),
-            .Invalid => "Invalid clock, target or study count".clone(),
-            .InvalidHistory => "history: expected eligible history".clone(),
-            .InvalidExclusions => "exclusions: expected non-empty deck ids".clone(),
-            .InvalidDate => "history.todayRow: Invalid Date is not an integer".clone(),
-            .InvalidExpires => "expiresAt: must follow clock.at".clone(),
-            .InvalidDaily => "dailyReviewed: invalid count".clone(),
+            .BadJson => "invalid request",
+            .Invalid => "Invalid clock, target or study count",
+            .InvalidHistory => "history: expected eligible history",
+            .InvalidExclusions => "exclusions: expected non-empty deck ids",
+            .InvalidDate => "history.todayRow: Invalid Date is not an integer",
+            .InvalidExpires => "expiresAt: must follow clock.at",
+            .InvalidDaily => "dailyReviewed: invalid count",
         }),
     }
 }

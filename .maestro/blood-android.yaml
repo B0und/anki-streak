@@ -1,0 +1,257 @@
+appId: com.ankistreak.blood
+env:
+  TODAY: "${typeof MAESTRO_REVIEWED === 'undefined' ? '0' : MAESTRO_REVIEWED}"
+  STREAK: "${typeof MAESTRO_REVIEWED === 'undefined' || String(MAESTRO_REVIEWED) === '0' ? '0' : '1'}"
+---
+# English emulator, one Blood widget on the first home screen, and a fresh
+# AnkiDroid collection with one new card in each of Included and Excluded.
+# Set MAESTRO_REVIEWED to the number already answered today to reuse the fixture.
+- launchApp:
+    permissions:
+      com.ichi2.anki.permission.READ_WRITE_DATABASE: deny
+- extendedWaitUntil:
+    visible: "Connect AnkiDroid"
+    timeout: 15000
+- pressKey: Home
+- extendedWaitUntil:
+    visible: ".*Allow access to AnkiDroid.*"
+    timeout: 15000
+- launchApp:
+    permissions:
+      com.ichi2.anki.permission.READ_WRITE_DATABASE: deny
+- tapOn: "Connect AnkiDroid"
+- tapOn:
+    id: ".*:id/permission_allow_button"
+- extendedWaitUntil:
+    visible: "Cards today"
+    timeout: 30000
+- assertVisible: "17 weeks"
+- takeScreenshot: blood-dashboard
+- tapOn: "Today, ${TODAY} cards? reviewed"
+- assertVisible: "${TODAY} cards? reviewed"
+- tapOn: "Yesterday, 0 cards reviewed"
+- assertVisible: "0 cards reviewed"
+- tapOn: Cards today
+- assertVisible: Review history
+- assertVisible: 17 weeks
+- pressKey: Home
+- extendedWaitUntil:
+    visible: "${TODAY} cards? today ${STREAK}-day streak.*"
+    timeout: 30000
+- takeScreenshot: blood-launcher
+- launchApp
+- tapOn: Settings
+- tapOn: Study goals
+- takeScreenshot: blood-goals
+- tapOn: "30|Reviews 30"
+- assertVisible: "30 reviews · 5 new"
+- tapOn: Cancel
+- assertVisible: "Discard changes[?]"
+- tapOn: Keep editing
+- assertVisible: "30 reviews · 5 new"
+- tapOn: Cancel
+- tapOn: Discard
+- assertVisible: "20 reviews · 5 new"
+- tapOn: Study goals
+- tapOn: "30|Reviews 30"
+- tapOn:
+    text: "5"
+    index: 0
+- eraseText: 4
+- inputText: "8"
+- assertVisible: "30 reviews · 8 new"
+- takeScreenshot: blood-goal-edit
+- tapOn: Save goals
+- assertVisible: "30 reviews · 8 new"
+- launchApp
+- tapOn: Progress
+- assertVisible: "${TODAY} / 30"
+- assertVisible: "${TODAY} / 8"
+- takeScreenshot: blood-progress
+- runFlow:
+    when:
+      true: ${Number(TODAY) > 0}
+    commands:
+      - tapOn: First Steps
+      - assertVisible: Review your first card.
+      - waitForAnimationToEnd
+      - takeScreenshot: blood-first-steps
+      - tapOn: Continue
+      - assertVisible: Achievements
+- tapOn: Settings
+- tapOn: Study goals
+- tapOn: Defaults
+- tapOn: Save goals
+- tapOn: Celebrations
+- tapOn: "Streak milestone · 7"
+- tapOn: Streak interval
+- tapOn: "14|Streak interval in days 14"
+- tapOn: Save goals
+- assertVisible: "Streak milestone · 14"
+- tapOn: Streak interval
+- tapOn: Defaults
+- tapOn: Save goals
+- assertVisible: "Streak milestone · 7"
+- tapOn: First review
+- tapOn: Back
+- launchApp
+- tapOn: Settings
+- tapOn: Language
+- tapOn: Русский
+- assertVisible: Язык
+- tapOn: Виджет
+- tapOn: Высокий
+- assertVisible: "${STREAK} (день|дней) подряд"
+- takeScreenshot: blood-widget-ru
+- pressKey: Home
+- extendedWaitUntil:
+    visible: "${TODAY} (карта|карты|карт) сегодня ${STREAK} (день|дней) подряд.*"
+    timeout: 15000
+- takeScreenshot: blood-launcher-ru
+- tapOn: "${TODAY} (карта|карты|карт) сегодня ${STREAK} (день|дней) подряд.*"
+- tapOn: Настройки
+- tapOn: Язык
+- tapOn: English
+- assertVisible: Language
+- tapOn: System
+- tapOn: Back
+- tapOn: Appearance
+- tapOn: Dark
+- tapOn: Back
+- takeScreenshot: blood-settings
+- launchApp
+- tapOn: Settings
+- tapOn: Appearance
+- assertVisible:
+    containsChild: Dark
+    checked: true
+- tapOn: System
+- tapOn: Back
+- scrollUntilVisible:
+    element: AnkiDroid
+    direction: DOWN
+- tapOn: AnkiDroid
+- tapOn: Open accessibility settings
+- assertVisible: "Accessibility"
+- pressKey: Back
+- assertVisible: Open accessibility settings
+- tapOn: Back
+- launchApp
+- tapOn: Widget
+- tapOn: Tall
+- assertVisible: Layout
+- takeScreenshot: blood-widget-tall
+- tapOn: Flip preview mood
+- takeScreenshot: blood-flipped
+- tapOn: Flip preview mood
+- takeScreenshot: blood-restored
+- tapOn: Add widget
+- assertVisible: "(?i)Cancel"
+- takeScreenshot: blood-pin-request
+- pressKey: Back
+- assertVisible: Home widget preview
+# Drag past both ends of the track on the portrait Pixel test fixture.
+- swipe:
+    start: 50%, 68%
+    end: 95%, 68%
+    duration: 450
+- assertVisible: "100%"
+- launchApp
+- tapOn: Widget
+- assertVisible: "100%"
+- takeScreenshot: blood-widget-transparent
+- pressKey: Home
+- extendedWaitUntil:
+    visible: "${TODAY} cards? today ${STREAK}-day streak.*"
+    timeout: 15000
+- takeScreenshot: blood-launcher-transparent
+- tapOn: "${TODAY} cards? today ${STREAK}-day streak.*"
+- assertVisible: "100%"
+- swipe:
+    start: 50%, 68%
+    end: 5%, 68%
+    duration: 450
+- assertVisible: "0%"
+- tapOn: Character
+- tapOn: Emilia
+- tapOn: Back
+- assertVisible: Emilia
+- takeScreenshot: blood-widget-character
+- tapOn: Character
+- tapOn: Miku
+- tapOn: Back
+- tapOn: Layout
+- scrollUntilVisible:
+    element: Daily quests
+    direction: DOWN
+    centerElement: true
+- tapOn: Daily quests
+- tapOn: Back
+- assertVisible: "daily quests"
+- takeScreenshot: blood-widget-quests
+- pressKey: Home
+- extendedWaitUntil:
+    visible: ".*daily quests.*"
+    timeout: 15000
+- takeScreenshot: blood-launcher-quests
+- launchApp
+- tapOn: Widget
+- tapOn: Tall
+- tapOn: Layout
+- tapOn: Daily Progress
+- tapOn: Back
+- tapOn: Compact
+- tapOn: Layout
+- scrollUntilVisible:
+    element: Study Pulse
+    direction: DOWN
+    centerElement: true
+- tapOn: Study Pulse
+- tapOn: Back
+- assertVisible: "avg. reviews"
+- takeScreenshot: blood-widget-pulse
+- tapOn: Layout
+- scrollUntilVisible:
+    element: Daily Progress
+    direction: UP
+    centerElement: true
+- tapOn: Daily Progress
+- tapOn: Back
+- pressKey: Home
+- extendedWaitUntil:
+    visible: "${TODAY} cards? today ${STREAK}-day streak.*"
+    timeout: 15000
+- launchApp
+- tapOn: Settings
+- tapOn: Review decks
+- tapOn: Include all
+- assertVisible: Included
+- assertVisible: Excluded
+- tapOn: Search decks
+- inputText: EXCL
+- assertNotVisible: Included
+- assertVisible: Excluded
+- takeScreenshot: blood-deck-search
+- pressKey: Home
+- tapOn: "${TODAY} cards? today ${STREAK}-day streak.*"
+- assertVisible: Review decks
+- assertVisible: Excluded
+- assertNotVisible: Included
+- setOrientation: LANDSCAPE_LEFT
+- assertVisible: Review decks
+- takeScreenshot: blood-deck-landscape
+- setOrientation: PORTRAIT
+- assertVisible: Excluded
+- assertNotVisible: Included
+- inputText: U
+- assertVisible: EXCLU
+- tapOn: Excluded
+- tapOn: Back
+- assertVisible: "1 excluded"
+- launchApp
+- tapOn: Settings
+- assertVisible: "1 excluded"
+- tapOn: Review decks
+- tapOn: Include all
+- tapOn: Back
+- assertVisible: "All decks"

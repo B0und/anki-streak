@@ -47,6 +47,7 @@ Lock {
       name: "motion"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
+      ref: "refs/tags/v0.0.25"
       commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
       hash: "blake3:476683addcae8391cecd627aca49806035c7c1797df3788368155657e2fed84f"
       path: "pkg/motion"
@@ -92,13 +93,13 @@ Lock {
       allow_callbacks: ["blood_ui_live_relayout_cb"]
     }
     LockedDep {
-      name: "ui.app"
+      name: "ui.android"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
       ref: "refs/tags/v0.0.25"
       commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
-      hash: "blake3:192820fcac6611d0439e8e563a4ff69e26f6d62774452c70ce0fdad3c306f006"
-      path: "pkg/ui/app"
+      hash: "blake3:607b9e29023d67b904884ba737401c3257c693e6fbd5084411831fa0542f7089"
+      path: "pkg/ui/android"
       deps: ["ui", "ui.tokens"]
       allow_ffi: true
     }
@@ -142,6 +143,17 @@ Lock {
       commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
       hash: "blake3:11e3b5231103b3a22b7a79e06893b488c899e4028f193fd193d4a3942bc6c4a6"
       path: "pkg/ui/tokens"
+    }
+    LockedDep {
+      name: "ui.web"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.25"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:5184ec5619e1e89c8b5855406c5b4382bf33df164830e555af78efd040d1485f"
+      path: "pkg/ui/web"
+      deps: ["abi", "ui", "ui.authority"]
+      allow_ffi: true
     }
   ]
 }

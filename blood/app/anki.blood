@@ -1,713 +1,82 @@
-/// AnkiConnect adapter, preferences and study evaluation for the Blood Linux app.
 namespace streak.app
 
-struct Prefs {
-    reviewTarget: i64,
-    newTarget: i64,
-    streakTarget: i64,
-    milestone: str,
-    animate: str,
-    notifications: str,
-    lastCelebrationDay: str,
-    lastNotificationDay: str,
-    excluded: Vec<str>,
+// Keep all collection access on the metadata side of AnkiConnect. A checkpoint
+// can replace the WAL or remove it entirely while leaving the DB path intact.
+struct Collection {
+    database: str = ""
+    revision: str = ""
 }
 
-struct Deck {
-    id: str,
-    name: str,
+fn fingerprint(path: str) -> str needs { std.sys.Fs } {
+    let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return "" }
+    if !(stat.kind is .File) { return "" }
+    "${stat.dev}:${stat.inode}:${stat.len}:${stat.modified.ns}"
 }
 
-struct StudyClock {
-    at: i64,
-    zone: str,
-    offset: i64,
-    changes: i64,
+fn revision(database: str) -> str needs { std.sys.Fs } {
+    if database.is_empty() { return "" }
+    let db = fingerprint(database)
+    if db.is_empty() { return "" }
+    let wal = fingerprint("${database}-wal")
+    "${database}|${db}|${wal}"
 }
 
-@derive(std.Json)
-struct HistoryWire {
-    counts: Vec<i64>,
-    todayRow: i64,
+fn Collection.observe(mut c: Collection, media: str) needs { std.sys.Fs } {
+    c.database = ""
+    if std.text.starts_with(media, "/") {
+        let parent = std.path.parent(media) ?? ""
+        if !parent.is_empty() { c.database = std.path.join(parent, "collection.anki2") }
+    }
+    c.revision = revision(c.database)
 }
 
-@derive(std.Json)
-struct RewardWire {
-    day: str,
-    animate: bool,
-    notification: bool,
+fn Collection.changed(mut c: Collection) -> bool needs { std.sys.Fs } {
+    let current = revision(c.database)
+    if current == c.revision { return false }
+    c.revision = move current
+    true
 }
 
-@derive(std.Json)
-struct PolicyWire {
-    snapshot: str,
-    reward: Option<RewardWire>,
+struct ResultBody {
+    id: u64
+    op: str = ""
+    body: str = ""
+    error: str = ""
+    status: u16 = 0
 }
 
-@derive(std.Json)
-struct ReadyWire {
-    kind: str,
-    today: i64,
-    newToday: i64,
-    dueReviews: i64,
-    streak: i64,
-    history: HistoryWire,
-    activeExclusions: Vec<str>,
-    configuredExclusions: Vec<str>,
-    rewardDay: str,
-    expiresAt: i64,
-    queueCleared: bool,
-    dailyReviewed: i64,
-    dailyLearned: i64,
-    celebrate: bool,
-    policy: PolicyWire,
-}
-
-@derive(std.Json)
-struct ProgressWire {
-    awards: Vec<str>,
-    completed: i64,
-    interval: i64,
-    remaining: i64,
-}
-
-struct RefreshData {
-    ready: ReadyWire,
-    progress: ProgressWire,
-    decks: Vec<Deck>,
-    profile: str,
-}
-
-enum Attempt {
-    Ready(RefreshData),
-    Retry,
-}
-
-fn default_prefs() -> Prefs {
-    Prefs {
-        reviewTarget: streak.core.REVIEW_TARGET,
-        newTarget: streak.core.NEW_TARGET,
-        streakTarget: streak.core.STREAK_TARGET,
-        milestone: "firstReview".clone(),
-        animate: "on".clone(),
-        notifications: "off".clone(),
-        lastCelebrationDay: "".clone(),
-        lastNotificationDay: "".clone(),
-        excluded: Vec.new<str>(),
+fn anki_post(url: str, action: streak.Request) -> ResultBody needs { http.Client } {
+    let id = action.id
+    let req = http.ClientRequest.post(url)
+        .with_json_body(action.body)
+        .with_timeout(http.ClientTimeout { connect_ms: 2_000, headers_ms: 5_000, total_ms: 10_000, idle_ms: 3_000 })
+    try {
+        let response = http.Client.execute(req)?
+        if response.status != 200 { return ResultBody { id, error: "unavailable", status: response.status } }
+        let body = response.text()?
+        ResultBody { id, body, status: response.status }
+    } catch {
+        http.ClientError.Request { .. } => ResultBody { id, error: "unavailable" }
+        http.ClientError.Response { .. } => ResultBody { id, error: "unavailable" }
     }
 }
 
-fn config_dir() -> str needs { std.sys.Env } {
-    if std.sys.Env.var("ANKI_STREAK_CONFIG_DIR") is .Some(override) {
-        return override
-    }
-    let home = std.sys.Env.var("HOME") ?? ""
-    let base = match std.sys.Env.var("XDG_CONFIG_HOME") {
-        .Some(xdg) => xdg,
-        .None => "${home}/.config",
-    }
-    std.path.join(base, "AnkiStreak")
-}
-
-fn read_file_opt(path: str) -> Option<str> needs { std.sys.Fs } {
-    let exists = try {
-        let yes = std.sys.Fs.exists(path)?
-        Option.Some(yes)
-    } catch { _ => Option.Some(false) }
-    if !(exists ?? false) {
-        return .None
-    }
-    let text: Option<str> = try {
-        let s = std.sys.Fs.read_text(path)?
-        Option.Some(s)
-    } catch { _ => Option.None }
-    text
-}
-
-fn parse_target_value(v: std.json.Value, fallback: i64) -> i64 {
-    if v.as_i64() is .Some(n) {
-        if n >= 1 && n <= streak.core.MAX_GOAL {
-            return n
-        }
-    }
-    if v.as_str() is .Some(s) {
-        let parsed: Option<i64> = try {
-            let n = std.num.parse_i64(s)?
-            Option.Some(n)
-        } catch { _ => Option.None }
-        if parsed is .Some(n) {
-            if n >= 1 && n <= streak.core.MAX_GOAL && "${n}" == s {
-                return n
-            }
-        }
-    }
-    fallback
-}
-
-fn apply_object(mut p: Prefs, keys: buf<str>, values: buf<std.json.Value>) {
-    for i in 0..keys.len() {
-        let key = keys[i]
-        let value = values[i]
-        if key == "reviewTarget" {
-            p.reviewTarget = parse_target_value(value, p.reviewTarget)
-        } else if key == "newTarget" {
-            p.newTarget = parse_target_value(value, p.newTarget)
-        } else if key == "streakTarget" {
-            p.streakTarget = parse_target_value(value, p.streakTarget)
-        } else if key == "milestone" {
-            if value.as_str() is .Some(s) {
-                if !s.is_empty() { p.milestone = s.clone() }
-            }
-        } else if key == "animate" {
-            if value.as_str() is .Some(s) {
-                p.animate = s.clone()
-            } else if value.as_bool() is .Some(b) {
-                p.animate = if b { "on".clone() } else { "off".clone() }
-            }
-        } else if key == "notifications" {
-            if value.as_str() is .Some(s) {
-                p.notifications = s.clone()
-            } else if value.as_bool() is .Some(b) {
-                p.notifications = if b { "on".clone() } else { "off".clone() }
-            }
-        } else if key == "lastCelebrationDay" {
-            if value.as_str() is .Some(s) { p.lastCelebrationDay = s.clone() }
-        } else if key == "lastNotificationDay" {
-            if value.as_str() is .Some(s) { p.lastNotificationDay = s.clone() }
-        } else if key == "excluded" {
-            if value is .List { items } {
-                let ids: Vec<str> = Vec.new<str>()
-                for j in 0..items.len() {
-                    if items[j].as_str() is .Some(id) {
-                        ids.push(id.clone())
-                    }
-                }
-                p.excluded = ids
-            }
-        }
-    }
-}
-
-fn apply_prefs_file(mut p: Prefs, path: str) needs { std.sys.Fs } {
-    let text = match read_file_opt(path) {
-        .Some(t) => t,
-        .None => return,
-    }
-    let parsed: Option<std.json.Value> = try {
-        let v = std.json.Value.parse(text)?
-        Option.Some(v)
-    } catch { _ => Option.None }
-    match parsed {
-        .Some(.Object { keys, values }) => apply_object(mut p, keys, values),
-        _ => {}
-    }
-}
-
-fn load_prefs() -> Prefs needs { std.sys.Env, std.sys.Fs } {
-    let dir = config_dir()
-    let prefs = default_prefs()
-    apply_prefs_file(mut prefs, std.path.join(dir, "desktop.json"))
-    apply_prefs_file(mut prefs, std.path.join(dir, "desktop-blood.json"))
-    prefs
-}
-
-fn push_str(mut out: str, s: str) {
-    out.push(std.json.encode(s))
-}
-
-fn push_i64(mut out: str, n: i64) {
-    std.text.push_i64(mut out, n)
-}
-
-fn prefs_json(p: Prefs) -> str {
-    let out = "{"
-    out.push("\"milestone\":")
-    push_str(mut out, p.milestone)
-    out.push(",\"reviewTarget\":")
-    push_str(mut out, "${p.reviewTarget}")
-    out.push(",\"newTarget\":")
-    push_str(mut out, "${p.newTarget}")
-    out.push(",\"streakTarget\":")
-    push_str(mut out, "${p.streakTarget}")
-    out.push(",\"animate\":")
-    push_str(mut out, p.animate)
-    out.push(",\"notifications\":")
-    push_str(mut out, p.notifications)
-    out.push(",\"lastCelebrationDay\":")
-    push_str(mut out, p.lastCelebrationDay)
-    out.push(",\"lastNotificationDay\":")
-    push_str(mut out, p.lastNotificationDay)
-    out.push("}")
-    out
-}
-
-fn excluded_json(ids: Vec<str>) -> str {
-    let out = "["
-    for i in 0..ids.len() {
-        if i > 0 { out.push(",") }
-        push_str(mut out, ids[i])
-    }
-    out.push("]")
-    out
-}
-
-fn save_prefs(p: Prefs) needs { std.sys.Env, std.sys.Fs } {
-    let dir = config_dir()
-    std.sys.Fs.make_dir_all(dir) ?? ()
-    let out = "{"
-    out.push("\"reviewTarget\":")
-    push_str(mut out, "${p.reviewTarget}")
-    out.push(",\"newTarget\":")
-    push_str(mut out, "${p.newTarget}")
-    out.push(",\"streakTarget\":")
-    push_str(mut out, "${p.streakTarget}")
-    out.push(",\"milestone\":")
-    push_str(mut out, p.milestone)
-    out.push(",\"animate\":")
-    push_str(mut out, p.animate)
-    out.push(",\"notifications\":")
-    push_str(mut out, p.notifications)
-    out.push(",\"lastCelebrationDay\":")
-    push_str(mut out, p.lastCelebrationDay)
-    out.push(",\"lastNotificationDay\":")
-    push_str(mut out, p.lastNotificationDay)
-    out.push(",\"excluded\":")
-    out.push(excluded_json(p.excluded))
-    out.push("}")
-    let bytes = std.bytes.of_str(out)
-    std.sys.Fs.write_atomic(std.path.join(dir, "desktop-blood.json"), bytes.view_of()) ?? ()
-}
-
-fn study_clock() -> StudyClock needs { std.sys.Clock, std.sys.Env } {
-    let ns = std.time.wall_ns()
-    let ts = std.time.Timestamp { ns }
-    let offset_sec: Option<i64> = try {
-        let v = std.sys.Clock.zone_offset(ts)?
-        Option.Some(v)
-    } catch { _ => Option.None }
-    let offset_ms = (offset_sec ?? 0) * 1000
-    let zone = match std.sys.Env.var("TZ") {
-        .Some(z) => {
-            if z.is_empty() { "Local".clone() } else { z.clone() }
-        }
-        .None => "Local".clone(),
-    }
-    StudyClock { at: ns / 1_000_000, zone, offset: offset_ms, changes: 0 }
-}
-
-fn anki_url() -> str needs { std.sys.Env } {
-    match std.sys.Env.var("ANKI_STREAK_ANKICONNECT") {
-        .Some(url) => url,
-        .None => "http://127.0.0.1:8765/".clone(),
-    }
-}
-
-fn http_post(url: str, body: str) -> Result<str, str> needs { http.Client } {
-    let request = try {
-        let req = http.ClientRequest.post(url)
-            .with_header("Content-Type", "application/json")?
-            .with_timeout(http.ClientTimeout { connect_ms: 2_000, headers_ms: 2_000, total_ms: 5_000, idle_ms: 2_000 })
-            .with_text_body(body)
-        Result<http.ClientRequest, str>.Ok(req)
-    } catch { _ => Result<http.ClientRequest, str>.Err("AnkiConnect unavailable".clone()) }
-    let req = match request {
-        .Ok(r) => r,
-        .Err(e) => return .Err(e),
-    }
-    let response = try {
-        let r = http.Client.execute(req)?
-        Result<http.ClientResponse, str>.Ok(r)
-    } catch { _ => Result<http.ClientResponse, str>.Err("AnkiConnect unavailable".clone()) }
-    let resp = match response {
-        .Ok(r) => r,
-        .Err(e) => return .Err(e),
-    }
-    if resp.status != 200 {
-        return .Err("AnkiConnect unavailable".clone())
-    }
-    let text = try {
-        let t = resp.text()?
-        Result<str, str>.Ok(t)
-    } catch { _ => Result<str, str>.Err("AnkiConnect action failed".clone()) }
-    text
-}
-
-fn action_simple(name: str) -> str {
-    let out = "{\"action\":"
-    out.push(std.json.encode(name))
-    out.push(",\"version\":6,\"params\":{}}")
-    out
-}
-
-fn action_query(name: str, query: str) -> str {
-    let out = "{\"action\":"
-    out.push(std.json.encode(name))
-    out.push(",\"version\":6,\"params\":{\"query\":")
-    out.push(std.json.encode(query))
-    out.push("}}")
-    out
-}
-
-fn object_field(v: std.json.Value, name: str) -> Option<std.json.Value> {
-    match v {
-        .Object { keys, values } => {
-            for i in 0..keys.len() {
-                if keys[i] == name {
-                    return .Some(values[i].clone())
-                }
-            }
-            .None
-        }
-        _ => .None,
-    }
-}
-
-fn parse_envelope(text: str) -> Result<std.json.Value, str> {
-    let parsed = try {
-        let value = std.json.Value.parse(text)?
-        Result<std.json.Value, str>.Ok(value)
-    } catch { _ => Result<std.json.Value, str>.Err("AnkiConnect action failed".clone()) }
-    let root = match parsed {
-        .Ok(v) => v,
-        .Err(e) => return .Err(e),
-    }
-    match object_field(root, "error") {
-        .Some(err) => {
-            if !err.is_null() {
-                return .Err("AnkiConnect action failed".clone())
-            }
-        }
-        .None => return .Err("AnkiConnect action failed".clone()),
-    }
-    match object_field(root, "result") {
-        .Some(result) => .Ok(result),
-        .None => .Err("AnkiConnect action failed".clone()),
-    }
-}
-
-fn reply_result(reply: std.json.Value) -> Result<std.json.Value, str> {
-    match object_field(reply, "error") {
-        .Some(err) => {
-            if !err.is_null() {
-                return .Err("AnkiConnect action failed".clone())
-            }
-        }
-        .None => return .Err("AnkiConnect action failed".clone()),
-    }
-    match object_field(reply, "result") {
-        .Some(result) => .Ok(result),
-        .None => .Err("AnkiConnect action failed".clone()),
-    }
-}
-
-fn multi_batch(actions: Vec<str>) -> Result<Vec<std.json.Value>, str> needs { http.Client, std.sys.Env } {
-    let body = "{\"action\":\"multi\",\"version\":6,\"params\":{\"actions\":["
-    for i in 0..actions.len() {
-        if i > 0 { body.push(",") }
-        body.push(actions[i])
-    }
-    body.push("]}}")
-    let text = http_post(anki_url(), body)?
-    let root = parse_envelope(text)?
-    match root {
-        .List { items } => {
-            if items.len() != actions.len() {
-                return .Err("Incomplete AnkiConnect response".clone())
-            }
-            let out: Vec<std.json.Value> = Vec.with_capacity<std.json.Value>(items.len())
-            for i in 0..items.len() {
-                let reply = reply_result(items[i].clone())?
-                out.push(reply)
-            }
-            .Ok(out)
-        }
-        _ => .Err("Incomplete AnkiConnect response".clone()),
-    }
-}
-
-fn count_cards(v: std.json.Value) -> Result<i64, str> {
-    match v {
-        .List { items } => .Ok(items.len().to_i64()),
-        _ => .Err("Invalid card search result".clone()),
-    }
-}
-
-fn string_result(v: std.json.Value) -> Result<str, str> {
-    match v {
-        .Str { value } => .Ok(value.clone()),
-        _ => .Err("Missing Anki profile".clone()),
-    }
-}
-
-fn deck_list(v: std.json.Value) -> Result<Vec<Deck>, str> {
-    match v {
-        .Object { keys, values } => {
-            let decks: Vec<Deck> = Vec.with_capacity<Deck>(keys.len())
-            for i in 0..keys.len() {
-                let id = match values[i].as_i64() {
-                    .Some(n) => n,
-                    .None => return .Err("Invalid deck ID".clone()),
-                }
-                decks.push(Deck { id: "${id}", name: keys[i].clone() })
-            }
-            .Ok(decks)
-        }
-        _ => .Err("Missing Anki profile".clone()),
-    }
-}
-
-fn contains_str(items: Vec<str>, needle: str) -> bool {
-    for item in items {
-        if item == needle {
-            return true
-        }
-    }
-    false
-}
-
-fn known_decks_json(decks: Vec<Deck>) -> str {
-    let out = "["
-    for i in 0..decks.len() {
-        if i > 0 { out.push(",") }
-        push_str(mut out, decks[i].id)
-    }
-    out.push("]")
-    out
-}
-
-fn query_filter(active: Vec<str>) -> str {
-    if active.len() == 0 {
-        return "".clone()
-    }
-    let out = " -did:"
-    for i in 0..active.len() {
-        if i > 0 { out.push(",") }
-        out.push(active[i])
-    }
-    out
-}
-
-fn history_has_zero(days: Vec<i64>) -> bool {
-    for n in days {
-        if n == 0 { return true }
-    }
-    false
-}
-
-fn fetch_live_history() -> Result<Vec<i64>, str> needs { http.Client, std.sys.Env } {
-    let days: Vec<i64> = Vec.new<i64>()
-    let required = streak.core.COMPLETED_DAYS
-    let guard: u64 = 0
-    while days.len() < required || !history_has_zero(days) {
-        guard += 1
-        if guard > 200 {
-            break
-        }
-        let remaining = required.to_i64() - days.len().to_i64()
-        let length: u64 = if remaining > 0 {
-            std.num.min<u64>(remaining.to_u64(), 32)
+// One FIFO serializes the HTTP calls and desktop services. Only the UI thread
+// touches the app, its surfaces and the on-disk preference snapshot.
+fn worker(url: str, jobs: std.sync.Channel<streak.Request>, results: std.sync.Channel<ResultBody>)
+    needs { http.Client, std.sys.Process, std.sys.Stdio }
+{
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed {} => return }
+        if job.op == "notify" {
+            notify(job.body)
+        } else if job.op == "open" {
+            let error = if open_anki() { "" } else { "unavailable" }
+            let _ = results.try_send(ResultBody { id: job.id, op: "open", error })
+        } else if job.op == "appearance" {
+            let _ = results.try_send(ResultBody { id: 0, body: appearance() })
         } else {
-            32
-        }
-        let start = days.len() + 1
-        let queries: Vec<str> = Vec.with_capacity<str>(length)
-        for day in start..start + length {
-            queries.push(action_query("findCards", "prop:rated=-${day}"))
-        }
-        let replies = multi_batch(queries)?
-        for i in 0..replies.len() {
-            let cards = count_cards(replies[i].clone())?
-            days.push(cards)
-            if days.len() >= required && days.len() > 0 && days[days.len() - 1] == 0 {
-                break
-            }
+            let _ = results.try_send(anki_post(url, job))
         }
     }
-    .Ok(days)
 }
-
-fn clock_json(c: StudyClock) -> str {
-    let out = "{\"at\":"
-    push_i64(mut out, c.at)
-    out.push(",\"zone\":")
-    push_str(mut out, c.zone)
-    out.push(",\"offset\":")
-    push_i64(mut out, c.offset)
-    out.push(",\"changes\":")
-    push_i64(mut out, c.changes)
-    out.push("}")
-    out
-}
-
-fn snapshot_json(c: StudyClock, p: Prefs) -> str {
-    let out = "{\"clock\":"
-    out.push(clock_json(c))
-    out.push(",\"prefs\":")
-    out.push(prefs_json(p))
-    out.push(",\"excluded\":")
-    out.push(excluded_json(p.excluded))
-    out.push("}")
-    out
-}
-
-fn build_refresh_request(
-    started_c: StudyClock,
-    finished_c: StudyClock,
-    p: Prefs,
-    known: Vec<Deck>,
-    today: i64,
-    new_today: i64,
-    introduced: i64,
-    due_reviews: i64,
-    included_today: Option<i64>,
-    days: Vec<i64>,
-) -> str {
-    let out = "{\"phase\":\"refresh\",\"force\":true,\"started\":"
-    out.push(snapshot_json(started_c, p))
-    out.push(",\"finished\":")
-    out.push(snapshot_json(finished_c, p))
-    out.push(",\"knownDecks\":")
-    out.push(known_decks_json(known))
-    out.push(",\"observed\":{\"today\":")
-    push_i64(mut out, today)
-    out.push(",\"newToday\":")
-    push_i64(mut out, new_today)
-    out.push(",\"introduced\":")
-    push_i64(mut out, introduced)
-    out.push(",\"dueReviews\":")
-    push_i64(mut out, due_reviews)
-    if included_today is .Some(n) {
-        out.push(",\"includedToday\":")
-        push_i64(mut out, n)
-    }
-    out.push("},\"history\":{\"live\":[")
-    for i in 0..days.len() {
-        if i > 0 { out.push(",") }
-        push_i64(mut out, days[i])
-    }
-    out.push("]}}")
-    out
-}
-
-fn refresh_attempt(p: Prefs) -> Result<Attempt, str> needs { http.Client, std.sys.Env, std.sys.Clock } {
-    let started_c = study_clock()
-    let info = multi_batch([
-        action_simple("getActiveProfile"),
-        action_simple("deckNamesAndIds"),
-    ])?
-    if info.len() != 2 {
-        return .Err("Incomplete AnkiConnect response".clone())
-    }
-    let profile = string_result(info[0].clone())?
-    if profile.is_empty() {
-        return .Err("Missing Anki profile".clone())
-    }
-    let decks = deck_list(info[1].clone())?
-
-    // Touch the Media directory like the desktop host, keeping collection metadata warm.
-    match multi_batch([action_simple("getMediaDirPath")]) {
-        .Ok(_) => {}
-        .Err(_) => {}
-    }
-
-    let active: Vec<str> = Vec.new<str>()
-    for id in p.excluded {
-        if contains_str(active, id) {
-            continue
-        }
-        let known = false
-        for deck in decks {
-            if deck.id == id {
-                known = true
-                break
-            }
-        }
-        if known {
-            active.push(id.clone())
-        }
-    }
-    let filter = query_filter(active)
-    let actions: Vec<str> = Vec.new<str>()
-    actions.push(action_query("findCards", "prop:rated=0"))
-    actions.push(action_query("findCards", "introduced:1"))
-    actions.push(action_query("findCards", "introduced:31 -introduced:1"))
-    actions.push(action_query("findCards", "is:due -is:suspended -is:buried${filter}"))
-    if active.len() > 0 {
-        actions.push(action_query("findCards", "prop:rated=0${filter}"))
-    }
-    let replies = multi_batch(actions)?
-    let today = count_cards(replies[0].clone())?
-    let new_today = count_cards(replies[1].clone())?
-    let introduced = count_cards(replies[2].clone())?
-    let due_reviews = count_cards(replies[3].clone())?
-    let included: Option<i64> = if active.len() > 0 {
-        .Some(count_cards(replies[4].clone())?)
-    } else {
-        .None
-    }
-    let days = fetch_live_history()?
-
-    let final_profile = multi_batch([action_simple("getActiveProfile")])?
-    if string_result(final_profile[0].clone())? != profile {
-        return .Err("Anki profile changed during refresh".clone())
-    }
-    let finished_c = study_clock()
-    let request = build_refresh_request(started_c, finished_c, p.clone(), decks.clone(), today, new_today, introduced, due_reviews, included, days)
-
-    let output = match streak.core.calculate_study(request) {
-        .Ok(text) => text,
-        .Err(error) => return .Err(error),
-    }
-    let parsed = try {
-        let v = std.json.Value.parse(output.clone())?
-        Result<std.json.Value, str>.Ok(v)
-    } catch { _ => Result<std.json.Value, str>.Err("Study policy output is not JSON".clone()) }
-    let root = match parsed {
-        .Ok(v) => v,
-        .Err(e) => return .Err(e),
-    }
-    let kind = match object_field(root, "kind") {
-        .Some(.Str { value }) => value,
-        _ => "".clone(),
-    }
-    if kind == "loading" {
-        return .Ok(.Retry)
-    }
-    if kind != "ready" {
-        return .Err("Study policy did not return a ready snapshot".clone())
-    }
-    let ready = try {
-        let r = std.json.decode<ReadyWire>(output.clone())?
-        Result<ReadyWire, str>.Ok(r)
-    } catch { _ => Result<ReadyWire, str>.Err("Could not decode study snapshot".clone()) }
-    let ready = match ready {
-        .Ok(r) => r,
-        .Err(e) => return .Err(e),
-    }
-    let progress_request = "{\"phase\":\"progress\",\"activity\":${output},\"prefs\":${prefs_json(p)}}"
-    let progress_output = match streak.core.calculate_study(progress_request) {
-        .Ok(text) => text,
-        .Err(error) => return .Err(error),
-    }
-    let progress = try {
-        let pr = std.json.decode<ProgressWire>(progress_output)?
-        Result<ProgressWire, str>.Ok(pr)
-    } catch { _ => Result<ProgressWire, str>.Err("Could not decode progress".clone()) }
-    let progress = match progress {
-        .Ok(pr) => pr,
-        .Err(e) => return .Err(e),
-    }
-    .Ok(.Ready(RefreshData { ready, progress, decks, profile }))
-}
-
-fn refresh_study(p: Prefs) -> Result<RefreshData, str> needs { http.Client, std.sys.Env, std.sys.Clock } {
-    match refresh_attempt(p.clone())? {
-        .Ready(data) => .Ok(data),
-        .Retry => match refresh_attempt(p)? {
-            .Ready(data) => .Ok(data),
-            .Retry => .Err("Study read became stale; press Refresh again".clone()),
-        },
-    }
-}
-
-

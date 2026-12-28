@@ -1,0 +1,63 @@
+buildscript {
+    repositories {
+        def mirror = System.getenv("MAVEN_CACHE_DIR")
+        if (mirror) maven { url = uri(mirror) }
+        google()
+        mavenCentral()
+    }
+    dependencies { classpath "com.android.tools.build:gradle:9.2.1" }
+}
+apply plugin: 'com.android.application'
+
+def output = file('../../target/blood/android')
+layout.buildDirectory.set(new File(output, 'gradle'))
+
+android {
+    namespace 'com.ankistreak.blood'
+    compileSdk 37
+    ndkVersion '27.1.12297006'
+    defaultConfig {
+        applicationId 'com.ankistreak.blood'
+        minSdk 28
+        targetSdk 37
+        versionCode 1
+        versionName '0.1-blood'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    buildTypes {
+        e2e {
+            initWith debug
+            applicationIdSuffix '.e2e'
+            versionNameSuffix '-e2e'
+            matchingFallbacks = ['debug']
+        }
+    }
+    sourceSets {
+        debug.java.srcDirs = ['service/java']
+        release.java.srcDirs = ['service/java']
+        e2e {
+            java.srcDirs = ['e2e/java']
+            manifest.srcFile 'e2e/AndroidManifest.xml'
+            res.srcDirs = ['e2e/res']
+        }
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['java', 'sdk/java']
+            res.srcDirs = ['res', new File(output, 'res')]
+            jniLibs.srcDirs = [new File(output, 'lib')]
+            assets.srcDirs = ['../../target/blood/art']
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    androidResources { noCompress += 'rgba' }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.18.0'
+    implementation 'androidx.credentials:credentials:1.6.0'
+    implementation 'androidx.credentials:credentials-play-services-auth:1.6.0'
+    implementation 'com.google.android.libraries.identity.googleid:googleid:1.2.0'
+}

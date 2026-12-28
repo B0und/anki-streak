@@ -1,5 +1,5 @@
 Workspace {
-    members: ["core", "cli", "app"]
+    members: ["core", "cli", "shared", "app", "android", "web"]
     toolchain: "0.0.25"
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }

@@ -1,0 +1,241 @@
+/// Same assets and sRGB colors as the reference app's portrait catalog.
+namespace streak
+
+@derive(Copy)
+struct Colors {
+    background: u32
+    surface: u32
+    subtle: u32
+    hero: u32
+    line: u32
+    text: u32
+    muted: u32
+    accent: u32
+    on_accent: u32
+    heat: [u32; 5]
+}
+
+@derive(Copy)
+struct Pulse {
+    surface: u32
+    footer: u32
+    hero: u32
+    label: u32
+    value: u32
+}
+
+struct Character {
+    key: str
+    name: str
+    source: str
+    first: u64
+    waiting: str
+    happy: str
+    waiting_ratio: f32
+    happy_ratio: f32
+    light: Colors
+    dark: Colors
+    card: u32
+    ink: u32
+    shade: u32
+    pulse: Pulse
+}
+
+const CHARACTERS: [Character; 9] = [
+    Character {
+        key: "miku", name: "Miku", source: "Vocaloid", first: 0
+        waiting: "miku_waiting", happy: "miku_happy"
+        waiting_ratio: 1.2509047, happy_ratio: 1.3091133
+        light: Colors {
+            background: 0xE4F4F0, surface: 0xEFFFFB, subtle: 0xCDECE5
+            hero: 0xC2E9E0, line: 0xAAD3CA, text: 0x1A2E2A
+            muted: 0x46665F, accent: 0x006C5C, on_accent: 0xFFFFFF
+            heat: [0xCCE7E1, 0x9CCBC1, 0x67A99C, 0x2D8C7C, 0x006C5C]
+        }
+        dark: Colors {
+            background: 0x18201E, surface: 0x202C29, subtle: 0x243A35
+            hero: 0x21443D, line: 0x31554E, text: 0xE0FFF8
+            muted: 0xA6D1C7, accent: 0x8EF0DC, on_accent: 0x003129
+            heat: [0x2B3936, 0x27574E, 0x2B7769, 0x3DA392, 0x7FDECB]
+        }
+        card: 0x252B29, ink: 0xB8EFE3, shade: 0x1B2220
+        pulse: Pulse { surface: 0x2B3432, footer: 0x242B2A, hero: 0xDAF2EC, label: 0x7CA49B, value: 0x92BFB5 }
+    },
+    Character {
+        key: "2b", name: "2B", source: "NieR:Automata", first: 2
+        waiting: "twob_waiting", happy: "twob_happy"
+        waiting_ratio: 0.9556136, happy_ratio: 0.9386423
+        light: Colors {
+            background: 0xF4EFE7, surface: 0xFFFAF2, subtle: 0xECE3D4
+            hero: 0xE9DECB, line: 0xD3C8B4, text: 0x2E291F
+            muted: 0x665D4E, accent: 0x6D572D, on_accent: 0xFFFFFF
+            heat: [0xE7DFD2, 0xCABEA8, 0xA9987A, 0x8C7751, 0x6D572D]
+        }
+        dark: Colors {
+            background: 0x201E1A, surface: 0x2C2923, subtle: 0x39342A
+            hero: 0x443C2C, line: 0x554C3B, text: 0xFFF6E7
+            muted: 0xD0C5B0, accent: 0xF0D7AB, on_accent: 0x312714
+            heat: [0x39352E, 0x574C37, 0x776647, 0xA38C62, 0xDDC69C]
+        }
+        card: 0x2B2926, ink: 0xEFE0C5, shade: 0x22201C
+        pulse: Pulse { surface: 0x34312D, footer: 0x2B2926, hero: 0xF2EBDF, label: 0xA49986, value: 0xBEB29D }
+    },
+    Character {
+        key: "emilia", name: "Emilia", source: "Re:Zero", first: 4
+        waiting: "emilia_waiting", happy: "emilia_happy"
+        waiting_ratio: 1.0426743, happy_ratio: 1.0384068
+        light: Colors {
+            background: 0xF3EDF9, surface: 0xFDF8FF, subtle: 0xEBDFF6
+            hero: 0xE7D8F5, line: 0xD2C2E0, text: 0x2E2634
+            muted: 0x655970, accent: 0x6B4A85, on_accent: 0xFFFFFF
+            heat: [0xE6DBF0, 0xC9B7D9, 0xA78FBD, 0x8A6BA3, 0x6B4A85]
+        }
+        dark: Colors {
+            background: 0x201C23, surface: 0x2B2730, subtle: 0x393140
+            hero: 0x43374E, line: 0x54465F, text: 0xFBF4FF
+            muted: 0xCFBEDE, accent: 0xEBCBFF, on_accent: 0x30213D
+            heat: [0x38333E, 0x564565, 0x755C8A, 0xA17FBD, 0xDBB9F9]
+        }
+        card: 0x2B282D, ink: 0xEDD8FF, shade: 0x211F24
+        pulse: Pulse { surface: 0x343037, footer: 0x2B282E, hero: 0xF1E7FA, label: 0xA394B1, value: 0xBDACCC }
+    },
+    Character {
+        key: "rudeus", name: "Rudeus", source: "Mushoku Tensei", first: 6
+        waiting: "rudeus_waiting", happy: "rudeus_happy"
+        waiting_ratio: 0.8458333, happy_ratio: 0.8458333
+        light: Colors {
+            background: 0xF6EFE3, surface: 0xFFFAEE, subtle: 0xF1E3CB
+            hero: 0xEEDDC1, line: 0xD9C7A9, text: 0x31281A
+            muted: 0x6A5C45, accent: 0x775300, on_accent: 0xFFFFFF
+            heat: [0xEBDFCB, 0xD1BD9B, 0xB29667, 0x967436, 0x775300]
+        }
+        dark: Colors {
+            background: 0x211D17, surface: 0x2E281F, subtle: 0x3C3324
+            hero: 0x483A22, line: 0x594A31, text: 0xFFF5DF
+            muted: 0xD6C4A4, accent: 0xFCD48F, on_accent: 0x362504
+            heat: [0x3B352A, 0x5D4A29, 0x7F6331, 0xAF8945, 0xE9C381]
+        }
+        card: 0x2C2924, ink: 0xF7DEB6, shade: 0x231F1A
+        pulse: Pulse { surface: 0x35312A, footer: 0x2C2924, hero: 0xF5EAD9, label: 0xAA987B, value: 0xC4B191 }
+    },
+    Character {
+        key: "roxy", name: "Roxy", source: "Mushoku Tensei", first: 8
+        waiting: "roxy_waiting", happy: "roxy_happy"
+        waiting_ratio: 0.9986111, happy_ratio: 0.9986111
+        light: Colors {
+            background: 0xECEFFC, surface: 0xF8FAFF, subtle: 0xDEE3FC
+            hero: 0xD7DEFC, line: 0xC1C7E7, text: 0x262937
+            muted: 0x585D75, accent: 0x4C5492, on_accent: 0xFFFFFF
+            heat: [0xDADFF5, 0xB6BEE1, 0x8E97C7, 0x6C75B0, 0x4C5492]
+        }
+        dark: Colors {
+            background: 0x1C1D24, surface: 0x262832, subtle: 0x303343
+            hero: 0x363B53, line: 0x464B65, text: 0xF3F6FF
+            muted: 0xBDC4E6, accent: 0xCDD7FF, on_accent: 0x222643
+            heat: [0x333540, 0x454B6B, 0x5C6494, 0x7F8ACB, 0xB8C5FF]
+        }
+        card: 0x28292E, ink: 0xD7E0FF, shade: 0x1E2025
+        pulse: Pulse { surface: 0x303139, footer: 0x28292F, hero: 0xE7EBFE, label: 0x9299B8, value: 0xABB2D4 }
+    },
+    Character {
+        key: "sylphiette", name: "Sylphiette", source: "Mushoku Tensei", first: 10
+        waiting: "sylphiette_waiting", happy: "sylphiette_happy"
+        waiting_ratio: 0.7333333, happy_ratio: 0.7333333
+        light: Colors {
+            background: 0xEDF2E5, surface: 0xF8FDF0, subtle: 0xDFE9D1
+            hero: 0xD9E5C7, line: 0xC2CFAF, text: 0x262C1D
+            muted: 0x59634A, accent: 0x4D641D, on_accent: 0xFFFFFF
+            heat: [0xDBE4CF, 0xB8C6A2, 0x90A372, 0x6E8446, 0x4D641D]
+        }
+        dark: Colors {
+            background: 0x1C1F19, surface: 0x272B21, subtle: 0x313727
+            hero: 0x374128, line: 0x475137, text: 0xF2FCE4
+            muted: 0xBFCCAB, accent: 0xCBE69F, on_accent: 0x222D0D
+            heat: [0x33372C, 0x465331, 0x5E703E, 0x829A56, 0xBBD591]
+        }
+        card: 0x282A25, ink: 0xD8E9BF, shade: 0x1F211B
+        pulse: Pulse { surface: 0x30332C, footer: 0x282B25, hero: 0xE8EFDC, label: 0x94A082, value: 0xACBA98 }
+    },
+    Character {
+        key: "eris", name: "Eris", source: "Mushoku Tensei", first: 12
+        waiting: "eris_waiting", happy: "eris_happy"
+        waiting_ratio: 0.9597222, happy_ratio: 0.9597222
+        light: Colors {
+            background: 0xFCECE9, surface: 0xFFF8F6, subtle: 0xFBDDD8
+            hero: 0xFAD6D0, line: 0xE6BFB9, text: 0x362522
+            muted: 0x735652, accent: 0x8A4239, on_accent: 0xFFFFFF
+            heat: [0xF4D9D5, 0xDFB4AD, 0xC38A81, 0xA9655B, 0x8A4239]
+        }
+        dark: Colors {
+            background: 0x241C1A, surface: 0x312624, subtle: 0x422F2C
+            hero: 0x513430, line: 0x63443F, text: 0xFFF2EF
+            muted: 0xE3BBB5, accent: 0xFFC8BE, on_accent: 0x3F1D19
+            heat: [0x3F3230, 0x68423C, 0x8F574F, 0xC4786D, 0xFFB2A6]
+        }
+        card: 0x2E2827, ink: 0xFFD5CD, shade: 0x251E1D
+        pulse: Pulse { surface: 0x382F2E, footer: 0x2F2827, hero: 0xFDE6E2, label: 0xB6918B, value: 0xD1A9A2 }
+    },
+    Character {
+        key: "ruijerd", name: "Ruijerd", source: "Mushoku Tensei", first: 14
+        waiting: "ruijerd_waiting", happy: "ruijerd_happy"
+        waiting_ratio: 1.2521739, happy_ratio: 1.2521739
+        light: Colors {
+            background: 0xE6F4EC, surface: 0xF1FFF7, subtle: 0xD2ECDD
+            hero: 0xC8E9D6, line: 0xB0D3C0, text: 0x1D2E25
+            muted: 0x4B6657, accent: 0x0E6B48, on_accent: 0xFFFFFF
+            heat: [0xD0E7DA, 0xA4CAB5, 0x72A98C, 0x438B68, 0x0E6B48]
+        }
+        dark: Colors {
+            background: 0x19201C, surface: 0x222C26, subtle: 0x273930
+            hero: 0x284435, line: 0x375445, text: 0xE5FFF0
+            muted: 0xACD0BC, accent: 0x9FEFC5, on_accent: 0x0A3120
+            heat: [0x2D3932, 0x315744, 0x3C7659, 0x54A27C, 0x90DDB5]
+        }
+        card: 0x262B28, ink: 0xC0EFD5, shade: 0x1C221E
+        pulse: Pulse { surface: 0x2C342F, footer: 0x252B28, hero: 0xDDF2E6, label: 0x83A491, value: 0x99BEAA }
+    },
+    Character {
+        key: "astolfo", name: "Astolfo", source: "Fate/Apocrypha", first: 16
+        waiting: "astolfo_waiting", happy: "astolfo_happy"
+        waiting_ratio: 1.1538462, happy_ratio: 1.1538462
+        light: Colors {
+            background: 0xFAEBF1, surface: 0xFFF7FC, subtle: 0xF8DCE7
+            hero: 0xF7D5E2, line: 0xE2BECC, text: 0x35242B
+            muted: 0x715661, accent: 0x844160, on_accent: 0xFFFFFF
+            heat: [0xF1D9E2, 0xDBB3C3, 0xBE899F, 0xA36380, 0x844160]
+        }
+        dark: Colors {
+            background: 0x231C1E, surface: 0x30262A, subtle: 0x402F36
+            hero: 0x4E333F, line: 0x60434F, text: 0xFFF2F8
+            muted: 0xE0BAC9, accent: 0xFFC3E0, on_accent: 0x3C1D2B
+            heat: [0x3E3137, 0x654150, 0x8A556D, 0xBE7696, 0xFAB0CF]
+        }
+        card: 0x2D282A, ink: 0xFFD2E6, shade: 0x241E20
+        pulse: Pulse { surface: 0x382F32, footer: 0x2E282A, hero: 0xFBE5EE, label: 0xB2909E, value: 0xCEA8B7 }
+    }
+]
+
+pub const ART_COUNT: u64 = 18
+
+pub fn asset(index: u64) -> str {
+    if index >= ART_COUNT { return "" }
+    let ch = CHARACTERS[index / 2]
+    if index % 2 == 0 { ch.waiting.clone() } else { ch.happy.clone() }
+}
+
+fn character_index(key: str) -> u64 {
+    for i in 0..9u64 {
+        if CHARACTERS[i].key == key { return i }
+    }
+    0
+}
+
+fn colors(s: Model) -> Colors {
+    let c = CHARACTERS[character_index(s.prefs.character)]
+    if s.prefs.appearance == "dark" || (s.prefs.appearance == "system" && s.dark) { c.dark } else { c.light }
+}
+
+pub fn foreground(s: Model) -> u32 {
+    if s.page is .Award { PAPER } else { colors(s).text }
+}
+pub fn accent(s: Model) -> u32 { colors(s).accent }

@@ -1,0 +1,17 @@
+appId: com.ankistreak.blood
+env:
+  REVIEWED: "${typeof MAESTRO_REVIEWED === 'undefined' ? '0' : MAESTRO_REVIEWED}"
+  DECK: "${typeof MAESTRO_DECK === 'undefined' ? 'Included' : MAESTRO_DECK}"
+---
+# Use a fresh fixture with the optional service enabled. End this Maestro
+# session after the answer so Android reconnects the service at the launcher.
+- pressKey: Home
+- extendedWaitUntil:
+    visible: "${REVIEWED} cards? today [01]-day streak.*"
+    timeout: 30000
+- takeScreenshot: blood-launcher-before-review
+- launchApp: com.ichi2.anki
+- tapOn: "${DECK}"
+- tapOn: Show answer
+- tapOn: Easy
+- pressKey: Home

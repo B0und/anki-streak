@@ -1,0 +1,206 @@
+namespace streak
+
+fn social_status(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    if !s.friends.failure.is_empty() {
+        label(mut v, "failure", s.friends.failure, p.text)
+        v.describe_live_polite()
+    } else if s.friends.expired {
+        label(mut v, "expired", tr(s, "Session expired. Sign in again.", "Сеанс истёк. Войдите снова."), p.muted)
+    } else if s.friends.id != 0 {
+        let text = if s.friends.op is .Credential || s.friends.op is .Challenge { tr(s, "Signing in…", "Вход…") }
+            else if s.friends.op is .Board { tr(s, "Loading friends…", "Загрузка списка друзей…") }
+            else { tr(s, "Updating…", "Обновление…") }
+        label(mut v, "working", text, p.muted, 14.0)
+        v.describe_live_polite()
+    }
+}
+
+fn profile_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    let box = panel(mut v, p, 17.0)
+    v.col("profile", box) { mut v =>
+        let prompt = tr(s, "Display name", "Имя")
+        heading(mut v, "name", prompt, p)
+        entry(mut v, s, p, "display", prompt)
+        let profile = s.friends.profile
+        toggle(mut v, p, "sharing", tr(s, "Share this profile’s streak", "Делиться серией этого профиля"),
+            s.friends.sharing, .Social(.Toggle))
+        if !profile.is_empty() { label(mut v, "anki", profile, p.accent, 15.0, true) }
+        label(mut v, "privacy", tr(s, "Friends can see a shared streak. Your review history stays on this device.",
+            "Друзья увидят вашу серию. История занятий останется на устройстве."), p.muted, 14.0)
+        let editing = if s.friends.board is .Some(b) { b.me.is_some() } else { false }
+        let title = if editing { tr(s, "Save profile", "Сохранить профиль") } else { tr(s, "Create profile", "Создать профиль") }
+        if s.friends.id == 0 { action_button(mut v, p, "save", title, .Social(.Save), true) }
+    }
+}
+
+fn invite_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    let box = panel(mut v, p, 17.0)
+    v.col("create", box) { mut v =>
+        heading(mut v, "title", tr(s, "Invite link", "Ссылка-приглашение"), p)
+        label(mut v, "hint", tr(s, "Each link works once and expires in 24 hours.",
+            "Ссылка действует 24 часа. Ей можно воспользоваться один раз."), p.muted, 14.0)
+        if !s.friends.created.is_empty() {
+            label(mut v, "code", s.friends.created, p.text, 16.0, true)
+            let share = if s.platform is .Android { tr(s, "Share invite link", "Поделиться ссылкой") }
+                else { tr(s, "Copy invite link", "Скопировать ссылку") }
+            action_button(mut v, p, "share", share, .Social(.Share), true)
+        }
+        let create = if s.friends.created.is_empty() { tr(s, "Create invite link", "Создать приглашение") }
+            else { tr(s, "New invite link", "Новая ссылка") }
+        action_button(mut v, p, "create", create, .Social(.NewLink), s.friends.created.is_empty())
+    }
+    v.col("receive", box) { mut v =>
+        heading(mut v, "title", tr(s, "Have an invite?", "Вас пригласили?"), p)
+        entry(mut v, s, p, "link", tr(s, "Invite code or link", "Код или ссылка"))
+        if s.friends.preview.is_empty() {
+            action_button(mut v, p, "preview", tr(s, "Check code", "Проверить код"), .Social(.Preview))
+        } else {
+            let name = s.friends.preview
+            label(mut v, "request", tr(s, "Add $name as a friend?", "Добавить $name в друзья?"), p.text, 16.0, true)
+            action_button(mut v, p, "accept", tr(s, "Add friend", "Добавить в друзья"), .Social(.Accept), true)
+            action_button(mut v, p, "cancel", tr(s, "Cancel", "Отмена"), .Back)
+        }
+    }
+}
+
+fn confirmation_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    let title = ""
+    let action = ""
+    let detail = ""
+    match s.friends.confirm {
+        .None => return
+        .Remove(i) => {
+            let .Some(board) = s.friends.board else { return }
+            if i >= board.friends.len() { return }
+            let name = board.friends[i].name
+            title = tr(s, "Remove $name?", "Удалить $name из друзей?")
+            detail = tr(s, "You’ll stop seeing each other’s streaks.", "Вы перестанете видеть серии друг друга.")
+            action = tr(s, "Remove", "Удалить")
+        }
+        .Delete => {
+            title = tr(s, "Delete account?", "Удалить аккаунт?")
+            detail = tr(s, "This permanently removes your profile, friends and shared streak. Anki data stays on this device.",
+                "Профиль, список друзей и опубликованная серия будут удалены навсегда. Данные Anki останутся на устройстве.")
+            action = tr(s, "Delete account", "Удалить аккаунт")
+        }
+        .SignOut => {
+            title = tr(s, "Sign out?", "Выйти из аккаунта?")
+            detail = tr(s, "Your profile and friends will be here when you sign back in.",
+                "Профиль и друзья будут доступны при следующем входе.")
+            action = tr(s, "Sign out", "Выйти")
+        }
+        .Forget => {
+            title = tr(s, "Forget this device?", "Забыть это устройство?")
+            detail = tr(s, "This clears your saved sign-in. Your session on the server may remain active.",
+                "Данные входа будут удалены с устройства. Сеанс на сервере может остаться активным.")
+            action = tr(s, "Forget this device", "Забыть устройство")
+        }
+    }
+    let box = panel(mut v, p, 17.0)
+    v.col("confirm", box) { mut v =>
+        heading(mut v, "title", title, p)
+        label(mut v, "detail", detail, p.muted)
+        action_button(mut v, p, "cancel", tr(s, "Cancel", "Отмена"), .Social(.Cancel))
+        action_button(mut v, p, "ok", action, .Social(.Confirm), true)
+    }
+}
+
+fn ranking_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    if s.friends.rankings.is_empty() {
+        label(mut v, "empty", tr(s, "Invite a friend to compare your Anki streaks.", "Пригласите друга, чтобы сравнить серии."), p.muted)
+    } else {
+        let box = group_box(mut v, p)
+        v.col("scores", box) { mut v =>
+            let previous = Section.Current
+            for i in 0..s.friends.rankings.len() {
+                let row = s.friends.rankings[i]
+                if row.section != previous {
+                    let title = if row.section is .Stale { tr(s, "Older streaks", "Старые результаты") }
+                        else { tr(s, "Waiting for streaks", "Ожидаем результаты") }
+                    v.row_at("section", i, ui.Box { pad: ui.Insets.xy(16.0, 10.0) }) { mut v =>
+                        label(mut v, "label", title, p.muted, 14.0, true)
+                    }
+                    previous = row.section
+                }
+                let bg = surface(mut v, if row.me { p.subtle } else { p.surface })
+                v.row_ix(i, ui.Box { style: bg, align: .Center, min_h: 60.0, gap: 10.0, pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
+                    let rank = if row.rank > 0 { "${row.rank}" } else { "—" }
+                    label(mut v, "rank", rank, p.accent, 17.0, true, .Left, .Fixed(34.0))
+                    let title = if row.me { tr(s, "You", "Вы") } else { row.name.clone() }
+                    label(mut v, "name", title, p.text, 16.0, true)
+                    if !(row.section is .Missing) {
+                        let n = row.streak
+                        let text = tr(s, if n == 1 { "1 day" } else { "$n days" }, "$n ${days_ru(n)}")
+                        label(mut v, "score", text, if row.rank > 0 { p.accent } else { p.muted }, 15.0, true, .Right, .Hug)
+                    }
+                }
+            }
+        }
+    }
+    action_button(mut v, p, "friends", tr(s, "Add friends", "Добавить друзей"), .Go(.Friends), true)
+}
+
+fn friends_page(mut v: ui.View<Msg>, s: Model, p: Colors, board: Board) {
+    let box = panel(mut v, p, 17.0)
+    v.col("profile", box) { mut v =>
+        if board.me is .Some(me) {
+            heading(mut v, "name", me.name, p)
+            let shared = me.sharing && !s.prefs.profile.is_empty() && s.prefs.sharedProfile == s.prefs.profile
+            let status = if shared { tr(s, "Sharing the streak for ${s.prefs.profile}", "Передаётся серия для ${s.prefs.profile}") }
+                else { tr(s, "This device isn’t sharing your streak.", "Серия с этого устройства не передаётся.") }
+            label(mut v, "sharing", status, p.muted, 14.0)
+            action_button(mut v, p, "edit", tr(s, "Edit profile", "Изменить профиль"), .Go(.Profile))
+            action_button(mut v, p, "invite", page_title(s, .Invite), .Go(.Invite), true)
+        } else {
+            label(mut v, "hint", tr(s, "Create a profile to add friends.", "Создайте профиль, чтобы добавить друзей."), p.muted)
+            action_button(mut v, p, "new", tr(s, "Create profile", "Создать профиль"), .Go(.Profile), true)
+        }
+    }
+    if board.me.is_some() {
+        v.col("people", box) { mut v =>
+            heading(mut v, "title", page_title(s, .Friends), p)
+            if board.friends.is_empty() { label(mut v, "empty", tr(s, "No friends yet.", "Друзей пока нет."), p.muted) }
+            for i in 0..board.friends.len() {
+                v.row_ix(i, ui.Box { align: .Center, gap: 8.0, min_h: 48.0 }) { mut v =>
+                    label(mut v, "name", board.friends[i].name, p.text, 16.0, true)
+                    button(mut v, p, "remove", tr(s, "Remove", "Удалить"), .Social(.Remove(i)), false, .Fixed(96.0), 14.0, 44.0)
+                }
+            }
+        }
+    }
+}
+
+fn social_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    let box = panel(mut v, p, 17.0, 14.0)
+    if !s.friends.social {
+        label(mut v, "unavailable", tr(s, "Friends is unavailable on this device.", "Сервис недоступен на этом устройстве."), p.muted)
+        return
+    }
+    social_status(mut v, s, p)
+    if !s.friends.account {
+        v.col("sign-in", box) { mut v =>
+            label(mut v, "text", tr(s, "Sign in to compare streaks with friends.", "Войдите, чтобы сравнивать серии с друзьями."), p.muted, 14.0)
+            if s.friends.id == 0 {
+                action_button(mut v, p, "sign-in", tr(s, "Sign in with Google", "Войти через Google"), .Social(.SignIn), true)
+            }
+        }
+        return
+    }
+    if !(s.friends.confirm is .None) { return confirmation_page(mut v, s, p) }
+    if s.page is .Profile { return profile_page(mut v, s, p) }
+    if s.page is .Invite { return invite_page(mut v, s, p) }
+    if s.friends.board is .Some(board) {
+        if s.page is .Leaders { ranking_page(mut v, s, p) }
+        else { friends_page(mut v, s, p, board) }
+    }
+    if s.friends.id == 0 {
+        action_button(mut v, p, "reload", tr(s, "Refresh", "Обновить"), .Social(.Reload))
+        if s.page is .Friends {
+            action_button(mut v, p, "signout", tr(s, "Sign out", "Выйти"), .Social(.SignOut))
+            if !s.friends.failure.is_empty() {
+                action_button(mut v, p, "forget", tr(s, "Forget this device", "Забыть устройство"), .Social(.Forget))
+            }
+            action_button(mut v, p, "delete", tr(s, "Delete account", "Удалить аккаунт"), .Social(.Delete))
+        }
+    }
+}

@@ -1,0 +1,198 @@
+namespace streak.android
+
+extern service Android {
+    fn register(vm: u64) -> i32 = "streak_register"
+    fn attach() -> u64 = "streak_attach"
+    fn detach(activity: u64) = "streak_detach"
+    fn upload(activity: u64, handle: u64, name: [u8]) -> u32 = "streak_upload"
+    fn post(activity: u64, request: [u8]) = "streak_post"
+    fn icons(activity: u64, dark: bool) = "streak_icons"
+}
+
+@export("JNI_OnLoad")
+pub fn load(vm: u64, _reserved: u64) -> i32 needs { Android } {
+    Android.register(vm)
+}
+
+@derive(std.Json)
+struct Saved {
+    session: str
+    field: u64
+}
+
+struct Activity {
+    activity: u64
+    uploaded: bool = false
+    dark_icons: Option<bool> = .None
+    model: streak.Model
+    surface: ui.android.Surface<streak.Msg>
+    saved: Option<Saved> = .None
+    focus: ui.Id = ui.Id.none()
+    edges: Option<ui.android.Edges> = .None
+    reader: Vec<u8> = []
+    reading: bool = false
+    overlay: ui.Id = ui.Id.none()
+}
+
+@export("blood_android_open")
+pub fn open(snapshot: [u8]) -> u64 {
+    let activity = provide { Android } { Android.attach() }
+    if activity == 0 { return 0 }
+    let saved: Option<Saved> = match try std.json.decode_bytes<Saved>(snapshot) {
+        .Ok(value) => .Some(move value)
+        .Err(_) => .None
+    }
+    std.hot.box_new<Activity>(Activity {
+        activity
+        model: streak.create(.Android)
+        surface: ui.android.Surface.new<streak.Msg>(384, .Dark)
+        saved: move saved
+    })
+}
+
+@export("blood_android_close")
+pub fn close(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<Activity>(handle) else { return false }
+    provide { Android } { Android.detach(s.activity) }
+    std.hot.box_put<Activity>(handle, move s)
+    std.hot.try_box_drop<Activity>(handle)
+}
+
+priv fn write_bytes(data: [u8], mut out: [u8]) -> u64 {
+    if out.len() >= data.len() {
+        for i in 0..data.len() { out[i] = data[i] }
+    }
+    data.len()
+}
+
+@export("blood_android_snapshot")
+pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
+    let .Some(s) = std.hot.try_box_take<Activity>(handle) else { return 0 }
+    defer { std.hot.box_put<Activity>(handle, move s) }
+    if s.saved is .Some(saved) {
+        return write_bytes(std.bytes.of_str(std.json.encode(saved)).view_of(), mut out)
+    }
+    let state = Saved { session: streak.session(s.model), field: s.overlay.bits }
+    write_bytes(std.bytes.of_str(std.json.encode(state)).view_of(), mut out)
+}
+
+@export("blood_android_reader")
+pub fn reader(handle: u64, mut out: [u8]) -> u64 {
+    let .Some(s) = std.hot.try_box_take<Activity>(handle) else { return 0 }
+    defer { std.hot.box_put<Activity>(handle, move s) }
+    write_bytes(s.reader.view_of(), mut out)
+}
+
+@export("blood_android_editor")
+pub fn editor(handle: u64, mut out: [u8]) -> u64 {
+    let .Some(s) = std.hot.try_box_take<Activity>(handle) else { return 0 }
+    defer { std.hot.box_put<Activity>(handle, move s) }
+    s.model.editor.write(s.surface, s.overlay, mut out)
+}
+
+priv fn update_edges(mut s: Activity, edges: ui.android.Edges) {
+    s.edges = .Some(edges)
+    let e = edges.combined()
+    if s.surface.set_insets(e) {
+        s.model.insets = ui.Insets { left: e.left, top: e.top, right: e.right, bottom: e.bottom }
+        s.surface.inner.window.invalidate()
+    }
+}
+
+priv fn route(mut s: Activity, ev: ui.engine.HostEvent, data: [u8]) {
+    let id = s.surface.inner.window.focused()
+    if ev.kind == ui.android.EV_EXTERNAL {
+        let .Ok(message) = try std.text.from_utf8_slice(data) else { return }
+        ui.dispatch(mut s.surface.inner.window, mut s.model, .Host(move message))
+        if s.saved is .Some(saved) {
+            streak.restore_session(mut s.model, saved.session)
+            s.focus = ui.Id { bits: saved.field }
+            s.saved = .None
+        }
+        s.surface.inner.window.invalidate()
+    } else if ev.kind == ui.android.EV_EDGES {
+        if ui.android.Edges.decode(data) is .Some(edges) { update_edges(mut s, edges) }
+    } else if ev.kind == ui.android.EV_IME {
+        if s.edges is .Some(previous) {
+            let edges = previous
+            edges.ime.bottom = edges.navigation.bottom + std.num.max<f32>(0.0, ev.a.to_f32() / 16.0)
+            update_edges(mut s, edges)
+        }
+    } else if ev.kind == ui.android.EV_ACCESS {
+        s.reading = s.surface.reader_enabled(ev)
+        s.reader.clear()
+    } else if ev.kind == ui.android.EV_ACCESS_ACTION {
+        let field = ui.engine.a11y_event_id(ev)
+        if ev.mods == ui.android.SET_TEXT && !field.is_none() && ui.engine.current_field(s.surface.inner.window, field) is .Some(_) {
+            let .Ok(input) = try std.text.from_utf8_slice(data) else { return }
+            ui.dispatch(mut s.surface.inner.window, mut s.model, .Text(move input))
+            s.surface.inner.window.invalidate()
+        } else {
+            let _ = s.surface.scroll_page(ev)
+        }
+    } else if ev.kind == ui.android.EV_EDIT || ev.kind == ui.android.EV_EDITOR_HEIGHT {
+        let entry = s.model.editor.clone()
+        if !id.is_none() && entry.receive_checked(id, ev, data) is .Applied {
+            ui.dispatch(mut s.surface.inner.window, mut s.model, .Edit(move entry))
+            s.surface.inner.window.invalidate()
+        }
+    } else if ev.kind == ui.android.EV_SUBMIT {
+        if !id.is_none() && ui.engine.current_field(s.surface.inner.window, id) is .Some(_)
+            && data.len() >= 16 && std.bytes.load_u64_le(data, 0) == id.bits
+            && std.bytes.load_u64_le(data, 8) == s.model.editor.revision {
+            ui.dispatch(mut s.surface.inner.window, mut s.model, .Submit)
+        }
+    } else {
+        ui.android.route(mut s.surface.inner.window, mut s.model, ev)
+    }
+}
+
+@export("blood_android_event")
+pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, t_ns: u64, reduced: bool, data: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Activity>(handle) else { return 0 }
+    defer { std.hot.box_put<Activity>(handle, move s) }
+    s.surface.inner.window.prefer(if reduced { .Instant } else { .Full })
+    route(mut s, ui.engine.HostEvent { kind, mods, a, b, t_ns }, data)
+    provide { Android } {
+        let requests = streak.take_requests(mut s.model)
+        for request in requests {
+            Android.post(s.activity, std.bytes.of_str(std.json.encode(request)).view_of())
+        }
+    }
+    if kind == ui.engine.EV_TICK {
+        provide { Android } {
+            if !s.uploaded {
+                for i in 0..streak.ART_COUNT {
+                    let asset = "${streak.asset(i)}.rgba"
+                    let raw = Android.upload(s.activity, handle, std.bytes.of_str(asset).view_of())
+                    streak.set_image(mut s.model, i, ui.ImageId { raw })
+                }
+                s.uploaded = true
+            }
+            let dark = (streak.foreground(s.model) & 0x00ff00u32) < 0x008000u32
+            if s.dark_icons != .Some(dark) {
+                Android.icons(s.activity, dark)
+                s.dark_icons = .Some(dark)
+            }
+        }
+        provide { ui.WindowHost } {
+            s.surface.step(s.model, handle)
+            if !s.focus.is_none() {
+                let field = s.focus
+                s.focus = ui.Id.none()
+                if ui.engine.current_field(s.surface.inner.window, field) is .Some(_) {
+                    s.surface.inner.window.input(mut s.model, .Focus { id: field })
+                    s.surface.step(s.model, handle)
+                }
+            }
+            let id = s.surface.inner.window.focused()
+            s.overlay = if s.surface.overlay(id) { id } else { ui.Id.none() }
+            if s.reading { s.reader = s.surface.project_reader([]) }
+            s.surface.show(handle)
+        }
+    }
+    let budget: u32 = if s.overlay.is_none() { 0 } else { 1 }
+    let dirty = kind != ui.engine.EV_TICK && kind != ui.engine.EV_MOVE && kind != ui.engine.EV_SCROLL
+    let flags = s.surface.requests(budget, dirty)
+    if streak.can_back(s.model) { flags | ui.android.REQ_BACK } else { flags }
+}

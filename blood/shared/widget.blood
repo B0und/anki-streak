@@ -1,0 +1,230 @@
+/// Both pinned widgets and the in-app preview use this declaration. The host
+/// supplies the available rectangle, including launcher resizes.
+namespace streak
+
+const IVORY: u32 = 0xfffdf8
+const WARM_GRAY: u32 = 0xbdb5ab
+
+// Roboto Bold side bearings in em units, for digits 0 through 9. Align ink
+// on one leading edge even when a narrow 1 replaces a round 0.
+const DIGIT_BEARING: [f32; 10] = [0.046, 0.082, 0.035, 0.031, 0.028, 0.051, 0.049, 0.029, 0.046, 0.042]
+
+fn widget_font(s: Model, size: f32, bold: bool) -> ui.Font {
+    let font = typeface(size, bold)
+    if s.platform is .Linux { font.face = if bold { ui.FACE_USER + 1u8 } else { ui.FACE_USER } }
+    font
+}
+
+fn widget_size_for(mut v: ui.View<Msg>, s: Model, text: str, width: f32, size: f32, bold: bool) -> f32 {
+    let advance = v.measure_text(text, widget_font(s, size, bold))
+    if advance <= width || advance <= 0.0 { return size }
+    std.num.max<f32>(6.0, size * width / advance)
+}
+
+fn metric(mut v: ui.View<Msg>, s: Model, key: str, text: str, ink: u32, size: f32, bold: bool, inset: f32, h: f32) {
+    let first = text.byte(0)
+    let bearing = if std.text.is_ascii_digit(first) { DIGIT_BEARING[(first - 48u8).to_u64()] }
+        else if text.starts_with("к") { 0.077f32 } else if text.starts_with("д") { 0.022f32 } else { 0.045f32 }
+    let left = std.num.max<f32>(0.0, inset - size * bearing)
+    let style = v.style(ui.Style { color: .Some(rgb(ink)), font: widget_font(s, size, bold) })
+    v.row(key, ui.Box { h: .Fixed(h), pad: ui.Insets { left } }) { mut v =>
+        v.text_box("ink", text, .Fill, .Fill, style)
+    }
+}
+
+fn widget_week(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, c: Character, inset: f32, narrow: bool, k: f32) {
+    let line = surface(mut v, c.ink, 0.0, 0.2)
+    v.rect("divider", ui.Box { style: line, h: .Fixed(k) })
+    let row = a.history.today_row.to_u64()
+    let pitch = if narrow { 5.0 * k } else { 6.0 * k }
+    v.row("week", ui.Box { h: .Fill, gap: pitch, align: .Center, pad: ui.Insets.xy(inset, 0.0) }) { mut v =>
+        for day in 0..7u64 {
+            let today = day == row
+            let reviewed = day <= row && a.history.counts[a.history.counts.len() - 1 - row + day] > 0
+            let opacity = if today || reviewed { 1.0f32 } else if day > row { 0.1f32 } else { 0.27f32 }
+            v.col_ix(day, ui.Box { gap: 4.0 * k }) { mut v =>
+                let style = if today && !reviewed {
+                    v.style(ui.Style { border: .Some(rgb(c.ink)), border_w: k })
+                } else { surface(mut v, c.ink, 0.0, opacity) }
+                v.rect("day", ui.Box { style, h: .Fixed(5.0 * k) })
+                label(mut v, "name", weekday(s, day), if today { IVORY } else { WARM_GRAY },
+                    if narrow { 9.0 * k } else { 11.0 * k }, today, .Center)
+            }
+        }
+    }
+}
+
+fn widget_goals(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, c: Character, w: f32, inset: f32, narrow: bool, k: f32) {
+    let line = surface(mut v, c.ink, 0.0, 0.2)
+    v.rect("divider", ui.Box { style: line, h: .Fixed(k) })
+    let track = (w - inset * 2.0 - 12.0 * k) / 2.0
+    v.row("goals", ui.Box { h: .Fill, gap: 12.0 * k, align: .Center, pad: ui.Insets.xy(inset, 0.0) }) { mut v =>
+        for i in 0..2u64 {
+            let target = if i == 0 { s.prefs.reviewTarget } else { s.prefs.newTarget }
+            let done = std.num.min<i64>(target, if i == 0 { a.today } else { a.new_today })
+            let name = if i == 0 { tr(s, "Cards", "Карт") } else { tr(s, "New", "Новых") }
+            v.col_ix(i, ui.Box { gap: 5.0 * k }) { mut v =>
+                let title = "$name  $done/$target"
+                let font = fit(mut v, title, track, if narrow { 10.0 * k } else { 13.0 * k }, true)
+                label(mut v, "goal", title, c.ink, font, true)
+                bar(mut v, "progress", done, target, c.ink, track, 4.0 * k)
+            }
+        }
+    }
+}
+
+fn pulse_card(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, c: Character, happy: bool,
+    w: f32, h: f32, alpha: f32, k: f32) {
+    let inset = if w < 240.0 * k { 8.0 * k } else { 12.0 * k }
+    let rail = std.num.min<f32>(w * 0.285, h * 1.15)
+    let available = w - rail - inset
+    let footer = std.f32.round(h * 0.42 / k) * k
+    let column = available / 3.0
+    let pad = ui.Insets { left: rail, right: inset }
+    let upper = surface(mut v, c.pulse.surface, 0.0, alpha)
+    let lower = surface(mut v, c.pulse.footer, 0.0, alpha)
+    v.col("pulse", ui.Box.fill()) { mut v =>
+        v.col("summary", ui.Box { h: .Fill, pad, style: upper, justify: .Center }) { mut v =>
+            let count = "${a.today}"
+            let size = fit(mut v, count, available, std.num.min<f32>(54.0 * k, (h - footer) * 0.6), true)
+            label(mut v, "count", count, c.pulse.hero, size, true, .Left, .Fill, .Fixed(size * 1.1))
+            let caption = cards_today(s, a.today)
+            let font = fit(mut v, caption, available, std.num.min<f32>(15.0 * k, (h - footer) * 0.25), false)
+            label(mut v, "caption", caption, IVORY, font)
+        }
+        v.row("averages", ui.Box { h: .Fixed(footer), pad, style: lower, align: .Center }) { mut v =>
+            let names = [tr(s, "streak", "серия"), tr(s, "avg. reviews", "ср. карт"), tr(s, "avg. new", "ср. новых")]
+            let values = [a.streak, a.daily_reviewed, a.daily_learned]
+            for i in 0..3u64 {
+                v.col_ix(i, ui.Box {}) { mut v =>
+                    let size = fit(mut v, names[i], column - 3.0 * k, std.num.min<f32>(12.0 * k, footer * 0.27), false)
+                    label(mut v, "label", names[i], c.pulse.label, size)
+                    let number = "${values[i]}"
+                    let font = fit(mut v, number, column - 3.0 * k, std.num.min<f32>(22.0 * k, footer * 0.4), true)
+                    label(mut v, "metric", number, c.pulse.value, font, true)
+                }
+            }
+        }
+    }
+    v.col("art", ui.Box { h: .Fill, w: .Fixed(rail), align: .Center, justify: .End }) { mut v =>
+        portrait(mut v, s, c, happy, rail - inset, h - inset)
+    }
+}
+
+priv fn study_card(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, c: Character,
+    layout: str, happy: bool, tall: bool, w: f32, h: f32, alpha: f32, k: f32) {
+    if layout == "studyPulse" {
+        pulse_card(mut v, s, a, c, happy, w, h, alpha, k)
+        return
+    }
+    let narrow = w < 240.0 * k
+    let scale = if tall { std.num.min<f32>(w / 356.0, h / 210.0) } else { std.num.min<f32>(w / 304.0, h / 132.0) }
+    let unit = std.num.clamp<f32>(scale / k, 0.74, 1.65) * k
+    let inset = if narrow { 10.0 * k } else { 16.0 * unit }
+    let quests = layout == "dailyQuests"
+    let week = tall && layout == "current"
+    let footer: f32 = if week { if narrow { 36.0 * k } else { 46.0 * unit } }
+        else if tall && quests { if narrow { 44.0 * k } else { 52.0 * k } } else { 0.0 }
+    let height = h - footer
+    let short = height < 100.0 * k
+    let stacked = tall && height >= std.num.max<f32>(230.0 * k, w * 0.82)
+    let text_height = if stacked { height * 0.42 } else { height }
+    let end = if week { inset } else { 6.0 * k }
+    let art_width = if stacked { w * 0.88 } else if week { (w - inset * 2.0 - 8.0 * k) * 0.52 }
+        else if !tall { w * 0.46 - 6.0 * k } else if quests { w * 0.55 - 6.0 * k } else { w * 0.59 - 6.0 * k }
+    let art_height = if stacked { height - text_height } else { height - 10.0 * k }
+    let width = if stacked { w - inset * 2.0 } else { w - art_width - inset - end - 5.0 * k }
+    let focus = layout == "focus"
+    let first = layout == "first"
+    let completed = if s.score is .Some(score) { score.completed } else { 0i64 }
+    let value = if quests { "$completed/4" } else if first { "${a.streak}" } else { "${a.today}" }
+    let caption = if quests { tr(s, "daily quests", "заданий") }
+        else if first { tr(s, "day streak", "${days_ru(a.streak)} подряд") }
+        else if short && narrow { tr(s, if a.today == 1 { "card" } else { "cards" }, cards_ru(a.today)) }
+        else { cards_today(s, a.today) }
+    let secondary = if first { "${a.today} ${cards_today(s, a.today)}" } else { streak_label(s, a.streak) }
+    let cap: f32 = if narrow && tall { 42.0 * k } else if tall { 64.0 * unit } else { 52.0 * unit }
+    let limit = if focus { std.num.min<f32>(cap * 1.28, text_height * 0.62) } else { std.num.min<f32>(cap, text_height * 0.45) }
+    let size = widget_size_for(mut v, s, value, width, limit, true)
+    let small = widget_size_for(mut v, s, caption, width, if short || narrow { 11.0 * k } else { 15.0 * unit }, false)
+    let detail = widget_size_for(mut v, s, secondary, width,
+        if short { 12.0 * k } else if narrow { 14.0 * k } else { 18.0 * unit }, true)
+    let head = size * if week { 0.82f32 } else { 0.87f32 }
+    let body = small * 1.06
+    let foot = if focus { 0.0f32 } else if quests { 5.0 * k } else { detail * 1.2 }
+    let desired_gap = if focus { 0.0f32 } else if week { 30.0f32 * unit } else if short || quests { 8.0f32 * unit } else { 14.4f32 * unit }
+    let gap = std.num.clamp<f32>(text_height - head - body - foot - 6.0 * k, 0.0, desired_gap)
+    let top = std.num.max<f32>(0.0, (text_height - head - body - foot - gap) / 2.0 + text_height * if week { 0.068f32 } else { 0.026f32 })
+    let bg = surface(mut v, c.card, 20.0 * k, alpha)
+    v.col("study", ui.Box { style: bg, h: .Fill }) { mut v =>
+        v.stack("body", ui.Box { h: .Fixed(height) }) { mut v =>
+            v.col("art", ui.Box { h: .Fill, align: if stacked { .Center } else { .End },
+                justify: .End, pad: ui.Insets { right: if stacked { 0.0 } else { end } } }) { mut v =>
+                portrait(mut v, s, c, happy, art_width, art_height)
+            }
+            v.col("summary", ui.Box { w: .Fixed(width + inset), h: .Fixed(text_height),
+                pad: ui.Insets { top } }) { mut v =>
+                metric(mut v, s, "value", value, IVORY, size, true, inset, head)
+                metric(mut v, s, "caption", caption, WARM_GRAY, small, false, inset, body)
+                v.spacer("gap", .Fill, .Fixed(gap))
+                if quests {
+                    v.row("quests", ui.Box { gap: 4.0 * k, max_w: 108.0 * k + inset, pad: ui.Insets { left: inset } }) { mut v =>
+                        for i in 0..4u64 {
+                            let fill = surface(mut v, c.ink, 2.0 * k, if i.to_i64() < completed { 1.0 } else { 0.21 })
+                            v.rect("quest-$i", ui.Box { style: fill, h: .Fixed(5.0 * k) })
+                        }
+                    }
+                } else if !focus {
+                    metric(mut v, s, "secondary", secondary, c.ink, detail, true, inset, foot)
+                }
+            }
+        }
+        if week { widget_week(mut v, s, a, c, inset, narrow, k) }
+        if quests && tall { widget_goals(mut v, s, a, c, w, inset, narrow, k) }
+    }
+}
+
+fn handle_pair(mut v: ui.View<Msg>, style: ui.StyleId, key: str) {
+    v.row(key, ui.Box { h: .Fixed(26.0), align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
+        v.rect("left", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0), style })
+        v.rect("right", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0), style })
+    }
+}
+
+/// Choose the layout at the launcher's logical dimensions. Only previews
+/// apply a scale, so fitting the preview cannot change the layout class.
+pub fn draw_widget(mut v: ui.View<Msg>, s: Model, width: f32, height: f32, scale: f32 = 1.0) {
+    let tall = if s.widget_only && !(s.platform is .Linux) { tall_size(width, height) } else { s.prefs.tall }
+    let layout = if tall { s.prefs.tallLayout } else { s.prefs.compactLayout }
+    let amount = if s.widget_only { s.prefs.transparency } else { transparency(s) }
+    widget_layout(mut v, s, width, height, tall, layout, (100 - amount).to_f32() / 100.0, scale)
+}
+
+fn widget_layout(mut v: ui.View<Msg>, s: Model, logical_w: f32, logical_h: f32, tall: bool, layout: str, alpha: f32, k: f32) {
+    let width = logical_w * k
+    let height = logical_h * k
+    let c = CHARACTERS[character_index(s.prefs.character)]
+    let frame = v.style(ui.Style { radius: if layout == "studyPulse" { 11.0 * k } else { 20.0 * k }, clip_children: true })
+    v.stack("widget", ui.Box { w: .Fixed(width), h: .Fixed(height), style: frame }) { mut v =>
+        if s.activity is .Some(a) {
+            let happy = (a.today > 0) != (s.flip && !s.widget_only)
+            study_card(mut v, s, a, c, layout, happy, tall, width, height, alpha, k)
+        } else {
+            let bg = surface(mut v, c.shade, 20.0 * k, alpha)
+            v.row("unavailable", ui.Box { h: .Fill, style: bg, align: .Center, justify: .Center, gap: 8.0 * k, pad: ui.Insets.all(8.0 * k) }) { mut v =>
+                portrait(mut v, s, c, s.flip && !s.widget_only, if logical_w < 240.0 { 49.0 * k } else { 65.0 * k }, 48.0 * k)
+                v.col("status", ui.Box { max_w: 195.0 * k, gap: 4.0 * k }) { mut v =>
+                    if s.fallback is .Some(n) { label(mut v, "streak", streak_label(s, n), c.ink, 15.0 * k, true) }
+                    label(mut v, "message", status_label(s), IVORY, 13.0 * k)
+                }
+            }
+        }
+        if s.widget_handles && !s.prefs.positionLocked {
+            let handle = v.style(ui.Style { bg: .Some(rgb(0xffffff)), border: .Some(rgb(0x0f6954)), radius: 6.0, border_w: 2.0 })
+            v.col("handles", ui.Box { h: .Fill, justify: .SpaceBetween }) { mut v =>
+                handle_pair(mut v, handle, "top")
+                handle_pair(mut v, handle, "bottom")
+            }
+        }
+    }
+}

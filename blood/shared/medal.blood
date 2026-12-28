@@ -1,0 +1,144 @@
+/// Award replay. Keep the seal geometry in its own coordinate system so all
+/// four marks share the same scale, tilt and settling motion on each device.
+namespace streak
+
+const MEDAL_MOTION: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 1.65, bounce: 0.0 }
+    exit: motion.Spring { duration: 0.12, bounce: 0.0 }
+}
+
+const PAPER: u32 = 0xfff3ce
+const GOLD: u32 = 0xffd98a
+
+@derive(Copy)
+struct Seal {
+    center: ui.canvas.Pt
+    size: f32
+    tilt: f32
+}
+
+fn Seal.at(m: Seal, x: f32, y: f32) -> ui.canvas.Pt {
+    m.center.translate(x * m.size, y * m.size).rotate(m.center, m.tilt)
+}
+
+fn ramp(t: f32, start: f32, end: f32) -> f32 { std.num.clamp<f32>((t - start) / (end - start), 0.0, 1.0) }
+
+fn mark(mut c: ui.canvas.Ctx, m: Seal, award: u64) {
+    let pen = ui.canvas.StrokeStyle { width: m.size * 4.2, ink: rgb(PAPER), caps: ui.CAP_ROUND }
+    if award == 0 {
+        let star = [m.at(0.0, -35.0), m.at(31.0, -4.0), m.at(0.0, 29.0), m.at(-31.0, -4.0)]
+        let curves = [m.at(5.0, -9.0), m.at(5.0, 1.0), m.at(-5.0, 1.0), m.at(-5.0, -9.0)]
+        for i in 0..4u64 { c.quad_bezier(star[i], curves[i], star[(i + 1) % 4], pen) }
+        c.line(m.at(26.0, -33.0), m.at(26.0, -19.0), pen)
+        c.line(m.at(19.0, -26.0), m.at(33.0, -26.0), pen)
+        c.line(m.at(-25.0, 13.0), m.at(-25.0, 25.0), pen)
+        c.line(m.at(-31.0, 19.0), m.at(-19.0, 19.0), pen)
+    } else if award == 1 {
+        c.line(m.at(-32.0, -4.0), m.at(-10.0, 18.0), pen)
+        c.line(m.at(-10.0, 18.0), m.at(33.0, -25.0), pen)
+        c.line(m.at(-27.0, 29.0), m.at(27.0, 29.0), pen)
+    } else if award == 2 {
+        c.quad_bezier(m.at(0.0, -41.0), m.at(25.0, -23.0), m.at(25.0, -2.0), pen)
+        c.line(m.at(25.0, -2.0), m.at(34.0, -12.0), pen)
+        c.quad_bezier(m.at(34.0, -12.0), m.at(43.0, 24.0), m.at(13.0, 33.0), pen)
+        c.quad_bezier(m.at(13.0, 33.0), m.at(-9.0, 41.0), m.at(-27.0, 23.0), pen)
+        c.quad_bezier(m.at(-27.0, 23.0), m.at(-46.0, 3.0), m.at(-23.0, -24.0), pen)
+        c.quad_bezier(m.at(-23.0, -24.0), m.at(-23.0, -12.0), m.at(-16.0, -9.0), pen)
+        c.quad_bezier(m.at(-16.0, -9.0), m.at(-16.0, -27.0), m.at(0.0, -41.0), pen)
+        c.quad_bezier(m.at(2.0, 33.0), m.at(-17.0, 26.0), m.at(-10.0, 11.0), pen)
+        c.quad_bezier(m.at(-10.0, 11.0), m.at(-4.0, 2.0), m.at(3.0, -5.0), pen)
+        c.quad_bezier(m.at(3.0, -5.0), m.at(4.0, 8.0), m.at(13.0, 13.0), pen)
+        c.quad_bezier(m.at(13.0, 13.0), m.at(18.0, 27.0), m.at(2.0, 33.0), pen)
+    } else {
+        let crown = [m.at(-34.0, -20.0), m.at(-20.0, -8.0), m.at(0.0, -32.0), m.at(20.0, -8.0),
+            m.at(34.0, -20.0), m.at(26.0, 19.0), m.at(-26.0, 19.0)]
+        for i in 0..7u64 { c.line(crown[i], crown[(i + 1) % 7], pen) }
+        c.line(m.at(-25.0, 28.0), m.at(25.0, 28.0), pen)
+    }
+}
+
+fn seal_face(mut c: ui.canvas.Ctx, m: Seal, award: u64) {
+    for side in [-1.0f32, 1.0f32] {
+        let tail = m.at(61.0 * side, 28.0)
+        let fold = m.at(40.0 * side, 75.0)
+        let red = rgb(0xa73e3b)
+        c.tri_solid(tail, m.at(74.0 * side, 91.0), fold, red, 0)
+        c.tri_solid(tail, fold, m.at(8.0 * side, 61.0), red, 0)
+        c.tri_solid(fold, m.at(27.0 * side, 108.0), m.at(8.0 * side, 61.0), red, 0)
+    }
+    let rim = [m.at(0.0, -79.0), m.at(54.0, -60.0), m.at(77.0, -9.0), m.at(63.0, 47.0), m.at(19.0, 72.0),
+        m.at(0.0, 92.0), m.at(-19.0, 72.0), m.at(-63.0, 47.0), m.at(-77.0, -9.0), m.at(-54.0, -60.0)]
+    let face = [m.at(0.0, -62.0), m.at(43.0, -47.0), m.at(61.0, -7.0), m.at(49.0, 35.0), m.at(14.0, 55.0),
+        m.at(0.0, 69.0), m.at(-14.0, 55.0), m.at(-49.0, 35.0), m.at(-61.0, -7.0), m.at(-43.0, -47.0)]
+    let highlights = [GOLD, 0x86501eu32, 0xc58442, PAPER, GOLD, GOLD, 0xc58442, 0x6f401a, GOLD, PAPER]
+    let edge = ui.canvas.StrokeStyle { width: 1.4 * m.size, ink: rgb(GOLD, 0.75) }
+    for i in 0..10u64 {
+        let j = (i + 1) % 10
+        let a = rgb(highlights[i])
+        let b = rgb(highlights[j])
+        let gold = rgb(GOLD)
+        c.tri(rim[i], rim[j], face[j], a, b, gold, 0)
+        c.tri(face[i], rim[i], face[j], gold, a, gold, 0)
+        let shade = rgb(if i < 2 || i > 7 { 0x52371f } else { 0x4c3021 })
+        c.tri(m.center, face[i], face[j], rgb(0x231a17), shade, shade, 0)
+        c.line(face[i], face[j], edge)
+    }
+    mark(mut c, m, award)
+}
+
+fn award_burst(mut c: ui.canvas.Ctx, o: ui.canvas.Pt, k: f32, t: f32, accent: u32) {
+    let amber = 0xc58442u32
+    c.arc(o, k * 111.0, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: k, ink: rgb(amber, 0.31) })
+    c.arc(o, k * 123.0, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: k, ink: rgb(amber, 0.16) })
+    if t <= 0.22 || t >= 0.9 { return }
+    // Two triangles per spark plus the 36 in the seal stay below the canvas limit.
+    let flight = t - 0.22
+    c.set_alpha(ramp(t, 0.22, 0.31) * (1.0 - ramp(t, 0.42, 0.9)))
+    c.arc(o, k * (50.0 + flight * 260.0), 0.0, 6.2831853,
+        ui.canvas.StrokeStyle { width: k * 2.0, ink: rgb(accent, 0.58) })
+    let sparks = [GOLD, 0xfff3d1u32, 0xe9a361, 0xff917a]
+    for i in 0..40u64 {
+        let angle = i.to_f32() * 2.39996
+        let distance = k * (1.0 - std.f32.exp(-4.5 * flight)) * (78.0 + ((i * 61) % 156).to_f32())
+        let point = o.translate(std.f32.cos(angle) * distance, std.f32.sin(angle) * distance + flight * flight * 250.0 * k)
+        let m = Seal { center: point, size: k * (1.8 + ((i * 13) % 5).to_f32()), tilt: angle + flight * 4.0 }
+        let color = rgb(sparks[i % 4])
+        c.tri_solid(m.at(0.0, -2.7), m.at(1.0, 0.0), m.at(-1.0, 0.0), color, 0)
+        c.tri_solid(m.at(0.0, 1.6), m.at(-1.0, 0.0), m.at(1.0, 0.0), color, 0)
+    }
+}
+
+fn award_page(mut v: ui.View<Msg>, s: Model, p: Colors, available: f32, viewport_h: f32, t: f32) {
+    let index = s.medal
+    let width = std.num.clamp<f32>(available - 40.0, 80.0, 440.0)
+    let height = std.num.min<f32>(available * 0.84, 354.0)
+    let vertical = std.num.max<f32>(20.0, (viewport_h - height - 157.0) * 0.5)
+    let k = std.num.min<f32>(width / 360.0, height / 306.0)
+    let center = ui.canvas.Pt.new(width * 0.5, height * 0.5)
+    let drop = -92.0 + 101.0 * ramp(t, 0.0, 0.23) - 17.0 * ramp(t, 0.23, 0.3) + 8.0 * ramp(t, 0.3, 0.43)
+    let tilt = -0.35 + 0.38 * ramp(t, 0.0, 0.23) - 0.1 * ramp(t, 0.23, 0.29) + 0.07 * ramp(t, 0.29, 0.46)
+    let size = 0.34 + 0.85 * ramp(t, 0.0, 0.23) - 0.27 * ramp(t, 0.23, 0.29)
+        + 0.135 * ramp(t, 0.29, 0.39) - 0.055 * ramp(t, 0.39, 0.56)
+    let medal = Seal { center: center.translate(0.0, drop * k), size: k * size, tilt }
+    let bg = surface(mut v, 0x231713)
+    v.col("award", ui.Box { h: .Fill, style: bg, align: .Center, pad: s.insets }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Back)
+        v.scroll("replay", ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
+            v.col("achievement", ui.Box { align: .Center, gap: 14.0, pad: ui.Insets.xy(0.0, vertical) }) { mut v =>
+                v.canvas_static("medal", ui.Size { w: width, h: height }) { mut c =>
+                    c.set_clip(ui.Rect.new(0.0, 0.0, width, height))
+                    award_burst(mut c, center, k, t, p.accent)
+                    c.set_alpha(0.25 + ramp(t, 0.0, 0.17) * 0.75)
+                    seal_face(mut c, medal, index)
+                }
+                v.decorative()
+                let title = award_name(s, AWARDS[index])
+                let font = fit(mut v, title, width, 34.0, true)
+                label(mut v, "name", title, PAPER, font, true, .Center)
+                v.describe_heading()
+                label(mut v, "description", award_description(s, index), 0xe0c9b4, 16.0, false, .Center)
+                button(mut v, p, "continue", tr(s, "Continue", "Продолжить"), .Back, true)
+            }
+        }
+    }
+}

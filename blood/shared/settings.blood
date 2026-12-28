@@ -1,0 +1,181 @@
+namespace streak
+
+const LAYOUTS: [str; 5] = ["current", "focus", "first", "dailyQuests", "studyPulse"]
+const MILESTONES: [str; 5] = ["firstReview", "reviewTarget", "newTarget", "finishDue", "streakTarget"]
+const AWARDS: [str; 4] = ["firstReview", "clearQueue", "weekStreak", "monthStreak"]
+
+fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+
+fn string(v: std.json.Value, key: str, fallback: str = "") -> str {
+    field(v, key).as_str() ?? fallback.clone()
+}
+
+fn integer(v: std.json.Value, key: str, fallback: i64) -> i64 {
+    field(v, key).as_i64() ?? fallback
+}
+
+fn flag(v: std.json.Value, key: str, fallback: bool) -> bool {
+    let val = field(v, key)
+    if val.as_bool() is .Some(b) { return b }
+    match val.as_str() {
+        .Some("on") => true
+        .Some("off") => false
+        _ => fallback
+    }
+}
+
+fn one_of(value: str, choices: [str], fallback: str) -> str {
+    for name in choices { if name == value { return name.clone() } }
+    fallback.clone()
+}
+
+fn valid_layout(value: str, tall: bool) -> bool {
+    if tall && value == "studyPulse" { return false }
+    one_of(value, LAYOUTS, "") != ""
+}
+
+fn deck_id(id: str) -> bool {
+    if id.is_empty() { return false }
+    for i in 0..id.len() {
+        if !std.text.is_ascii_digit(id.byte(i)) { return false }
+    }
+    true
+}
+
+fn goal_setting(v: std.json.Value, key: str, fallback: i64) -> i64 {
+    let val = field(v, key)
+    if val.as_str() is .Some(text) { return streak.core.valid_goal(text) ?? fallback }
+    let n = val.as_i64() ?? fallback
+    if n > 0 && n <= streak.core.MAX_GOAL { n } else { fallback }
+}
+
+fn enabled(on: bool) -> str { if on { "on" } else { "off" } }
+
+/// Read partial settings from the previous Linux app and from this workspace's
+/// original flat preferences. Never inherit a request to pin a second widget.
+fn read_prefs(mut p: Prefs, text: str, legacy: bool) {
+    if text.is_empty() { return }
+    let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return }
+    if !(v is .Object { .. }) { return }
+    p.language = one_of(string(v, "language"), ["system", "en", "ru"], p.language)
+    p.appearance = one_of(string(v, "appearance"), ["system", "light", "dark"], p.appearance)
+    let theme = string(v, "character", string(v, "theme", p.character))
+    p.character = CHARACTERS[character_index(theme)].key.clone()
+    let compact = string(v, "compactLayout", string(v, "layout-compact"))
+    let tall = string(v, "tallLayout", string(v, "layout-tall"))
+    if valid_layout(compact, false) { p.compactLayout = compact }
+    if valid_layout(tall, true) { p.tallLayout = tall }
+    p.transparency = std.num.clamp<i64>(integer(v, "transparency", p.transparency), 0, 100)
+    p.reviewTarget = goal_setting(v, "reviewTarget", p.reviewTarget)
+    p.newTarget = goal_setting(v, "newTarget", p.newTarget)
+    p.streakTarget = goal_setting(v, "streakTarget", p.streakTarget)
+    p.milestone = one_of(string(v, "milestone"), MILESTONES, p.milestone)
+    p.animate = enabled(flag(v, "animate", p.animate == "on"))
+    p.notifications = enabled(flag(v, "notifications", p.notifications == "on"))
+    p.lastCelebrationDay = string(v, "lastCelebrationDay", p.lastCelebrationDay)
+    p.lastNotificationDay = string(v, "lastNotificationDay", p.lastNotificationDay)
+    if field(v, "excluded") is .List { items } {
+        p.excluded.clear()
+        for i in 0..items.len() {
+            if items[i].as_str() is .Some(id) {
+                if deck_id(id) && !p.excluded.contains(id) { p.excluded.push(id) }
+            }
+        }
+    }
+    let earned = string(v, "earned-achievements").split(",")
+    if field(v, "awards") is .List { items } {
+        earned.clear()
+        for i in 0..items.len() { if items[i].as_str() is .Some(id) { earned.push(id) } }
+    }
+    for id in AWARDS {
+        if earned.contains(id) && !p.awards.contains(id) { p.awards.push(id.clone()) }
+    }
+    p.profile = string(v, "profile", p.profile)
+    p.snapshot = string(v, "snapshot", p.snapshot)
+    p.lastCheck = integer(v, "lastCheck", p.lastCheck)
+    p.automatic = flag(v, "automatic", p.automatic)
+    p.tall = flag(v, "tall", p.tall)
+    p.positionLocked = flag(v, "positionLocked", p.positionLocked)
+    if legacy { return }
+    p.access = string(v, "access", p.access)
+    p.connect = flag(v, "connect", false)
+    p.pinned = flag(v, "pinned", false)
+    p.revision = string(v, "revision")
+    p.pendingCelebration = string(v, "pendingCelebration")
+    p.sharedProfile = string(v, "sharedProfile")
+    p.left = std.num.clamp<i64>(integer(v, "left", -1), -1, 100_000)
+    p.top = std.num.clamp<i64>(integer(v, "top", 20), 0, 100_000)
+    p.compactWidth = std.num.clamp<i64>(integer(v, "compactWidth", 380), 140, 4096)
+    p.compactHeight = std.num.clamp<i64>(integer(v, "compactHeight", 165), 70, 4096)
+    p.tallWidth = std.num.clamp<i64>(integer(v, "tallWidth", 380), 140, 4096)
+    p.tallHeight = std.num.clamp<i64>(integer(v, "tallHeight", 225), 150, 4096)
+}
+
+fn load_prefs(legacy: str, settings: str) -> Prefs {
+    let p = Prefs {}
+    read_prefs(mut p, legacy, true)
+    read_prefs(mut p, settings, false)
+    move p
+}
+
+pub fn russian(s: Model) -> bool {
+    s.prefs.language == "ru" || (s.prefs.language == "system" && s.ru)
+}
+
+fn tr(s: Model, en: str, ru: str) -> str {
+    if russian(s) { ru.clone() } else { en.clone() }
+}
+
+fn emit(mut s: Model, op: str, body: str = "") {
+    s.requests.push(Request { op: op.clone(), body: body.clone() })
+}
+
+fn save(mut s: Model) { emit(mut s, "save", std.json.encode(s.prefs)) }
+
+fn schedule(mut s: Model) {
+    if s.platform is .Android { emit(mut s, "schedule", enabled(s.prefs.automatic)) }
+}
+
+fn policy(p: Prefs) -> streak.core.PrefsMap {
+    streak.core.PrefsMap { entries: [
+        ("milestone", p.milestone.clone())
+        ("reviewTarget", "${p.reviewTarget}")
+        ("newTarget", "${p.newTarget}")
+        ("streakTarget", "${p.streakTarget}")
+        ("animate", p.animate.clone())
+        ("notifications", p.notifications.clone())
+        ("lastCelebrationDay", p.lastCelebrationDay.clone())
+        ("lastNotificationDay", p.lastNotificationDay.clone())
+    ] }
+}
+
+fn pin_widget(mut s: Model) {
+    match s.platform {
+        .Android => {
+            let size = if s.prefs.tall { "tall" } else { "compact" }
+            let bounds = selected_bounds(s, candidates(s))
+            let w = std.f32.round(bounds.width).to_i64()
+            let h = std.f32.round(bounds.height).to_i64()
+            emit(mut s, "pin", "{\"size\":\"$size\",\"width\":$w,\"height\":$h}")
+        }
+        .Linux => {
+            s.prefs.pinned = !s.prefs.pinned
+            save(mut s)
+        }
+        .Web => emit(mut s, "open", "widget")
+    }
+}
+
+fn place_widget(mut s: Model, x: i64, y: i64, width: i64, height: i64) {
+    if !(s.platform is .Linux) || s.prefs.positionLocked { return }
+    s.prefs.left = std.num.clamp<i64>(x, -1, 100_000)
+    s.prefs.top = std.num.clamp<i64>(y, 0, 100_000)
+    if s.prefs.tall {
+        s.prefs.tallWidth = std.num.clamp<i64>(width, 140, 4096)
+        s.prefs.tallHeight = std.num.clamp<i64>(height, 150, 4096)
+    } else {
+        s.prefs.compactWidth = std.num.clamp<i64>(width, 140, 4096)
+        s.prefs.compactHeight = std.num.clamp<i64>(height, 70, 4096)
+    }
+    save(mut s)
+}

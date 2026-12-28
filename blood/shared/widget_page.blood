@@ -1,0 +1,298 @@
+namespace streak
+
+@derive(Copy)
+struct WidgetBounds {
+    id: u64
+    width: f32
+    height: f32
+}
+
+fn tall_size(width: f32, height: f32) -> bool { height >= 150.0 && height >= width * 0.52 }
+
+fn read_widgets(mut s: Model, event: std.json.Value) {
+    let .List { items } = field(event, "widgets") else { return }
+    s.widgets.clear()
+    for i in 0..items.len() {
+        let w = integer(items[i], "width", 0)
+        let h = integer(items[i], "height", 0)
+        let id = field(items[i], "id").as_u64() ?? 0
+        if w >= 80 && h >= 50 && w <= 4096 && h <= 4096 && id > 0 {
+            s.widgets.push(WidgetBounds { id, width: w.to_f32(), height: h.to_f32() })
+        }
+    }
+}
+
+fn candidates(s: Model) -> Vec<WidgetBounds> {
+    let matches: Vec<WidgetBounds> = []
+    for bounds in s.widgets {
+        if tall_size(bounds.width, bounds.height) != s.prefs.tall { continue }
+        let unique = true
+        for other in matches {
+            if other.width == bounds.width && other.height == bounds.height { unique = false }
+        }
+        if unique { matches.push(bounds) }
+    }
+    if matches.is_empty() {
+        let (w, h) = widget_size(s.prefs)
+        matches.push(WidgetBounds { id: 0, width: w.to_f32(), height: h.to_f32() })
+    }
+    move matches
+}
+
+fn layout_name(s: Model, index: u64) -> str {
+    match index {
+        1 => tr(s, "Daily Focus", "Фокус дня")
+        2 => tr(s, "Streak First", "Серия на первом месте")
+        3 => tr(s, "Daily quests", "Ежедневные задания")
+        4 => tr(s, "Study Pulse", "Пульс занятий")
+        _ => tr(s, "Daily Progress", "Прогресс за день")
+    }
+}
+
+fn selected_bounds(s: Model, choices: [WidgetBounds]) -> WidgetBounds {
+    for choice in choices {
+        if choice.id == s.selected_widget { return choice }
+    }
+    choices[0]
+}
+
+fn size_tabs(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let bg = surface(mut v, p.subtle, 12.0)
+    v.row("sizes", ui.Box { style: bg, gap: 4.0, pad: ui.Insets.all(4.0) }) { mut v =>
+        for i in 0..2u64 {
+            let tall = i == 1
+            let active = s.prefs.tall == tall
+            let name = if tall { tr(s, "Tall", "Высокий") } else { tr(s, "Compact", "Компактный") }
+            let size = fit(mut v, name, (width - 28.0) * 0.5, 15.0, true)
+            let style = v.style(ui.Style {
+                bg: .Some(if active { rgb(p.surface) } else { ui.Color.clear() }), radius: 10.0
+                color: .Some(rgb(if active { p.accent } else { p.muted })), font: typeface(size, true, .Center)
+                pad: ui.Insets.xy(4.0, (48.0 - size * 1.3) * 0.5), hover_bg: .Some(rgb(p.hero))
+            })
+            v.button_box("size-$i", name, .Fill, .Fixed(48.0), style, .Set(.Tall(tall)))
+            v.describe_radio(active)
+        }
+    }
+}
+
+fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let choices = candidates(s)
+    let bounds = selected_bounds(s, choices)
+    let scale = std.num.min<f32>(width / bounds.width, 168.0 / bounds.height)
+    let live = if s.activity is .Some(a) { a.today > 0 } else { false }
+    let desktop = s.platform is .Linux
+    let title = if desktop { tr(s, "Desktop widget preview", "Виджет на рабочем столе") }
+        else { tr(s, "Home widget preview", "Виджет на экране") }
+    v.row("heading", ui.Box { align: .Center, min_h: 28.0, gap: 10.0 }) { mut v =>
+        heading(mut v, "title", title, p)
+        if !desktop {
+            let add = if s.platform is .Web { tr(s, "Open widget", "Открыть") } else { tr(s, "Add widget", "Добавить") }
+            button(mut v, p, "add", add, .Pin, true, .Fixed(108.0), 14.0, 44.0)
+        }
+    }
+    v.row("preview-options", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+        size_tabs(mut v, s, p, width - 50.0)
+        let face = if live != s.flip { Icon.Smile } else { Icon.Frown }
+        icon_button(mut v, p, "flip", tr(s, "Flip preview mood", "Сменить настроение"), face, .Flip, true)
+    }
+    if choices.len() > 1 {
+        for size in choices {
+            let name = "${size.width.to_i64()} × ${size.height.to_i64()}"
+            option(mut v, p, "bounds-${size.id}", name, bounds.id == size.id, .ChooseWidget(size.id))
+        }
+    }
+    let bg = surface(mut v, if transparency(s) > 40 { 0x343b42 } else { p.background }, 12.0)
+    v.col("sample", ui.Box { style: bg, align: .Center, h: .Fixed(168.0), justify: .Center }) { mut v =>
+        draw_widget(mut v, s, bounds.width, bounds.height, scale)
+    }
+}
+
+fn character_row(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    let current = CHARACTERS[character_index(s.prefs.character)]
+    let happy = if s.activity is .Some(a) { a.today > 0 } else { false }
+    let title = page_title(s, .Characters)
+    let card = panel(mut v, p)
+    v.row("character", ui.Box { style: card.style, min_h: 66.0, align: .Center, gap: 12.0, pad: ui.Insets.xy(17.0, 10.0) }) { mut v =>
+        let bg = surface(mut v, p.hero, 10.0)
+        v.row("tile", ui.Box { style: bg, w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center }) { mut v =>
+            portrait(mut v, s, current, happy, 36.0, 36.0)
+        }
+        v.col("text", ui.Box { gap: 3.0 }) { mut v =>
+            label(mut v, "title", title, p.muted, 14.0)
+            label(mut v, "name", current.name, p.text, 18.0, true)
+        }
+        icon(mut v, "chevron", .Next, p.muted, 20.0)
+    }
+    v.on_click(.Go(.Characters))
+    v.describe_click_label(title)
+    v.describe(0, title)
+}
+
+fn transparency(s: Model) -> i64 { s.drag_alpha ?? s.prefs.transparency }
+
+/// Keep pointer motion local. Persist once on release so moving a thumb never
+/// causes a series of remote widget publications or disk writes.
+fn alpha_control(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let amount = transparency(s)
+    let title = tr(s, "Background transparency", "Прозрачность фона")
+    v.row("alpha", ui.Box { gap: 10.0, align: .Center, min_h: 22.0 }) { mut v =>
+        label(mut v, "title", title, p.text, 16.0, true)
+        label(mut v, "amount", "$amount%", p.accent, 14.0, false, .Right, .Hug)
+    }
+    let clear = ui.Color.clear()
+    let action = v.style(ui.Style {
+        font: ui.Font.sized(0.0, 0u8), color: .Some(clear), pad: ui.Insets.zero()
+        bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear)
+    })
+    v.stack("opacity", ui.Box { h: .Fixed(48.0) }) { mut v =>
+        v.button_box("action", title, .Fill, .Fill, action, .Set(.Transparency(amount + 1)))
+        v.describe_range(amount.to_f32(), 0.0, 100.0, true, true)
+        v.on_drag({ ev =>
+            let n = std.f32.round(ev.ratio_x() * 100.0).to_i64()
+            if ev.kind is .Cancel { .Some(Msg.DragAlpha(.None)) }
+            else if ev.kind is .End { .Some(Msg.Set(.Transparency(n))) }
+            else { .Some(Msg.DragAlpha(.Some(n))) }
+        })
+        v.on_key(.Left, ui.Mods {}, .Set(.Transparency(amount - 1)))
+        v.on_key(.Right, ui.Mods {}, .Set(.Transparency(amount + 1)))
+        v.on_key(.Home, ui.Mods {}, .Set(.Transparency(0)))
+        v.on_key(.End, ui.Mods {}, .Set(.Transparency(100)))
+        v.on_key(.PageDown, ui.Mods {}, .Set(.Transparency(amount - 5)))
+        v.on_key(.PageUp, ui.Mods {}, .Set(.Transparency(amount + 5)))
+        v.row("track", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            bar(mut v, "fill", amount, 100, p.accent, width, 6.0)
+        }
+        let thumb = surface(mut v, p.accent, 10.0)
+        v.row("thumb", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: amount.to_f32() * (width - 20.0) / 100.0 } }) { mut v =>
+            v.decorative()
+            v.rect("circle", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: thumb })
+        }
+    }
+}
+
+fn widget_options(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    if s.platform is .Linux {
+        toggle(mut v, p, "show", tr(s, "Show on desktop", "На рабочем столе"), s.prefs.pinned, .Pin)
+        toggle(mut v, p, "lock", tr(s, "Lock position", "Закрепить положение"), s.prefs.positionLocked, .Set(.Lock))
+        v.row("reset", ui.Box { gap: 10.0 }) { mut v =>
+            for i in 0..2u64 {
+                let name = if i == 0 { tr(s, "Reset size", "Сбросить размер") } else { tr(s, "Reset position", "Сбросить позицию") }
+                let font = fit(mut v, name, (width - 32.0) * 0.5, 16.0, true)
+                if s.prefs.positionLocked {
+                    label(mut v, "reset-$i", name, p.muted, font, true, .Center, .Fill, .Fixed(40.0))
+                    v.describe(ui.DISABLED, name)
+                } else {
+                    let pref: Preference = if i == 0 { .ResetSize } else { .ResetPosition }
+                    button(mut v, p, "reset-$i", name, .Set(pref), false, .Fill, font, 40.0)
+                }
+            }
+        }
+        let line = surface(mut v, p.line)
+        v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
+    }
+    let title = tr(s, "Layout", "Макет")
+    let selected = if s.prefs.tall { s.prefs.tallLayout } else { s.prefs.compactLayout }
+    let value = ""
+    for i in 0..5u64 { if LAYOUTS[i] == selected { value = layout_name(s, i) } }
+    v.row("layout", ui.Box { gap: 10.0, align: .Center, min_h: 36.0 }) { mut v =>
+        label(mut v, "title", title, p.text, 16.0, true)
+        label(mut v, "value", value, p.muted, 14.0, false, .Right, .Hug)
+        icon(mut v, "chevron", .Next, p.muted, 20.0)
+    }
+    v.on_click(.Go(.Layouts))
+    v.describe_click_label(title)
+    v.describe(0, title)
+    alpha_control(mut v, s, p, width)
+}
+
+fn picker_box(mut v: ui.View<Msg>, p: Colors, selected: bool) -> ui.StyleId {
+    v.style(ui.Style { radius: 16.0, bg: .Some(rgb(if selected { p.subtle } else { p.surface })),
+        border_w: if selected { 2.0 } else { 1.0 }, border: .Some(rgb(if selected { p.accent } else { p.line })),
+        hover_bg: .Some(rgb(p.hero)), clip_children: true })
+}
+
+fn character_picker(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let columns = if width >= 820.0 { 3u64 } else if width >= 560.0 { 2u64 } else { 1u64 }
+    let art = if width < 310.0 { 82.0f32 } else { 112.0f32 }
+    for row in 0..((9u64 + columns - 1) / columns) {
+        v.row_ix(row, ui.Box { gap: 12.0 }) { mut v =>
+            for col in 0..columns {
+                let i = row * columns + col
+                if i < 9 {
+                    let c = CHARACTERS[i]
+                    let active = c.key == s.prefs.character
+                    let tile = picker_box(mut v, p, active)
+                    v.row_ix(col, ui.Box { style: tile, align: .Center, min_h: 120.0, gap: 12.0, pad: ui.Insets { right: 12.0 } }) { mut v =>
+                        v.col("art", ui.Box { w: .Fixed(art), h: .Fixed(120.0), justify: .End }) { mut v =>
+                            portrait(mut v, s, c, true, art, 120.0)
+                        }
+                        v.col("description", ui.Box { gap: 4.0 }) { mut v =>
+                            label(mut v, "name", c.name, if active { p.accent } else { p.text }, 18.0, true)
+                            label(mut v, "series", c.source, p.muted, 14.0)
+                        }
+                        if active { icon(mut v, "check", .Check, p.accent, 18.0) }
+                    }
+                    v.on_click(.Set(.Character(i)))
+                    v.describe_click_label(c.name)
+                    v.describe(0, c.name)
+                    v.describe_radio(active)
+                } else { v.space() }
+            }
+        }
+    }
+}
+
+fn layout_picker(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let choices = candidates(s)
+    let bounds = selected_bounds(s, choices)
+    let columns = if width >= 630.0 { 2u64 } else { 1u64 }
+    let inner = (width + 12.0) / columns.to_f32() - 44.0
+    let count = if s.prefs.tall { 4u64 } else { 5u64 }
+    let scale = std.num.min<f32>(inner / bounds.width, 236.0 / bounds.height)
+    size_tabs(mut v, s, p, width)
+    for row in 0..((count + columns - 1) / columns) {
+        v.row_ix(row, ui.Box { gap: 12.0 }) { mut v =>
+            for col in 0..columns {
+                let i = row * columns + col
+                if i < count {
+                    let name = layout_name(s, i)
+                    let selected = if s.prefs.tall { s.prefs.tallLayout } else { s.prefs.compactLayout }
+                    let active = LAYOUTS[i] == selected
+                    let tile = picker_box(mut v, p, active)
+                    v.col_ix(col, ui.Box { style: tile, gap: 12.0, align: .Center, pad: ui.Insets.all(16.0) }) { mut v =>
+                        v.row("label", ui.Box { align: .Center, gap: 8.0, min_h: 24.0 }) { mut v =>
+                            label(mut v, "title", name, if active { p.accent } else { p.text }, 16.0, true)
+                            if active { icon(mut v, "check", .Check, p.accent, 18.0) }
+                        }
+                        widget_layout(mut v, s, bounds.width, bounds.height, s.prefs.tall, LAYOUTS[i], 1.0, scale)
+                    }
+                    v.on_click(.Set(.Layout(i)))
+                    v.describe(0, name)
+                    v.describe_click_label(name)
+                    v.describe_radio(active)
+                } else { v.space() }
+            }
+        }
+    }
+}
+
+fn widget_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let box = panel(mut v, p, 17.0)
+    if width >= 650.0 {
+        let inner = (width - 14.0) * 0.5 - 34.0
+        v.row("columns", ui.Box { gap: 14.0 }) { mut v =>
+            v.col("left", box) { mut v => widget_sample(mut v, s, p, inner) }
+            v.col("right", ui.Box { gap: 14.0 }) { mut v =>
+                character_row(mut v, s, p)
+                v.col("options", box) { mut v => widget_options(mut v, s, p, inner) }
+            }
+        }
+    } else {
+        character_row(mut v, s, p)
+        v.col("settings", box) { mut v =>
+            widget_sample(mut v, s, p, width - 34.0)
+            widget_options(mut v, s, p, width - 34.0)
+        }
+    }
+}

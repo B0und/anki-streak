@@ -1,0 +1,455 @@
+/// The relay delivers at most one command at a time. Only one request ID can
+/// advance this session. Nothing in Agent is part of the persisted preferences.
+namespace streak
+
+const PAIRING_MS: i64 = 5 * 60_000
+const AGENT_IDLE_MS: i64 = 15 * 60_000
+
+@derive(Copy, Eq)
+pub enum AgentMsg { Connect, Decide(u64, bool), End, CopyCode, CopyUrl }
+
+@derive(Copy, Eq)
+enum AgentPhase { Off, Connecting, Waiting, Approval, Granting, Active, Ending, Ended }
+
+@derive(Copy, Eq)
+enum AgentCall { Idle, Connect, Next, Save, Result }
+
+@derive(Copy, Eq)
+enum AgentNotice { None, Conflict, Lost, Denied, Expired, Inactive, Read, Applied, Failed }
+
+struct Agent {
+    origin: str = "https://192.145.45.73"
+    phase: AgentPhase = .Off
+    recent: AgentNotice = .None
+    id: u64 = 0
+    call: AgentCall = .Idle
+    legacy: bool = false
+    session: str = ""
+    code: str = ""
+    code_until: i64 = 0
+    paired: bool = false
+    activity: i64 = 0
+    client: str = ""
+    ticket: u64 = 0
+    command: str = ""
+    deadline: i64 = 0
+    write: Option<AgentWrite> = .None
+}
+
+struct AgentAppearance {
+    theme: str
+    transparency: i64
+}
+
+struct AgentWrite {
+    previous: AgentAppearance
+    applied: AgentAppearance
+}
+
+fn url_token(value: str) -> bool {
+    if value.is_empty() || value.len() > 128 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !(std.text.is_ascii_alpha(c) || std.text.is_ascii_digit(c) || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+fn safe_label(name: str) -> bool {
+    if name.is_empty() || name.len() > 800 || name.trim().is_empty() { return false }
+    let count = 0u64
+    for c: u32 in name.chars() {
+        if c < 32 || (c >= 127 && c <= 159) || (c >= 0x2028 && c <= 0x202e)
+            || (c >= 0x200b && c <= 0x200f) || (c >= 0x2060 && c <= 0x2069) || c == 0xfeff { return false }
+        count += 1
+    }
+    count <= 200
+}
+
+fn agent_close(mut s: Model, reason: AgentNotice) {
+    // A connect already sent can still allocate a session. Consume that one
+    // response to release it, without ever showing its code or polling it.
+    let old = std.mem.replace(mut s.agent, Agent {})
+    s.agent.origin = old.origin
+    s.agent.recent = reason
+    if old.call is .Connect {
+        s.agent.phase = .Ending
+        s.agent.call = .Connect
+        s.agent.id = old.id
+        return
+    }
+    if !old.session.is_empty() && s.friends.account {
+        let _ = api(mut s, HttpRequest { method: "DELETE", path: "/v1/agent/session", sessionId: old.session })
+    }
+    s.agent.phase = .Ended
+}
+
+fn end_agent(mut s: Model) {
+    if !(s.agent.phase is .Off || s.agent.phase is .Ended) { agent_close(mut s, .None) }
+}
+
+fn agent_connect(mut s: Model, legacy: bool) {
+    let device = match s.platform { .Web => "web", .Linux => "linux", .Android => "android" }
+    let version = if legacy { 1i64 } else { 2i64 }
+    // The relay advertises get/update_widget_settings unless the device
+    // explicitly requests image transfers. Version 2 also reports pairing.
+    let body = "{\"version\":$version,\"device\":\"$device\"}"
+    let id = api(mut s, HttpRequest { method: "POST", path: "/v1/agent/connect", body })
+    s.agent = Agent {
+        origin: s.agent.origin.clone(), phase: .Connecting, activity: s.clock.at
+        id, call: .Connect, legacy
+    }
+}
+
+fn agent_poll(mut s: Model) {
+    let session = s.agent.session.clone()
+    let id = api(mut s, HttpRequest { method: "GET", path: "/v1/agent/next", sessionId: session })
+    s.agent.id = id
+    s.agent.call = .Next
+}
+
+fn agent_result(mut s: Model, result: str) {
+    let session = s.agent.session.clone()
+    let body = "{\"requestId\":${std.json.encode(s.agent.command)},\"result\":$result}"
+    let id = api(mut s, HttpRequest { method: "POST", path: "/v1/agent/result", body, sessionId: session })
+    s.agent.id = id
+    s.agent.call = .Result
+    s.agent.command = ""
+    s.agent.deadline = 0
+}
+
+fn agent_tick(mut s: Model) {
+    let a = s.agent.phase
+    if a is .Off || a is .Ended || a is .Ending { return }
+    let now = s.clock.at
+    if now < s.agent.activity || now - s.agent.activity >= AGENT_IDLE_MS {
+        agent_close(mut s, .Inactive)
+        return
+    }
+    if now >= s.agent.code_until { s.agent.code = "" }
+    if a is .Approval && now >= s.agent.deadline {
+        s.agent.phase = .Ending
+        s.agent.recent = .Expired
+        agent_result(mut s, "{\"status\":\"failed\",\"message\":\"Approval expired\"}")
+    }
+}
+
+fn agent_action(mut s: Model, action: AgentMsg) {
+    if !s.friends.account || !s.friends.social { return }
+    agent_tick(mut s)
+    match action {
+        .Connect => if s.agent.phase is .Off || s.agent.phase is .Ended { agent_connect(mut s, false) }
+        .End => end_agent(mut s)
+        .CopyCode => if s.agent.phase is .Waiting && !s.agent.code.is_empty() {
+            let code = s.agent.code.clone()
+            emit(mut s, "copy", code)
+        }
+        .CopyUrl => {
+            let url = "${s.agent.origin}/mcp"
+            emit(mut s, "copy", url)
+        }
+        .Decide(ticket, allow) => {
+            if !(s.agent.phase is .Approval) || ticket != s.agent.ticket { return }
+            if allow {
+                s.agent.phase = .Granting
+                agent_result(mut s, "{\"status\":\"approved\"}")
+            } else {
+                s.agent.phase = .Ending
+                s.agent.recent = .Denied
+                agent_result(mut s, "{\"status\":\"denied\"}")
+            }
+        }
+    }
+}
+
+fn agent_connected(mut s: Model, body: str) {
+    let value = std.json.Value.parse(body) catch { std.json.Bad { .. } => return agent_close(mut s, .Lost) }
+    let session = string(value, "sessionId")
+    let code = string(value, "code")
+    if !url_token(session) { return agent_close(mut s, .Lost) }
+    s.agent.session = move session
+    if s.agent.phase is .Ending { return end_agent(mut s) }
+    if !url_token(code) { return agent_close(mut s, .Lost) }
+    let server = integer(value, "serverTime", -1)
+    let expires = integer(value, "pairingExpiresAt", -1)
+    let lifetime = if server >= 0 && expires >= 0 {
+        std.num.clamp<i64>(expires - server, 0, PAIRING_MS)
+    } else { PAIRING_MS }
+    s.agent.code_until = s.agent.activity + lifetime
+    if s.clock.at < s.agent.code_until { s.agent.code = move code }
+    s.agent.activity = s.clock.at
+    s.agent.phase = .Waiting
+    agent_poll(mut s)
+}
+
+fn agent_appearance(p: Prefs) -> AgentAppearance {
+    AgentAppearance { theme: p.character.clone(), transparency: p.transparency }
+}
+
+fn agent_patch(p: Prefs, patch: std.json.Value) -> Option<AgentAppearance> {
+    let next = agent_appearance(p)
+    let supplied = false
+    if (try patch.get("theme")) is .Ok(theme) {
+        let .Some(value) = theme.as_str() else { return .None }
+        if CHARACTERS[character_index(value)].key != value { return .None }
+        next.theme = value
+        supplied = true
+    }
+    if (try patch.get("transparency")) is .Ok(number) {
+        let .Some(value) = number.as_i64() else { return .None }
+        if value < 0 || value > 100 { return .None }
+        next.transparency = value
+        supplied = true
+    }
+    if supplied { .Some(move next) } else { .None }
+}
+
+fn agent_write(mut s: Model, patch: std.json.Value) {
+    let .Some(applied) = agent_patch(s.prefs, patch) else {
+        s.agent.recent = .Failed
+        return agent_result(mut s, "{\"status\":\"failed\",\"message\":\"Invalid widget settings\"}")
+    }
+    let previous = agent_appearance(s.prefs)
+    s.prefs.character = applied.theme.clone()
+    s.prefs.transparency = applied.transparency
+    s.agent.write = .Some(AgentWrite { previous, applied })
+    s.agent.activity = s.clock.at
+    // One whole settings snapshot, acknowledged only after the platform save.
+    let body = std.json.encode(s.prefs)
+    let id = request(mut s, "save", body)
+    s.agent.call = .Save
+    s.agent.id = id
+}
+
+fn agent_saved(mut s: Model, ok: bool) {
+    let .Some(write) = std.mem.replace(mut s.agent.write, .None) else { return agent_close(mut s, .Lost) }
+    if !ok {
+        // Preserve manual edits made while the save was in flight.
+        if s.prefs.character == write.applied.theme { s.prefs.character = write.previous.theme }
+        if s.prefs.transparency == write.applied.transparency { s.prefs.transparency = write.previous.transparency }
+        s.storage_error = true
+        s.agent.recent = .Failed
+        return agent_result(mut s, "{\"status\":\"failed\",\"message\":\"Could not save widget settings\"}")
+    }
+    s.agent.recent = .Applied
+    let a = write.applied
+    agent_result(mut s, "{\"status\":\"applied\",\"theme\":${std.json.encode(a.theme)},\"transparency\":${a.transparency}}")
+}
+
+fn agent_command(mut s: Model, body: str, ticket: u64) {
+    let data = std.json.Value.parse(body) catch { std.json.Bad { .. } => return agent_close(mut s, .Lost) }
+    let kind = string(data, "kind")
+    if kind == "paired" && s.agent.phase is .Waiting {
+        s.agent.code = ""
+        s.agent.paired = true
+        return agent_poll(mut s)
+    }
+    let command = string(data, "requestId")
+    let deadline = integer(data, "deadline", -1)
+    if !url_token(command) || (kind == "approve") != (s.agent.phase is .Waiting) {
+        return agent_close(mut s, .Lost)
+    }
+    if deadline <= s.clock.at { return agent_close(mut s, .Expired) }
+    s.agent.command = move command
+    s.agent.deadline = deadline
+    match kind {
+        "approve" => {
+            let client = string(data, "client")
+            if !safe_label(client) { return agent_close(mut s, .Lost) }
+            s.agent.phase = .Approval
+            s.agent.client = move client
+            s.agent.ticket = ticket
+            s.agent.code = ""
+        }
+        "probe" => agent_result(mut s, "{\"status\":\"ready\"}")
+        "read" => {
+            s.agent.activity = s.clock.at
+            s.agent.recent = .Read
+            let names: Vec<str> = []
+            for ch in CHARACTERS { names.push(ch.key.clone()) }
+            let theme = std.json.encode(s.prefs.character)
+            let result = "{\"status\":\"ok\",\"theme\":$theme,\"transparency\":${s.prefs.transparency},\"characters\":${std.json.encode(names)}}"
+            agent_result(mut s, result)
+        }
+        "update" => agent_write(mut s, field(data, "patch"))
+        _ => agent_close(mut s, .Lost)
+    }
+}
+
+fn agent_reply(mut s: Model, data: std.json.Value) {
+    let id = field(data, "id").as_u64() ?? 0
+    if id == 0 || id != s.agent.id { return }
+    let call = s.agent.call
+    s.agent.call = .Idle
+    s.agent.id = 0
+    let status = integer(data, "status", 0)
+    let error = string(data, "error")
+    let ok = error.is_empty() && status >= 200 && status < 300
+    if call is .Save { return agent_saved(mut s, ok) }
+    if status == 401 {
+        s.agent = Agent { origin: s.agent.origin.clone(), phase: .Ended }
+        return expire_account(mut s)
+    }
+    if call is .Connect && s.agent.phase is .Connecting && !s.agent.legacy && status == 400 {
+        return agent_connect(mut s, true)
+    }
+    if !ok {
+        let reason: AgentNotice = if status == 409 && call is .Connect { .Conflict }
+            else if s.agent.phase is .Ending { s.agent.recent } else { .Lost }
+        return agent_close(mut s, reason)
+    }
+    let body = string(data, "body")
+    if call is .Connect { return agent_connected(mut s, body) }
+    if s.agent.phase is .Ending {
+        let reason = s.agent.recent
+        return agent_close(mut s, reason)
+    }
+    agent_tick(mut s)
+    if s.agent.phase is .Ended { return }
+    if call is .Next && status != 204 && !body.is_empty() {
+        return agent_command(mut s, body, id)
+    }
+    if call is .Result && s.agent.phase is .Granting {
+        s.agent.phase = .Active
+        s.agent.activity = s.clock.at
+    }
+    agent_poll(mut s)
+}
+
+fn agent_status(s: Model) -> str {
+    match s.agent.phase {
+        .Off => tr(s, "Agent mode is off", "Режим агента выключен")
+        .Connecting => tr(s, "Connecting…", "Подключаемся…")
+        .Waiting => if s.agent.paired { tr(s, "Code accepted", "Код принят") }
+            else if s.agent.code.is_empty() { tr(s, "Code expired", "Срок действия кода истёк") }
+            else { tr(s, "Waiting for your agent", "Ждём агента") }
+        .Approval => tr(s, "Approve this agent?", "Разрешить доступ агенту?")
+        .Granting => tr(s, "Confirming access…", "Подтверждаем доступ…")
+        .Active => tr(s, "Session active", "Сеанс активен")
+        .Ending => tr(s, "Ending session…", "Завершаем сеанс…")
+        .Ended => tr(s, "Session ended", "Сеанс завершён")
+    }
+}
+
+fn agent_note(s: Model) -> str {
+    match s.agent.recent {
+        .Conflict => tr(s, "End the session on your other device first.", "Сначала завершите сеанс на другом устройстве.")
+        .Lost => tr(s, "Connection lost. Start a new session to reconnect.", "Связь потеряна. Начните новый сеанс.")
+        .Denied => tr(s, "Access denied.", "Доступ отклонён.")
+        .Expired => tr(s, "The request expired.", "Время запроса истекло.")
+        .Inactive => tr(s, "No activity for 15 minutes.", "Нет активности 15 минут.")
+        .Read => tr(s, "Widget settings read.", "Агент прочитал настройки виджета.")
+        .Applied => tr(s, "Widget updated.", "Виджет обновлён.")
+        .Failed => tr(s, "Couldn’t apply the change.", "Не удалось применить изменения.")
+        .None => ""
+    }
+}
+
+fn agent_scope(mut v: ui.View<Msg>, p: Colors, key: str, glyph: Icon, text: str, private_data: bool = false) {
+    let tone = if private_data { p.muted } else { p.accent }
+    let tint = surface(mut v, tone, 18.0, 0.10)
+    v.row(key, ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        v.row("badge", ui.Box { style: tint, w: .Fixed(36.0), h: .Fixed(36.0), align: .Center, justify: .Center }) { mut v =>
+            icon(mut v, "icon", glyph, tone, 19.0)
+        }
+        v.decorative()
+        label(mut v, "title", text, if private_data { p.muted } else { p.text })
+    }
+}
+
+fn agent_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    let top = if v.width() >= 640.0 { 6.0f32 } else { 0.0f32 }
+    v.col("agent", ui.Box { gap: 12.0, pad: ui.Insets { top } }) { mut v =>
+        agent_content(mut v, s, p)
+    }
+}
+
+fn agent_content(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    social_status(mut v, s, p)
+    let a = s.agent
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(p.surface)), radius: 16.0, border: .Some(rgb(p.line)), border_w: 1.0
+    })
+    let box = ui.Box { style, pad: ui.Insets.xy(17.0, 18.0), gap: 14.0 }
+    if !s.friends.social {
+        v.col("unavailable", box) { mut v =>
+            heading(mut v, "title", tr(s, "Agent mode unavailable", "Режим агента недоступен"), p)
+            label(mut v, "reason", tr(s, "The Friends service is unavailable on this device.",
+                "Сервис «Друзья» недоступен на этом устройстве."), p.muted)
+        }
+        return
+    }
+    if !s.friends.account {
+        v.col("login", box) { mut v =>
+            heading(mut v, "title", tr(s, "Sign in to use Agent mode", "Войдите для работы с агентом"), p)
+            label(mut v, "hint", tr(s, "Agent mode uses the same account as Friends. Sign in with Google to continue.",
+                "Режим агента использует тот же аккаунт, что и «Друзья». Войдите через Google."), p.muted)
+            action_button(mut v, p, "login", tr(s, "Sign in with Google", "Войти через Google"), .Social(.SignIn), true)
+            action_button(mut v, p, "friends", tr(s, "Open Friends", "Открыть «Друзья»"), .Go(.Friends))
+        }
+        return
+    }
+    v.col("status", box) { mut v =>
+        v.row("summary", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            let glyph: Icon = match a.phase {
+                .Approval => .Lock
+                .Active => .Check
+                .Connecting | .Granting | .Ending => .Refresh
+                _ => .Sparkles
+            }
+            icon(mut v, "icon", glyph, p.accent)
+            heading(mut v, "title", agent_status(s), p)
+            v.describe_live_polite()
+        }
+        if !a.client.is_empty() { label(mut v, "client", a.client, p.accent, 16.0, true) }
+        if a.phase is .Approval {
+            label(mut v, "permission", tr(s, "This client can read and change your widget character and transparency.",
+                "Клиент сможет читать и менять персонажа и прозрачность виджета."), p.text)
+            label(mut v, "warning", tr(s, "Approve only if you started this request. Denying ends the session.",
+                "Подтверждайте только свои запросы. Отказ завершит сеанс."), p.muted, 14.0)
+            v.row("decision-${a.ticket}", ui.Box { gap: 10.0 }) { mut v =>
+                action_button(mut v, p, "deny", tr(s, "Deny", "Отклонить"), .Agent(.Decide(a.ticket, false)))
+                action_button(mut v, p, "approve", tr(s, "Approve", "Разрешить"), .Agent(.Decide(a.ticket, true)), true)
+            }
+        } else if a.phase is .Waiting {
+            if !a.code.is_empty() {
+                label(mut v, "code-label", tr(s, "One-time code", "Одноразовый код"), p.muted, 14.0)
+                label(mut v, "code", a.code, p.accent, 21.0, true, .Center)
+                action_button(mut v, p, "copy", tr(s, "Copy code", "Скопировать код"), .Agent(.CopyCode))
+                label(mut v, "warning", tr(s, "Enter the code only at ${a.origin} within five minutes. Keep it out of chat.",
+                    "Введите код только на ${a.origin} в течение пяти минут. Не отправляйте его в чат."), p.muted, 14.0)
+            } else if a.paired {
+                label(mut v, "paired", tr(s, "Connect your agent and approve its request here.",
+                    "Подключите агента и подтвердите запрос здесь."), p.muted)
+            } else {
+                label(mut v, "expired", tr(s, "Linked agents can still connect. Restart the session for a new code.",
+                    "Привязанные агенты могут подключаться. Для нового кода начните сеанс заново."), p.muted)
+            }
+        }
+        if !(a.recent is .None) {
+            label(mut v, "recent", agent_note(s), p.muted, 14.0)
+            v.describe_live_polite()
+        }
+        if a.phase is .Off || a.phase is .Ended {
+            action_button(mut v, p, "enable", tr(s, "Enable agent mode", "Включить режим агента"), .Agent(.Connect), true)
+        } else if !(a.phase is .Ending) {
+            action_button(mut v, p, "end", tr(s, "End session", "Завершить сеанс"), .Agent(.End))
+        }
+    }
+    v.col("server", box) { mut v =>
+        heading(mut v, "title", tr(s, "MCP server URL", "Адрес MCP-сервера"), p)
+        label(mut v, "url", "${a.origin}/mcp", p.accent, 15.0, true)
+        action_button(mut v, p, "copy", tr(s, "Copy URL", "Скопировать адрес"), .Agent(.CopyUrl))
+        label(mut v, "instructions", tr(s, "Add this URL to your MCP client and follow its sign-in link on your computer.",
+            "Добавьте адрес в клиент MCP и откройте его ссылку для входа на компьютере."), p.muted)
+    }
+    v.col("access", box) { mut v =>
+        heading(mut v, "title", tr(s, "Access in this session", "Доступ в этом сеансе"), p)
+        agent_scope(mut v, p, "scope", .Palette, tr(s, "Built-in widget characters", "Встроенные персонажи виджета"))
+        agent_scope(mut v, p, "background", .Widget, tr(s, "Background transparency", "Прозрачность фона"))
+        agent_scope(mut v, p, "privacy", .Lock, tr(s, "Study history, friends and account settings stay private.",
+            "История занятий, друзья и настройки аккаунта остаются закрытыми."), true)
+        label(mut v, "timeout", tr(s, "Leaving the app, signing out or losing the connection ends the session. Idle sessions close after 15 minutes.",
+            "Сеанс завершится при выходе из приложения или аккаунта, потере связи или через 15 минут бездействия."), p.muted, 14.0)
+    }
+}

@@ -1,0 +1,29 @@
+namespace streak.android
+
+/// The caller runs outside the UI thread, with exclusive access to persisted
+/// state until the shared model has processed every reply.
+extern service Worker {
+    fn execute(task: u64, request: [u8]) -> u64 = "streak_execute"
+    fn read(task: u64, mut out: [u8]) = "streak_read"
+}
+
+@export("streak_background")
+pub fn refresh(task: u64, start: [u8]) -> bool {
+    let .Ok(host) = try std.text.from_utf8_slice(start) else { return false }
+    let app = streak.create(.Android)
+    let cmds = ui.Cmds.new<streak.Msg>()
+    ui.App.on(mut app, streak.Msg.Host(move host), mut cmds)
+    while true {
+        let requests = streak.take_requests(mut app)
+        if requests.is_empty() { break }
+        for request in requests {
+            let size = provide { Worker } { Worker.execute(task, std.bytes.of_str(std.json.encode(request)).view_of()) }
+            if size == 0 { continue }
+            let reply = Vec.filled(size, 0u8)
+            provide { Worker } { Worker.read(task, mut reply[0..size]) }
+            let .Ok(event) = try std.text.from_utf8_slice(reply.view_of()) else { return false }
+            ui.App.on(mut app, streak.Msg.Host(move event), mut cmds)
+        }
+    }
+    true
+}

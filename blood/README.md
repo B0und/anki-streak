@@ -1,115 +1,62 @@
-# Anki Streak — Blood experimental rewrite
+# Anki Streak in Blood
 
-This directory contains an experimental rewrite of Anki Streak in
-[Blood](https://github.com/anomalyco/blood) (`0.0.25`), a pre-alpha systems
-language from Anomaly/OpenCode. The existing Android, Native Shell, Rust GTK
-desktop and Effect server code is unchanged.
+The Android app, Linux desktop app and widgets use one [Blood](https://github.com/anomalyco/blood/tree/v0.0.25) application. This workspace builds separate experimental binaries. The Android package is `com.ankistreak.blood` and the Linux executable is `anki-streak-blood`. Both can coexist with the stable app.
 
-## Scope / What works
-
-| Area | Blood implementation |
+| Linux on Wayland | Android |
 | --- | --- |
-| Shared study policy | `core/` ports `crates/streak-core` completely: strict request parsing, `refresh` (started/finished clock, live history, saved history, unchanged-collection reuse, stale reads, exclusions, goals, rewards, older days), `fallback` (event-only snapshot reuse and saved streak fallback), and `progress` (quests, awards, milestone countdown). It produces byte-identical compact JSON to the Rust core. |
-| Protocol CLI | `cli/` reads a study request from stdin and writes the response to stdout, matching `cargo run -p streak-core --example study_cli`. |
-| Native Linux desktop app | `app/` is a native GPU-rendered Blood `pkg/ui` app. It queries the real AnkiConnect v6 HTTP API on loopback (`getActiveProfile`, `deckNamesAndIds`, `findCards` for today/new/introduced/due/history, and profile consistency), passes observations through the Blood study core, and displays the streak hero, cards today/new/due stats, daily quests, 17-week review heatmap with clickable day selection, streak milestone progress, goals/milestone editing, deck exclusion toggles, and connection status. |
-| Preferences | Reads existing `$XDG_CONFIG_HOME/AnkiStreak/desktop.json` preferences (`reviewTarget`, `newTarget`, `streakTarget`, `milestone`, `animate`, `notifications`, `excluded`) and applies optional overrides from `desktop-blood.json` in the same directory. Edits are persisted atomically to `desktop-blood.json`, leaving the existing desktop app's `desktop.json` untouched. `ANKI_STREAK_CONFIG_DIR` and `ANKI_STREAK_ANKICONNECT` override the paths for isolated testing. |
+| [Today](verification/screenshots/linux-today.png) · [Widget](verification/screenshots/linux-widget.png) · [Progress](verification/screenshots/linux-progress.png) · [Settings](verification/screenshots/linux-settings.png) | [Home](verification/screenshots/android-home.png) · [Widget preview](verification/screenshots/android-widget.png) · [Launcher](verification/screenshots/android-launcher.png) · [Achievement](verification/screenshots/android-achievement.png) |
 
-The app does **not** copy or open Anki's collection database; it only talks to
-AnkiConnect over HTTP.
+## Run the app
 
-## Install Blood and build
+Install Blood 0.0.25 and Bun. In the repository root, run `bun install --frozen-lockfile`. Follow the platform guide for the native dependencies.
 
-Blood `0.0.25` was installed with the official installer:
+- **[Linux](linux/README.md)** uses AnkiConnect v6 on loopback. Run `bun blood/linux/build.ts`, then `target/blood/linux/desktop/bin/anki-streak-blood`. Select **Widget → Show on desktop** to pin the card on a Wayland compositor with layer-shell support, including KDE Plasma and Hyprland. The host checks collection and WAL metadata for changes. It never opens the collection database.
+- **[Android](android/README.md)** reads the AnkiDroid content provider with the user's permission. Run `bun blood/android/build.ts --lint` and install the ARM64 debug APK from `target/blood/android/`. Select **Widget → Add widget** or use the launcher picker. The optional accessibility service detects AnkiDroid foreground transitions without reading screen content.
 
-```sh
-curl -fsSL https://blood-lang.org/install.sh -o /tmp/opencode/blood-install.sh
-sh /tmp/opencode/blood-install.sh --root /tmp/opencode/blood-home --version latest
-export PATH="/tmp/opencode/blood-home/bin:$PATH"
-blood --version   # blood 0.0.25
-```
+Choose a character, select **Compact** or **Tall**, and choose the layout for that size. The mood button flips the preview only. Daily Progress shows the count, caption and streak, with a week strip on Tall. Daily Focus shows only the count and caption. Streak First, Daily Quests and the compact Study Pulse view offer other arrangements.
 
-Building needs Clang 16+ and, for the native UI on Linux, Clang 19+, a Vulkan
-driver, and `wgpu-native` v29 unpacked at `/usr/local` (`include/webgpu/` and
-`lib/libwgpu_native.so`), per the upstream `pkg/ui` README. In the verification
-environment `/usr/local` is not writable, so the build and run used an
-unprivileged `bwrap` bind mount of the unpacked official
-`wgpu-linux-x86_64-release.zip` (`v29.0.1.1`) at `/usr/local` with no changes
-to the repository or package cache:
+For a closer look, compare the [ready](verification/screenshots/ready-headless.png) and [offline](verification/screenshots/offline-headless.png) desktop renders. The [goal editor](verification/screenshots/live-after-interactions.png) supports keyboard input and presets.
 
-```sh
-# Standard build when wgpu-native v29 is in /usr/local:
-cd blood
-blood pkg lock
-blood check
-blood lint core cli app
-blood build streak.cli.main -o ../target/blood/study_cli
-blood build streak.app.main -o ../target/blood/anki-streak-blood
+## Code map
 
-# Equivalent build here using the official wgpu-native archive in /tmp:
-bwrap --dev-bind / / --bind /tmp/opencode/wgpu-native /usr/local \
-  --chdir blood --setenv PATH /tmp/opencode/blood-home/bin:/usr/bin:/bin -- \
-  blood build streak.app.main -o ../target/blood/anki-streak-blood
-```
+| Location | Responsibility |
+| --- | --- |
+| [core](core/lib.blood) | Validates observations, clocks, excluded decks and saved history. Computes streaks, study days, averages, quest progress, awards and reward eligibility. |
+| [shared](shared/model.blood) | Implements `ui.App<Msg>`. The `on` handler owns navigation, edits, refreshes, settings, Friends, Agent sessions and effect requests. The `draw` handler declares the responsive UI. |
+| [Shared widget](shared/widget.blood) | Selects layouts, measures type, places portraits, formats English and Russian labels, and applies transparency. Previews use the launcher's logical dimensions before scaling. |
+| [Linux host](app/main.blood) | Runs Blood's native window and Wayland layer surface, watches file revisions and performs HTTP, persistence, wallet and desktop operations. |
+| [Android host](android/main.blood) | Binds `ui.android.Surface`, `BloodView` and `BloodEditor` to the same model. JNI handles Android services, jobs, credentials, permissions and launcher publication. [Widget rendering](android/widget.blood) lays out a Blood scene and sends the frame to Android Canvas for a `RemoteViews` bitmap. |
+| [CLI](cli/main.blood) | Adapts the shared study core to the reference JSON protocol for differential verification. |
 
-Run the desktop app against a real AnkiConnect v6 endpoint on
-`127.0.0.1:8765`:
+[Asset preparation](art.ts) decodes the repository's existing portraits at build time. The native apps do not start a JavaScript service. The [palette catalog](shared/art.blood), [icons](shared/icons.blood), [typography](shared/elements.blood) and [medal drawings](shared/medal.blood) live in Blood.
+
+## Refresh and accounts
+
+A read carries an ID, its starting clock and the settings used for that read. A late reply cannot overwrite a newer request. A profile change invalidates the previous collection's cached data and sharing choice. Manual refresh rebuilds the history. On Android, a failed automatic AnkiDroid event can retain a valid snapshot. A failed manual or scheduled read keeps only the saved streak. Periodic jobs and service reconnection cannot spend the day's notification. Blood records a notification after Android confirms that it posted.
+
+Study tracking works without an account. Friends and leaderboards use the existing service and require Google sign-in. Sharing is opt-in for the current study profile. Use **Friends → Invite a friend** to create or open an invitation. Agent mode requires explicit approval for each connection and supports the built-in characters and background transparency. Custom character uploads and signed updater integration are outside the current build.
+
+Web development is paused. The earlier browser prototype remains in the workspace. Neither native app depends on it.
+
+## Verify
+
+Run these commands from the repository root with the platform prerequisites installed.
 
 ```sh
-LD_LIBRARY_PATH=/tmp/opencode/wgpu-native/lib ../target/blood/anki-streak-blood
-```
-
-(`LD_LIBRARY_PATH` is only needed when the wgpu runtime was bind-mounted rather
-than installed in `/usr/local/lib`.) The binary also supports the UI shell's
-`--headless-render out.png --frames N` path for offscreen rendering.
-
-## Verification
-
-```sh
-# Rust reference CLI
-CARGO_BUILD_JOBS=1 cargo build --locked -p streak-core --example study_cli
-
-# Differential parity: 133 curated corpus cases + 400 deterministic random cases
+bun run check
+bun run check:widget-model
+mkdir -p target/blood
+(
+  cd blood
+  blood pkg fetch --frozen
+  blood check core cli shared app android --frozen
+  blood lint core cli shared app android --frozen
+  blood build streak.cli.main --frozen -o ../target/blood/study_cli
+)
+cargo build --locked -p streak-core --example study_cli
 python3 blood/verification/parity.py
-
-# Isolated AnkiConnect HTTP fixture (only for verification; not app logic)
-python3 blood/verification/anki_fixture.py /tmp/opencode/anki-fixture-state.json 18765
-ANKI_STREAK_CONFIG_DIR=/tmp/opencode/anki-config \
-ANKI_STREAK_ANKICONNECT=http://127.0.0.1:18765/ \
-LD_LIBRARY_PATH=/tmp/opencode/wgpu-native/lib \
-target/blood/anki-streak-blood --headless-render out.png --frames 4
 ```
 
-`verification/screenshots/` contains the rendered proof:
+The [comparison harness](verification/parity.py) sends the same requests to the Rust and Blood CLIs. The Rust executable is needed only for this comparison. After building the Linux package, run `bun blood/linux/smoke.ts --wayland` to exercise the actual desktop and widget against an isolated AnkiConnect fixture. The [Android journeys](android/README.md#run-on-a-disposable-emulator) exercise the installed APK, AnkiDroid, the launcher and native editing on disposable data.
 
-- `ready-headless.png` — offscreen native GPU render fed by the real HTTP
-  adapter talking to the AnkiConnect fixture: streak 12, 25 cards today, 6 new,
-  0 due, 4/4 quests, 17-week heatmap, decoded decks and excluded deck.
-- `offline-headless.png` — connection failure state when AnkiConnect is absent.
-- `live-after-interactions.png` — live Xvfb window after clicking Change
-  milestone, `-` on the review goal, toggling the excluded deck on, updating
-  the fixture to 30/8/2, pressing Refresh, and selecting a heatmap cell. The
-  persisted `desktop-blood.json` changes and request log were checked during
-  the run.
-
-## Known limitations / Why the rest was not ported
-
-- **Android app/widget, launcher, notifications, Glance widget, JNI bridge,
-  accessibility service and signed OTA updates are not rewritten.** Blood has
-  an experimental `android-arm64` target and a `jni` package, but no Android
-  application/UI/widget toolchain or equivalent of Glance/NSH Android hosts.
-  Porting those needs Android platform bindings, lifecycle/launcher packaging
-  and a device test matrix far beyond the available Blood pre-alpha APIs.
-- **Friends, Agent mode, account/auth, browser sign-in, signed Linux updates
-  and the Bun service child are not rewritten.** They depend on the existing
-  TypeScript/Effect service and credentials/network transports; only the core
-  study experience and AnkiConnect adapter were in scope.
-- **GTK Layer Shell desktop widget is not rewritten.** The Blood `pkg/ui`
-  window is the app surface; Wayland layer-shell widget placement/drag/resize
-  and the Cairo card renderer remain in the Rust GTK host.
-- **Desktop app reads live history on each refresh** instead of using the
-  Rust host's collection-file watcher and saved-history cache. The Blood core
-  supports the cache protocol and is parity-tested for it, but the app passes
-  `force: true` with live history for a simpler first implementation.
-- **Blood is early pre-alpha** (owner checker gaps, unaudited crypto/TLS,
-  changing APIs). This rewrite is experimental and must not replace the
-  production app or ship in releases.
+The stable APK loads signed Native Shell updates. It cannot load the Blood runtime or register the new Android components through that channel. This workspace has its own build and installation steps.

@@ -1,0 +1,367 @@
+namespace streak
+
+@derive(Copy, Eq)
+enum Status { Waiting, Reading, Ready, Offline, Missing, Permission, Unsupported, ProfileChanged }
+
+@derive(Copy, Eq)
+enum Phase { Idle, Decks, Media, Revision, Counts, History, Confirm, VerifyRevision }
+
+/// The same collection read can serve different Android callers. Only an
+/// AnkiDroid transition can post a notification. Scheduled jobs just refresh.
+@derive(Copy, Eq)
+enum RefreshCause { App, Widget, Anki, Reconnect }
+
+/// One live provider request per read. An edit that changes its inputs
+/// starts a new read. Earlier responses lose their ticket immediately.
+struct Read {
+    phase: Phase = .Idle
+    cause: RefreshCause = .App
+    id: u64 = 0
+    started: Option<streak.core.RefreshSnapshot> = .None
+    force: bool = false
+    retry: bool = false
+    profile: str = ""
+    media: str = ""
+    revision: str = ""
+    decks: Vec<Deck> = []
+    known: Vec<str> = []
+    active: Vec<str> = []
+    queries: Vec<Search> = []
+    observed: Option<streak.core.Observed> = .None
+    days: Vec<i64> = []
+}
+
+fn Clock.study(c: Clock) -> streak.core.Clock {
+    streak.core.Clock { at: c.at, offset: c.offset, zone: c.zone.clone(), changes: c.changes }
+}
+
+fn current(s: Model) -> streak.core.RefreshSnapshot {
+    streak.core.RefreshSnapshot {
+        clock: s.clock.study()
+        prefs: policy(s.prefs)
+        excluded: s.prefs.excluded.clone()
+    }
+}
+
+fn request(mut s: Model, op: str, body: str) -> u64 {
+    s.serial += 1
+    s.requests.push(Request { op: op.clone(), id: s.serial, body: body.clone() })
+    s.serial
+}
+
+fn ask(mut s: Model, phase: Phase, op: str, body: str = "") {
+    let id = request(mut s, op, body)
+    s.read.phase = phase
+    s.read.id = id
+}
+
+fn query(mut s: Model, phase: Phase, move searches: Vec<Search>) {
+    if s.platform is .Android {
+        ask(mut s, phase, "cards", std.json.encode(searches))
+    } else {
+        let body = batch_queries(searches, s.read.active)
+        ask(mut s, phase, "anki", body)
+    }
+    s.read.queries = move searches
+}
+
+fn recalculate(mut s: Model) {
+    if s.activity is .Some(data) {
+        s.score = .Some(streak.core.progress(data, policy(s.prefs)))
+    } else {
+        s.score = .None
+    }
+}
+
+fn restore_activity(mut s: Model) {
+    s.activity = .None
+    s.fallback = .None
+    s.score = .None
+    if s.platform is .Android && s.prefs.access == "unavailable" && (s.access == "ready" || s.access == "unavailable") {
+        s.fallback = streak.core.saved_streak(s.prefs.snapshot)
+        s.status = .Offline
+        return
+    }
+    if s.access != "ready" {
+        s.status = access_status(s.access)
+        return
+    }
+    if s.platform is .Web && !s.prefs.connect {
+        s.status = .Waiting
+        return
+    }
+    s.activity = streak.core.restore(s.prefs.snapshot, s.clock.study(), s.prefs.excluded)
+    s.fallback = streak.core.saved_streak(s.prefs.snapshot)
+    s.status = if s.activity.is_some() { .Ready } else { .Offline }
+    recalculate(mut s)
+}
+
+fn access_status(error: str) -> Status {
+    match error {
+        "permission" => .Permission
+        "missing" => .Missing
+        "unsupported" => .Unsupported
+        "profile" => .ProfileChanged
+        _ => .Offline
+    }
+}
+
+fn fail_read(mut s: Model, error: str) {
+    let event_only = s.read.cause is .Anki || s.read.cause is .Reconnect
+    let changed = error == "profile" || (!s.read.profile.is_empty() && s.read.profile != s.prefs.profile)
+    s.read = Read {}
+    if changed {
+        s.activity = .None
+        s.fallback = .None
+        s.score = .None
+        s.decks.clear()
+        s.prefs.snapshot = ""
+        s.prefs.sharedProfile = ""
+        s.prefs.revision = ""
+        save(mut s)
+    } else {
+        if error == "permission" || error == "missing" || error == "unsupported" {
+            s.access = error.clone()
+            if s.prefs.access != s.access {
+                s.prefs.access = s.access.clone()
+                save(mut s)
+            }
+        } else if s.platform is .Android && !event_only && s.prefs.access != "unavailable" {
+            // A failed manual or scheduled read retains the streak alone.
+            // Keep the validated snapshot for a subsequent history lookup.
+            s.prefs.access = "unavailable"
+            save(mut s)
+        }
+        restore_activity(mut s)
+    }
+    s.status = access_status(error)
+}
+
+priv fn begin_read(mut s: Model, force: bool, retry: bool, cause: RefreshCause) {
+    s.read = Read { force, retry, cause, started: .Some(current(s)) }
+    if s.access != "ready" {
+        let error = s.access.clone()
+        fail_read(mut s, error)
+        return
+    }
+    if s.platform is .Web && !s.prefs.connect {
+        s.status = .Waiting
+        return
+    }
+    s.status = .Reading
+    s.last_attempt = s.clock.at
+    s.changed_at = .None
+    if s.platform is .Android {
+        ask(mut s, .Decks, "decks")
+    } else {
+        ask(mut s, .Decks, "anki", anki_multi([action("getActiveProfile"), action("deckNamesAndIds")]))
+    }
+}
+
+fn refresh(mut s: Model, force: bool, cause: RefreshCause = .App) {
+    // When an app refresh meets an in-flight Anki event, keep the event and
+    // use the newest deck filters and goals. Earlier replies lose their ID.
+    let source = if s.read.cause is .Anki && s.prefs.automatic { RefreshCause.Anki } else { cause }
+    let full = force || s.read.force
+    begin_read(mut s, full, false, source)
+}
+
+fn retry_read(mut s: Model, reason: str) {
+    let cause = s.read.cause
+    if s.read.retry { fail_read(mut s, reason) } else { begin_read(mut s, true, true, cause) }
+}
+
+fn get_counts(mut s: Model) {
+    let searches = searches(!s.read.active.is_empty())
+    query(mut s, .Counts, move searches)
+}
+
+fn read_decks(mut s: Model, body: str) -> Result<(), str> {
+    let r = Read {}
+    if s.platform is .Android {
+        r.profile = "AnkiDroid"
+        r.decks = std.json.decode<Vec<Deck>>(body) catch { _ => return .Err("unavailable") }
+    } else {
+        let info = payloads(body, 2)?
+        r.profile = info[0].as_str() ?? ""
+        if r.profile.is_empty() { return .Err("profile") }
+        r.decks = connect_decks(info[1])?
+    }
+    r.decks.sort_by { a, b => if a.name < b.name { .Less } else if a.name > b.name { .Greater } else { .Equal } }
+    for deck in r.decks {
+        if !deck_id(deck.id) { return .Err("unavailable") }
+        r.known.push(deck.id.clone())
+        if s.prefs.excluded.contains(deck.id) { r.active.push(deck.id.clone()) }
+    }
+    s.read.profile = r.profile
+    s.read.known = r.known
+    s.read.active = r.active
+    s.read.decks = r.decks
+    if s.read.profile != s.prefs.profile {
+        s.read.force = true
+        if !s.prefs.profile.is_empty() {
+            s.prefs.sharedProfile = ""
+            s.friends.reported = -1
+            s.prefs.lastNotificationDay = ""
+            s.prefs.lastCelebrationDay = ""
+            s.prefs.pendingCelebration = ""
+            s.prefs.snapshot = ""
+            s.prefs.revision = ""
+            s.prefs.awards.clear()
+            s.activity = .None
+            s.fallback = .None
+            s.score = .None
+            s.decks.clear()
+            save(mut s)
+        }
+    }
+    if s.platform is .Linux {
+        ask(mut s, .Media, "anki", anki_multi([action("getMediaDirPath")]))
+    } else {
+        get_counts(mut s)
+    }
+    .Ok(())
+}
+
+fn next_history(mut s: Model) {
+    let queries = history_batch(s.read.days.len())
+    query(mut s, .History, move queries)
+}
+
+fn install_snapshot(mut s: Model, snapshot: streak.core.Snapshot, reward: Option<streak.core.RewardDecision>) {
+    s.activity = .Some(snapshot.clone())
+    s.fallback = .Some(snapshot.streak)
+    s.prefs.snapshot = streak.core.encode_snapshot(snapshot)
+    s.prefs.profile = s.read.profile.clone()
+    s.prefs.access = "ready"
+    s.prefs.lastCheck = s.clock.at
+    s.prefs.revision = s.read.revision.clone()
+    let cause = s.read.cause
+    s.decks = std.mem.replace(mut s.read.decks, [])
+    s.read = Read {}
+    s.status = .Ready
+    recalculate(mut s)
+    if s.score is .Some(score) {
+        for id in score.awards {
+            if !s.prefs.awards.contains(id) {
+                if !s.background && !s.widget_only { s.award = id.clone() }
+                s.prefs.awards.push(id.clone())
+            }
+        }
+    }
+    if (cause is .Anki || cause is .App) && reward is .Some(r) {
+        if r.animate {
+            s.prefs.lastCelebrationDay = r.day.clone()
+            s.prefs.pendingCelebration = r.day.clone()
+        }
+        if r.notification && s.notification_id == 0 && (!(s.platform is .Android) || (cause is .Anki && s.prefs.automatic)) {
+            let title = std.json.encode(tr(s, "Milestone reached!", "Цель достигнута!"))
+            let detail = std.json.encode(tr(s, "Keep up the great reviews!", "Так держать!"))
+            let body = "{\"title\":$title,\"text\":$detail}"
+            if s.platform is .Android {
+                s.notification_day = r.day.clone()
+                s.notification_id = request(mut s, "notify", body)
+            } else {
+                s.prefs.lastNotificationDay = r.day.clone()
+                emit(mut s, "notify", body)
+            }
+        }
+    }
+    if !s.background && !s.widget_only && !s.prefs.pendingCelebration.is_empty() {
+        s.celebrated = s.prefs.pendingCelebration == snapshot.reward_day
+        s.prefs.pendingCelebration = ""
+    }
+    save(mut s)
+    report_activity(mut s)
+}
+
+fn evaluate(mut s: Model) -> Result<(), str> {
+    let .Some(started) = s.read.started else { return .Err("unavailable") }
+    let .Some(observed) = s.read.observed else { return .Err("unavailable") }
+    let history = if s.read.days.is_empty() {
+        streak.core.RefreshHistory {
+            live: .None, saved: .Some(s.prefs.snapshot.clone())
+            unchanged: !s.read.revision.is_empty() && s.read.revision == s.prefs.revision
+        }
+    } else {
+        streak.core.RefreshHistory { live: .Some(s.read.days.clone()), saved: .None, unchanged: false }
+    }
+    let input = streak.core.RefreshRequest {
+        started: started.clone(), finished: current(s), observed, history
+        known_decks: s.read.known.clone(), force: s.read.force
+    }
+    match streak.core.refresh(input) {
+        .Ok(.Fresh) => retry_read(mut s, "unavailable")
+        .Ok(.LiveHistory) => next_history(mut s)
+        .Ok(.Ready(snapshot, reward)) => install_snapshot(mut s, snapshot, reward)
+        .Err(_) => return .Err("unavailable")
+    }
+    .Ok(())
+}
+
+fn confirm(mut s: Model) -> Result<(), str> {
+    if s.platform is .Android { return evaluate(mut s) }
+    ask(mut s, .Confirm, "anki", anki_multi([action("getActiveProfile")]))
+    .Ok(())
+}
+
+fn study_reply(mut s: Model, body: str, error: str) -> Result<(), str> {
+    if !error.is_empty() && !(s.read.phase is .Media || s.read.phase is .Revision) {
+        return .Err(error.clone())
+    }
+    match s.read.phase {
+        .Idle => {}
+        .Decks => return read_decks(mut s, body)
+        .Media => {
+            if payloads(body, 1) is .Ok(values) { s.read.media = values[0].as_str() ?? "" }
+            if s.read.media.starts_with("/") {
+                let media = s.read.media.clone()
+                ask(mut s, .Revision, "revision", media)
+            } else {
+                s.read.force = true
+                get_counts(mut s)
+            }
+        }
+        .Revision => {
+            if error.is_empty() { s.read.revision = body.clone() }
+            if s.read.revision.is_empty() || s.read.revision != s.prefs.revision { s.read.force = true }
+            get_counts(mut s)
+        }
+        .Counts => {
+            let counts = read_counts(body, s.platform is .Android, s.read.queries, s.read.active)?
+            s.read.observed = .Some(streak.core.Observed {
+                today: counts[0], new_today: counts[1], introduced: counts[2]
+                due_reviews: counts[3], included_today: counts.get_cloned(4)
+            })
+            if s.read.force || s.prefs.snapshot.is_empty() { next_history(mut s) } else { return confirm(mut s) }
+        }
+        .History => {
+            let counts = read_counts(body, s.platform is .Android, s.read.queries, s.read.active)?
+            for n in counts {
+                s.read.days.push(n)
+                if s.read.days.len() >= streak.core.COMPLETED_DAYS && n == 0 { break }
+            }
+            if s.read.days.len() >= streak.core.COMPLETED_DAYS && s.read.days.contains(0) {
+                return confirm(mut s)
+            }
+            // A provider that reports reviews before Anki existed cannot complete this read.
+            if s.read.days.len() > (s.clock.at / 86_400_000 + 1).to_u64() { return .Err("unavailable") }
+            next_history(mut s)
+        }
+        .Confirm => {
+            let info = payloads(body, 1)?
+            if info[0].as_str() != .Some(s.read.profile.clone()) {
+                retry_read(mut s, "profile")
+            } else if !s.read.revision.is_empty() {
+                let media = s.read.media.clone()
+                ask(mut s, .VerifyRevision, "revision", media)
+            } else {
+                return evaluate(mut s)
+            }
+        }
+        .VerifyRevision => {
+            if body != s.read.revision { retry_read(mut s, "unavailable") } else { return evaluate(mut s) }
+        }
+    }
+    .Ok(())
+}

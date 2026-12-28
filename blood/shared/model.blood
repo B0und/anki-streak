@@ -1,0 +1,300 @@
+namespace streak
+
+@derive(Copy, Eq)
+pub enum Platform { Linux, Android, Web }
+
+@derive(std.Json)
+pub struct Clock {
+    pub at: i64 = 0
+    pub zone: str = "Local"
+    pub offset: i64 = 0
+    pub changes: i64 = 0
+}
+
+@derive(std.Json)
+pub struct Request {
+    pub op: str
+    pub id: u64 = 0
+    pub body: str = ""
+}
+
+@derive(std.Json)
+pub struct Prefs {
+    pub tall: bool = false
+    pub pinned: bool = false
+    pub positionLocked: bool = false
+    pub compactWidth: i64 = 380
+    pub compactHeight: i64 = 165
+    pub tallWidth: i64 = 380
+    pub tallHeight: i64 = 225
+    pub left: i64 = -1
+    pub top: i64 = 20
+    pub automatic: bool = true
+    pub language: str = "system"
+    pub appearance: str = "system"
+    pub character: str = "miku"
+    pub compactLayout: str = "current"
+    pub tallLayout: str = "current"
+    pub transparency: i64 = 0
+    pub reviewTarget: i64 = streak.core.REVIEW_TARGET
+    pub newTarget: i64 = streak.core.NEW_TARGET
+    pub streakTarget: i64 = streak.core.STREAK_TARGET
+    pub milestone: str = "firstReview"
+    pub animate: str = "on"
+    pub notifications: str = "off"
+    pub lastCelebrationDay: str = ""
+    pub lastNotificationDay: str = ""
+    pub excluded: Vec<str> = []
+    pub awards: Vec<str> = []
+    pub profile: str = ""
+    pub revision: str = ""
+    pub snapshot: str = ""
+    pub lastCheck: i64 = 0
+    pub connect: bool = false
+    pub pendingCelebration: str = ""
+    pub sharedProfile: str = ""
+    pub access: str = "ready"
+}
+
+pub fn widget_size(p: Prefs) -> (i64, i64) {
+    if p.tall { (p.tallWidth, p.tallHeight) } else { (p.compactWidth, p.compactHeight) }
+}
+
+@derive(Copy, Eq)
+pub enum Page { Home, Progress, Widget, Friends, Settings, Goals, Decks, Agent, Profile, Invite,
+    Leaders, Appearance, Language, Sync, Celebrations, Layouts, Characters, Award, Interval }
+
+@derive(Copy, Eq)
+pub enum Preference {
+    Language(u64)
+    Appearance(u64)
+    Character(u64)
+    Tall(bool)
+    Layout(u64)
+    Transparency(i64)
+    Lock
+    ResetSize
+    ResetPosition
+    Automatic
+    Milestone(u64)
+    Animate
+    Notifications
+    Disconnect
+}
+
+pub enum Msg {
+    Host(str)
+    Agent(AgentMsg)
+    Social(SocialMsg)
+    Edit(ui.android.Editor)
+    Submit
+    Back
+    Place(i64, i64, i64, i64)
+    Refresh
+    Pin
+    Study
+    Accessibility
+    Text(str)
+    Go(Page)
+    Day(u64)
+    Medal(u64)
+    Flip
+    ChooseWidget(u64)
+    DragAlpha(Option<i64>)
+    Set(Preference)
+    Exclude(str)
+    IncludeAll
+    Goal(u64, ui.Id)
+    GoalText(u64, str)
+    Preset(u64, i64)
+    Step(u64, i64)
+    Defaults
+    Discard
+    Undo
+    Dismiss
+    Expire(u64)
+}
+
+pub struct Model {
+    pub platform: Platform
+    pub prefs: Prefs = Prefs {}
+    pub editor: ui.android.Editor = ui.android.Editor {}
+    pub insets: ui.Insets = ui.Insets.all(0.0)
+    pub widget_only: bool = false
+    pub widget_handles: bool = false
+    clock: Clock = Clock {}
+    dark: bool = false
+    ru: bool = false
+    images: Vec<ui.ImageId> = []
+    requests: Vec<Request> = []
+    serial: u64 = 0
+    background: bool = false
+    friends: Friends = Friends {}
+    agent: Agent = Agent {}
+    page: Page = .Home
+    parent: Page = .Settings
+    draft: Goals = Goals {}
+    editing: u64 = 0
+    discard: Option<Page> = .None
+    undo: Option<Goals> = .None
+    notice_id: u64 = 0
+    notice: str = ""
+    storage_error: bool = false
+    access: str = "ready"
+    status: Status = .Waiting
+    read: Read = Read {}
+    notification_id: u64 = 0
+    notification_day: str = ""
+    last_attempt: i64 = 0
+    changed_at: Option<i64> = .None
+    decks: Vec<Deck> = []
+    activity: Option<streak.core.Snapshot> = .None
+    score: Option<streak.core.Achievements> = .None
+    fallback: Option<i64> = .None
+    selected_day: Option<u64> = .None
+    flip: bool = false
+    widgets: Vec<WidgetBounds> = []
+    selected_widget: u64 = 0
+    drag_alpha: Option<i64> = .None
+    celebrated: bool = false
+    award: str = ""
+    medal: u64 = 0
+}
+
+pub fn create(platform: Platform) -> Model {
+    let m = Model { platform }
+    for i in 0..ART_COUNT { m.images.push(ui.ImageId { raw: (i + 1).to_u32() }) }
+    move m
+}
+
+pub fn restore_widget(platform: Platform, settings: str, clock: Clock, ru: bool, dark: bool) -> Model {
+    let m = create(platform)
+    m.widget_only = true
+    m.clock = clock.clone()
+    m.ru = ru
+    m.dark = dark
+    m.prefs = load_prefs("", settings)
+    m.access = m.prefs.access.clone()
+    restore_activity(mut m)
+    move m
+}
+
+pub fn take_requests(mut s: Model) -> Vec<Request> {
+    std.mem.replace(mut s.requests, [])
+}
+
+pub fn set_image(mut s: Model, index: u64, image: ui.ImageId) {
+    if index < s.images.len() { s.images[index] = image }
+}
+
+impl ui.App<Msg> for Model {
+    fn draw(s: Model, mut v: ui.View<Msg>) {
+        let w = v.width()
+        let h = v.height()
+        if s.widget_only {
+            draw_widget(mut v, s, w, h)
+        } else {
+            draw_app(mut v, s, w, h)
+        }
+    }
+
+    fn on(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        let had_reward = s.celebrated || !s.award.is_empty()
+        let page = s.page
+        match msg {
+            .Host(data) => receive(mut s, data)
+            .Social(action) => social_action(mut s, action)
+            .Agent(action) => agent_action(mut s, action)
+            .Refresh => {
+                s.selected_day = .None
+                connect(mut s)
+            }
+            .Study => study(mut s)
+            .Pin => pin_widget(mut s)
+            .Place(x, y, w, h) => place_widget(mut s, x, y, w, h)
+            .Accessibility => emit(mut s, "open", "accessibility")
+            .Go(to) => navigate(mut s, to)
+            .Back => back(mut s)
+            .Edit(editor) => {
+                if editor.revision == s.editor.revision {
+                    s.editor = editor.clone()
+                    edited(mut s)
+                }
+            }
+            .Text(value) => {
+                set_field(mut s, value)
+                edited(mut s)
+            }
+            .Submit => {
+                if s.page is .Goals || s.page is .Interval { commit_goals(mut s, mut cmds) }
+                if s.page is .Profile { social_action(mut s, .Save) }
+                if s.page is .Invite { social_action(mut s, .Preview) }
+                cmds.focus(ui.Id.none())
+            }
+            .Day(ago) => {
+                s.selected_day = if s.selected_day == .Some(ago) { .None } else { .Some(ago) }
+            }
+            .Medal(i) => {
+                if i < 4 && s.prefs.awards.contains(AWARDS[i]) {
+                    dismiss(mut s)
+                    s.medal = i
+                    enter(mut s, .Award)
+                }
+            }
+            .Flip => s.flip = !s.flip
+            .ChooseWidget(id) => s.selected_widget = id
+            .DragAlpha(value) => s.drag_alpha = value
+            .Set(value) => apply_preference(mut s, value)
+            .Exclude(id) => toggle_deck(mut s, id)
+            .IncludeAll => {
+                s.prefs.excluded.clear()
+                filter_changed(mut s)
+            }
+            .Goal(index, key) => {
+                select_goal(mut s, index)
+                cmds.focus(key)
+            }
+            .GoalText(index, text) => {
+                s.editing = index
+                set_field(mut s, text)
+                edited(mut s)
+            }
+            .Preset(index, n) => {
+                select_goal(mut s, index)
+                preset(mut s, n)
+            }
+            .Step(index, amount) => {
+                select_goal(mut s, index)
+                let value = streak.core.valid_goal(s.editor.value) ?? 0
+                preset(mut s, value + amount)
+            }
+            .Defaults => {
+                let defaults = targets(Prefs {})
+                if s.page is .Interval { s.draft.streak = defaults.streak }
+                else {
+                    s.draft.reviews = defaults.reviews
+                    s.draft.new_cards = defaults.new_cards
+                }
+                let index = s.editing
+                select_goal(mut s, index)
+            }
+            .Discard => {
+                if s.discard is .Some(to) { enter(mut s, to) }
+            }
+            .Undo => {
+                if s.undo is .Some(previous) {
+                    apply_goals(mut s, previous)
+                    dismiss(mut s)
+                }
+            }
+            .Dismiss => dismiss(mut s)
+            .Expire(id) => if s.notice_id == id { dismiss(mut s) }
+        }
+        if s.page != page || s.discard.is_some() { cmds.focus(ui.Id.none()) }
+        if !had_reward && (s.celebrated || !s.award.is_empty()) { timeout(mut s, mut cmds) }
+        let p = colors(s)
+        s.editor.rgb = p.text
+        s.editor.hint_rgb = p.muted
+        s.editor.caret_rgb = .Some(p.accent)
+    }
+}

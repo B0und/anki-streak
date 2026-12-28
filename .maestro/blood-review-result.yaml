@@ -1,0 +1,22 @@
+appId: com.ankistreak.blood
+env:
+  TODAY: "${typeof MAESTRO_REVIEWED === 'undefined' ? '1' : String(Number(MAESTRO_REVIEWED) + 1)}"
+---
+# The first assertion must never open the application. Returning to the
+# app can trigger an independent refresh and would mask a stale widget.
+- pressKey: Home
+- extendedWaitUntil:
+    visible: "${TODAY} cards? today 1-day streak.*"
+    timeout: 30000
+- takeScreenshot: blood-launcher-reviewed
+- tapOn: "${TODAY} cards? today 1-day streak.*"
+- extendedWaitUntil:
+    visible: "Today’s reviews complete"
+    timeout: 30000
+- takeScreenshot: blood-first-review
+- tapOn: Progress
+- extendedWaitUntil:
+    visible: "${TODAY} / 20"
+    timeout: 15000
+- assertVisible: "${TODAY} / 5"
+- takeScreenshot: blood-first-progress

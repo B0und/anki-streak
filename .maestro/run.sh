@@ -14,8 +14,12 @@ if [[ ${1:-} == --avd ]]; then
   shift 2
 fi
 if (( $# == 0 )); then set -- .maestro/smoke.yaml; fi
+vulkan=-Vulkan
 for flow in "$@"; do
   [[ $flow == *.yaml && -f $flow ]] || fail "Expected an existing Maestro YAML flow: $flow"
+  case $(realpath -- "$flow") in
+    "$root"/.maestro/blood-*.yaml) vulkan=Vulkan ;;
+  esac
 done
 
 # Serialize Maestro sessions across worktrees. Never boot a second copy for a busy device.
@@ -78,7 +82,7 @@ if [[ -n $avd ]]; then
       boot=(-snapshot "$ANKI_AVD_SNAPSHOT" -no-snapshot-save)
     fi
     setpriv --pdeathsig TERM emulator -avd "$avd" -port "$port" -no-window -no-audio "${boot[@]}" \
-      -gpu swiftshader -feature -Vulkan -cores 2 -memory 2048 9>&- &
+      -gpu swiftshader -feature "$vulkan" -cores 2 -memory 2048 9>&- &
     emulator_pid=$!
     for _ in {1..120}; do
       kill -0 "$emulator_pid" 2>/dev/null || fail "Could not start $avd."
@@ -93,8 +97,6 @@ fi
 [[ $serial =~ ^emulator-[0-9]+$ ]] || fail 'Set ANDROID_SERIAL or use --avd NAME for a disposable emulator.'
 adb -s "$serial" get-state | grep -qx device || fail "Unavailable emulator $serial"
 echo "Using $serial"
-version=$(adb -s "$serial" shell dumpsys package com.ankistreak.anime | sed -n 's/^[[:space:]]*versionName=//p')
-[[ -n $version ]] || fail "Install Anki Streak on $serial first."
 
 start_fixture() {
   local port=$1
@@ -123,14 +125,29 @@ start_fixture() {
   fail "Test server failed to start on port $port"
 }
 
+declare -A versions=()
 for flow in "$@"; do
   path=$(realpath -- "$flow")
+  options=()
   case "$path" in
-    "$root"/.maestro/friends/*|"$root"/.maestro/upgrades/*)
+    "$root"/.maestro/blood-credential.yaml) app=com.ankistreak.blood.e2e ;;
+    "$root"/.maestro/blood-*.yaml) app=com.ankistreak.blood ;;
+    *) app=com.ankistreak.anime ;;
+  esac
+  if [[ $app == com.ankistreak.blood* ]]; then
+    options=(--test-output-dir "$root/target/blood/android/journey")
+  fi
+  if [[ -z ${versions[$app]:-} ]]; then
+    versions[$app]=$(adb -s "$serial" shell dumpsys package "$app" | sed -n 's/^[[:space:]]*versionName=//p')
+    [[ -n ${versions[$app]} ]] || fail "Install $app on $serial first."
+  fi
+  version=${versions[$app]}
+  case "$path" in
+    "$root"/.maestro/friends/*|"$root"/.maestro/upgrades/*|"$root"/.maestro/blood-credential.yaml)
       [[ $version == *-e2e ]] || fail 'Install the isolated -e2e APK before running fixture flows.' ;;
   esac
   case "$path" in
-    "$root"/.maestro/friends/*) start_fixture 8787 friends ;;
+    "$root"/.maestro/friends/*|"$root"/.maestro/blood-credential.yaml) start_fixture 8787 friends ;;
     "$root"/.maestro/upgrades/ota-*)
       case ${path##*/} in
         ota-success.yaml|ota-automatic.yaml|ota-bundled.yaml|ota-rollback.yaml) mode=good ;;
@@ -142,7 +159,7 @@ for flow in "$@"; do
       start_fixture 9443 apk "${OTA_FIXTURE_DIR:?Set OTA_FIXTURE_DIR to the prepared fixture directory}" ;;
     *) stop_fixture ;;
   esac
-  setpriv --pdeathsig TERM maestro --device "$serial" test "$flow" 9>&- &
+  setpriv --pdeathsig TERM maestro --device "$serial" test "${options[@]}" "$flow" 9>&- &
   test_pid=$!
   status=0
   wait "$test_pid" || status=$?

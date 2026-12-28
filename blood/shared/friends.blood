@@ -1,0 +1,280 @@
+namespace streak
+
+fn current_report(s: Model) -> Option<StreakReport> {
+    let .Some(a) = s.activity else { return .None }
+    if !(s.status is .Ready) || s.prefs.profile.is_empty() || a.streak < 0 || a.streak > 100_000 { return .None }
+    if (s.clock.at + s.clock.offset) / 3_600_000 != (a.clock.at + a.clock.offset) / 3_600_000 { return .None }
+    .Some(StreakReport { streak: a.streak, observedAt: a.clock.at })
+}
+
+fn report_activity(mut s: Model) {
+    if !s.friends.social || !s.friends.account || s.widget_only || s.background
+        || s.friends.report_id != 0 || s.prefs.sharedProfile != s.prefs.profile { return }
+    let .Some(r) = current_report(s) else { return }
+    if r.observedAt <= s.friends.reported { return }
+    let id = api(mut s, HttpRequest { method: "PUT", path: "/v1/streak", body: std.json.encode(r) })
+    s.friends.report_id = id
+    s.friends.sending = r.observedAt
+}
+
+fn start_social(mut s: Model, op: FriendsOp, method: str, path: str, body: str = "") {
+    let id = api(mut s, HttpRequest {
+        method: method.clone(), path: path.clone(), body: body.clone(), auth: !(op is .Challenge)
+    })
+    s.friends.id = id
+    s.friends.op = op
+    s.friends.failure = ""
+    s.friends.confirm = .None
+}
+
+fn load_board(mut s: Model) {
+    if s.friends.account && s.friends.social && s.friends.id == 0 && !s.background {
+        start_social(mut s, .Board, "GET", "/v1/leaderboard")
+    }
+}
+
+fn clear_account(mut s: Model, expired: bool) {
+    end_agent(mut s)
+    let available = s.friends.social
+    let id = request(mut s, "clear", "")
+    s.friends = Friends { social: available, expired, op: .Clear, id }
+    s.prefs.sharedProfile = ""
+    save(mut s)
+    if s.page is .Profile || s.page is .Invite { enter(mut s, .Friends) }
+}
+
+fn expire_account(mut s: Model) { clear_account(mut s, true) }
+
+fn report_reply(mut s: Model, data: std.json.Value) {
+    s.friends.report_id = 0
+    let status = integer(data, "status", 0)
+    if status == 401 { return expire_account(mut s) }
+    if status >= 200 && status < 300 && string(data, "error").is_empty() {
+        s.friends.reported = s.friends.sending
+        if s.page is .Leaders { load_board(mut s) }
+        report_activity(mut s)
+    }
+}
+
+fn open_social(mut s: Model) {
+    s.friends.confirm = .None
+    if s.page is .Profile {
+        s.editor.placeholder = tr(s, "Display name", "Имя")
+        s.friends.profile = s.prefs.profile.clone()
+        s.friends.sharing = false
+        if s.friends.board is .Some(board) && board.me is .Some(me) {
+            let name = me.name.clone()
+            s.friends.sharing = me.sharing && !s.prefs.profile.is_empty() && s.prefs.sharedProfile == s.prefs.profile
+            set_field(mut s, name)
+        }
+    } else if s.page is .Invite {
+        s.editor.placeholder = tr(s, "Invite link or code", "Ссылка или код")
+        s.friends.preview = ""
+        s.friends.code = ""
+    } else if s.page is .Friends || s.page is .Leaders {
+        load_board(mut s)
+    }
+}
+
+fn save_profile(mut s: Model) {
+    let name = s.editor.value.trim()
+    if !valid_name(name) {
+        s.friends.failure = tr(s, "Enter a name of 1–40 characters.", "Введите имя от 1 до 40 символов.")
+        return
+    }
+    let share = s.friends.sharing
+    if share && (s.prefs.profile.is_empty() || s.friends.profile != s.prefs.profile) {
+        s.friends.sharing = false
+        s.friends.profile = s.prefs.profile.clone()
+        s.friends.failure = tr(s, "Check the connected Anki profile before sharing.", "Перед публикацией проверьте профиль Anki.")
+        return
+    }
+    let body = "{\"name\":${std.json.encode(name)},\"sharing\":$share"
+    if share && current_report(s) is .Some(r) {
+        body.push(",\"report\":${std.json.encode(r)}")
+    }
+    body.push("}")
+    start_social(mut s, .Update, "PUT", "/v1/profile", body)
+}
+
+fn lookup_invite(mut s: Model, code: str, recover: bool) {
+    if invite_code(code) != code || code.is_empty() {
+        s.friends.failure = tr(s, "Check the invite link or code.", "Проверьте ссылку или код приглашения.")
+        return
+    }
+    s.friends.code = code.clone()
+    s.friends.preview = ""
+    let body = "{\"code\":\"$code\",\"includeAccepted\":true}"
+    start_social(mut s, if recover { .Recover } else { .Preview }, "POST", "/v1/friends/preview", body)
+}
+
+fn confirm_social(mut s: Model) {
+    match s.friends.confirm {
+        .None => {}
+        .Remove(i) => {
+            let .Some(b) = s.friends.board else { return }
+            if i >= b.friends.len() { return }
+            let id = b.friends[i].id.clone()
+            start_social(mut s, .Remove, "DELETE", "/v1/friends/$id")
+        }
+        .SignOut => {
+            end_agent(mut s)
+            start_social(mut s, .SignOut, "POST", "/v1/auth/sign-out")
+        }
+        .Forget => clear_account(mut s, false)
+        .Delete => {
+            end_agent(mut s)
+            start_social(mut s, .Delete, "DELETE", "/v1/account")
+        }
+    }
+}
+
+fn social_action(mut s: Model, action: SocialMsg) {
+    if !s.friends.social || s.friends.id != 0 || s.background { return }
+    if !s.friends.account {
+        if action is .SignIn {
+            s.friends.expired = false
+            start_social(mut s, .Challenge, "POST", "/v1/auth/challenge")
+        }
+        return
+    }
+    match action {
+        .SignIn => {}
+        .Reload => load_board(mut s)
+        .Toggle => if s.page is .Profile {
+            s.friends.profile = s.prefs.profile.clone()
+            s.friends.sharing = !s.friends.sharing
+        }
+        .Save => if s.page is .Profile { save_profile(mut s) }
+        .NewLink => start_social(mut s, .Create, "POST", "/v1/friends/invite")
+        .Share => if !s.friends.created.is_empty() {
+            let link = "$INVITE_PREFIX${s.friends.created}"
+            emit(mut s, "share", link)
+        }
+        .Preview => if s.page is .Invite {
+            let code = invite_code(s.editor.value)
+            lookup_invite(mut s, code, false)
+        }
+        .Accept => if s.page is .Invite && !s.friends.preview.is_empty() {
+            let code = s.friends.code.clone()
+            if !code.is_empty() && invite_code(s.editor.value) == code {
+                start_social(mut s, .Accept, "POST", "/v1/friends/accept", "{\"code\":\"$code\"}")
+            }
+        }
+        .Remove(i) => s.friends.confirm = .Remove(i)
+        .SignOut => s.friends.confirm = .SignOut
+        .Forget => s.friends.confirm = .Forget
+        .Delete => s.friends.confirm = .Delete
+        .Confirm => confirm_social(mut s)
+        .Cancel => s.friends.confirm = .None
+    }
+}
+
+fn service_error(s: Model, op: FriendsOp, status: i64, error: str) -> str {
+    if error == "cancelled" { return "" }
+    if error == "noProvider" || error == "noAccount" {
+        return tr(s, "Google sign-in is unavailable on this device.", "На этом устройстве вход через Google недоступен.")
+    }
+    if status == 429 { return tr(s, "Too many requests. Try again later.", "Слишком много запросов. Повторите позже.") }
+    if op is .Clear { return tr(s, "Couldn’t remove the saved sign-in.", "Не удалось удалить данные входа.") }
+    if op is .SignOut { return tr(s, "Couldn’t sign out. Retry or forget this device.", "Выход не выполнен. Повторите или удалите данные входа.") }
+    if op is .Delete { return tr(s, "Account deletion wasn’t confirmed.", "Удаление аккаунта не подтверждено.") }
+    if (status == 404 || status == 409) && (op is .Preview || op is .Accept || op is .Recover) {
+        return tr(s, "This invite is invalid or has expired.", "Приглашение недействительно или истекло.")
+    }
+    tr(s, "Couldn’t reach Friends. Try again.", "Не удалось связаться с сервисом. Повторите попытку.")
+}
+
+fn accept_board(mut s: Model, op: FriendsOp, move board: Board) {
+    if op is .Update {
+        s.prefs.sharedProfile = ""
+        if board.me is .Some(me) && me.sharing && s.friends.profile == s.prefs.profile {
+            s.prefs.sharedProfile = s.friends.profile.clone()
+            if me.report is .Some(r) { s.friends.reported = r.observedAt }
+        }
+        save(mut s)
+    } else if !s.prefs.sharedProfile.is_empty() {
+        let sharing = if board.me is .Some(me) { me.sharing } else { false }
+        if !sharing {
+            s.prefs.sharedProfile = ""
+            save(mut s)
+        }
+    }
+    s.friends.rankings = rank_board(board)
+    s.friends.board = .Some(move board)
+    if (op is .Update && s.page is .Profile) || (!(op is .Board) && s.page is .Invite) {
+        // Already have the current board. No extra GET required on return.
+        s.page = .Friends
+        s.parent = .Settings
+        set_field(mut s, "")
+        s.friends.preview = ""
+        s.friends.code = ""
+    }
+}
+
+fn social_reply(mut s: Model, data: std.json.Value) {
+    let op = s.friends.op
+    s.friends.id = 0
+    s.friends.op = .Idle
+    let status = integer(data, "status", 0)
+    let error = string(data, "error")
+    let body = string(data, "body")
+    if status == 401 && s.friends.account { return expire_account(mut s) }
+    if status < 200 || status >= 300 || !error.is_empty() {
+        if op is .Accept && (status == 0 || status >= 500) {
+            let code = s.friends.code.clone()
+            return lookup_invite(mut s, code, true)
+        }
+        s.friends.failure = service_error(s, op, status, error)
+        return
+    }
+    s.friends.failure = ""
+    match op {
+        .Idle | .Clear => return
+        .Credential => {
+            s.friends.account = true
+            s.friends.expired = false
+            load_board(mut s)
+            return
+        }
+        .SignOut | .Delete => return clear_account(mut s, false)
+        .Challenge => {
+            if s.background { return }
+            if (try std.json.Value.parse(body)) is .Ok(v) {
+                let nonce = string(v, "nonce")
+                let client = string(v, "webClientId")
+                if nonce.len() == 43 && url_token(nonce) && !client.trim().is_empty() && client.len() <= 512 {
+                    let prompt = "{\"nonce\":\"$nonce\",\"webClientId\":${std.json.encode(client)}}"
+                    let id = request(mut s, "credential", prompt)
+                    s.friends.op = .Credential
+                    s.friends.id = id
+                    return
+                }
+            }
+        }
+        .Create => {
+            if (try std.json.Value.parse(body)) is .Ok(v) {
+                let code = string(v, "code")
+                if code.len() == 22 && url_token(code) {
+                    s.friends.created = code
+                    return
+                }
+            }
+        }
+        .Preview | .Recover => {
+            if (try std.json.Value.parse(body)) is .Ok(v) {
+                let name = string(v, "name")
+                if valid_name(name) {
+                    if s.page is .Invite && s.friends.code == invite_code(s.editor.value) { s.friends.preview = name }
+                    if op is .Recover { s.friends.failure = service_error(s, op, 0, "") }
+                    return
+                }
+            }
+            if parse_board(body) is .Some(board) { return accept_board(mut s, op, move board) }
+        }
+        .Board | .Update | .Remove | .Accept => {
+            if parse_board(body) is .Some(board) { return accept_board(mut s, op, move board) }
+        }
+    }
+    s.friends.failure = service_error(s, op, 0, "")
+}

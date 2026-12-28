@@ -9,7 +9,7 @@ struct WidgetBounds {
 
 fn tall_size(width: f32, height: f32) -> bool { height >= 150.0 && height >= width * 0.52 }
 
-fn read_widgets(mut s: Model, event: std.json.Value) {
+fn read_widgets(mut s: Model, event: std.json.Value, first: bool) {
     let .List { items } = field(event, "widgets") else { return }
     s.widgets.clear()
     for i in 0..items.len() {
@@ -20,16 +20,36 @@ fn read_widgets(mut s: Model, event: std.json.Value) {
             s.widgets.push(WidgetBounds { id, width: w.to_f32(), height: h.to_f32() })
         }
     }
+    if !(s.platform is .Android) || s.background || s.widget_only { return }
+    if first {
+        s.selected_widget = if s.widgets.len() == 1 { s.widgets[0].id } else { 0 }
+        if s.widgets.is_empty() { return }
+        let tall = tall_size(s.widgets[0].width, s.widgets[0].height)
+        for bounds in s.widgets {
+            if tall_size(bounds.width, bounds.height) != tall { return }
+        }
+        s.prefs.tall = tall
+    } else if s.selected_widget != 0 {
+        for bounds in s.widgets {
+            if bounds.id == s.selected_widget {
+                s.prefs.tall = tall_size(bounds.width, bounds.height)
+                return
+            }
+        }
+        s.selected_widget = 0
+    }
 }
 
 fn candidates(s: Model) -> Vec<WidgetBounds> {
     let matches: Vec<WidgetBounds> = []
     for bounds in s.widgets {
         if tall_size(bounds.width, bounds.height) != s.prefs.tall { continue }
-        let unique = true
-        for other in matches {
-            if other.width == bounds.width && other.height == bounds.height { unique = false }
-        }
+        let unique = for other in mut matches {
+            if other.width == bounds.width && other.height == bounds.height {
+                if s.platform is .Android && bounds.id == s.selected_widget { other.id = bounds.id }
+                break false
+            }
+        } else { true }
         if unique { matches.push(bounds) }
     }
     if matches.is_empty() {

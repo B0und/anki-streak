@@ -41,6 +41,7 @@
     "src/**/*.ts",
     "release/**/*.ts",
     "tools/**/*.ts",
+    "desktop/*.ts",
     ".maestro/**/*.ts"
   ]
 }

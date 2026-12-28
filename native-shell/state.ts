@@ -7,6 +7,7 @@ export type Activity = {
   newToday?: number;
   dueReviews?: number;
   queueCleared?: boolean;
+  progress?: { awards: readonly string[]; completed: number; remaining: number; interval: number };
   activeExclusions?: string[];
   dailyReviewed?: number;
   dailyLearned?: number;

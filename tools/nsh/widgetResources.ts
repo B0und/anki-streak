@@ -16,7 +16,6 @@ await Bun.write('.nsh-build/kotlin/WidgetResources.kt', `package com.ankistreak.
 
 internal val STUDY_PREFERENCE_KEYS = listOf(${studyPolicy.preferenceKeys.map(key => JSON.stringify(key)).join(', ')})
 internal const val LEAVE_REFRESH_DELAY_MS = ${studyPolicy.leaveRefreshDelayMs}L
-internal const val EVENT_COALESCE_MS = ${studyPolicy.eventCoalesceMs}L
 internal const val REFRESH_INTERVAL_MINUTES = ${studyPolicy.refreshIntervalMinutes}L
 internal const val HISTORY_DAYS = ${studyPolicy.historyWeeks * 7}
 internal const val HISTORY_READ_DAYS = ${studyPolicy.historyWeeks * 7 - 1}
@@ -35,8 +34,6 @@ internal const val PORTRAIT_MIN_EDGE = ${agentPolicy.minEdge}
 internal const val PORTRAIT_MAX_EDGE = ${agentPolicy.maxEdge}
 internal const val PORTRAIT_STORED_EDGE = ${agentPolicy.storedEdge}
 internal const val PORTRAIT_TRANSFER_MS = ${agentPolicy.transferMs}
-internal const val CHARACTER_LIMIT = ${agentPolicy.maxCharacters}
-internal const val CHARACTER_NAME_LIMIT = ${agentPolicy.maxCharacterName}
 internal const val PREVIEW_WIDTH = ${previewSample.width}f
 internal const val PREVIEW_HEIGHT = ${previewSample.height}f
 internal const val PREVIEW_ACTIVITY = """${JSON.stringify(previewSample.activity)}"""

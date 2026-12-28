@@ -7,7 +7,8 @@ appId: com.ankistreak.anime
     timeout: 30000
 - assertVisible:
     text: "0"
-    above: "Cards today"
+    above: "1-day streak"
+- assertVisible: "cards today"
 - runFlow: helpers/home.yaml
 - scrollUntilVisible:
     element: "Today, 0 cards reviewed"

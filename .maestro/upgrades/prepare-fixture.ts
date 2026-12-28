@@ -48,7 +48,7 @@ try {
     packages: { roots: [rootPublic] },
   };
 
-  for (const path of ['tools', 'src', 'modules', 'host', 'native-shell', 'bun.lock', 'package.json', 'tsconfig.json', 'lingui.config.ts']) {
+  for (const path of ['Cargo.toml', 'Cargo.lock', 'crates', 'tools', 'src', 'modules', 'host', 'native-shell', 'bun.lock', 'package.json', 'tsconfig.json', 'lingui.config.ts']) {
     cpSync(join(root, path), join(repo, path), {
       recursive: true,
       filter: file => !/\/(build|\.gradle|\.kotlin|\.cxx|\.nsh|generated|node_modules)$/.test(file),
@@ -144,7 +144,7 @@ try {
     app,
     replaceFixtureMarker(
       originalApp,
-      '  mount(App);',
+      'mount(App);',
       "  throw new Error('Failed trial fixture');",
       'rollback entry point',
     ),

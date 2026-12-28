@@ -6,6 +6,7 @@ import type { Activity } from '../native-shell/state';
 import { NativeFailure, native } from './native';
 import {
   hostSnapshotSchema,
+  progressSchema,
   saveExclusions,
   saveGoals,
   savePreference,
@@ -17,6 +18,7 @@ const activitySchema = Schema.Struct({
   kind: Schema.Literal('ready'),
   today: count, streak: count, newToday: count, dueReviews: count, dailyReviewed: count, dailyLearned: count,
   queueCleared: Schema.Boolean,
+  progress: Schema.optionalKey(progressSchema),
   clock: Schema.optional(Schema.Struct({ at: count, offset: Schema.Int })),
   history: Schema.Struct({
     counts: Schema.mutable(Schema.Array(count).check(Schema.isBetweenLength(119, 119))),

@@ -6,7 +6,8 @@ appId: com.ankistreak.anime
     timeout: 30000
 - assertVisible:
     text: "1"
-    above: "Cards today"
+    above: "1-day streak"
+- assertVisible: "cards today"
 - launchApp
 - extendedWaitUntil:
     visible: "All Caught Up"

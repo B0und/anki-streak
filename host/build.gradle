@@ -31,8 +31,9 @@ def installNsh = tasks.register('installNsh', Exec) {
 def hostAssets = ['widgets.json', 'transport.json'].collect { file('../.nsh-build/assets/' + it) }
 def prepareShell = tasks.register('prepareShell', Exec) {
   dependsOn installNsh
-  inputs.files '../tools/nsh/prepare.ts', '../native-shell/nsh.json', '../bun.lock', '../package.json'
+  inputs.files '../tools/nsh/prepare.ts', '../tools/nsh/runtimeMacro.ts', '../native-shell/nsh.json', '../bun.lock', '../package.json'
   inputs.dir '../src'
+  inputs.file '../crates/streak-core/policy.json'
   outputs.dir '../native-shell/generated'
   outputs.files hostAssets
   workingDir '..'
@@ -40,7 +41,7 @@ def prepareShell = tasks.register('prepareShell', Exec) {
 }
 
 def widgetResources = tasks.register('widgetResources', Exec) {
-  inputs.files '../tools/nsh/widgetResources.ts', '../src/themes.ts', '../src/studyPolicy.ts', '../src/widgetLayout.ts',
+  inputs.files '../crates/streak-core/policy.json', '../tools/nsh/widgetResources.ts', '../src/themes.ts', '../src/studyPolicy.ts', '../src/widgetLayout.ts',
     '../src/widgetSettings.ts', '../src/agentProtocol.ts', '../src/agentPolicy.ts'
   outputs.file '../.nsh-build/kotlin/WidgetResources.kt'
   workingDir '..'
@@ -147,3 +148,28 @@ dependencies {
   implementation 'com.google.android.libraries.identity.googleid:googleid:1.2.0'
   implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
 }
+
+def studyAbi = project.findProperty('nshAbi') ?: 'arm64-v8a'
+def studyTarget = ['arm64-v8a': 'aarch64-linux-android', 'x86_64': 'x86_64-linux-android'][studyAbi]
+if (!studyTarget) throw new GradleException("Unsupported Rust Android ABI: $studyAbi")
+def studyLibs = layout.buildDirectory.dir("study/$studyAbi")
+def buildStudy = tasks.register('buildStudy', Exec) {
+  inputs.files '../Cargo.toml', '../Cargo.lock', fileTree('../crates')
+  outputs.dir studyLibs
+  workingDir '..'
+  def targetDir = layout.buildDirectory.dir('cargo').get().asFile
+  def linker = androidComponents.sdkComponents.ndkDirectory.get().file(
+    "toolchains/llvm/prebuilt/linux-x86_64/bin/${studyTarget}26-clang").asFile
+  environment "CARGO_TARGET_${studyTarget.toUpperCase().replace('-', '_')}_LINKER", linker.absolutePath
+  environment 'RUSTFLAGS', '-C link-arg=-Wl,-z,max-page-size=16384'
+  commandLine 'cargo', 'build', '--locked', '--release', '--target', studyTarget,
+    '--target-dir', targetDir, '-p', 'streak-native'
+  doLast {
+    project.copy {
+      from new File(targetDir, "$studyTarget/release/libstreak_native.so")
+      into new File(studyLibs.get().asFile, studyAbi)
+    }
+  }
+}
+android.sourceSets.main.jniLibs.srcDir studyLibs.get().asFile
+tasks.named('preBuild').configure { dependsOn buildStudy }

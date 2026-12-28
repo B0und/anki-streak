@@ -11,7 +11,7 @@
     "e2e": "bash .maestro/run.sh",
     "check:portraits": "bun tools/widget/portraits.ts",
     "check:palettes": "bun tools/widget/palettes.ts --check",
-    "check:locales": "lingui check sync --clean --overwrite && lingui check missing --mode catalog && bash -euo pipefail -c 'tmp=$(mktemp -d); cleanup() { rm -rf -- \"$tmp\"; }; trap cleanup EXIT; mkdir -p \"$tmp/src\"; cp lingui.config.ts \"$tmp/\"; cp -R src/locales \"$tmp/src/locales\"; ln -s \"$PWD/node_modules\" \"$tmp/node_modules\"; (cd \"$tmp\" && lingui compile --strict --typescript); for catalog in src/locales/*/messages.ts; do cmp \"$catalog\" \"$tmp/$catalog\" || { echo \"$catalog is stale. Run bun run compile.\" >&2; exit 1; }; done'",
+    "check:locales": "lingui check sync --clean --overwrite && lingui check missing --mode catalog && bash -euo pipefail -c 'tmp=$(mktemp -d); cleanup() { rm -rf -- \"$tmp\"; }; trap cleanup EXIT; mkdir -p \"$tmp/src\"; cp lingui.config.ts \"$tmp/\"; cp -R src/locales \"$tmp/src/locales\"; ln -s \"$PWD/node_modules\" \"$tmp/node_modules\"; (cd \"$tmp\" && lingui compile --strict); for catalog in src/locales/*/*.ts; do cmp \"$catalog\" \"$tmp/$catalog\" || { echo \"$catalog is stale. Run bun run compile.\" >&2; exit 1; }; done'",
     "check:widget-model": "tla verification/widget-refresh/WidgetRefresh.tla",
     "check:friends": "bun server/e2e/friends.ts",
     "check:android": "bash tools/gradle.sh lintRelease assembleRelease",
@@ -22,7 +22,7 @@
     "lsp:patch-vscode": "effect-tsgo patch --no-typescript --tsrs",
     "refs:sync": "bash tools/sync-agent-sources.sh",
     "extract": "lingui extract --clean --overwrite",
-    "compile": "lingui compile --strict --typescript",
+    "compile": "lingui compile --strict",
     "server": "bun server/main.ts"
   },
   "scriptDescriptions": {

@@ -1,5 +1,5 @@
 import {
-  View, Text, nativeComponent, windowSize, token, safeAreaInsets,
+  View, Text, nativeComponent, windowSize, token, safeAreaInsets, host,
   type JSX, type StyleProp, type ViewRef, type ViewStyle,
 } from 'nsh';
 import {
@@ -9,8 +9,10 @@ import {
 } from 'nsh/base';
 import { Icon } from './art';
 import type { iconPaths } from './iconPaths';
-import { t } from './store';
 
+export const desktop = host.params.desktop === true;
+export const railWidth = 68;
+export const contentWidth = () => Math.min(Math.max(320, windowSize().width - (desktop ? railWidth : 0)), desktop ? 1000 : 640);
 export const Portrait = nativeComponent<{ drawable: string }>('streak.portrait', { props: ['drawable'] });
 export const row = { flexDirection: 'row', alignItems: 'center', gap: 10 } as const;
 export const display = { fontFamily: 'serif', fontWeight: '700' } as const;
@@ -99,7 +101,7 @@ export function Button(p: {
   const variant = () => p.variant ?? (p.primary ? 'primary' : 'default');
   const disabled = () => !!p.disabled || !!p.busy || !!p.busyLabel;
   const singleLine = () => !!p.singleLine || !!p.busyLabel;
-  const height = () => (p.size === 'large' ? 'min-h-14' : 'min-h-12');
+  const height = () => desktop ? 'min-h-9' : (p.size === 'large' ? 'min-h-14' : 'min-h-12');
   const tint = () => {
     switch (variant()) {
       case 'primary': return token('primary-foreground');
@@ -167,7 +169,7 @@ export function IconButton(p: {
       onPress={() => p.tap()}
       accessibilityLabel={p.label}
       testID={p.testID}
-      class={`size-12 shrink-0 items-center justify-center rounded-(--radius) transition duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:scale-100 disabled:opacity-50 ${surface()}`}
+      class={`${desktop ? 'size-10' : 'size-12'} shrink-0 items-center justify-center rounded-(--radius) transition duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:scale-100 disabled:opacity-50 ${surface()}`}
     >
       <Icon name={p.icon} size={22} color={tint()} />
     </BaseButton>
@@ -245,7 +247,7 @@ export function NavigationRow(p: {
       <If when={p.leading}>{(leading) => leading()}</If>
       <If when={p.icon}>{(icon) => <IconBadge icon={icon()} tone={p.tone} shape="rounded" size="sm" />}</If>
       <View
-        class={`min-h-15 flex-1 flex-row items-center gap-3 py-2 ${p.divided ? 'border-t border-border' : ''}`}
+        class={`${desktop ? 'min-h-11' : 'min-h-15'} flex-1 flex-row items-center gap-3 py-2 ${p.divided ? 'border-t border-border' : ''}`}
       >
         <View class={stacked() ? 'flex-1 flex-col items-start gap-1' : 'flex-1 flex-row items-center gap-1'}>
           <Text class="text-base font-semibold text-foreground">{p.label}</Text>
@@ -317,8 +319,7 @@ export function Choices(p: {
   class?: string;
 }) {
   const variant = () => p.variant ?? 'segmented';
-  const displayLabel = (value: string) =>
-    p.label ? p.label(value) : value === 'en' ? 'English' : value === 'ru' ? 'Русский' : t(value);
+  const displayLabel = (value: string) => p.label ? p.label(value) : value;
   const accessible = (value: string) => p.accessibleLabel ? p.accessibleLabel(value) : displayLabel(value);
   const group = () => {
     switch (variant()) {

@@ -1,15 +1,20 @@
+import type { MessageDescriptor } from '@lingui/core';
 import { Clipboard, Storage, UrlScheme, effect, host, lifecycle, locale, localeSettings, network, platform, signal, computed, cleanup } from 'nsh';
 import { AppSettings, BackHandler } from 'nsh/mobile';
 import { runningPackage, shellInfo } from 'nsh/updater';
+import { msg } from '@lingui/core/runtime-macro';
 import {
   agentRequest, decodeHostSnapshot, makeAgentClient, normalizeHostSnapshot, parseDecks, parseStudyRead,
   runFriends, reportActivity, friendInviteLink, inviteCodeFromLink, start, watchReleases,
   type SnapshotEnvironment,
 } from './generated/actor';
-import { dailyGoals, characters, labels, palettes, themeIds, version, bundledBuild, installedChannel } from './generated/data';
+import { dailyGoals, characters, palettes, themeIds, version, bundledBuild, installedChannel } from './generated/data';
+import { locales } from './generated/i18n';
 import { makeUpdates, makeShellWork, native, type CustomCharacter } from './generated/actor';
 import type { State, Snapshot, Goals } from './state';
 import { initialState } from './state';
+import { desktop } from './ui';
+export { desktop };
 const initial = initialState(installedChannel);
 export const state = signal(initial);
 let work: ReturnType<typeof makeShellWork>;
@@ -21,7 +26,7 @@ const custom = signal<CustomCharacter[]>([]);
 export const catalog = computed(() => [
   ...custom().map((entry) => ({
     ...characters[entry.palette], id: entry.id, name: entry.name, palette: entry.palette,
-    source: local('Custom character', 'Свой персонаж'),
+    source: t(msg`Custom character`),
     happy: entry.id + '_happy', waiting: entry.id + '_waiting',
     portraitAspect: { happy: entry.happyAspect, waiting: entry.waitingAspect },
   })),
@@ -45,45 +50,64 @@ export const refreshWorking = computed(() => {
 export const refreshBlocked = computed(
   () => state().accessibilityEnabled === true && !refreshWorking(),
 );
-export function t(id: string) {
-  return labels[russian() ? 'ru' : 'en']?.[id] ?? id;
+export function t(descriptor: MessageDescriptor) {
+  return locales[russian() ? 'ru' : 'en']._(descriptor);
 }
-export function local(en: string, ru: string) {
-  return russian() ? ru : en;
+
+const activityMessages: Record<string, MessageDescriptor> = {
+  loading: msg`Refreshing…`,
+  permission: msg`Allow access to read your review activity.`,
+  missing: msg`Install AnkiDroid to see your review activity.`,
+  unsupported: msg`Update AnkiDroid to a version that supports card searches.`,
+  unavailable: msg`Open your collection in AnkiDroid, then refresh.`,
+  noReviewsDue: msg`No reviews due today`,
+  reviewsUnavailable: msg`Reviews unavailable`,
+};
+export function activityMessage(kind: string) {
+  const descriptor = activityMessages[kind];
+  return descriptor ? t(descriptor) : kind;
 }
+
+const deckStatusMessages: Record<string, MessageDescriptor> = {
+  loadingDueDecks: msg`Loading AnkiDroid decks…`,
+  emptyDueDecks: msg`No decks found in AnkiDroid.`,
+  unavailableDueDecks: msg`Couldn’t load decks. Open AnkiDroid and check its access permissions.`,
+};
+export function deckStatusMessage(kind: string) {
+  const descriptor = deckStatusMessages[kind];
+  return descriptor ? t(descriptor) : '';
+}
+
+const syncStatusMessages: Record<string, MessageDescriptor> = {
+  refreshing: msg`Refreshing…`,
+  refreshSuccess: msg`Reviews and widget refreshed.`,
+  refreshError: msg`Couldn’t refresh the widget. Try again.`,
+};
+export function syncStatusMessage(kind: string) {
+  const descriptor = syncStatusMessages[kind];
+  return descriptor ? t(descriptor) : '';
+}
+
+const socialStatusMessages: Record<string, MessageDescriptor> = {
+  noGoogleAccount: msg`No Google account is available. Check your account and Google Play services in Android settings.`,
+  noGoogleProvider: msg`Google sign-in is unavailable. Check that Google Play services are enabled and up to date.`,
+  signoutFailed: msg`Couldn’t confirm sign-out. Retry online to unlink your agents. If you sign out only on this device, agents may stay linked.`,
+  signoutExpired: msg`Your login expired. To make sure your agents are unlinked, sign in again and sign out online.`,
+  deleteUnconfirmed: msg`Couldn’t confirm account deletion. Check your connection and try again.`,
+  unauthorized: msg`Your session expired. Sign in again.`,
+  rateLimited: msg`Too many attempts. Try again in a minute.`,
+  invalidCode: msg`This invite can’t be used. Ask your friend for a new link.`,
+  deleteFailed: msg`To delete your account, sign out and sign in again first.`,
+  friendsUnavailable: msg`Couldn’t reach Leaderboards. Try again.`,
+  signInFailed: msg`Google sign-in failed. Try again.`,
+  friendAdded: msg`Friend added.`,
+  copied: msg`Invite link copied`,
+};
 export function socialMessage() {
   const { socialStatus, status } = state();
-  if (socialStatus === 'noGoogleAccount') {
-    return local(
-      'No Google account is available. Check your account and Google Play services in Android settings.',
-      'Нет доступного аккаунта Google. Проверьте аккаунт и сервисы Google Play в настройках Android.',
-    );
-  }
-  if (socialStatus === 'noGoogleProvider') {
-    return local(
-      'Google sign-in is unavailable. Check that Google Play services are enabled and up to date.',
-      'Вход через Google недоступен. Проверьте, включены ли сервисы Google Play и установлены ли обновления.',
-    );
-  }
-  if (socialStatus === 'signoutFailed') {
-    return local(
-      'Couldn’t confirm sign-out. Retry online to unlink your agents. If you sign out only on this device, agents may stay linked.',
-      'Не удалось подтвердить выход. Повторите попытку в сети, чтобы отключить агентов. Если выйти только на этом устройстве, агенты могут остаться привязанными.',
-    );
-  }
-  if (socialStatus === 'signoutExpired') {
-    return local(
-      'Your login expired. To make sure your agents are unlinked, sign in again and sign out online.',
-      'Срок действия сеанса истёк. Чтобы отключить агентов, войдите в аккаунт снова и выйдите при подключении к сети.',
-    );
-  }
-  if (socialStatus === 'deleteUnconfirmed') {
-    return local(
-      'Couldn’t confirm account deletion. Check your connection and try again.',
-      'Не удалось подтвердить удаление аккаунта. Проверьте подключение и повторите попытку.',
-    );
-  }
-  return socialStatus ? t(socialStatus) : status;
+  if (!socialStatus) return status;
+  const descriptor = socialStatusMessages[socialStatus];
+  return descriptor ? t(descriptor) : status;
 }
 
 export function post(id: string, value?: unknown) {
@@ -98,7 +122,7 @@ function appearance(patch: object, guard?: { sessionId: string; deadline: number
   });
 }
 function settingsError() {
-  change({ status: t('settingsError') });
+  change({ status: t(msg`Couldn’t open Android settings.`) });
 }
 export function copyText(text: string) {
   work.submit(work.clipboard(text), () => {}, settingsError);
@@ -109,7 +133,8 @@ export function openSettings() {
 export function save(id: string, value: string) {
   if (id === 'theme' || id === 'transparency') {
     const patch = id === 'theme' ? { theme: value } : { transparency: Number(value) };
-    work.submit(appearance(patch), () => {}, () => change({ status: t('widgetAppearanceFailed') }));
+    work.submit(appearance(patch), () => {}, () =>
+      change({ status: t(msg`Couldn’t apply the widget appearance. Tap Refresh to retry.`) }));
     return;
   }
   work.submit(work.preference(id, value), (saved) => {
@@ -241,17 +266,17 @@ export function openRefreshSetup(returnTo: string) {
 }
 export const awards = ['firstReview', 'clearQueue', 'weekStreak', 'monthStreak'] as const;
 export type Award = (typeof awards)[number];
-const actionErrors: Record<string, string | undefined> = {
-  share: 'inviteShareFailed',
-  theme: 'themeError',
-  permission: 'permissionError',
-  open: 'openError',
-  pin: 'pinFallback',
-  accessibility: 'accessibilityError',
-  restart: 'restartError',
-  widget: 'widgetAppearanceFailed',
-  widgetSettings: 'widgetAppearanceFailed',
-  consumeCelebration: '',
+const actionErrors: Record<string, MessageDescriptor | undefined> = {
+  share: msg`Couldn’t open sharing. Copy the invite link instead.`,
+  theme: msg`Couldn’t apply the theme. Try refreshing.`,
+  permission: msg`Couldn’t open the permission prompt. Check Android permissions.`,
+  open: desktop ? msg`Couldn’t open Anki.` : msg`Couldn’t open AnkiDroid.`,
+  pin: msg`Touch and hold your home screen, then choose Widgets → Anki Streak.`,
+  accessibility: msg`Couldn’t open Accessibility settings.`,
+  restart: msg`Couldn’t restart. Try again.`,
+  widget: msg`Couldn’t apply the widget appearance. Tap Refresh to retry.`,
+  widgetSettings: msg`Couldn’t apply the widget appearance. Tap Refresh to retry.`,
+  consumeCelebration: undefined,
 };
 function snapshotEnvironment(): SnapshotEnvironment {
   const settings = localeSettings();
@@ -306,19 +331,7 @@ function snapshot(data: Snapshot, first: boolean, previous = state().savedHome) 
   if (first && step === 0 && !data.updateRestart) askAccessibility();
   if (state().foreground && activity.kind === 'ready') {
     const earned = new Set((settings['earned-achievements'] || '').split(',').filter(Boolean));
-    let longest = activity.streak || 0,
-      run = 0;
-    for (const n of activity.history?.counts || []) {
-      run = n ? run + 1 : 0;
-      longest = Math.max(longest, run);
-    }
-    const hits = [
-      longest > 0,
-      !!activity.queueCleared,
-      longest >= 7,
-      longest >= 30,
-    ];
-    const fresh = awards.filter((id, i) => hits[i] && !earned.has(id));
+    const fresh = awards.filter((id) => activity.progress?.awards.includes(id) && !earned.has(id));
     if (fresh.length) {
       save('earned-achievements', [...earned, ...fresh].join(','));
       change({ award: fresh.at(-1) ?? '', extraAwards: fresh.length - 1 });
@@ -361,31 +374,54 @@ export function readSnapshot() {
   work.submit(
     work.connect(),
     ({ data, saved }) => snapshot(normalizeHostSnapshot(data, snapshotEnvironment()), true, saved),
-    () => change({ status: 'Offline' }),
+    () => change({ status: t(msg`Offline`) }),
   );
 }
 export function connect() {
   pendingInvites.length = 0;
   work = makeShellWork(host, Storage, Clipboard, AppSettings);
   actor = start(initial, (next) => state.set(next));
-  const watcher = watchReleases(() => void checkRelease(false), () => post('studyTick'));
+  const watcher = desktop ? undefined : watchReleases(() => checkRelease(false), () => post('studyTick'));
   const syncActive = (active: boolean) => {
     if (!active) agentAction('stop');
     change({ foreground: active });
-    watcher.active(active);
-    if (active) change({ checkingStudy: true });
+    watcher?.active(active);
+    if (active && !desktop) change({ checkingStudy: true });
   };
-  effect(() => syncActive(lifecycle() === 'active'));
+  effect(() => {
+    const state = lifecycle();
+    syncActive(desktop ? state !== 'background' : state === 'active');
+  });
   const stopLinks = UrlScheme.on('open', ({ url }) => openLink(url));
   const stopBack = BackHandler.on('press', () => {
     if (!state().connected) return false;
     back();
     return true;
   });
-  cleanup(() => watcher.stop());
+  cleanup(() => watcher?.stop());
   cleanup(stopLinks);
   cleanup(stopBack);
   cleanup(() => { agentAction('stop'); work.stop(); actor.stop(); });
+  if (desktop) {
+    host.on<{ status: string; version?: string }>('linuxUpdate', ({ status, version }) => {
+    if (status === 'checking') {
+      change({ checking: true, apkStatus: 'checking' });
+      return;
+    }
+    const current = state();
+    const same = current.update?.version === version;
+    const installed = status === 'installed';
+    change({
+      checking: false, updating: false,
+      update: version && !installed ? { version, canInstall: true } : undefined,
+      prompt: !!version && !installed && (!same || !!current.prompt), ready: status === 'staged',
+      apkStatus: status === 'error' ? (state().updating ? 'updateFailed' : 'checkFailed')
+        : status === 'current' ? 'upToDate' : undefined,
+      stagedBuild: installed ? build() + 1 : undefined, restartPrompt: installed,
+    });
+    });
+    host.on<unknown>('updateTick', () => checkRelease(false));
+  }
   host.on<unknown>('snapshot', (raw) => {
     const data = decodeHostSnapshot(raw);
     if (data) snapshot(normalizeHostSnapshot(data, snapshotEnvironment()), false);
@@ -403,7 +439,7 @@ export function connect() {
         syncStatus: result.success && result.activity.kind === 'ready' ? 'refreshSuccess' : 'refreshError',
       });
     }
-    if (!state().signedIn) return;
+    if (!state().signedIn || (desktop && state().prefs.sharing !== 'on')) return;
     const current = session;
     work.submit(reportActivity(callFriends, result.activity), (expired) => {
       if (expired && current === session) signOut('unauthorized');
@@ -418,7 +454,7 @@ export function connect() {
   });
   host.on<unknown>('actionError', (raw) => {
     if (typeof raw !== 'string') return;
-    const message = actionErrors[raw] ?? 'settingsError';
+    const message = raw in actionErrors ? actionErrors[raw] : msg`Couldn’t open Android settings.`;
     if (message) change({ status: t(message) });
   });
   readSnapshot();
@@ -448,6 +484,7 @@ export function agentAction(action: 'start' | 'stop' | 'approve' | 'deny') {
     if (run !== current) return;
     agent?.stop();
     agent = makeAgentClient({
+      device: desktop ? 'Linux' : 'android',
       request: (method, path, sessionId, body) => agentRequest(callFriends, method, path, sessionId, body),
       loginExpired: () => { if (run === current) signOut('unauthorized'); },
       guard: (value) => host.call<void>('action', { id: 'agentGuard', epoch, value }),
@@ -459,12 +496,12 @@ export function agentAction(action: 'start' | 'stop' | 'approve' | 'deny') {
       changed: (next) => {
         if (current !== run) return;
         const recent = next.recent === 'applied'
-          ? local('Saved ', 'Сохранено ') + theme() + ' · ' + (state().prefs.transparency || 0) + '%'
-          : next.recent === 'read' ? local('Read widget settings', 'Чтение настроек виджета')
-          : next.recent === 'stage' ? local('Portrait received', 'Изображение получено')
-          : next.recent === 'create' ? local('Character saved', 'Персонаж сохранён')
-          : next.recent === 'preview' ? local('Sample preview sent', 'Пример виджета отправлен')
-          : next.recent === 'failed' ? local('Request failed', 'Ошибка запроса') : '';
+          ? t(msg`Saved ${{ name: theme() }} · ${{ transparency: state().prefs.transparency || 0 }}%`)
+          : next.recent === 'read' ? t(msg`Read widget settings`)
+          : next.recent === 'stage' ? t(msg`Portrait received`)
+          : next.recent === 'create' ? t(msg`Character saved`)
+          : next.recent === 'preview' ? t(msg`Sample preview sent`)
+          : next.recent === 'failed' ? t(msg`Request failed`) : '';
         agentView.set({ ...next, recent });
       },
     });
@@ -495,7 +532,7 @@ export function friends(id: string, value = '') {
   if (leaving) agentAction('stop');
   const current = session;
   change({ busy: true, socialStatus: undefined, status: '', confirm: undefined });
-  work.submit(runFriends(callFriends, id, value, state().activity), (result) => {
+  work.submit(runFriends(callFriends, id, value, desktop && state().prefs.sharing !== 'on' ? { kind: 'loading' } : state().activity), (result) => {
     if (session === current) change({ busy: false });
     if (session !== current || 'cancelled' in result) return;
     if ('failure' in result) {
@@ -512,7 +549,7 @@ export function friends(id: string, value = '') {
     if ('code' in result) {
       const link = friendInviteLink(result.code);
       change({ link });
-      post('share', t('inviteMessage').replace('{link}', link));
+      post('share', t(msg`Add me as a friend in Anki Streak: ${{ link }}`));
       return;
     }
     if ('name' in result) {
@@ -554,39 +591,54 @@ const updates = makeUpdates({
   state, change, installedChannel, build, unmetered, skipPackages, rejectedBuild,
   launch: (job) => work.run(job),
 });
-export const { checkRelease, install, selectChannel, restoreChannel } = updates;
+export const { selectChannel, restoreChannel } = updates;
+export function checkRelease(manual = true) {
+  if (!desktop) return updates.checkRelease(manual);
+  if (manual || (state().prefs.autoDownload !== 'off' && unmetered())) post('check', manual ? 'manual' : 'auto');
+}
+export function install(prepare = false) {
+  if (!desktop) return updates.install(prepare);
+  change({ updating: true, apkStatus: 'downloading' });
+  post('install');
+}
 export function releaseDetail() {
   const item = state().update;
   if (!item) return '';
-  return item.version + (item.size ? ' · ' + mb(item.size) + local(' MB', ' МБ') : '');
+  return item.size
+    ? t(msg`${{ version: item.version }} · ${{ size: mb(item.size) }} MB`)
+    : item.version;
 }
+const apkStatusMessages: Record<string, MessageDescriptor> = {
+  checking: msg`Checking for updates…`,
+  checkFailed: msg`Couldn’t check for updates. Try again.`,
+  downloading: msg`Downloading update…`,
+  updateFailed: msg`Couldn’t prepare the update. Try again.`,
+  verifyingUpdate: msg`Verifying update…`,
+};
 export function apkMessage() {
   const status = state().apkStatus;
   if (!status) return '';
   if (typeof status === 'object') {
     const { received, size, speed } = status;
-    const amount = t('downloadSize').replace('{received}', mb(received)).replace('{total}', mb(size));
+    const amount = t(msg`${{ received: mb(received) }} / ${{ total: mb(size) }} MB`);
     const rate = speed >= 1_000_000
-      ? t('downloadSpeedMb').replace('{speed}', mb(speed))
-      : t('downloadSpeedKb').replace('{speed}', String(Math.round(speed / 1000)));
+      ? t(msg`${{ speed: mb(speed) }} MB/s`)
+      : t(msg`${{ speed: String(Math.round(speed / 1000)) }} kB/s`);
     return amount + ' · ' + rate;
   }
   switch (status) {
-    case 'upToDate': return t(status).replace('{version}', version);
-    case 'noBeta': return local('No compatible beta is available.', 'Нет подходящей бета-версии.');
-    case 'noStable': return local('No compatible stable release is available.', 'Нет подходящей стабильной версии.');
-    case 'prepared': return local('Ready to install', 'Готово к установке');
-    case 'downloaded': return local('Download complete', 'Загрузка завершена');
-    case 'permission': return local(
-      'Allow installs from Anki Streak, then return to the app.',
-      'Разрешите установку из Anki Streak и вернитесь в приложение.',
-    );
+    case 'upToDate': return t(msg`Version ${{ version }} is up to date.`);
+    case 'noBeta': return t(msg`No compatible beta is available.`);
+    case 'noStable': return t(msg`No compatible stable release is available.`);
+    case 'prepared': return t(msg`Ready to install`);
+    case 'downloaded': return t(msg`Download complete`);
+    case 'permission': return t(msg`Allow installs from Anki Streak, then return to the app.`);
     case 'checking':
     case 'checkFailed':
     case 'downloading':
     case 'updateFailed':
     case 'verifyingUpdate':
-      return t(status);
+      return t(apkStatusMessages[status]);
   }
 }
 export function restartUpdate() {
@@ -594,16 +646,14 @@ export function restartUpdate() {
   if (restarting || !stagedBuild) return;
   change({ restarting: true });
   work.submit(native('restart', () => host.call('action', { id: 'restart' })), () => {},
-    () => change({ restarting: false, status: t('restartError') }));
+    () => change({ restarting: false, status: t(msg`Couldn’t restart. Try again.`) }));
 }
 export function updateLabel() {
-  if (state().updating) return apkMessage() || t('downloading');
-  if (state().ready) return t('installUpdate');
-  if (state().retry) return local('Try again', 'Повторить');
+  if (state().updating) return apkMessage() || t(msg`Downloading update…`);
+  if (state().ready) return t(msg`Install update`);
+  if (state().retry) return t(msg`Try again`);
   if (state().channel !== installedChannel) {
-    return state().channel === 'stable'
-      ? local('Switch to Stable', 'Перейти на стабильную версию')
-      : local('Switch to Beta', 'Перейти на бета-версию');
+    return state().channel === 'stable' ? t(msg`Switch to Stable`) : t(msg`Switch to Beta`);
   }
-  return local('Update', 'Обновить');
+  return t(msg`Update`);
 }

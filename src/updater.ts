@@ -25,7 +25,6 @@ const packageUpdateSchema = Schema.Struct({
   notes: nullableString,
   size: Schema.optional(Schema.NullOr(nonNegativeInt)),
 });
-const updateJobSchema = Schema.Struct({});
 const failureSchema = Schema.Struct({
   code: Schema.optional(Schema.String),
   name: Schema.optional(Schema.String),
@@ -103,71 +102,8 @@ export const downloadPackageUpdate = Effect.fn('Updater.downloadPackage')(functi
   yield* run('downloadPackage', () => downloadPackage(onProgress ?? null));
 });
 
-export const runUpdateJob = Effect.fn('Updater.job')(function*(input: unknown) {
-  yield* decode('updateJob', updateJobSchema, input);
-  const update = yield* checkAppUpdate(installedChannel());
-  if (update?.canInstall) yield* downloadAppUpdate();
-});
-
 export const permissionRequired = (error: UpdaterFailure) =>
   error.code === 'ERR_NSH_UPDATE_PERMISSION_REQUIRED';
 
 export const cancelled = (error: UpdaterFailure) =>
   error.code === 'ABORT_ERR' || error.name === 'AbortError';
-
-// NSH 0.11 reports update check failures as plain Error messages and sets
-// codes only for a few states. Keep transient network failures on the short
-// JobScheduler retry path; config, manifest, signature and verification
-// failures wait for the periodic background job.
-const retryableUpdateCodes = new Set([
-  'ETIMEDOUT',
-  'ERR_NSH_DOWNLOAD_NETWORK',
-]);
-const permanentUpdateMessage = [
-  /^update (?:configuration|manifest|download|install):/,
-  /^update: /,
-  /^package refused:/,
-  /^(?:checkForUpdate|checkForPackage|checkForExtension|downloadPackage|downloadExtension):/,
-  /^no update source\b/,
-  /^an update operation is already in progress$/,
-  /^download cancell?ed$/,
-  /the app has no update configuration\b/,
-  /the app runs no extensions\b/,
-  /the app trusts no extension roots\b/,
-  /over 1 MiB$/,
-  /redirect to non-HTTPS URL/,
-  /too many redirects$/,
-  /plain HTTP off the manifest's origin/,
-  /the package declares no such channel/,
-  /the manifest is not signed/,
-  /the signature does not match/i,
-  /invalid signature/i,
-  /(?:certificate|SSLHandshake|SSLPeer|CertPath|trust anchor|Cleartext HTTP|hostname .* not match)/i,
-  /(?:ENOSPC|EROFS|EACCES|EPERM|ENOENT|EIO|EISDIR|No space left|Read-only file system|Permission denied|not a regular file|symbolic link)/,
-];
-const transientUpdateMessage = [
-  /download stalled/i,
-  /truncated response/i,
-  /empty response/i,
-  /the network stack went away/i,
-  /(?:unexpected end of (?:file|stream)|connection (?:reset|refused|closed|aborted|timed out)|broken pipe|network is unreachable|host is unreachable|failed to connect|unable to resolve host|no address associated with hostname|failed to lookup|lookup address|timed out|timeout|ECONNRESET|ECONNREFUSED|ECONNABORTED|ENETUNREACH|EHOSTUNREACH|ENETDOWN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|socket error|socket closed)/i,
-];
-
-function retryableHttpStatus(message: string) {
-  const match = /\bHTTP\s+(\d{3})\b/i.exec(message);
-  if (!match) return undefined;
-  const status = Number(match[1]);
-  return status === 408 || status === 429 || status >= 500;
-}
-
-export function retryUpdateFailure(error: UpdaterFailure): boolean {
-  if (error.name === 'SchemaError') return false;
-  if (error.code !== undefined) return retryableUpdateCodes.has(error.code);
-  if (error.name === 'AbortError') return false;
-  const message = error.message.trim();
-  if (permanentUpdateMessage.some((pattern) => pattern.test(message))) return false;
-  const http = retryableHttpStatus(message);
-  if (http !== undefined) return http;
-  if (transientUpdateMessage.some((pattern) => pattern.test(message))) return true;
-  return error.operation === 'checkForUpdate' || error.operation === 'downloadUpdate';
-}

@@ -41,8 +41,8 @@ internal data class WidgetCard(
   val today = data.optInt("today")
   val streak = data.optInt("streak")
   val learned = data.optInt("newToday")
-  val completed = listOf(today > 0, today >= reviewGoal, learned >= newGoal,
-    data.optBoolean("queueCleared")).count { it }
+  val completed = if (quests) StudyPolicy.progress(data, JSONObject()
+    .put("reviewTarget", reviewGoal.toString()).put("newTarget", newGoal.toString())).getInt("completed") else 0
   val value = when {
     quests -> "$completed/4"
     layout == "first" -> streak.toString()
@@ -55,7 +55,6 @@ internal data class WidgetCard(
   val secondary = summary.getString("secondary").replace("{today}", today.toString()).replace("{streak}", streak.toString())
   val reviews = data.optInt("dailyReviewed").toString()
   val newCards = data.optInt("dailyLearned").toString()
-  val averages = label("widgetAverages").replace("{reviews}",reviews).replace("{learned}",newCards)
   val numberMax = when {
     tall && narrow -> WidgetLayoutModel.numberMaxTallNarrow
     tall -> WidgetLayoutModel.numberMaxTall
@@ -66,12 +65,12 @@ internal data class WidgetCard(
     textHeight * when { !short -> WidgetLayoutModel.valueHeightFactor; layout == "current" -> WidgetLayoutModel.valueHeightFactorCurrent; else -> WidgetLayoutModel.valueHeightFactorOther })
   val labelSize = if (narrow || short) WidgetLayoutModel.labelSizeSmall else WidgetLayoutModel.labelSize
   val weekGap = if(narrow) WidgetLayoutModel.weekGapNarrow else WidgetLayoutModel.weekGap
-  val weekCaptionSize = min(labelSize,weekWidth/max(1f,caption.length*WidgetLayoutModel.weekCaptionCharFactor))
+  val weekCaptionSize = min(labelSize,weekWidth/max(1f,caption.length*WidgetLayoutModel.captionCharFactor))
   val streakSize = min(if(narrow) WidgetLayoutModel.streakSizeNarrow else WidgetLayoutModel.streakSize,
     weekWidth/max(1f,secondary.length*WidgetLayoutModel.streakCharFactor))
   val weekArea = available-ceil(streakSize*WidgetLayoutModel.weekStreakHeightFactor)-weekGap-WidgetLayoutModel.weekAreaGap
   val weekFont = max(1f,minOf(numberMax,weekWidth/max(1f,value.length*WidgetLayoutModel.valueCharFactor),
-    (weekArea-weekCaptionSize*WidgetLayoutModel.weekCaptionHeightFactor)/WidgetLayoutModel.weekFontHeightFactor))
+    (weekArea-weekCaptionSize*WidgetLayoutModel.captionHeightFactor)/WidgetLayoutModel.weekFontHeightFactor))
   val pulseInset = if(narrow) WidgetLayoutModel.pulseInsetNarrow else WidgetLayoutModel.pulseInset
   val rail = floor(min(w*WidgetLayoutModel.pulseRailWidthFactor,h*WidgetLayoutModel.pulseRailHeightFactor))
   val pulsePortrait = min(h-pulseInset,(rail-pulseInset*WidgetLayoutModel.pulseRailInsetFactor)/aspect)

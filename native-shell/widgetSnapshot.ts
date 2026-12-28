@@ -12,15 +12,24 @@ const example: Activity = {
   history: { counts: Array.from({ length: 119 }, () => 1), todayRow: 4 },
 };
 
-export function widgetSnapshot(state: State, bounds: Bounds, theme: string, layout: string, opacity?: number) {
+export function widgetSnapshot(
+  state: State,
+  bounds: Bounds,
+  theme: string,
+  layout: string,
+  opacity?: number,
+  palette = theme,
+) {
   const picker = state.page === 'layouts';
   const activity = picker && state.activity.kind !== 'ready' ? example : state.activity;
   const { prefs } = state;
   return {
     layout,
+    size: bounds.size,
     width: bounds.width,
     height: bounds.height,
     theme,
+    palette,
     language: prefs.language === 'ru' || (prefs.language !== 'en' && state.ru) ? 'ru' : 'en',
     reviewTarget: prefs.reviewTarget || dailyGoals.reviewTarget,
     newTarget: prefs.newTarget || dailyGoals.newTarget,

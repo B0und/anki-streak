@@ -133,8 +133,10 @@ only URLs and external resources would use a link style.
   `SwitchRow`, inputs, sheet actions, `Slider`). Rows are 56–60 pt and cards 64 pt. The 17-week
   history heatmap is a dense data grid exception; cells keep their chart geometry
   with hit slop and selection border and are still exposed as named buttons.
-- Translations and accessibility labels remain in `store.ts` (`t`, `local`) and the
-  generated locale table; visual refactors do not change copy or test selectors.
+- Translations and accessibility labels use Lingui runtime macros (`msg`, `plural`)
+  at callsites with the compiled catalogs in `src/locales`; `store.ts` exposes the
+  locale-bound `t` helper for NSH callsites. Visual refactors do not change copy or
+  test selectors.
 
 ## Motion inventory
 
@@ -173,3 +175,12 @@ celebration).
    and the celebrate screen in light and dark with at least two character palettes;
    check both languages and keyboard/back behavior where available.
 4. Run the repository `bun run check` and Maestro flows centrally before release.
+
+## Linux desktop
+
+Use a persistent 68 pt navigation rail with a selected icon and a dedicated
+Settings action at the bottom. Each destination replaces the main screen.
+The Today view uses a wide character banner, three horizontal study metrics
+and a 17-week history grid. Compact actions use the existing hover, focus and
+pressed states. Keep the existing celebration and reduced-motion behavior.
+Navigation swaps content without moving the rail or sliding panels over it.

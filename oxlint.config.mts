@@ -60,7 +60,7 @@ export default defineConfig({
     '.agents/skills/gridlines/audit.mjs',
     '.agents/skills/gridlines/probe.js',
     '.agent_sources/**',
-    'src/locales/*/messages.ts',
+    'src/locales/*/*.ts',
     'android/**',
     'native-shell/.nsh/**',
     'native-shell/generated/**',

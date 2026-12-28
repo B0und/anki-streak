@@ -9,8 +9,6 @@ import {
   installAppUpdate,
   installedChannel as installedShellChannel,
   permissionRequired,
-  retryUpdateFailure,
-  runUpdateJob,
   type UpdaterFailure,
 } from './updater';
 
@@ -309,23 +307,4 @@ export function makeUpdates({
     restoreChannel,
     install: (prepare = false) => launch(installJob(prepare)),
   };
-}
-
-export function startUpdateJob(input: unknown, report: (ok: boolean) => void) {
-  Effect.runFork(runUpdateJob(input).pipe(
-    Effect.match({
-      onSuccess: () => report(true),
-      onFailure: (error) => {
-        const retry = retryUpdateFailure(error);
-        Effect.runSync(Effect.logWarning('Update job failed', {
-          operation: error.operation,
-          ...(error.code === undefined ? null : { code: error.code }),
-          retry,
-        }));
-        // The host reschedules the job when `ok` is false; permanent failures
-        // report ok so Android waits for the periodic job instead.
-        report(!retry);
-      },
-    }),
-  ));
 }

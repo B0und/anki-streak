@@ -20,14 +20,14 @@ private val milestoneLock = Any()
 
 class Rewards(private val context: Context) {
   // Applies the study policy's reward-day decision without recomputing eligibility.
-  fun record(decision: JSONObject, title: String, body: String, channel: String) {
+  fun record(decision: JSONObject, event: Boolean, title: String, body: String, channel: String) {
     val day = decision.getString("day")
     val settings = context.settings
     synchronized(milestoneLock) {
       if (decision.optBoolean("animate")) {
         settings.edit().putString("lastCelebrationDay", day).putString("pendingCelebration", day).apply()
       }
-      if (decision.optBoolean("notification") && postNotificationIfAllowed(title, body, channel)) {
+      if (event && decision.optBoolean("notification") && postNotificationIfAllowed(title, body, channel)) {
         settings.edit().putString("lastNotificationDay", day).apply()
       }
     }

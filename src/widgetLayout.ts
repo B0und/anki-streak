@@ -57,6 +57,8 @@ export const widgetLayout = {
   valueHeightFactorOther: 0.35,
   labelSizeSmall: 11,
   labelSize: 15,
+  captionHeightFactor: 1.3,
+  captionCharFactor: 0.55,
 
   // Status row shown while the snapshot is loading or the review data is unusable.
   unreadyRowMaxWidth: 260,
@@ -67,15 +69,12 @@ export const widgetLayout = {
   unreadyMessageStart: 8,
   unreadyMessageLines: 3,
 
-  // Summary stack: streak or review count, caption, quest pips and averages.
+  // Summary stack: streak or review count, caption and quest pips.
   secondarySizeShort: 11,
   secondarySizeNarrow: 14,
   secondarySize: 18,
   secondaryTopShort: 4,
   secondaryTop: 12,
-  averagesSize: 10,
-  averagesTopShort: 0,
-  averagesTop: 4,
   questRowTopShort: 4,
   questRowTop: 7,
   questSegmentMin: 6,
@@ -98,11 +97,9 @@ export const widgetLayout = {
   questTrackAlpha: 0x37,
   questDividerOpacity: 0.2,
 
-  // Week footer: seven day bars plus the caption above the reviewed count.
-  weekCaptionHeightFactor: 1.3,
+  // Week summary and seven day bars.
   weekGapNarrow: 7,
   weekGap: 10,
-  weekCaptionCharFactor: 0.55,
   weekStreakHeightFactor: 1.25,
   weekAreaGap: 4,
   weekFontHeightFactor: 1.08,
@@ -148,14 +145,7 @@ export const widgetLayout = {
   pulseNumberCellInset: 7,
   pulseNumberCharFactor: 0.74,
   pulseNumberRail: 3,
-  pulseValueCharFactor: 0.65,
-  pulseValueGap: 6,
-  pulseCaptionMax: 7,
   pulseCaptionHeaderFactor: 0.16,
-  pulseCaptionInset: 5,
-  pulseCaptionCharFactor: 0.65,
-  pulseCaptionStart: 5,
-  pulseCaptionBottomFactor: 0.16,
 } as const;
 
 export type WidgetLayout = typeof widgetLayout;
@@ -173,13 +163,13 @@ export const widgetCopy = {
   summary: {
     quests: ['widgetDailyQuests', 'widgetStreak', 'streak'],
     questsShort: ['widgetDailyQuests', 'widgetStreakCount', 'streak'],
-    pulse: ['pulseToday', 'widgetStreak', 'streak'],
-    pulseShort: ['pulseToday', 'widgetStreakCount', 'streak'],
+    pulse: ['widgetReviewed', 'widgetStreak', 'streak'],
+    pulseShort: ['widgetReviewed', 'widgetStreakCount', 'streak'],
     week: ['widgetReviewed', 'widgetStreak', 'streak'],
     weekShort: ['widgetReviewed', 'widgetStreakCount', 'streak'],
     first: ['streak', 'widgetReviewCount', 'today'],
     firstShort: ['shortStreak', 'widgetReviewCount', 'today'],
-    default: ['reviewed', 'widgetStreak', 'streak'],
+    default: ['widgetReviewed', 'widgetStreak', 'streak'],
     defaultShort: ['shortReviews', 'widgetStreakCount', 'streak'],
   },
   status: {

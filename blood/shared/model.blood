@@ -300,6 +300,9 @@ impl ui.App<Msg> for Model {
             }
             .Undo => {
                 if s.undo is .Some(previous) {
+                    if s.page is .Goals || s.page is .Interval {
+                        sync_undo_draft(mut s, previous.clone())
+                    }
                     apply_goals(mut s, previous)
                     dismiss(mut s)
                 }

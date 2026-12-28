@@ -177,6 +177,22 @@ fn apply_goals(mut s: Model, goals: Goals) {
     refresh(mut s, false)
 }
 
+fn sync_undo_draft(mut s: Model, previous: Goals) {
+    let current = targets(s.prefs)
+    if s.draft.reviews == current.reviews && current.reviews != previous.reviews {
+        s.draft.reviews = previous.reviews.clone()
+        if s.editing == 0 { select_goal(mut s, 0) }
+    }
+    if s.draft.new_cards == current.new_cards && current.new_cards != previous.new_cards {
+        s.draft.new_cards = previous.new_cards.clone()
+        if s.editing == 1 { select_goal(mut s, 1) }
+    }
+    if s.draft.streak == current.streak && current.streak != previous.streak {
+        s.draft.streak = previous.streak.clone()
+        if s.editing == 2 { select_goal(mut s, 2) }
+    }
+}
+
 fn commit_goals(mut s: Model, mut cmds: ui.Cmds<Msg>) {
     let parent = s.parent
     for i in 0..3u64 {

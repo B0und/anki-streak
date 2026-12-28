@@ -34,7 +34,7 @@ fn load_board(mut s: Model) {
 }
 
 fn clear_account(mut s: Model, expired: bool) {
-    end_agent(mut s)
+    end_agent_account(mut s)
     let available = s.friends.social
     let id = request(mut s, "clear", "")
     s.friends = Friends { social: available, expired, op: .Clear, id }
@@ -103,6 +103,14 @@ fn open_invitation(mut s: Model, url: str) {
     if !s.friends.social || (!url.starts_with(streak.core.INVITE_PREFIX) && !url.starts_with(streak.core.APP_INVITE_PREFIX)) { return }
     let code = streak.core.invite_code(url)
     if code.is_empty() { return }
+    // A new invitation supersedes an in-flight invite lookup. Clear its
+    // request id so a late response cannot act on this invitation.
+    if s.friends.op is .Preview || s.friends.op is .Recover {
+        s.friends.id = 0
+        s.friends.op = .Idle
+        s.friends.code = ""
+        s.friends.preview = ""
+    }
     s.friends.pending = move code
     if s.page is .Friends { load_board(mut s) }
     else { navigate(mut s, .Friends) }
@@ -283,7 +291,7 @@ fn social_reply(mut s: Model, data: std.json.Value) {
             if (try std.json.Value.parse(body)) is .Ok(v) {
                 let name = string(v, "name")
                 if valid_name(name) {
-                    if s.page is .Invite && s.friends.code == streak.core.invite_code(s.editor.value) { s.friends.preview = name }
+                    if s.page is .Invite && !s.friends.code.is_empty() && s.friends.code == streak.core.invite_code(s.editor.value) { s.friends.preview = name }
                     if op is .Recover { s.friends.failure = service_error(s, op, 0, "") }
                     return
                 }

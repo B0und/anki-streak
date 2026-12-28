@@ -77,6 +77,13 @@ fn end_agent(mut s: Model) {
     if !(s.agent.phase is .Off || s.agent.phase is .Ended) { agent_close(mut s, .None) }
 }
 
+fn end_agent_account(mut s: Model) {
+    // A later login cannot release this account's pending session. Discard
+    // the connect ID now so an old 401 cannot expire the new login.
+    if s.agent.call is .Connect { s.agent.call = .Idle }
+    end_agent(mut s)
+}
+
 fn agent_connect(mut s: Model, protocol: AgentProtocol) {
     let device = match s.platform { .Web => "web", .Linux => "linux", .Android => "android" }
     let version = if protocol is .Current { 2i64 } else { 1i64 }

@@ -1,15 +1,6 @@
 namespace streak.app
 
 @derive(std.Json)
-struct ApiCall {
-    method: str
-    path: str
-    body: str = ""
-    sessionId: str = ""
-    auth: bool = true
-}
-
-@derive(std.Json)
 struct Exchange {
     nonce: str
     token: str
@@ -36,7 +27,7 @@ struct Operation {
 struct Poll {
     origin: str
     id: u64
-    call: ApiCall
+    call: streak.HttpRequest
     token: str
     generation: u64
 }
@@ -107,7 +98,7 @@ fn valid_path(path: str) -> bool {
 
 // System curl verifies TLS and uses no redirects. Its configuration arrives
 // through stdin, keeping authorization, session headers and payloads out of ps.
-fn request(origin: str, token: str, id: u64, call: ApiCall, epoch: std.sync.Atomic<u64>, generation: u64)
+fn request(origin: str, token: str, id: u64, call: streak.HttpRequest, epoch: std.sync.Atomic<u64>, generation: u64)
     -> ResultBody needs { std.sys.Process, std.sys.Clock }
 {
     if epoch.load(.Acquire) != generation { return ResultBody { id, error: "cancelled" } }
@@ -211,7 +202,7 @@ fn login(mut a: Account, r: streak.Request, epoch: std.sync.Atomic<u64>, generat
     if jwt.is_empty() || epoch.load(.Acquire) != generation { return ResultBody { id, error: "cancelled" } }
     let exchange = Exchange { nonce: challenge.nonce, token: jwt }
     defer std.text.zeroize(mut exchange.token)
-    let call = ApiCall { method: "POST", path: "/v1/auth/google", body: std.json.encode(exchange), auth: false }
+    let call = streak.HttpRequest { method: "POST", path: "/v1/auth/google", body: std.json.encode(exchange), auth: false }
     defer std.text.zeroize(mut call.body)
     let reply = request(a.origin, "", id, call, epoch, generation)
     defer std.text.zeroize(mut reply.body)
@@ -246,7 +237,7 @@ fn social_worker(memory_only: bool, origin: str, ready: std.sync.Channel<bool>, 
         } else if r.op == "credential" {
             let _ = results.try_send(login(mut a, r, epoch, generation))
         } else {
-            let call = std.json.decode<ApiCall>(r.body) catch { std.json.Bad { .. } => {
+            let call = std.json.decode<streak.HttpRequest>(r.body) catch { std.json.Bad { .. } => {
                 let _ = results.try_send(ResultBody { id, error: "unsupported" })
                 continue
             } }

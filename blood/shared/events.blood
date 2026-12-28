@@ -92,6 +92,7 @@ fn receive(mut s: Model, raw: str) {
                 android_refresh(mut s, string(data, "trigger"))
             } else { refresh(mut s, false) }
         }
+        "invite" => open_invitation(mut s, string(data, "trigger"))
         "pause" => {
             s.background = true
             end_agent(mut s)

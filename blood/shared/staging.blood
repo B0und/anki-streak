@@ -1,0 +1,80 @@
+/// New characters stay private until both moods have been committed.
+namespace streak
+
+struct PortraitAsset {
+    key: str
+    data: Vec<u8>
+}
+
+pub struct Staging {
+    pub generation: u64 = 0
+    pub session: str = ""
+    assets: Vec<PortraitAsset> = []
+}
+
+fn Staging.find(s: Staging, key: str) -> Option<u64> {
+    for i in 0..s.assets.len() {
+        if s.assets[i].key == key { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Staging.stage(mut staging: Staging, key: str, src: [u8]) -> Option<str> {
+    if !url_token(key) || key.len() != 32 || staging.assets.len() >= 4 || staging.find(key).is_some() { return .None }
+    let .Some(image) = decode_portrait(src) else { return .None }
+    let size = "{\"width\":${image.width},\"height\":${image.height}}"
+    staging.assets.push(PortraitAsset { key: key.clone(), data: move image.data })
+    .Some(size)
+}
+
+pub fn random_suffix() -> str needs { std.sys.Random } {
+    let bytes = std.sys.Random.bytes(16) catch { std.os.Errno { .. } => return "" }
+    std.enc.hex_str(bytes.view_of())
+}
+
+// The whole directory is renamed atomically. Each file is private until then.
+fn write_pose(path: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .CreateNew)?
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.write_all(fd, data)?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+// Both paths are directories in the application's private character store.
+// Open them directly so the sync also works under Android's native bridge.
+fn sync_directory(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+pub fn Staging.promote(mut staging: Staging, config: str, waiting: str, happy: str,
+    directory: |str| -> bool from { directory }, live: || -> bool from { live })
+    -> Option<str> needs { std.sys.Fs, std.sys.Random }
+{
+    let .Some(a) = staging.find(waiting) else { return .None }
+    let .Some(b) = staging.find(happy) else { return .None }
+    let suffix = random_suffix()
+    if suffix.is_empty() || !live() { return .None }
+    let base = std.path.join(config, "characters")
+    if !directory(base) {
+        std.sys.Fs.create_dir_mode(base, 0o700u32) catch { std.sys.IoError { .. } => return .None }
+    }
+    let id = "custom-$suffix"
+    let path = std.path.join(base, id)
+    if std.sys.Fs.exists(path) ?? true { return .None }
+    let temp = std.path.join(base, ".new-$suffix")
+    std.sys.Fs.create_dir_mode(temp, 0o700u32) catch { std.sys.IoError { .. } => return .None }
+    defer { std.sys.Fs.remove_tree(temp) ?? () }
+    write_pose(std.path.join(temp, "waiting.rgba"), staging.assets[a].data.view_of()) catch { std.sys.IoError { .. } => return .None }
+    write_pose(std.path.join(temp, "happy.rgba"), staging.assets[b].data.view_of()) catch { std.sys.IoError { .. } => return .None }
+    sync_directory(temp) catch { std.sys.IoError { .. } => return .None }
+    if !live() { return .None }
+    std.sys.Fs.rename(temp, path) catch { std.sys.IoError { .. } => return .None }
+    if !(try sync_directory(base)).is_ok() || !live() {
+        std.sys.Fs.remove_tree(path) ?? ()
+        return .None
+    }
+    staging.assets.retain(|image: PortraitAsset| -> bool { image.key != waiting && image.key != happy })
+    .Some("{\"id\":\"$id\"}")
+}

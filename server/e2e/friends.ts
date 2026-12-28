@@ -6,8 +6,8 @@ import { FetchHttpClient } from 'effect/http';
 import { HttpApiClient } from 'effect/http-api';
 
 import { FriendsApi } from '../friendsApi';
-import { agentProtocolVersion, agentRoutes, agentSessionHeader, agentSessionId } from '../../src/agentProtocol';
-import { appSession, createdInvite, friendInviteLink, friendsBoard, googleChallenge, invitePreview } from '../../src/friendsProtocol';
+import { agentProtocolVersion, agentRoutes, agentSessionHeader, agentSessionId } from '../agentProtocol';
+import { appSession, createdInvite, friendInviteLink, friendsBoard, googleChallenge, invitePreview } from '../friendsProtocol';
 import { createFriendsBackend, fixtureGoogleToken, installGoogleFixtureFetch } from './backend';
 
 const plainFetch = globalThis.fetch;

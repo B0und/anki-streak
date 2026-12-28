@@ -1,0 +1,310 @@
+appId: com.ankistreak.blood.e2e
+---
+# Use the disposable Friends backend and an English emulator with a readable
+# AnkiDroid collection. Only the e2e APK accepts the fixture login argument.
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: health
+- assertTrue: ${output.fixtureOk}
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: reset
+- launchApp:
+    clearState: true
+    permissions:
+      com.ichi2.anki.permission.READ_WRITE_DATABASE: allow
+    arguments:
+      bloodJourney: images
+- extendedWaitUntil:
+    visible: Cards today
+    timeout: 30000
+
+# A failed board read keeps Alice signed in. Invalidating the actual session
+# must then send her back to sign-in.
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: identity
+      SUBJECT: alice
+- assertTrue: ${output.identityOk}
+- tapOn: Ranking
+- assertVisible: Sign in with Google
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: board-unavailable
+- tapOn: Sign in with Google
+- extendedWaitUntil:
+    visible: "Couldn.t reach Friends[.] Try again[.]"
+    timeout: 20000
+- assertNotVisible: Sign in with Google
+- tapOn: Refresh
+- assertVisible: "Invite a friend to compare your Anki streaks[.]"
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: reset
+- tapOn: Refresh
+- assertVisible: "Session expired[.] Sign in again[.]"
+- tapOn: Sign in with Google
+- extendedWaitUntil:
+    visible: Add friends
+    timeout: 20000
+
+# Alice explicitly shares her streak. Her own score appears before she adds
+# anyone, and the fixture can read only a code the app actually created.
+- tapOn: Add friends
+- tapOn: Create profile
+- assertVisible: My profile
+- tapOn:
+    text: "Display name.*"
+    below: Display name
+- inputText: Alice
+- assertVisible: Alice
+- tapOn: "Share this profile.s streak"
+- tapOn: Create profile
+- assertVisible: Alice
+- assertVisible: Sharing the streak for AnkiDroid
+- assertVisible: "No friends yet[.]"
+- tapOn: Ranking
+- assertVisible: You
+- assertVisible: "1"
+- assertVisible: "[0-9]+ days?"
+- tapOn: Add friends
+- tapOn: Invite a friend
+- tapOn: Create invite link
+- tapOn: Share invite link
+- pressKey: Back
+- assertVisible: New invite link
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: invite
+      SUBJECT: alice
+- assertTrue: ${output.inviteOk}
+- tapOn: Back
+- scrollUntilVisible:
+    element: Sign out
+    direction: DOWN
+- tapOn: Sign out
+- assertVisible: "Sign out[?]"
+- tapOn: Sign out
+- assertVisible: Sign in with Google
+
+# Bob keeps his own streak private. Cancel leaves the invitation usable.
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: identity
+      SUBJECT: bob
+- assertTrue: ${output.identityOk}
+- tapOn: Sign in with Google
+- extendedWaitUntil:
+    visible: Create profile
+    timeout: 20000
+- tapOn: Create profile
+- assertVisible: My profile
+- tapOn:
+    text: "Display name.*"
+    below: Display name
+- inputText: Bob
+- assertVisible: Bob
+- tapOn: Create profile
+- assertVisible: Bob
+- assertVisible: "This device isn.t sharing your streak[.]"
+- tapOn: Invite a friend
+- tapOn: "Invite code or link|Invite link or code"
+- inputText: ${output.inviteCode}
+- tapOn: Check code
+- assertVisible: "Add Alice as a friend[?]"
+- tapOn: Cancel
+- assertVisible: "No friends yet[.]"
+- assertNotVisible: "Add Alice as a friend[?]"
+- tapOn: Invite a friend
+- tapOn: "Invite code or link|Invite link or code"
+- inputText: ${output.inviteCode}
+- tapOn: Check code
+- assertVisible: "Add Alice as a friend[?]"
+
+# The server commits Bob’s acceptance, but its first response is lost.
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: lose-acceptance
+- tapOn: Add friend
+- assertVisible: Alice
+- assertVisible: Remove
+- tapOn: Refresh
+- assertVisible: Refresh
+- assertVisible: Alice
+- assertNotVisible: "Add Alice as a friend[?]"
+- tapOn: Ranking
+- assertVisible: Alice
+- assertVisible: "[0-9]+ days?"
+- assertNotVisible: You
+- tapOn: Add friends
+- scrollUntilVisible:
+    element: Sign out
+    direction: DOWN
+- tapOn: Sign out
+- assertVisible: "Sign out[?]"
+- tapOn: Sign out
+- assertVisible: Sign in with Google
+
+# Alice sees Bob without a score. Removal needs a second, explicit choice.
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: identity
+      SUBJECT: alice
+- assertTrue: ${output.identityOk}
+- tapOn: Sign in with Google
+- extendedWaitUntil:
+    visible: Bob
+    timeout: 20000
+- tapOn: Ranking
+- assertVisible: Waiting for streaks
+- assertVisible: Bob
+- tapOn: Add friends
+- assertVisible: Refresh
+- tapOn: Remove
+- assertVisible: "Remove Bob[?]"
+- tapOn: Cancel
+- assertVisible: Bob
+- assertNotVisible: "Remove Bob[?]"
+- tapOn: Remove
+- assertVisible: "Remove Bob[?]"
+- tapOn: Remove
+- assertVisible: "No friends yet[.]"
+- stopApp
+- launchApp:
+    arguments:
+      bloodJourney: images
+- extendedWaitUntil:
+    visible: Cards today
+    timeout: 30000
+- tapOn: Ranking
+- assertVisible: You
+- assertNotVisible: Bob
+- tapOn: Add friends
+- assertVisible: "No friends yet[.]"
+- scrollUntilVisible:
+    element: Sign out
+    direction: DOWN
+- tapOn: Sign out
+- assertVisible: "Sign out[?]"
+- tapOn: Sign out
+- assertVisible: Sign in with Google
+
+# Verify removal from Bob’s side and exercise local sign-out when the
+# backend cannot revoke a session.
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: identity
+      SUBJECT: bob
+- assertTrue: ${output.identityOk}
+- tapOn: Sign in with Google
+- extendedWaitUntil:
+    visible: "No friends yet[.]"
+    timeout: 20000
+- assertNotVisible: Alice
+- tapOn: Ranking
+- assertVisible: "Invite a friend to compare your Anki streaks[.]"
+- assertNotVisible: Alice
+- tapOn: Add friends
+- scrollUntilVisible:
+    element: Sign out
+    direction: DOWN
+- tapOn: Sign out
+- assertVisible: "Sign out[?]"
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: signout-unavailable
+- tapOn: Sign out
+- assertVisible: "Couldn.t sign out[.] Retry or forget this device[.]"
+- scrollUntilVisible:
+    element: Forget this device
+    direction: DOWN
+- tapOn: Forget this device
+- assertVisible: "Forget this device[?]"
+- assertVisible: "This clears your saved sign-in[.] Your session on the server may remain active[.]"
+- tapOn: Forget this device
+- assertVisible: Sign in with Google
+- stopApp
+- launchApp:
+    arguments:
+      bloodJourney: images
+- extendedWaitUntil:
+    visible: Cards today
+    timeout: 30000
+- tapOn: Ranking
+- assertVisible: Sign in with Google
+
+# Carol cancels deletion, encounters an unconfirmed deletion, then retries.
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: identity
+      SUBJECT: carol
+- assertTrue: ${output.identityOk}
+- tapOn: Sign in with Google
+- extendedWaitUntil:
+    visible: Add friends
+    timeout: 20000
+- tapOn: Add friends
+- tapOn: Create profile
+- assertVisible: My profile
+- tapOn:
+    text: "Display name.*"
+    below: Display name
+- inputText: Carol
+- assertVisible: Carol
+- tapOn: Create profile
+- assertVisible: Carol
+- scrollUntilVisible:
+    element: Delete account
+    direction: DOWN
+- tapOn: Delete account
+- assertVisible: "Delete account[?]"
+- pressKey: Back
+- assertNotVisible: "Delete account[?]"
+- assertVisible: Carol
+- scrollUntilVisible:
+    element: Delete account
+    direction: DOWN
+- tapOn: Delete account
+- assertVisible: "This permanently removes your profile, friends and shared streak[.] Anki data stays on this device[.]"
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: deletion-unavailable
+- tapOn: Delete account
+- assertVisible: "Account deletion wasn.t confirmed[.]"
+- assertVisible: Carol
+- scrollUntilVisible:
+    element: Delete account
+    direction: DOWN
+- tapOn: Delete account
+- assertVisible: "Delete account[?]"
+- tapOn: Delete account
+- assertVisible: Sign in with Google
+- tapOn: Sign in with Google
+- extendedWaitUntil:
+    visible: Create profile
+    timeout: 20000
+- assertNotVisible: Carol
+
+# A stale session cannot produce a successful remote sign-out.
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: reset
+- tapOn: Sign out
+- assertVisible: "Sign out[?]"
+- tapOn: Sign out
+- assertVisible: "Session expired[.] Sign in again[.]"
+- assertVisible: Sign in with Google

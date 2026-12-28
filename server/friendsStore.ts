@@ -3,7 +3,7 @@ import { hash, randomBytes } from 'node:crypto';
 import { Context, Effect, Layer, Schema } from 'effect';
 import { sql } from 'kysely';
 
-import type { friendsBoard, streakReport } from '../src/friendsProtocol';
+import type { friendsBoard, streakReport } from './friendsProtocol';
 import { FriendsAuth } from './friendsAuth';
 import { FriendsDatabase } from './friendsDatabase';
 

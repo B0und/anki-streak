@@ -1,0 +1,7 @@
+Package {
+    name: "streak_assets"
+    version: "0.1.0"
+    entry: "streak.assets.main"
+    deps: [Dep { name: "image", source: .Blood }]
+    caps: [.Fs, .Stdio]
+}

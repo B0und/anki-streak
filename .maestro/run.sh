@@ -13,13 +13,9 @@ if [[ ${1:-} == --avd ]]; then
   avd=${2:?Provide the name of a disposable AVD}
   shift 2
 fi
-if (( $# == 0 )); then set -- .maestro/smoke.yaml; fi
-vulkan=-Vulkan
+if (( $# == 0 )); then set -- .maestro/blood-android.yaml; fi
 for flow in "$@"; do
-  [[ $flow == *.yaml && -f $flow ]] || fail "Expected an existing Maestro YAML flow: $flow"
-  case $(realpath -- "$flow") in
-    "$root"/.maestro/blood-*.yaml) vulkan=Vulkan ;;
-  esac
+  [[ -f $flow && $(realpath -- "$flow") == "$root"/.maestro/blood-*.yaml ]] || fail "Expected an Android Maestro flow: $flow"
 done
 
 # Serialize Maestro sessions across worktrees. Never boot a second copy for a busy device.
@@ -82,7 +78,7 @@ if [[ -n $avd ]]; then
       boot=(-snapshot "$ANKI_AVD_SNAPSHOT" -no-snapshot-save)
     fi
     setpriv --pdeathsig TERM emulator -avd "$avd" -port "$port" -no-window -no-audio "${boot[@]}" \
-      -gpu swiftshader -feature "$vulkan" -cores 2 -memory 2048 9>&- &
+      -gpu swiftshader -feature Vulkan -cores 2 -memory 2048 9>&- &
     emulator_pid=$!
     for _ in {1..120}; do
       kill -0 "$emulator_pid" 2>/dev/null || fail "Could not start $avd."
@@ -99,19 +95,13 @@ adb -s "$serial" get-state | grep -qx device || fail "Unavailable emulator $seri
 echo "Using $serial"
 
 start_fixture() {
-  local port=$1
-  shift
-  if [[ $route == "tcp:$port" ]]; then
+  local port=8787
+  if [[ -n $pid ]]; then
     kill -0 "$pid" || fail 'Fixture exited unexpectedly.'
-    curl --noproxy '*' -fsS --max-time 3 -X POST "http://127.0.0.1:$port/__e2e/reset/$1"
+    curl --noproxy '*' -fsS --max-time 3 -X POST "http://127.0.0.1:$port/__e2e/reset/friends"
     return
   fi
-  stop_fixture
-  if [[ $1 == friends ]]; then
-    setpriv --pdeathsig TERM bun server/e2e/serve.ts 9>&- &
-  else
-    setpriv --pdeathsig TERM bun .maestro/msw/serve.ts "$@" 9>&- &
-  fi
+  setpriv --pdeathsig TERM bun server/e2e/serve.ts 9>&- &
   pid=$!
   for _ in {1..75}; do
     kill -0 "$pid" 2>/dev/null || break
@@ -127,39 +117,22 @@ start_fixture() {
 
 declare -A versions=()
 for flow in "$@"; do
-  path=$(realpath -- "$flow")
-  options=()
-  case "$path" in
-    "$root"/.maestro/blood-credential.yaml|"$root"/.maestro/blood-images.yaml) app=com.ankistreak.blood.e2e ;;
-    "$root"/.maestro/blood-*.yaml) app=com.ankistreak.blood ;;
-    *) app=com.ankistreak.anime ;;
+  case ${flow##*/} in
+    blood-credential.yaml|blood-images.yaml|blood-friends.yaml) app=com.ankistreak.blood.e2e ;;
+    *) app=com.ankistreak.blood ;;
   esac
-  if [[ $app == com.ankistreak.blood* ]]; then
-    options=(--test-output-dir "$root/target/blood/android/journey")
-  fi
   if [[ -z ${versions[$app]:-} ]]; then
     versions[$app]=$(adb -s "$serial" shell dumpsys package "$app" | sed -n 's/^[[:space:]]*versionName=//p')
     [[ -n ${versions[$app]} ]] || fail "Install $app on $serial first."
   fi
-  version=${versions[$app]}
-  case "$path" in
-    "$root"/.maestro/friends/*|"$root"/.maestro/upgrades/*|"$root"/.maestro/blood-credential.yaml|"$root"/.maestro/blood-images.yaml)
-      [[ $version == *-e2e ]] || fail 'Install the isolated -e2e APK before running fixture flows.' ;;
-  esac
-  case "$path" in
-    "$root"/.maestro/friends/*|"$root"/.maestro/blood-credential.yaml|"$root"/.maestro/blood-images.yaml) start_fixture 8787 friends ;;
-    "$root"/.maestro/upgrades/ota-*)
-      case ${path##*/} in
-        ota-success.yaml|ota-automatic.yaml|ota-bundled.yaml|ota-rollback.yaml) mode=good ;;
-        ota-corrupted.yaml) mode=corrupt ;;
-        *) fail "Unknown OTA scenario: $flow" ;;
-      esac
-      start_fixture 9443 "$mode" "${OTA_FIXTURE_DIR:?Set OTA_FIXTURE_DIR to the prepared fixture directory}" ;;
-    "$root"/.maestro/upgrades/apk-*)
-      start_fixture 9443 apk "${OTA_FIXTURE_DIR:?Set OTA_FIXTURE_DIR to the prepared fixture directory}" ;;
-    *) stop_fixture ;;
-  esac
-  setpriv --pdeathsig TERM maestro --device "$serial" test "${options[@]}" "$flow" 9>&- &
+  if [[ $app == *.e2e ]]; then
+    [[ ${versions[$app]} == *-e2e ]] || fail 'Install the isolated -e2e APK before running fixture flows.'
+    start_fixture
+  else
+    stop_fixture
+  fi
+  setpriv --pdeathsig TERM maestro --device "$serial" test \
+    --test-output-dir "$root/target/blood/android/journey" "$flow" 9>&- &
   test_pid=$!
   status=0
   wait "$test_pid" || status=$?

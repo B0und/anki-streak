@@ -1,0 +1,84 @@
+namespace streak.android
+
+extern service Relay {
+    fn current(host: u64, generation: u64) -> bool = "streak_current"
+    fn exchange(host: u64, generation: u64, deadline: i64, path: [u8], data: u64) -> u64 = "streak_exchange"
+    fn preview(host: u64, payload: u64, width: u32, height: u32) -> u64 = "streak_preview"
+}
+
+struct Transfers {
+    root: str
+    staged: streak.Staging
+}
+
+@export("Java_com_ankistreak_blood_Media_open")
+pub fn open_media(_env: u64, _host: u64, generation: u64, session: u64, root: u64) -> u64 {
+    provide { Android } {
+        let id = java_text(session)
+        let path = java_text(root)
+        if !streak.url_token(id) || !path.starts_with("/") { return 0 }
+        std.hot.box_new<Transfers>(Transfers {
+            root: move path, staged: streak.Staging { generation, session: move id }
+        })
+    }
+}
+
+@export("Java_com_ankistreak_blood_Media_close")
+pub fn close_media(_env: u64, _host: u64, handle: u64) {
+    let _ = std.hot.try_box_drop<Transfers>(handle)
+}
+
+fn live(host: u64, generation: u64, deadline: i64) -> bool needs { std.sys.Clock, Relay } {
+    Relay.current(host, generation) && std.sys.Clock.wall().ns / 1_000_000 < deadline
+}
+
+fn media_field(data: std.json.Value, key: str) -> str {
+    (data.get(key) ?? .Null).as_str() ?? ""
+}
+
+fn transfer(mut s: Transfers, host: u64, raw: u64) -> u64
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, Android, Artwork, Relay }
+{
+    let request = java_text(raw)
+    defer std.text.zeroize(mut request)
+    let .Ok(data) = try std.json.Value.parse(request) else { return 0 }
+    let generation = s.staged.generation
+    let deadline = (data.get("deadline") ?? .Null).as_i64() ?? 0
+    if media_field(data, "sessionId") != s.staged.session || !live(host, generation, deadline) { return 0 }
+    let kind = media_field(data, "kind")
+    if kind == "create" {
+        let .Some(reply) = s.staged.promote(s.root, media_field(data, "waiting"), media_field(data, "happy"),
+            |path: str| -> bool { file_kind(path) is .Dir },
+            || -> bool { live(host, generation, deadline) }) else { return 0 }
+        return java_output(reply)
+    }
+    let preview = kind == "preview"
+    if !preview && kind != "stage" { return 0 }
+    let token = media_field(data, if preview { "uploadToken" } else { "downloadToken" })
+    defer std.text.zeroize(mut token)
+    if token.len() != 43 || !streak.url_token(token) { return 0 }
+    let path = std.bytes.of_str("/v1/transfer/$token")
+    defer path.zeroize()
+    let png = if preview {
+        let bytes = Relay.preview(host, raw, streak.PREVIEW_WIDTH.to_u32(), streak.PREVIEW_HEIGHT.to_u32())
+        if bytes == 0 || Android.length(bytes) == 0 || Android.length(bytes) > 1024 * 1024 { return 0 }
+        bytes
+    } else { 0u64 }
+    if !live(host, generation, deadline) { return 0 }
+    let response = Relay.exchange(host, generation, deadline, path.view_of(), png)
+    if response == 0 || !live(host, generation, deadline) { return 0 }
+    if preview { return java_output("") }
+    let encoded = java_bytes(response)
+    defer encoded.zeroize()
+    let .Some(reply) = s.staged.stage(media_field(data, "asset"), encoded.view_of()) else { return 0 }
+    if !live(host, generation, deadline) { return 0 }
+    java_output(reply)
+}
+
+@export("Java_com_ankistreak_blood_Media_run")
+pub fn run_transfer(_env: u64, host: u64, handle: u64, raw: u64) -> u64 {
+    let .Some(state) = std.hot.try_box_take<Transfers>(handle) else { return 0 }
+    let result = provide { Android, Artwork, Relay, std.sys.Host } { transfer(mut state, host, raw) }
+    std.hot.box_put<Transfers>(handle, move state)
+    result
+}

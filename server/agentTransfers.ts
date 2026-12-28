@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 import { type Cause, Clock, Context, Deferred, Effect, Layer, Queue, Schedule, Schema, Stream } from 'effect';
 
-import { agentPolicy } from '../src/agentPolicy';
+import { agentPolicy } from './agentPolicy';
 
 export type TransferKind = 'portrait' | 'preview';
 

@@ -3,14 +3,6 @@
     "strict": true,
     "allowImportingTsExtensions": true,
     "noEmit": true,
-    "paths": {
-      "nsh": [
-        "./native-shell/.nsh/types/nsh/index.d.ts"
-      ],
-      "nsh/*": [
-        "./native-shell/.nsh/types/nsh/*.d.ts"
-      ]
-    },
     "noUncheckedIndexedAccess": true,
     "types": [
       "bun"
@@ -37,11 +29,7 @@
     "allowSyntheticDefaultImports": true
   },
   "include": [
-    "lingui.config.ts",
-    "src/**/*.ts",
-    "release/**/*.ts",
-    "tools/**/*.ts",
-    "desktop/*.ts",
-    ".maestro/**/*.ts"
+    "blood/web/build.ts",
+    "server/**/*.ts"
   ]
 }

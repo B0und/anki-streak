@@ -1,6 +1,6 @@
 import { Context, DateTime, Effect, Layer, Schema } from 'effect';
 
-import type { createdInvite, friendsBoard, googleChallenge, inviteLookup, inviteStatus, profileUpdate, streakReport } from '../src/friendsProtocol';
+import type { createdInvite, friendsBoard, googleChallenge, inviteLookup, inviteStatus, profileUpdate, streakReport } from './friendsProtocol';
 import { FriendsAuth, type FriendsAuthError } from './friendsAuth';
 import { FriendsRepository, type FriendsStoreError } from './friendsStore';
 

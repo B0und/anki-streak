@@ -1,0 +1,61 @@
+namespace streak.android
+
+extern service Artwork {
+    fn asset(host: u64, snapshot: bool, path: [u8]) -> u64 = "streak_asset"
+    fn kind(path: std.ffi.CStr) -> u32 = "streak_file_kind"
+}
+
+// Bionic's stat layout follows the app ABI even when Android's native
+// bridge reports a different host CPU. Keep mode inspection in that ABI.
+pub fn file_kind(path: str) -> std.sys.FileKind needs { Artwork } {
+    provide { std.mem.Arena } {
+        let .Ok(name) = try std.ffi.CStr.from_str(path) else { return .Other }
+        match Artwork.kind(name) { 1 => .Dir, 2 => .File, _ => .Other }
+    }
+}
+
+struct Art {
+    array: u64
+    pixels: Vec<u8>
+    w: u64
+    h: u64
+}
+
+// The APK provides built-ins and the app's private no-backup directory.
+// For saved characters reject links at each step below that directory.
+fn read_custom(host: u64, snapshot: bool, key: str) -> Vec<u8> needs { Android, Artwork, std.sys.Fs } {
+    let parts = key.split("/")
+    if parts.len() != 2 || !streak.custom_id(parts[0]) || (parts[1] != "waiting" && parts[1] != "happy") { return [] }
+    let root = java_text(Artwork.asset(host, snapshot, []))
+    if !root.starts_with("/") { return [] }
+    let base = std.path.join(root, "characters")
+    let entry = std.path.join(base, parts[0])
+    let file = std.path.join(entry, "${parts[1]}.rgba")
+    if file_kind(base) != .Dir || file_kind(entry) != .Dir || file_kind(file) != .File { return [] }
+    let .Ok(info) = try std.sys.Fs.lstat(file) else { return [] }
+    if info.len < 8 || info.len > 8 + 4 * streak.PORTRAIT_EDGE * streak.PORTRAIT_EDGE { return [] }
+    std.sys.Fs.read(file) ?? []
+}
+
+/// Built-ins and committed uploads have one format. The same validated
+/// bytes supply both Android's Canvas and the live WindowHost.
+fn artwork(host: u64, snapshot: bool, name: str) -> Option<Art> needs { Android, Artwork, std.sys.Fs } {
+    if name.is_empty() { return .None }
+    let custom = name.starts_with("custom-")
+    let raw = if custom { 0u64 } else { Artwork.asset(host, snapshot, std.bytes.of_str("${name}.rgba").view_of()) }
+    let data = if custom { read_custom(host, snapshot, name) } else { java_bytes(raw) }
+    if data.len() < 8 { return .None }
+    let limit = if custom { streak.PORTRAIT_EDGE } else { 512u64 }
+    let w = std.bytes.load_u32_le(data.view_of(), 0).to_u64()
+    let h = std.bytes.load_u32_le(data.view_of(), 4).to_u64()
+    if w == 0 || h == 0 || w > limit || h > limit || data.len() != 8 + w * h * 4 { return .None }
+    let array = if snapshot && custom { Android.bytes(data.view_of()) } else { raw }
+    .Some(Art { array, pixels: move data, w, h })
+}
+
+fn texture(activity: u64, handle: u64, slot: u32, name: str) -> u32
+    needs { Android, Artwork, ui.WindowHost, std.sys.Fs }
+{
+    let .Some(art) = artwork(activity, false, name) else { return 0 }
+    ui.WindowHost.image(handle, slot.to_u64(), art.pixels[8..art.pixels.len()], art.w, art.h).to_u32()
+}

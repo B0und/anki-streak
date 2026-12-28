@@ -4,11 +4,6 @@ extern service SampleFrame {
     fn transparent(host: u64) -> u64 = "streak_begin_transparent_frame"
 }
 
-struct PortraitAsset {
-    key: str
-    data: Vec<u8>
-}
-
 struct MediaQueue {
     jobs: std.sync.Channel<Operation>
     epoch: std.sync.Atomic<u64>
@@ -19,82 +14,32 @@ fn MediaQueue.cancel(q: MediaQueue) {
     let _ = q.jobs.try_send(Operation { request: streak.Request { op: "dropMedia" }, generation })
 }
 
-struct Staging {
-    generation: u64 = 0
-    session: str = ""
-    assets: Vec<PortraitAsset> = []
-}
-
-fn Staging.find(s: Staging, key: str) -> Option<u64> {
-    for i in 0..s.assets.len() {
-        if s.assets[i].key == key { return .Some(i) }
-    }
-    .None
-}
-
 fn media_field(data: std.json.Value, key: str) -> str {
     (data.get(key) ?? .Null).as_str() ?? ""
 }
 
 fn transfer_id(key: str, length: u64) -> bool {
-    key.len() == length && identifier(key) && !key.contains(".")
+    key.len() == length && streak.url_token(key)
 }
 
 fn live(q: MediaQueue, generation: u64, deadline: i64) -> bool needs { std.sys.Clock } {
     q.epoch.load(.Acquire) == generation && deadline > std.sys.Clock.wall().ns / 1_000_000
 }
 
-fn stage_portrait(mut staging: Staging, q: MediaQueue, origin: str, data: std.json.Value, deadline: i64)
+fn stage_portrait(mut staging: streak.Staging, q: MediaQueue, origin: str, data: std.json.Value, deadline: i64)
     -> Option<str> needs { std.sys.Clock, std.sys.Process }
 {
     let key = media_field(data, "asset")
     let token = media_field(data, "downloadToken")
-    if !transfer_id(key, 32) || !transfer_id(token, 43) || staging.assets.len() >= 4
-        || staging.find(key).is_some() { return .None }
+    if !transfer_id(key, 32) || !transfer_id(token, 43) { return .None }
     let config = "url = \"$origin/v1/transfer/$token\"\n"
     defer std.text.zeroize(mut config)
     let reply = curl(origin, config, q.epoch, staging.generation, 45, streak.PORTRAIT_BYTES, deadline)
     defer reply.body.zeroize()
     if reply.status != 200 || !live(q, staging.generation, deadline) { return .None }
-    let .Some(image) = streak.decode_portrait(reply.body.view_of()) else { return .None }
+    let result = staging.stage(key, reply.body.view_of())
     if !live(q, staging.generation, deadline) { return .None }
-    let size = "{\"width\":${image.width},\"height\":${image.height}}"
-    staging.assets.push(PortraitAsset { key, data: move image.data })
-    .Some(size)
-}
-
-fn random_suffix() -> str needs { std.sys.Random } {
-    let bytes = std.sys.Random.bytes(16) catch { std.os.Errno { .. } => return "" }
-    std.enc.hex_str(bytes.view_of())
-}
-
-fn promote(mut staging: Staging, q: MediaQueue, config: str, data: std.json.Value, deadline: i64)
-    -> Option<str> needs { std.sys.Fs, std.sys.Random, std.sys.Clock }
-{
-    let waiting = media_field(data, "waiting")
-    let happy = media_field(data, "happy")
-    let .Some(a) = staging.find(waiting) else { return .None }
-    let .Some(b) = staging.find(happy) else { return .None }
-    let suffix = random_suffix()
-    if suffix.is_empty() || !live(q, staging.generation, deadline) { return .None }
-    let base = std.path.join(config, "characters")
-    if !directory(base) { std.sys.Fs.create_dir_mode(base, 0o700u32) catch { std.sys.IoError { .. } => return .None } }
-    let id = "custom-$suffix"
-    let path = std.path.join(base, id)
-    if std.sys.Fs.exists(path) ?? true { return .None }
-    let temp = std.path.join(base, ".new-$suffix")
-    std.sys.Fs.create_dir_mode(temp, 0o700u32) catch { std.sys.IoError { .. } => return .None }
-    defer { std.sys.Fs.remove_tree(temp) ?? () }
-    std.sys.Fs.write(std.path.join(temp, "waiting.rgba"), staging.assets[a].data) catch { std.sys.IoError { .. } => return .None }
-    std.sys.Fs.write(std.path.join(temp, "happy.rgba"), staging.assets[b].data) catch { std.sys.IoError { .. } => return .None }
-    if !live(q, staging.generation, deadline) { return .None }
-    std.sys.Fs.rename(temp, path) catch { std.sys.IoError { .. } => return .None }
-    if !(try std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(base))).is_ok() || !live(q, staging.generation, deadline) {
-        std.sys.Fs.remove_tree(path) ?? ()
-        return .None
-    }
-    staging.assets.retain(|image: PortraitAsset| -> bool { image.key != waiting && image.key != happy })
-    .Some("{\"id\":\"$id\"}")
+    move result
 }
 
 // The sample owns a headless surface and a new shared model. Nothing from the
@@ -131,7 +76,7 @@ fn capture_sample(art: str, config: str, payload: str) -> str
     if media_field(data, "kind") != "preview" { return "" }
     let deadline = (data.get("deadline") ?? .Null).as_i64() ?? 0
     if deadline <= std.sys.Clock.wall().ns / 1_000_000 { return "" }
-    let suffix = random_suffix()
+    let suffix = streak.random_suffix()
     if suffix.is_empty() { return "" }
     let dir = std.path.join(config, ".preview-$suffix")
     std.sys.Fs.create_dir_mode(dir, 0o700u32) catch { std.sys.IoError { .. } => return "" }
@@ -159,7 +104,7 @@ fn preview(q: MediaQueue, job: Operation, origin: str, data: std.json.Value, dea
     .Some("")
 }
 
-fn media_reply(mut staging: Staging, q: MediaQueue, job: Operation, origin: str, config: str) -> ResultBody
+fn media_reply(mut staging: streak.Staging, q: MediaQueue, job: Operation, origin: str, config: str) -> ResultBody
     needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Clock }
 {
     let id = job.request.id
@@ -173,7 +118,11 @@ fn media_reply(mut staging: Staging, q: MediaQueue, job: Operation, origin: str,
     staging.session = move session
     let result: Option<str> = match media_field(data, "kind") {
         "stage" => stage_portrait(mut staging, q, origin, data, deadline)
-        "create" => promote(mut staging, q, config, data, deadline)
+        "create" => {
+            let generation = job.generation
+            staging.promote(config, media_field(data, "waiting"), media_field(data, "happy"),
+                |path: str| -> bool { directory(path) }, || -> bool { live(q, generation, deadline) })
+        }
         "preview" => preview(q, job, origin, data, deadline)
         _ => .None
     }
@@ -184,10 +133,10 @@ fn media_reply(mut staging: Staging, q: MediaQueue, job: Operation, origin: str,
 fn media_worker(q: MediaQueue, results: std.sync.Channel<ResultBody>, origin: str, config: str)
     needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Clock }
 {
-    let staging = Staging {}
+    let staging = streak.Staging {}
     loop {
         let job = q.jobs.recv() catch { std.sync.ChannelClosed {} => return }
-        if job.generation != staging.generation { staging = Staging { generation: job.generation } }
+        if job.generation != staging.generation { staging = streak.Staging { generation: job.generation } }
         if job.request.op == "dropMedia" { continue }
         defer std.text.zeroize(mut job.request.body)
         let result = media_reply(mut staging, q, job, origin, config)

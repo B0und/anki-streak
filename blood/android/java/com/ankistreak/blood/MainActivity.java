@@ -34,10 +34,24 @@ public final class MainActivity extends Activity {
         surface = new BloodView(this, BloodView.Blending.SRGB);
         surface.setId(R.id.blood);
         surface.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            public void onViewAttachedToWindow(View view) { host.attach(); }
+            public void onViewAttachedToWindow(View view) { host.attach(); deliverLink(); }
             public void onViewDetachedFromWindow(View view) { host.detach(); }
         });
         setContentView(surface);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (surface.isAttachedToWindow()) deliverLink();
+    }
+
+    private void deliverLink() {
+        Intent intent = getIntent();
+        if (!Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) return;
+        String link = intent.getDataString();
+        intent.setData(null);
+        if (link.length() <= 2048) host.event("invite", link);
     }
 
     @Override protected void onResume() {
@@ -65,8 +79,8 @@ public final class MainActivity extends Activity {
     boolean deliver(byte[] data) { return surface.postEvent(0, data); }
 
     // Invoked by the BloodView render thread.
-    void post(byte[] request) { host.post(request); }
-    byte[] texture(byte[] name, boolean full) { return Portraits.texture(this, name, full); }
+    void post(byte[] request, boolean read) { host.post(request, read); }
+    byte[] asset(byte[] name) throws java.io.IOException { return Snapshot.read(this, name); }
     void icons(boolean dark) { runOnUiThread(() -> surface.setDarkStatusBarIcons(dark)); }
 
     void open(String op, String body, Bundle options) {

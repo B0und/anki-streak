@@ -4,7 +4,7 @@ import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiMiddleware
 
 import {
   appSession, createdInvite, friendsBoard, friendsRoutes, googleChallenge, inviteLookup, inviteStatus, nonce, profileUpdate, streakReport, userId,
-} from '../src/friendsProtocol';
+} from './friendsProtocol';
 
 export class RateLimited extends Schema.TaggedError<RateLimited>()('RateLimited', {}, { httpApiStatus: 429 }) {}
 

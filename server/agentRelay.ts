@@ -24,8 +24,8 @@ import {
   type StartAssetArgs,
   type UpdateWidgetSettingsArgs,
   type WidgetPatch,
-} from '../src/agentProtocol';
-import { agentPolicy } from '../src/agentPolicy';
+} from './agentProtocol';
+import { agentPolicy } from './agentPolicy';
 import { transferPrefix, AgentTransfers, type TransferKind } from './agentTransfers';
 
 type Command = typeof phoneMessage.Type;

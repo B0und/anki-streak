@@ -7,7 +7,7 @@ import { getMigrations } from 'better-auth/db/migration';
 import { Clock, Effect, Option, Schema } from 'effect';
 import { type Kysely, sql } from 'kysely';
 
-import { agentPolicy } from '../src/agentPolicy';
+import { agentPolicy } from './agentPolicy';
 import { type AuthorizeRequest, renderConsent } from './agentConsent';
 
 const scopes = ['widget:read', 'widget:write', 'offline_access'];

@@ -4,7 +4,7 @@ namespace streak.web
 /// line per run. Keep each run's clip, alignment and original text offsets.
 priv fn append_lines(mut lines: Vec<ui.engine.TextRun>, run: ui.engine.TextRun, bytes: [u8]) {
     let box = std.simd.f32x4.to_array(run.rect)
-    let scale = ui.Font.sized(run.size_milli.to_f32() / 16.0, run.face).effective_scale()
+    let scale = ui.Font.sized(run.size_milli.to_f32() / 64.0, run.face).effective_scale()
     let metrics = ui.OutlineText {}
     let step = metrics.line * scale
     let size = run.byte_len.to_u64()

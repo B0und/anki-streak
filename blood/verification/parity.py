@@ -1,16 +1,6 @@
 #!/usr/bin/env python3
-"""Differential parity checks: Blood streak_core vs Rust crates/streak-core.
-
-Builds nothing. Build the two study_cli binaries first:
-
-  CARGO_BUILD_JOBS=1 cargo build --locked -p streak-core --example study_cli
-  (cd blood && blood build streak.cli.main -o ../target/blood/study_cli)
-
-Then run from the repository root:
-
-  python3 blood/verification/parity.py
-
-Paths can be overridden with STUDY_CLI_RUST and STUDY_CLI_BLOOD.
+"""Compare the two study CLIs. Run blood/verification/parity.sh from the repository root.
+STUDY_CLI_RUST and STUDY_CLI_BLOOD override the binary paths for an existing build.
 """
 import copy
 import json

@@ -97,6 +97,17 @@ fn save_profile(mut s: Model) {
     start_social(mut s, .Update, "PUT", "/v1/profile", body)
 }
 
+// A link may arrive before login or while the current account is loading.
+// Preview the issuer after the profile is ready. Only a tap can redeem it.
+fn open_invitation(mut s: Model, url: str) {
+    if !s.friends.social || (!url.starts_with(INVITE_PREFIX) && !url.starts_with(APP_INVITE_PREFIX)) { return }
+    let code = invite_code(url)
+    if code.is_empty() { return }
+    s.friends.pending = move code
+    if s.page is .Friends { load_board(mut s) }
+    else { navigate(mut s, .Friends) }
+}
+
 fn lookup_invite(mut s: Model, code: str, recover: bool) {
     if invite_code(code) != code || code.is_empty() {
         s.friends.failure = tr(s, "Check the invite link or code.", "Проверьте ссылку или код приглашения.")
@@ -201,6 +212,7 @@ fn accept_board(mut s: Model, op: FriendsOp, move board: Board) {
         }
     }
     s.friends.rankings = rank_board(board)
+    let ready = board.me.is_some()
     s.friends.board = .Some(move board)
     if (op is .Update && s.page is .Profile) || (!(op is .Board) && s.page is .Invite) {
         // Already have the current board. No extra GET required on return.
@@ -209,6 +221,12 @@ fn accept_board(mut s: Model, op: FriendsOp, move board: Board) {
         set_field(mut s, "")
         s.friends.preview = ""
         s.friends.code = ""
+    }
+    if ready && s.page is .Friends && !s.friends.pending.is_empty() {
+        let code = std.mem.replace(mut s.friends.pending, "")
+        enter(mut s, .Invite)
+        set_field(mut s, code)
+        lookup_invite(mut s, code, false)
     }
 }
 

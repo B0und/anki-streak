@@ -3,8 +3,8 @@ import { Option, Predicate, Schema } from 'effect';
 import { getResponse, http, HttpResponse } from 'msw';
 
 import { connectHarness } from './agent';
-import { agentRoutes } from '../../src/agentProtocol';
-import { appSession, createdInvite, friendsRoutes } from '../../src/friendsProtocol';
+import { agentRoutes } from '../agentProtocol';
+import { appSession, createdInvite, friendsRoutes } from '../friendsProtocol';
 import {
   createFriendsBackend, fixtureGoogleToken, fixtureIdentities, installGoogleFixtureFetch, type FixtureIdentity,
 } from './backend';

@@ -172,13 +172,21 @@ pub fn create(platform: Platform) -> Model {
     move m
 }
 
-pub fn restore_widget(platform: Platform, settings: str, clock: Clock, ru: bool, dark: bool) -> Model {
+@derive(std.Json)
+pub struct WidgetState {
+    pub settings: str
+    pub clock: Clock
+    pub dark: bool
+    pub ru: bool
+}
+
+pub fn restore_widget(platform: Platform, state: WidgetState) -> Model {
     let m = create(platform)
     m.widget_only = true
-    m.clock = clock.clone()
-    m.ru = ru
-    m.dark = dark
-    m.prefs = load_prefs("", settings)
+    m.clock = state.clock.clone()
+    m.ru = state.ru
+    m.dark = state.dark
+    m.prefs = load_prefs("", state.settings)
     sync_portraits(mut m)
     m.access = m.prefs.access.clone()
     restore_activity(mut m)

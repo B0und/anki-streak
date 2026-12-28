@@ -18,12 +18,12 @@ import javax.crypto.spec.GCMParameterSpec;
 
 /** No OAuth credentials or bearer tokens cross the JNI boundary. */
 final class Session {
-    private static final String ALIAS = "anki-streak-blood";
+    private static final String ALIAS = BuildConfig.DEBUG ? "anki-streak-blood" : "anki-streak-friends";
     private static final String KEYSTORE = "AndroidKeyStore";
     private final SharedPreferences store;
 
     Session(Context context) {
-        store = context.getSharedPreferences("account", Context.MODE_PRIVATE);
+        store = context.getSharedPreferences(BuildConfig.DEBUG ? "account" : "nsh-friends", Context.MODE_PRIVATE);
     }
 
     private SecretKey key() throws GeneralSecurityException, IOException {

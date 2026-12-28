@@ -7,7 +7,7 @@ description: Verify widget publication and launcher parity when changing AnkiDro
 
 When the app submits a widget snapshot, its artwork must reflect the review data, theme, and language current at that handoff. A slow render must never put old stats or the wrong character back on the launcher.
 
-Run `bun run check:widget-model` and the [AnkiDroid and launcher journeys](../../../docs/maestro-widget.md). Verify the launcher before opening the app, since opening it can trigger a refresh.
+Run `bun run tla verification/widget-refresh/WidgetRefresh.tla` and the [AnkiDroid](../../../.maestro/blood-review.yaml) and [launcher](../../../.maestro/blood-review-result.yaml) Maestro journeys. Verify the launcher before opening the app, since opening it can trigger a refresh.
 
 ## Coverage and code mapping
 
@@ -17,7 +17,7 @@ Replay failing model traces through the installed app where possible. Maestro ve
 
 ## Verify launcher parity
 
-For changes based on a screenshot, record the reference measurements before editing. After rendering, use the [screenshot comparison workflow](../../../docs/widget-screenshots.md) on the supplied reference and the Android capture. For each requested correction, report a measured result or point to the matching region in the comparison image. When a change depends on a glyph, capture every affected glyph variant.
+For changes based on a screenshot, record the reference measurements before editing. After rendering, run `blood run streak.screenshot.main -- compare` on the supplied reference and the Android capture. For each requested correction, report a measured result or point to the matching region in the comparison image. When a change depends on a glyph, capture every affected glyph variant.
 
 1. Pin one Compact and one Tall widget. At 0% transparency, reopen the Widget screen to reset the face to today's mood. Capture each size on the launcher and in the app.
 2. Compare the widget crops at the same scale. Confirm the stats, palette, and spacing match for each size. Check the full head and visible headroom for every character in both Waiting and Happy.

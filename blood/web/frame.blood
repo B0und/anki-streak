@@ -1,4 +1,4 @@
-/// Blood ui.web ABI based on tools/ui-preview/frame.blood (see LICENSE-Blood).
+/// Blood ui.web ABI based on upstream tools/ui-preview/frame.blood.
 namespace streak.web
 
 priv struct State {
@@ -83,22 +83,14 @@ pub fn step_surface(
     ui.web.write_header(h, mut header)
 }
 
-@derive(std.Json)
-priv struct WidgetState {
-    settings: str
-    clock: streak.Clock
-    dark: bool
-    ru: bool
-}
-
 @export("streak_event")
 pub fn streak_event(handle: u64, widget: bool, data: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     if widget {
         // A separate display must never overwrite the main tab's preferences.
-        let w = std.json.decode_bytes<WidgetState>(data) catch { _ => return false }
-        s.model = streak.restore_widget(.Web, w.settings, w.clock, w.ru, w.dark)
+        let .Ok(w) = try std.json.decode_bytes<streak.WidgetState>(data) else { return false }
+        s.model = streak.restore_widget(.Web, w)
         s.surface.win.invalidate()
         return true
     }

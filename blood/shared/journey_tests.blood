@@ -1,0 +1,170 @@
+namespace streak
+
+priv const NATIVE_PLATFORMS: [Platform; 2] = [.Android, .Linux]
+
+priv fn user(mut app: Model, move action: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    ui.App.on(mut app, action, mut cmds)
+}
+
+priv fn reply(mut app: Model, id: u64, body: str, status: i64 = 200) {
+    let data = "{\"event\":\"reply\",\"id\":$id,\"status\":$status,\"body\":${std.json.encode(body)}}"
+    user(mut app, .Host(data))
+}
+
+test "both clients keep new reads authoritative after an edit, discard or undo" {
+    for platform in NATIVE_PLATFORMS {
+        let app = create(platform)
+        user(mut app, .Host("{\"event\":\"start\",\"clock\":{\"at\":12345}}"))
+        let old = app.read.id
+        assert old > 0 && app.read.phase is .Decks
+        let previous = app.prefs.reviewTarget
+        user(mut app, .Go(.Settings))
+        user(mut app, .Go(.Goals))
+        user(mut app, .GoalText(0, "48"))
+        user(mut app, .Back)
+        assert app.discard == .Some(.Settings) && app.prefs.reviewTarget == previous
+        user(mut app, .Discard)
+        assert app.page is .Settings && app.prefs.reviewTarget == previous
+        user(mut app, .Go(.Goals))
+        user(mut app, .GoalText(0, "48"))
+        user(mut app, .Submit)
+        assert app.prefs.reviewTarget == 48 && app.page is .Settings
+        let saved = app.read.id
+        assert saved > old
+        user(mut app, .Undo)
+        let active = app.read.id
+        assert active > saved && app.prefs.reviewTarget == previous
+        user(mut app, .Host("{\"event\":\"reply\",\"clock\":{\"at\":56789},\"id\":$saved,\"error\":\"offline\"}"))
+        assert app.read.id == active && app.status is .Reading && app.clock.at == 12345
+        assert app.undo.is_none()
+    }
+}
+
+test "both clients render the character picker at full portrait height" {
+    for platform in NATIVE_PLATFORMS {
+        let app = create(platform)
+        let phone = platform is .Android
+        let w = if phone { 360.0f32 } else { 830.0f32 }
+        let h = if phone { 760.0f32 } else { 635.0f32 }
+        let scene = ui.Scene.open<Msg>(1024, w, h)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut app, Msg.Go(.Widget))
+        let _ = scene.step(app, mut window, ui.OutlineText {})
+        ui.dispatch(mut scene, mut app, Msg.Go(.Characters))
+        let _ = scene.step(app, mut window, ui.OutlineText {})
+        assert app.page is .Characters
+        let images = window.core.fb.images
+        assert images.len() >= 2
+        let miku = std.simd.f32x4.to_array(images[0].rect)
+        let next = std.simd.f32x4.to_array(images[1].rect)
+        assert miku[3] >= 111.9 && miku[3] <= 120.1
+        assert std.f32.abs(miku[3] - next[3]) <= 8.1
+        ui.dispatch(mut scene, mut app, Msg.Set(.Character(2)))
+        assert app.prefs.character == "emilia"
+        ui.dispatch(mut scene, mut app, Msg.Set(.Character(0)))
+        assert app.prefs.character == "miku"
+    }
+}
+
+test "the compact widget preserves the count, caption and localized streak in scene order" {
+    for platform in NATIVE_PLATFORMS {
+        let app = create(platform)
+        app.widget_only = true
+        app.preview_face = .Some(true)
+        let scene = ui.Scene.open<Msg>(256, 360.0, 120.0)
+        scene.prefer(.Instant)
+        let window = ui.Window.headless(.Dark)
+        for locale in 1..3u64 {
+            ui.dispatch(mut scene, mut app, Msg.Set(.Language(locale)))
+            let _ = scene.step(app, mut window, ui.OutlineText {})
+            let fb = window.core.fb
+            let bytes: [u8] = if fb.text.len() > 0 { fb.text.view_of() } else { scene.slab.v.decl.bytes.view_of() }
+            let lines: Vec<str> = []
+            let bottom = 0.0f32
+            for run in fb.runs {
+                let box = std.simd.f32x4.to_array(run.rect)
+                assert box[1] >= bottom - 0.01 && box[1] + box[3] <= 120.1
+                bottom = box[1] + box[3]
+                let at = run.byte_off.to_u64()
+                lines.push(std.text.from_utf8_slice(bytes[at..(at + run.byte_len.to_u64())]) ?? "")
+            }
+            assert lines.len() == 3 && lines[0] == "12"
+            if locale == 1 {
+                assert lines[1] == "cards today" && lines[2] == "5-day streak"
+            } else {
+                assert lines[1] == "карт сегодня" && lines[2] == "5 дней подряд"
+                assert streak_label(app, 1) == "1 день подряд"
+                assert streak_label(app, 4) == "4 дня подряд"
+                assert streak_label(app, 11) == "11 дней подряд"
+                assert streak_label(app, 22) == "22 дня подряд"
+            }
+        }
+        ui.dispatch(mut scene, mut app, Msg.Set(.Layout(1)))
+        let _ = scene.step(app, mut window, ui.OutlineText {})
+        assert window.core.fb.runs.len() == 2
+    }
+}
+
+priv const BOARD: str = "{\"asOf\":12345,\"me\":{\"name\":\"Alice\",\"sharing\":false,\"report\":null},\"friends\":[]}"
+
+test "invites survive sign-in, preview the issuer, and require explicit acceptance of the same code" {
+    for platform in NATIVE_PLATFORMS {
+        let app = create(platform)
+        user(mut app, .Host("{\"event\":\"start\",\"social\":true,\"clock\":{\"at\":12345}}"))
+        user(mut app, .Host("{\"event\":\"invite\",\"trigger\":\"https://invalid/anki-streak/invite/abcdefghijklmnopqrstuv\"}"))
+        assert app.page is .Home
+        user(mut app, .Host("{\"event\":\"invite\",\"trigger\":\"${INVITE_PREFIX}abcdefghijklmnopqrstuv\"}"))
+        assert app.page is .Friends && app.friends.op is .Idle
+        user(mut app, .Social(.SignIn))
+        let id = app.friends.id
+        reply(mut app, id, "{\"nonce\":\"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ\",\"webClientId\":\"client\"}")
+        assert app.friends.op is .Credential
+        let credential = app.friends.id
+        reply(mut app, credential, "")
+        assert app.friends.op is .Board
+        let load = app.friends.id
+        reply(mut app, load, BOARD)
+        assert app.page is .Invite && app.friends.op is .Preview
+        let preview = app.friends.id
+        reply(mut app, preview, "{\"name\":\"Bob\"}")
+        assert app.friends.preview == "Bob" && app.friends.op is .Idle
+        user(mut app, .Text("abcdefghijklmnopqrstuX"))
+        user(mut app, .Social(.Accept))
+        assert app.friends.op is .Idle && app.friends.preview.is_empty()
+        user(mut app, .Submit)
+        let updated = app.friends.id
+        reply(mut app, updated, "{\"name\":\"Chris\"}")
+        user(mut app, .Social(.Accept))
+        assert app.friends.op is .Accept
+        let accept = app.friends.id
+        reply(mut app, accept, "", 503)
+        assert app.friends.op is .Recover
+        let retry = app.friends.id
+        reply(mut app, retry, BOARD)
+        assert app.page is .Friends && app.friends.op is .Idle
+    }
+}
+
+test "stale Agent decisions and late poll results cannot reactivate a paused session" {
+    for platform in NATIVE_PLATFORMS {
+        let app = create(platform)
+        user(mut app, .Host("{\"event\":\"start\",\"social\":true,\"account\":true,\"clock\":{\"at\":1000}}"))
+        user(mut app, .Agent(.Connect))
+        let connect = app.agent.id
+        reply(mut app, connect, "{\"sessionId\":\"session\",\"code\":\"pair\"}")
+        assert app.agent.phase is .Waiting
+        let poll = app.agent.id
+        reply(mut app, poll, "{\"requestId\":\"approvedemo\",\"kind\":\"approve\",\"client\":\"Test\",\"deadline\":11000}")
+        assert app.agent.phase is .Approval
+        user(mut app, .Agent(.Decide(poll - 1, true)))
+        assert app.agent.phase is .Approval
+        user(mut app, .Agent(.Decide(poll, true)))
+        assert app.agent.phase is .Granting
+        let pending = app.agent.id
+        user(mut app, .Host("{\"event\":\"pause\"}"))
+        reply(mut app, pending, "")
+        assert app.agent.phase is .Ended && app.agent.session.is_empty() && app.agent.code.is_empty()
+    }
+}

@@ -12,11 +12,16 @@ pub struct Portrait {
 }
 
 pub fn decode_portrait(src: [u8]) -> Option<Portrait> {
+    read_portrait(src, 64, 2048)
+}
+
+fn read_portrait(src: [u8], min_edge: u64, max_edge: u64) -> Option<Portrait> {
     if src.is_empty() || src.len() > PORTRAIT_BYTES { return .None }
     let caps = image.Caps { max_pixels: 2048 * 2048 }
     let .Some(header) = image.probe(src, caps) else { return .None }
     if !(header.format is .Png || header.format is .Jpeg || header.format is .Webp)
-        || header.w < 64 || header.h < 64 || header.w > 2048 || header.h > 2048 { return .None }
+        || header.w.to_u64() < min_edge || header.h.to_u64() < min_edge
+        || header.w.to_u64() > max_edge || header.h.to_u64() > max_edge { return .None }
     let .Ok(source) = try image.decode(src, caps) else { return .None }
     if source.w != header.w || source.h != header.h { return .None }
     let w = source.w.to_u64()

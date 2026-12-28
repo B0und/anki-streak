@@ -1,0 +1,45 @@
+namespace streak.screenshot
+
+/// Bloodshot's visual check, adapted to arbitrary screenshot sizes. A partial
+/// tile on either edge counts only its own pixels. The baseline is the PNG.
+const TILE: u64 = 30
+
+@budget(max_heap_allocs: 0)
+fn moments(src: image.Image, left: u64, top: u64) -> [u8; 8] {
+    let right = std.num.min(left + TILE, src.w.to_u64())
+    let bottom = std.num.min(top + TILE, src.h.to_u64())
+    let n = (right - left) * (bottom - top)
+    let sum = [0u64; 4]
+    let squares = [0u64; 4]
+    for y in top..bottom {
+        for x in left..right {
+            let at = (y * src.w.to_u64() + x) * 4
+            for c in 0..4 {
+                let v = src.pixels[at + c].to_u64()
+                sum[c] += v
+                squares[c] += v * v
+            }
+        }
+    }
+    let stats = [0u8; 8]
+    for c in 0..4 {
+        let sigma = std.f64.sqrt((squares[c] * n - sum[c] * sum[c]).to_f64()) / n.to_f64()
+        stats[c] = ((sum[c] + n / 2) / n).to_u8()
+        stats[4 + c] = (sigma + 0.5).to_u8()
+    }
+    stats
+}
+
+@budget(max_heap_allocs: 0)
+fn first_changed_tile(reference: image.Image, actual: image.Image) -> Option<(u64, u64)> {
+    for y in 0..((reference.h.to_u64() + TILE - 1) / TILE) {
+        for x in 0..((reference.w.to_u64() + TILE - 1) / TILE) {
+            let a = moments(reference, x * TILE, y * TILE)
+            let b = moments(actual, x * TILE, y * TILE)
+            for i in 0..8 {
+                if delta(a[i], b[i]) > 1 { return .Some((x, y)) }
+            }
+        }
+    }
+    .None
+}

@@ -105,7 +105,7 @@ export async function connectHarness(origin: string, pairingCode: string) {
     equal(upload.status, 'upload');
     ok(upload.uploadUrl && upload.asset);
     equal(new URL(upload.uploadUrl).origin, origin);
-    const file = Bun.file(`modules/anki-activity/android/src/main/res/drawable-nodpi/roxy_${mood}.webp`);
+    const file = Bun.file(`assets/portraits/roxy_${mood}.webp`);
     ok(file.size > 32_768);
     const put = await fetch(upload.uploadUrl, { method: 'PUT', body: await file.arrayBuffer() });
     equal(put.ok, true, 'Portrait upload');

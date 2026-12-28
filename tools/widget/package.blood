@@ -1,0 +1,10 @@
+Package {
+    name: "streak_screenshot"
+    version: "0.1.0"
+    entry: "streak.screenshot.main"
+    deps: [
+        Dep { name: "image", source: .Blood }
+        Dep { name: "color", source: .Blood }
+    ]
+    caps: [.Env, .Fs, .Stdio]
+}

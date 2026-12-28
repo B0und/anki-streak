@@ -1,0 +1,7 @@
+Package {
+    name: "streak_linux_tests"
+    version: "0.1.0"
+    test_deps: [Dep { name: "image", source: .Blood }]
+    caps: []
+    test_caps: [.Fs, .Clock, .Stdio, .Env, .Process]
+}

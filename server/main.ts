@@ -3,7 +3,7 @@ import { BunHttpServer, BunRuntime } from '@effect/platform-bun';
 import { Config, Effect, Layer, Redacted, Schema } from 'effect';
 import { HttpRouter } from 'effect/http';
 
-import { agentPolicy } from '../src/agentPolicy';
+import { agentPolicy } from './agentPolicy';
 import { makeFriendsServer } from './friendsServer';
 
 class InvalidLeaderboardUrl extends Schema.TaggedError<InvalidLeaderboardUrl>()('InvalidLeaderboardUrl', {

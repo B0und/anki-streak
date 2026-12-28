@@ -58,6 +58,7 @@ fn enter(mut s: Model, to: Page) {
     if to is .Interval { s.parent = .Celebrations }
     if to is .Celebrations { s.parent = .Settings }
     if to is .Characters { s.portrait_page = 0 }
+    if !(to is .Friends || to is .Profile) { s.friends.pending = "" }
     s.page = to
     s.discard = .None
     s.selected_day = .None
@@ -99,7 +100,7 @@ pub fn can_back(s: Model) -> bool {
 
 fn back(mut s: Model) {
     if !(s.friends.confirm is .None) { s.friends.confirm = .None }
-    else if s.discard.is_some() { s.discard = .None }
+    else if s.discard.is_some() { s.discard = .None; s.friends.pending = "" }
     else if s.selected_day.is_some() { s.selected_day = .None }
     else if !top_level(s.page) {
         let parent = s.parent

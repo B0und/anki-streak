@@ -12,14 +12,24 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
 /** Optional AnkiDroid foreground transition signal. No node access, screen
  * content, event text or package history is requested or stored. */
-public final class ReviewEvents extends AccessibilityService {
+public class ReviewEvents extends AccessibilityService {
+    static { System.loadLibrary("streak"); }
+
+    private static native int connected();
+    private static native int windowChanged(int previous, boolean anki);
+    private static native int screenOff(int previous);
+    private static native int delayMillis(int signal);
+    private static native byte[] trigger(int signal);
+
+    private int signal;
     private final Handler timer = new Handler(Looper.getMainLooper());
-    private boolean reviewing;
-    private final Runnable leaving = () -> Platform.refresh(this, "reviewed", () -> {});
+    private final Runnable refresh = () -> Platform.refresh(this, new String(trigger(signal), UTF_8), () -> {});
     private final BroadcastReceiver screen = new BroadcastReceiver() {
-        @Override public void onReceive(Context context, Intent intent) { foreground(false); }
+        @Override public void onReceive(Context context, Intent intent) { schedule(screenOff(signal)); }
     };
 
     @Override public void onCreate() {
@@ -31,35 +41,36 @@ public final class ReviewEvents extends AccessibilityService {
 
     @Override protected void onServiceConnected() {
         super.onServiceConnected();
-        reviewing = false;
-        timer.removeCallbacks(leaving);
-        Platform.refresh(this, "reconnect", () -> {});
+        schedule(connected());
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || event.getPackageName() == null) return;
         String name = event.getPackageName().toString();
         if (name.isEmpty() || "com.android.systemui".equals(name)) return;
-        if (reviewing && !Provider.ANKI.equals(name)) {
+        boolean anki = Provider.ANKI.equals(name);
+        int next = windowChanged(signal, anki);
+        if (next != 0 && !anki) {
             for (InputMethodInfo ime : getSystemService(InputMethodManager.class).getEnabledInputMethodList()) {
                 if (ime.getPackageName().equals(name)) return;
             }
         }
-        foreground(Provider.ANKI.equals(name));
+        schedule(next);
     }
 
-    private void foreground(boolean next) {
-        if (next == reviewing) return;
-        reviewing = next;
-        timer.removeCallbacks(leaving);
-        if (next) Platform.refresh(this, "reviewed", () -> {});
-        else timer.postDelayed(leaving, 500);
+    private void schedule(int next) {
+        if (next == 0) return;
+        timer.removeCallbacks(refresh);
+        signal = next;
+        int delay = delayMillis(next);
+        if (delay == 0) refresh.run();
+        else timer.postDelayed(refresh, delay);
     }
 
     @Override public void onInterrupt() {}
 
     @Override public void onDestroy() {
-        timer.removeCallbacks(leaving);
+        timer.removeCallbacks(refresh);
         unregisterReceiver(screen);
         super.onDestroy();
     }

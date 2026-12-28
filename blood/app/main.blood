@@ -254,6 +254,14 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
             d.reply(move response)
             continue
         }
+        // A static picker capture must precede the headless host's scripted
+        // Tab and Space events, which would navigate back to Today.
+        if headless && action == "show" && has_flag("--characters") {
+            d.dispatch(.Go(.Characters))
+            d.main.bind(mut d.model, d.config)
+            d.main.frame(d.model)
+            break
+        }
         if !headless && !d.widget.sync(d.model.prefs, d.art) {
             if !d.main.window.is_open() { return 1 }
             d.dispatch(.Pin)

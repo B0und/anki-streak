@@ -23,7 +23,7 @@ case "${1:-}" in
     [[ $expected =~ ^[0-9a-f]{40}$ ]]
     work=$(mktemp -d)
     trap 'rm -rf -- "$work"' EXIT
-    git archive "$revision" server src package.json bun.lock release/Dockerfile | tar -xf - -C "$work"
+    git archive "$revision" server package.json bun.lock release/Dockerfile | tar -xf - -C "$work"
     (cd "$work" && bun build server/main.ts --target=bun --packages=external --outfile=main.js)
     cp "$work/release/Dockerfile" "$work/"
     tar -C "$work" -cf - Dockerfile main.js package.json bun.lock |

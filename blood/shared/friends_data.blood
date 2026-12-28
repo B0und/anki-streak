@@ -6,12 +6,12 @@ const INVITE_PREFIX: str = "https://calendar.unbound-dev.com/anki-streak/invite/
 const STALE_SCORE_MS: i64 = 48 * 60 * 60_000
 
 @derive(std.Json)
-struct HttpRequest {
-    path: str
-    method: str
-    body: str = ""
-    sessionId: str = ""
-    auth: bool = true
+pub struct HttpRequest {
+    pub path: str
+    pub method: str
+    pub body: str = ""
+    pub sessionId: str = ""
+    pub auth: bool = true
 }
 
 fn api(mut s: Model, call: HttpRequest) -> u64 {
@@ -83,14 +83,16 @@ fn parse_board(text: str) -> Option<Board> {
     .Some(move board)
 }
 
+const APP_INVITE_PREFIX: str = "ankistreak:///anki-streak/invite/"
+
 fn invite_code(value: str) -> str {
     let input = value.trim()
     let code = input.clone()
-    if input.starts_with(INVITE_PREFIX) || input.starts_with("ankistreak:") {
+    if input.starts_with(INVITE_PREFIX) || input.starts_with(APP_INVITE_PREFIX) {
         let path = input.split("?")[0].split("#")[0]
         let parts = path.split("/")
         code = parts[parts.len() - 1].clone()
-        if input.starts_with(INVITE_PREFIX) && path != "$INVITE_PREFIX$code" { return "" }
+        if path != "$INVITE_PREFIX$code" && path != "$APP_INVITE_PREFIX$code" { return "" }
     }
     if code.len() == 22 && url_token(code) { code } else { "" }
 }
@@ -166,6 +168,7 @@ struct Friends {
     rankings: Vec<Ranking> = []
     sharing: bool = false
     profile: str = ""
+    pending: str = ""
     created: str = ""
     code: str = ""
     preview: str = ""

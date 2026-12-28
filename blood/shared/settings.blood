@@ -157,7 +157,7 @@ fn pin_widget(mut s: Model) {
             let bounds = selected_bounds(s, candidates(s))
             let w = std.f32.round(bounds.width).to_i64()
             let h = std.f32.round(bounds.height).to_i64()
-            emit(mut s, "pin", "{\"size\":\"$size\",\"width\":$w,\"height\":$h}")
+            emit(mut s, "pin", "{\"size\":\"$size\",\"width\":$w,\"height\":$h,\"budget\":800000}")
         }
         .Linux => {
             s.prefs.pinned = !s.prefs.pinned

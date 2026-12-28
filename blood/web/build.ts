@@ -11,8 +11,8 @@ const wasm = resolve(out, "surface.wasm");
 const blood = process.env.BLOOD || "blood";
 
 await mkdir(out, { recursive: true });
-await $`${blood} pkg fetch`.cwd(workspace);
-await $`${blood} build streak_web --emit cdylib --target wasm32-unknown-unknown -o ${wasm}`.cwd(workspace);
+await $`${blood} pkg fetch`.cwd(root);
+await $`${blood} build streak_web --emit cdylib --target wasm32-unknown-unknown -o ${wasm}`.cwd(root);
 const module = await WebAssembly.compile(await Bun.file(wasm).arrayBuffer());
 if (WebAssembly.Module.imports(module).length) throw new Error("Unexpected imports in Blood web module");
 
@@ -20,7 +20,7 @@ if (WebAssembly.Module.imports(module).length) throw new Error("Unexpected impor
 const xdg = process.env.XDG_CACHE_HOME;
 const cache = process.env.BLOOD_CACHE_DIR || resolve(xdg && isAbsolute(xdg) ? xdg : resolve(homedir(), ".cache"), "blood");
 const packages = process.env.BLOOD_PKG_CACHE || resolve(cache, "v1/pkgs");
-const lock = await readFile(resolve(workspace, "package.lock"), "utf8");
+const lock = await readFile(resolve(root, "package.lock"), "utf8");
 function dependency(name: string) {
   const block = lock.split("LockedDep {").find((item) => item.includes(`name: "${name}"`));
   const hash = block?.match(/hash: "blake3:([0-9a-f]{64})"/)?.[1];
@@ -85,16 +85,15 @@ await stage("render.js", [
     ink.font = (FACES`],
 ]);
 
-for (const name of ["index.html", "bridge.js", "service.js", "notify.js", "LICENSE-Blood"]) {
+for (const name of ["index.html", "bridge.js", "service.js", "notify.js"]) {
   await copyFile(resolve(here, name), resolve(out, name));
 }
 await copyFile(resolve(root, "assets/app-icon.png"), resolve(out, "icon.png"));
-await copyFile(resolve(workspace, "LICENSE-LUCIDE"), resolve(out, "LICENSE-LUCIDE"));
 await mkdir(resolve(out, "fonts"), { recursive: true });
-for (const name of ["Roboto-Regular.ttf", "Roboto-Bold.ttf", "OFL.txt"]) {
+for (const name of ["Roboto-Regular.ttf", "Roboto-Bold.ttf"]) {
   await copyFile(resolve(workspace, "fonts", name), resolve(out, "fonts", name));
 }
-const art = resolve(root, "modules/anki-activity/android/src/main/res/drawable-nodpi");
+const art = resolve(root, "assets/portraits");
 await mkdir(resolve(out, "art"), { recursive: true });
 for (const name of await readdir(art)) {
   if (name.endsWith(".webp")) await copyFile(resolve(art, name), resolve(out, "art", name));

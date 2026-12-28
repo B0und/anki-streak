@@ -10,6 +10,9 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.DataInputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 
 /** Platform drawing calls for Blood's already laid-out widget frame. */
@@ -19,8 +22,6 @@ final class Snapshot {
     private final Context app;
     private final Canvas canvas;
     private final Paint brush = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-
-    private boolean missing;
 
     Snapshot(Context app, float width, float height, int budget) {
         // Bound memory for large/resizable launchers. Preserve the logical dp viewport.
@@ -39,11 +40,11 @@ final class Snapshot {
 
     native boolean paint(byte[] model, float width, float height, boolean sample);
 
-    static byte[] preview(Context app, String request, int width, int height) throws IOException {
+    static byte[] preview(Context app, byte[] request, int width, int height) throws IOException {
         if (width <= 0 || height <= 0 || width > 1024 || height > 1024) throw new IOException();
         Snapshot frame = new Snapshot(app, width, height, 2f);
         try {
-            if (!frame.paint(request.getBytes(StandardCharsets.UTF_8), width, height, true) || frame.missing)
+            if (!frame.paint(request, width, height, true))
                 throw new IOException();
             ByteArrayOutputStream png = new ByteArrayOutputStream();
             if (!frame.bitmap.compress(Bitmap.CompressFormat.PNG, 100, png) ||
@@ -77,13 +78,24 @@ final class Snapshot {
         }
     }
 
-    void image(float x, float y, float w, float h, float alpha, byte[] name) {
-        Portraits.Image source = Portraits.read(app, name);
-        if (source == null) {
-            missing = true;
-            return;
+    static byte[] read(Context app, byte[] raw) throws IOException {
+        if (raw.length == 0) return app.getNoBackupFilesDir().getAbsolutePath().getBytes(StandardCharsets.UTF_8);
+        try (DataInputStream asset = new DataInputStream(app.getAssets().open(new String(raw, StandardCharsets.UTF_8)))) {
+            byte[] data = new byte[asset.available()];
+            asset.readFully(data);
+            return data;
         }
-        Bitmap image = source.bitmap();
+    }
+
+    byte[] asset(byte[] name) throws IOException { return read(app, name); }
+
+    void image(float x, float y, float w, float h, float alpha, byte[] data) {
+        ByteBuffer rgba = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+        int width = rgba.getInt(), height = rgba.getInt();
+        rgba.order(ByteOrder.BIG_ENDIAN);
+        int[] colors = new int[width * height];
+        for (int i = 0; i < colors.length; i++) colors[i] = Integer.rotateRight(rgba.getInt(), 8);
+        Bitmap image = Bitmap.createBitmap(colors, width, height, Bitmap.Config.ARGB_8888);
         try {
             brush.setAlpha(Math.round(alpha * 255));
             canvas.drawBitmap(image, null, new RectF(x, y, x + w, y + h), brush);

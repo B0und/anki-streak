@@ -17,7 +17,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.util.ArrayList;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,9 +26,11 @@ import java.util.Map;
 public class Widgets extends AppWidgetProvider {
     public static final class Compact extends Widgets {}
     public static final class Tall extends Widgets {}
+    private static final Class<?> COMPACT = BuildConfig.DEBUG
+        ? Compact.class : com.ankistreak.anime.AnkiStreakProvider.class;
 
     private static ComponentName component(Context context, String size) {
-        return new ComponentName(context, "tall".equals(size) ? Tall.class : Compact.class);
+        return new ComponentName(context, "tall".equals(size) ? Tall.class : COMPACT);
     }
 
     // Render on the same worker as widget updates. The launcher can show the
@@ -37,7 +39,7 @@ public class Widgets extends AppWidgetProvider {
         try {
             SizeF viewport = new SizeF(request.getInt("width"), request.getInt("height"));
             Bundle options = new Bundle();
-            options.putParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW, card(app, viewport, model, 800_000));
+            options.putParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW, card(app, viewport, model, request.getInt("budget")));
             return options;
         } catch (JSONException | RuntimeException unavailable) {
             Log.w("AnkiStreak", "Widget preview unavailable", unavailable);
@@ -66,63 +68,50 @@ public class Widgets extends AppWidgetProvider {
         Platform.redraw(context, result::finish);
     }
 
-    private record Bounds(int id, List<SizeF> sizes, SizeF current) {}
+    private static native byte[] layout(byte[] options);
 
-    private static void add(List<SizeF> sizes, SizeF size) {
-        if (size != null && size.getWidth() >= 1 && size.getWidth() <= 4096 &&
-            size.getHeight() >= 1 && size.getHeight() <= 4096 && !sizes.contains(size)) sizes.add(size);
+    private static JSONObject size(float width, float height) throws JSONException {
+        return new JSONObject().put("width", width).put("height", height);
     }
 
-    private static float distance(SizeF a, SizeF b) {
-        return Math.abs(a.getWidth() - b.getWidth()) + Math.abs(a.getHeight() - b.getHeight());
+    private static SizeF viewport(JSONArray sizes, int index) throws JSONException {
+        JSONObject size = sizes.getJSONObject(index);
+        return new SizeF((float)size.getDouble("width"), (float)size.getDouble("height"));
     }
 
-    private static List<Bounds> bounds(Context context) {
+    static JSONArray sizes(Context context) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
-        float density = context.getResources().getDisplayMetrics().density;
+        DisplayMetrics display = context.getResources().getDisplayMetrics();
         boolean wide = context.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
-        List<Bounds> result = new ArrayList<>();
-        for (Class<?> provider : new Class<?>[]{Compact.class, Tall.class}) {
+        JSONArray result = new JSONArray();
+        for (Class<?> provider : new Class<?>[]{COMPACT, Tall.class}) {
             for (int id : manager.getAppWidgetIds(new ComponentName(context, provider))) {
-                Bundle options = manager.getAppWidgetOptions(id);
-                SizeF portrait = new SizeF(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH),
-                    options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT));
-                SizeF landscape = new SizeF(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH),
-                    options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT));
-                List<SizeF> sizes = new ArrayList<>();
-                if (Build.VERSION.SDK_INT >= 31) {
-                    List<SizeF> exact = BundleCompat.getParcelableArrayList(options,
-                        AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF.class);
-                    if (exact != null && exact.size() <= 16) for (SizeF size : exact) add(sizes, size);
-                }
-                if (sizes.isEmpty()) {
-                    add(sizes, portrait);
-                    add(sizes, landscape);
-                }
-                if (sizes.isEmpty()) {
+                try {
+                    Bundle options = manager.getAppWidgetOptions(id);
+                    JSONArray sizes = new JSONArray();
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        List<SizeF> exact = BundleCompat.getParcelableArrayList(options,
+                            AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF.class);
+                        if (exact != null) for (SizeF s : exact) {
+                            if (s != null) sizes.put(size(s.getWidth(), s.getHeight()));
+                        }
+                    }
                     AppWidgetProviderInfo info = manager.getAppWidgetInfo(id);
-                    if (info != null) add(sizes, new SizeF(info.minWidth / density, info.minHeight / density));
-                    if (sizes.isEmpty()) continue;
+                    byte[] plan = layout(new JSONObject().put("id", id).put("landscape", wide)
+                        .put("pixels", (long)display.widthPixels * display.heightPixels).put("sizes", sizes)
+                        .put("portrait", size(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH),
+                            options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)))
+                        .put("rotated", size(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH),
+                            options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)))
+                        .put("fallback", info == null ? size(0, 0) : size(info.minWidth / display.density, info.minHeight / display.density))
+                        .toString().getBytes(StandardCharsets.UTF_8));
+                    if (plan != null) result.put(new JSONObject(new String(plan, StandardCharsets.UTF_8)));
+                } catch (JSONException | RuntimeException unavailable) {
+                    Log.w("AnkiStreak", "Widget dimensions unavailable", unavailable);
                 }
-                SizeF target = wide ? landscape : portrait;
-                SizeF current = sizes.get(0);
-                for (SizeF size : sizes) if (distance(size, target) < distance(current, target)) current = size;
-                result.add(new Bounds(id, sizes, current));
             }
         }
         return result;
-    }
-
-    static JSONArray sizes(Context context) throws JSONException {
-        JSONArray sizes = new JSONArray();
-        try {
-            for (Bounds b : bounds(context))
-                sizes.put(new JSONObject().put("id", b.id)
-                    .put("width", Math.round(b.current.getWidth())).put("height", Math.round(b.current.getHeight())));
-        } catch (RuntimeException unavailable) {
-            Log.w("AnkiStreak", "Widget dimensions unavailable", unavailable);
-        }
-        return sizes;
     }
 
     private static RemoteViews card(Context context, SizeF size, byte[] model, int budget) {
@@ -138,25 +127,27 @@ public class Widgets extends AppWidgetProvider {
 
     static void update(Context context, byte[] model) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
-        DisplayMetrics display = context.getResources().getDisplayMetrics();
-        // RemoteViews counts the sum of all supplied bitmap variants against
-        // the per-widget limit. Leave room for rounding on smaller screens.
-        int pixels = Math.min(1_600_000, display.widthPixels * display.heightPixels);
-        for (Bounds b : bounds(context)) {
+        JSONArray plans = sizes(context);
+        for (int i = 0; i < plans.length(); i++) {
             try {
-                int budget = pixels / b.sizes.size();
+                JSONObject plan = plans.getJSONObject(i);
+                JSONArray sizes = plan.getJSONArray("sizes");
+                int budget = plan.getInt("budget");
                 RemoteViews views;
-                if (b.sizes.size() == 1) {
-                    views = card(context, b.current, model, budget);
+                if (sizes.length() == 1) {
+                    views = card(context, viewport(sizes, 0), model, budget);
                 } else if (Build.VERSION.SDK_INT >= 31) {
                     Map<SizeF, RemoteViews> variants = new LinkedHashMap<>();
-                    for (SizeF size : b.sizes) variants.put(size, card(context, size, model, budget));
+                    for (int j = 0; j < sizes.length(); j++) {
+                        SizeF size = viewport(sizes, j);
+                        variants.put(size, card(context, size, model, budget));
+                    }
                     views = new RemoteViews(variants);
                 } else {
-                    views = new RemoteViews(card(context, b.sizes.get(1), model, budget),
-                        card(context, b.sizes.get(0), model, budget));
+                    views = new RemoteViews(card(context, viewport(sizes, 1), model, budget),
+                        card(context, viewport(sizes, 0), model, budget));
                 }
-                manager.updateAppWidget(b.id, views);
+                manager.updateAppWidget(plan.getInt("id"), views);
             } catch (Exception failure) {
                 Log.w("AnkiStreak", "Widget publication unavailable", failure);
             }

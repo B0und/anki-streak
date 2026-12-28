@@ -3,8 +3,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
 
-import { agentPolicy } from '../src/agentPolicy';
-import { themeOrder } from '../src/themes';
+import { agentPolicy } from './agentPolicy';
+import { themeOrder } from './agentProtocol';
 
 type Invoke<Result> = (name: string, args: unknown) => Effect.Effect<Result>;
 

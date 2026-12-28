@@ -1,0 +1,11 @@
+Package {
+    name: "streak_app"
+    version: "0.1.0"
+    entry: "streak.app.main"
+    deps: [
+        Dep { name: "streak_core", source: .Path { path: "../core" } }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

@@ -1,0 +1,16 @@
+namespace streak.cli
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let input = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+    match streak.core.calculate_study(input) {
+        .Ok(output) => {
+            std.sys.Stdio.write_out(output)?
+            std.sys.Stdio.write_out("\n")?
+            0
+        }
+        .Err(message) => {
+            std.sys.Stdio.eprintln(message)
+            1
+        }
+    }
+}

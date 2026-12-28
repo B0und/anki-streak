@@ -1,0 +1,570 @@
+/// Blood native Linux desktop app for Anki Streak.
+namespace streak.app
+
+@derive(Copy, Eq)
+enum Msg {
+    Refresh,
+    MilestoneNext,
+    GoalDelta(u64, i64),
+    ToggleDeck(u64),
+    SelectDay(u64),
+}
+
+struct State {
+    prefs: Prefs,
+    ready: Option<ReadyWire>,
+    progress: Option<ProgressWire>,
+    decks: Vec<Deck>,
+    profile: str,
+    status: str,
+    connected: bool,
+    loading: bool,
+    selectedDay: Option<u64>,
+}
+
+fn initial_state() -> State needs { std.sys.Env, std.sys.Fs } {
+    State {
+        prefs: load_prefs(),
+        ready: .None,
+        progress: .None,
+        decks: Vec.new<Deck>(),
+        profile: "".clone(),
+        status: "Connecting to AnkiConnect...".clone(),
+        connected: false,
+        loading: false,
+        selectedDay: .None,
+    }
+}
+
+fn refresh_now(mut s: State) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, http.Client } {
+    s.loading = true
+    match refresh_study(s.prefs.clone()) {
+        .Ok(data) => {
+            s.ready = .Some(data.ready)
+            s.progress = .Some(data.progress)
+            s.decks = data.decks
+            s.profile = data.profile
+            s.connected = true
+            s.status = "Connected · ${s.profile}"
+            s.loading = false
+        }
+        .Err(error) => {
+            s.connected = false
+            s.status = error
+            s.loading = false
+        }
+    }
+}
+
+fn next_milestone(current: str) -> str {
+    if current == "firstReview" {
+        "reviewTarget".clone()
+    } else if current == "reviewTarget" {
+        "newTarget".clone()
+    } else if current == "newTarget" {
+        "finishDue".clone()
+    } else if current == "finishDue" {
+        "streakTarget".clone()
+    } else {
+        "firstReview".clone()
+    }
+}
+
+fn milestone_label(m: str) -> str {
+    if m == "reviewTarget" {
+        "Review goal".clone()
+    } else if m == "newTarget" {
+        "New-card goal".clone()
+    } else if m == "finishDue" {
+        "Clear the queue".clone()
+    } else if m == "streakTarget" {
+        "Streak milestone".clone()
+    } else {
+        "First review of the day".clone()
+    }
+}
+
+fn on_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, http.Client } {
+    match msg {
+        .Refresh => refresh_now(mut s),
+        .MilestoneNext => {
+            s.prefs.milestone = next_milestone(s.prefs.milestone)
+            save_prefs(s.prefs)
+            refresh_now(mut s)
+        }
+        .GoalDelta(which, delta) => {
+            if which == 0 {
+                s.prefs.reviewTarget = std.num.clamp<i64>(s.prefs.reviewTarget + delta, 1, streak.core.MAX_GOAL)
+            } else if which == 1 {
+                s.prefs.newTarget = std.num.clamp<i64>(s.prefs.newTarget + delta, 1, streak.core.MAX_GOAL)
+            } else {
+                s.prefs.streakTarget = std.num.clamp<i64>(s.prefs.streakTarget + delta, 1, streak.core.MAX_GOAL)
+            }
+            save_prefs(s.prefs)
+            refresh_now(mut s)
+        }
+        .ToggleDeck(index) => {
+            if index < s.decks.len() {
+                let id = s.decks[index].id.clone()
+                let found = false
+                let kept: Vec<str> = Vec.new<str>()
+                for excluded in s.prefs.excluded {
+                    if excluded == id {
+                        found = true
+                    } else {
+                        kept.push(excluded.clone())
+                    }
+                }
+                if found {
+                    s.prefs.excluded = kept
+                } else {
+                    kept.push(id)
+                    s.prefs.excluded = kept
+                }
+                save_prefs(s.prefs)
+                refresh_now(mut s)
+            }
+        }
+        .SelectDay(index) => {
+            if s.selectedDay == .Some(index) {
+                s.selectedDay = .None
+            } else {
+                s.selectedDay = .Some(index)
+            }
+        }
+    }
+}
+
+fn c_bg() -> ui.Color { ui.Color.from_rgb(0x0e0e12u32, 1.0) }
+fn c_card() -> ui.Color { ui.Color.from_rgb(0x18181du32, 1.0) }
+fn c_card2() -> ui.Color { ui.Color.from_rgb(0x202027u32, 1.0) }
+fn c_line() -> ui.Color { ui.Color.from_rgb(0x2c2c35u32, 1.0) }
+fn c_text() -> ui.Color { ui.Color.from_rgb(0xf4f4f5u32, 1.0) }
+fn c_muted() -> ui.Color { ui.Color.from_rgb(0xa1a1aau32, 1.0) }
+fn c_rose() -> ui.Color { ui.Color.from_rgb(0xf43f5eu32, 1.0) }
+fn c_green() -> ui.Color { ui.Color.from_rgb(0x22c55eu32, 1.0) }
+fn c_sky() -> ui.Color { ui.Color.from_rgb(0x38bdf8u32, 1.0) }
+fn c_amber() -> ui.Color { ui.Color.from_rgb(0xfbbf24u32, 1.0) }
+fn c_track() -> ui.Color { ui.Color.from_rgb(0x2a2a33u32, 1.0) }
+
+fn heat_color(level: u64) -> ui.Color {
+    if level == 0 {
+        ui.Color.from_rgb(0x24242cu32, 1.0)
+    } else if level == 1 {
+        ui.Color.from_rgb(0x4c1d2du32, 1.0)
+    } else if level == 2 {
+        ui.Color.from_rgb(0x881337u32, 1.0)
+    } else if level == 3 {
+        ui.Color.from_rgb(0xbe123cu32, 1.0)
+    } else {
+        ui.Color.from_rgb(0xfb7185u32, 1.0)
+    }
+}
+
+fn heat_level(count: i64) -> u64 {
+    if count <= 0 {
+        0
+    } else if count < 5 {
+        1
+    } else if count < 15 {
+        2
+    } else if count < 30 {
+        3
+    } else {
+        4
+    }
+}
+
+fn card_style(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(c_card()),
+        radius: 16.0,
+        pad: ui.Insets.all(14.0),
+        border_w: 1.0,
+        border: .Some(c_line()),
+    })
+}
+
+fn draw_bar(mut v: ui.View<Msg>, key: str, ratio: f32, width: f32, fill: ui.Color, track: ui.StyleId) {
+    let clamped = std.num.clamp<f32>(ratio, 0.0, 1.0)
+    let w = if clamped < 0.005 { 2.0 } else { width * clamped }
+    v.col(key, ui.Box { h: .Fixed { pt: 7.0 }, w: .Fixed { pt: width }, style: track }) { mut v =>
+        let fill_style = v.style(ui.Style { bg: .Some(fill), radius: 4.0, corners: .Capsule })
+        v.rect("fill", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: fill_style })
+    }
+}
+
+fn draw_header(mut v: ui.View<Msg>, s: State, title_style: ui.StyleId, muted_style: ui.StyleId) {
+    v.row("header", ui.Box { h: .Hug, align: .Center, gap: 12.0 }) { mut v =>
+        v.col("brand", ui.Box { h: .Hug, gap: 3.0 }) { mut v =>
+            v.text("title", "Anki Streak", title_style)
+            v.text("subtitle", "Blood native rewrite · Linux / AnkiConnect", muted_style)
+        }
+        v.space()
+        let status_color = if s.connected { c_green() } else { c_rose() }
+        let status_style = v.style(ui.Style { font: ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM, align: ui.TextAlign.Right }, color: .Some(status_color) })
+        let status_text = if s.loading { "Refreshing..." } else { s.status }
+        v.text_box("status", "● ${status_text}", .Fixed { pt: 280.0 }, .Hug, status_style)
+        let refresh_label = if s.loading { "Loading..." } else { "Refresh" }
+        let btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 10.0, disabled: s.loading }
+        ui.kit.button(mut v, "refresh", refresh_label, btn, .Dark, Msg.Refresh)
+    }
+}
+
+fn draw_hero(mut v: ui.View<Msg>, s: State, ready: ReadyWire, progress: Option<ProgressWire>, card: ui.StyleId, muted_style: ui.StyleId) {
+    let accent = v.style(ui.Style { bg: .Some(c_rose()), radius: 4.0, corners: .Capsule })
+    let bar_track = v.style(ui.Style { bg: .Some(c_track()), radius: 4.0, corners: .Capsule, clip_children: true })
+    v.col("hero", ui.Box { w: .Fixed { pt: 320.0 }, h: .Fill, gap: 10.0, style: card }) { mut v =>
+        let kicker = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(c_rose()) })
+        v.text("kicker", "CURRENT STREAK", kicker)
+        v.row("streak-row", ui.Box { h: .Hug, align: .Baseline, gap: 8.0 }) { mut v =>
+            let big = v.style(ui.Style { font: ui.Font.sized(64.0, ui.FACE_BOLD), color: .Some(c_text()) })
+            v.text("streak", "${ready.streak}", big)
+            v.text("days", if ready.streak == 1 { "day" } else { "days" }, muted_style)
+        }
+        let note_text = if ready.celebrate {
+            "Milestone reached today!".clone()
+        } else if ready.today > 0 {
+            "Today counts toward your streak.".clone()
+        } else {
+            "Review one card to extend the streak.".clone()
+        }
+        let note_color = if ready.celebrate { c_amber() } else { c_muted() }
+        let note_style = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(note_color) })
+        v.text("streak-note", note_text, note_style)
+        v.col("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c_line()) }) }) { mut _v => }
+        v.col("milestone-box", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
+            let mstyle = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(c_muted()) })
+            v.text("milestone-label", milestone_label(s.prefs.milestone), mstyle)
+            match progress {
+                .Some(p) => {
+                    let ratio = if p.interval > 0 {
+                        1.0 - p.remaining.to_f32() / p.interval.to_f32()
+                    } else {
+                        0.0
+                    }
+                    draw_bar(mut v, "milestone-bar", ratio, 292.0, c_rose(), bar_track)
+                    let rem_text = if p.remaining == 0 {
+                        "Streak milestone reached"
+                    } else if p.remaining == 1 {
+                        "1 day to the next celebration"
+                    } else {
+                        "${p.remaining} days to the next celebration"
+                    }
+                    v.text("milestone-remaining", rem_text, mstyle)
+                }
+                .None => v.text("milestone-remaining", "No progress data", mstyle),
+            }
+        }
+        v.space()
+        v.col("avg-box", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+            let avg_style = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(c_text()) })
+            v.text("avg-reviewed", "30-day average · ${ready.dailyReviewed} reviewed", avg_style)
+            v.text("avg-learned", "30-day average · ${ready.dailyLearned} new cards", muted_style)
+            let reward_text = match ready.policy.reward {
+                .Some(r) => "Reward ready for ${r.day}",
+                .None => "No pending reward",
+            }
+            v.text("reward", reward_text, muted_style)
+        }
+    }
+}
+
+fn stat_card(mut v: ui.View<Msg>, key: str, label: str, value: str, detail: str, tint: ui.Color, card: ui.StyleId, muted_style: ui.StyleId) {
+    v.col(key, ui.Box { w: .Fixed { pt: 229.0 }, h: .Hug, gap: 4.0, style: card }) { mut v =>
+        let label_style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(tint) })
+        v.text("label", label, label_style)
+        let value_style = v.style(ui.Style { font: ui.Font.sized(30.0, ui.FACE_BOLD), color: .Some(c_text()) })
+        v.text("value", value, value_style)
+        v.text("detail", detail, muted_style)
+    }
+}
+
+fn draw_stats(mut v: ui.View<Msg>, s: State, ready: ReadyWire, progress: Option<ProgressWire>, card: ui.StyleId, muted_style: ui.StyleId) {
+    let completed = match progress {
+        .Some(p) => p.completed,
+        .None => 0,
+    }
+    v.row("stats", ui.Box { h: .Hug, gap: 12.0 }) { mut v =>
+        stat_card(
+            mut v, "stat-review", "CARDS TODAY", "${ready.today}",
+            "Goal ${s.prefs.reviewTarget} · ${if ready.today >= s.prefs.reviewTarget { "met" } else { "in progress" }}",
+            c_rose(), card, muted_style,
+        )
+        stat_card(
+            mut v, "stat-new", "NEW CARDS", "${ready.newToday}",
+            "Goal ${s.prefs.newTarget} · ${if ready.newToday >= s.prefs.newTarget { "met" } else { "in progress" }}",
+            c_sky(), card, muted_style,
+        )
+        stat_card(
+            mut v, "stat-due", "DUE REVIEWS", "${ready.dueReviews}",
+            if ready.queueCleared { "Queue cleared · ${completed}/4 quests" } else { "Queue open · ${completed}/4 quests" },
+            c_green(), card, muted_style,
+        )
+    }
+}
+
+fn draw_quest_row(mut v: ui.View<Msg>, key: str, label: str, detail: str, ok: bool, tint: ui.Color, muted_style: ui.StyleId, ok_style: ui.StyleId) {
+    v.row(key, ui.Box { h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+        v.rect("dot", ui.Box {
+            w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 }
+            style: v.style(ui.Style { bg: .Some(if ok { tint } else { c_line() }), radius: 6.0, corners: .Circle })
+        })
+        v.col("text", ui.Box { h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("label", label, if ok { ok_style } else { muted_style })
+            v.text("detail", detail, muted_style)
+        }
+    }
+}
+
+fn draw_goals(mut v: ui.View<Msg>, ready: ReadyWire, progress: Option<ProgressWire>, s: State, card: ui.StyleId, muted_style: ui.StyleId) {
+    let ok_style = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(c_text()) })
+    let bar_track = v.style(ui.Style { bg: .Some(c_track()), radius: 4.0, corners: .Capsule, clip_children: true })
+    v.col("goals", ui.Box { h: .Hug, gap: 9.0, style: card }) { mut v =>
+        v.row("goals-head", ui.Box { h: .Hug, align: .Center }) { mut v =>
+            let head = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(c_text()) })
+            v.text("title", "Daily quests", head)
+            v.space()
+            let completed = match progress {
+                .Some(p) => p.completed,
+                .None => 0,
+            }
+            v.text("count", "${completed} / 4 complete", muted_style)
+        }
+        let review_ratio = ready.today.to_f32() / s.prefs.reviewTarget.to_f32()
+        v.col("quest-review", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
+            draw_quest_row(mut v, "row", "Review ${s.prefs.reviewTarget} cards", "${ready.today} reviewed today", ready.today >= s.prefs.reviewTarget && ready.today > 0, c_rose(), muted_style, ok_style)
+            draw_bar(mut v, "bar", review_ratio, 680.0, c_rose(), bar_track)
+        }
+        let new_ratio = ready.newToday.to_f32() / s.prefs.newTarget.to_f32()
+        v.col("quest-new", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
+            draw_quest_row(mut v, "row", "Learn ${s.prefs.newTarget} new cards", "${ready.newToday} new today", ready.newToday >= s.prefs.newTarget, c_sky(), muted_style, ok_style)
+            draw_bar(mut v, "bar", new_ratio, 680.0, c_sky(), bar_track)
+        }
+        draw_quest_row(mut v, "quest-queue", "Clear the review queue", if ready.queueCleared { "Queue cleared" } else { "${ready.dueReviews} due remaining" }, ready.queueCleared, c_green(), muted_style, ok_style)
+        let milestone_detail = match progress {
+            .Some(p) => {
+                if p.remaining == 0 {
+                    "Streak milestone reached".clone()
+                } else {
+                    "${p.remaining} days until the next celebration"
+                }
+            }
+            .None => "No progress data".clone(),
+        }
+        let milestone_ok = ready.celebrate
+        draw_quest_row(mut v, "quest-streak", "Streak milestone · every ${s.prefs.streakTarget} days", milestone_detail, milestone_ok, c_amber(), muted_style, ok_style)
+    }
+}
+
+fn day_label(ready: ReadyWire, s: State, index: u64) -> str {
+    let counts = ready.history.counts
+    let count = if index < counts.len() { counts[index] } else { 0 }
+    let today_index = (streak.core.HISTORY_WEEKS - 1) * 7 + ready.history.todayRow.to_u64()
+    if index == today_index {
+        "Today · ${count} cards reviewed".clone()
+    } else if index < today_index {
+        let ago = today_index - index
+        "${ago} days ago · ${count} cards reviewed"
+    } else {
+        "Future day"
+    }
+}
+
+fn draw_history(mut v: ui.View<Msg>, s: State, ready: ReadyWire, card: ui.StyleId, muted_style: ui.StyleId) {
+    let head = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(c_text()) })
+    let cell0 = v.style(ui.Style { bg: .Some(heat_color(0)), radius: 3.0 })
+    let cell1 = v.style(ui.Style { bg: .Some(heat_color(1)), radius: 3.0 })
+    let cell2 = v.style(ui.Style { bg: .Some(heat_color(2)), radius: 3.0 })
+    let cell3 = v.style(ui.Style { bg: .Some(heat_color(3)), radius: 3.0 })
+    let cell4 = v.style(ui.Style { bg: .Some(heat_color(4)), radius: 3.0 })
+    let weekday_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    let counts = ready.history.counts
+    let today_row = ready.history.todayRow
+    let today_index = (streak.core.HISTORY_WEEKS - 1) * 7 + today_row.to_u64()
+    v.col("history", ui.Box { h: .Hug, gap: 10.0, style: card }) { mut v =>
+        v.row("history-head", ui.Box { h: .Hug, align: .Center }) { mut v =>
+            v.text("title", "Review history", head)
+            v.space()
+            let summary = match s.selectedDay {
+                .Some(index) => day_label(ready, s, index),
+                .None => "${streak.core.HISTORY_WEEKS} weeks".clone(),
+            }
+            v.text("summary", summary, muted_style)
+        }
+        for row in 0..7u64 {
+            v.row("week-${row}", ui.Box { h: .Hug, align: .Center, gap: 4.0 }) { mut v =>
+                let wd_style = v.style(ui.Style { font: ui.Font.sized(10.0, ui.FACE_MEDIUM), color: .Some(c_muted()) })
+                v.text_box("day", weekday_names[row], .Fixed { pt: 28.0 }, .Hug, wd_style)
+                for col in 0..streak.core.HISTORY_WEEKS {
+                    let index = col * 7 + row
+                    let style = if index > today_index {
+                        cell0
+                    } else {
+                        let count = if index < counts.len() { counts[index] } else { 0 }
+                        let level = heat_level(count)
+                        if level == 1 {
+                            cell1
+                        } else if level == 2 {
+                            cell2
+                        } else if level == 3 {
+                            cell3
+                        } else if level == 4 {
+                            cell4
+                        } else {
+                            cell0
+                        }
+                    }
+                    let selected = s.selectedDay == .Some(index)
+                    let cell_box = if selected {
+                        ui.Box {
+                            w: .Fixed { pt: 17.0 }, h: .Fixed { pt: 17.0 }
+                            style: v.style(ui.Style {
+                                bg: .Some(heat_color(if index > today_index { 0 } else { heat_level(counts[index]) })),
+                                radius: 3.0,
+                                border_w: 2.0,
+                                border: .Some(c_text()),
+                            })
+                        }
+                    } else {
+                        ui.Box { w: .Fixed { pt: 17.0 }, h: .Fixed { pt: 17.0 }, style: style }
+                    }
+                    v.rect("c${col}", cell_box)
+                    if index <= today_index {
+                        v.on_click(Msg.SelectDay(index))
+                    }
+                }
+            }
+        }
+        v.row("legend", ui.Box { h: .Hug, align: .Center, gap: 5.0, justify: .End }) { mut v =>
+            let legend_style = v.style(ui.Style { font: ui.Font.sized(10.0, ui.FACE_MEDIUM), color: .Some(c_muted()) })
+            v.text("less", "Less", legend_style)
+            v.rect("l0", ui.Box { w: .Fixed { pt: 11.0 }, h: .Fixed { pt: 11.0 }, style: cell0 })
+            v.rect("l1", ui.Box { w: .Fixed { pt: 11.0 }, h: .Fixed { pt: 11.0 }, style: cell1 })
+            v.rect("l2", ui.Box { w: .Fixed { pt: 11.0 }, h: .Fixed { pt: 11.0 }, style: cell2 })
+            v.rect("l3", ui.Box { w: .Fixed { pt: 11.0 }, h: .Fixed { pt: 11.0 }, style: cell3 })
+            v.rect("l4", ui.Box { w: .Fixed { pt: 11.0 }, h: .Fixed { pt: 11.0 }, style: cell4 })
+            v.text("more", "More", legend_style)
+        }
+    }
+}
+
+fn draw_settings(mut v: ui.View<Msg>, s: State, card: ui.StyleId, muted_style: ui.StyleId) {
+    let head = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(c_text()) })
+    let label_style = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(c_text()) })
+    let value_style = v.style(ui.Style { font: ui.Font.sized(17.0, ui.FACE_BOLD), color: .Some(c_text()) })
+    v.col("settings", ui.Box { w: .Fixed { pt: 500.0 }, h: .Hug, gap: 9.0, style: card }) { mut v =>
+        v.text("title", "Goals & milestone", head)
+        v.row("milestone", ui.Box { h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+            v.col("milestone-text", ui.Box { h: .Hug, gap: 2.0 }) { mut v =>
+                v.text("ml", "Milestone", muted_style)
+                v.text("mv", milestone_label(s.prefs.milestone), label_style)
+            }
+            v.space()
+            let btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 8.0 }
+            ui.kit.button(mut v, "milestone-next", "Change", btn, .Dark, Msg.MilestoneNext)
+        }
+        v.col("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c_line()) }) }) { mut _v => }
+        v.col("targets", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
+            let minus = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 8.0 }
+            let plus = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 8.0 }
+            v.row("goal-review", ui.Box { h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                v.text("lb", "Review target", label_style)
+                v.space()
+                ui.kit.button(mut v, "review-minus", "-", minus, .Dark, Msg.GoalDelta(0, -1))
+                v.text_box("review-value", "${s.prefs.reviewTarget}", .Fixed { pt: 48.0 }, .Hug, value_style)
+                ui.kit.button(mut v, "review-plus", "+", plus, .Dark, Msg.GoalDelta(0, 1))
+            }
+            v.row("goal-new", ui.Box { h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                v.text("lb", "New-card target", label_style)
+                v.space()
+                ui.kit.button(mut v, "new-minus", "-", minus, .Dark, Msg.GoalDelta(1, -1))
+                v.text_box("new-value", "${s.prefs.newTarget}", .Fixed { pt: 48.0 }, .Hug, value_style)
+                ui.kit.button(mut v, "new-plus", "+", plus, .Dark, Msg.GoalDelta(1, 1))
+            }
+            v.row("goal-streak", ui.Box { h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                v.text("lb", "Streak milestone (days)", label_style)
+                v.space()
+                ui.kit.button(mut v, "streak-minus", "-", minus, .Dark, Msg.GoalDelta(2, -1))
+                v.text_box("streak-value", "${s.prefs.streakTarget}", .Fixed { pt: 48.0 }, .Hug, value_style)
+                ui.kit.button(mut v, "streak-plus", "+", plus, .Dark, Msg.GoalDelta(2, 1))
+            }
+        }
+    }
+}
+
+fn draw_decks(mut v: ui.View<Msg>, s: State, card: ui.StyleId, muted_style: ui.StyleId) {
+    let head = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(c_text()) })
+    v.col("decks", ui.Box { h: .Hug, w: .Fill, gap: 8.0, style: card }) { mut v =>
+        v.row("decks-head", ui.Box { h: .Hug, align: .Center }) { mut v =>
+            v.text("title", "Decks counted", head)
+            v.space()
+            v.text("hint", "Toggles exclude a deck from all goals and history", muted_style)
+        }
+        if s.decks.len() == 0 {
+            v.text("empty", "No decks loaded from AnkiConnect yet.", muted_style)
+        } else {
+            for i in 0..s.decks.len() {
+                let deck = s.decks[i]
+                let excluded = contains_str(s.prefs.excluded, deck.id)
+                ui.kit.switch_compact(mut v, "deck-${deck.id}", deck.name, !excluded, Msg.ToggleDeck(i), .Dark)
+            }
+        }
+    }
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root_bg = v.style(ui.Style { bg: .Some(c_bg()), pad: ui.Insets.all(24.0) })
+    let title_style = v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_BOLD), color: .Some(c_text()) })
+    let muted_style = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(c_muted()) })
+    let card = card_style(mut v)
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root_bg }) { mut v =>
+        draw_header(mut v, s, title_style, muted_style)
+        match s.ready {
+            .Some(ready) => {
+                v.row("top", ui.Box { h: .Hug, gap: 12.0 }) { mut v =>
+                    draw_hero(mut v, s.clone(), ready.clone(), s.progress, card, muted_style)
+                    v.col("right", ui.Box { h: .Hug, w: .Fill, gap: 12.0 }) { mut v =>
+                        draw_stats(mut v, s.clone(), ready.clone(), s.progress, card, muted_style)
+                        draw_goals(mut v, ready.clone(), s.progress, s.clone(), card, muted_style)
+                    }
+                }
+                v.row("bottom", ui.Box { h: .Hug, gap: 12.0 }) { mut v =>
+                    draw_history(mut v, s.clone(), ready, card, muted_style)
+                    v.col("bottom-right", ui.Box { h: .Hug, w: .Fill, gap: 12.0 }) { mut v =>
+                        draw_settings(mut v, s.clone(), card, muted_style)
+                        draw_decks(mut v, s.clone(), card, muted_style)
+                    }
+                }
+            }
+            .None => {
+                v.col("empty", ui.Box { h: .Fill, style: card }) { mut v =>
+                    let big = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD), color: .Some(c_text()) })
+                    v.text("empty-title", "Waiting for AnkiConnect", big)
+                    v.text("empty-detail", s.status, muted_style)
+                    v.text("empty-hint", "Start Anki with the AnkiConnect v6 add-on on 127.0.0.1:8765, then press Refresh.", muted_style)
+                }
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide {
+        ui.WindowHost,
+        std.sys.Host,
+        http.DnsLookup,
+        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
+    } {
+        let state = initial_state()
+        refresh_now(mut state)
+        ui.app.run(
+            "Anki Streak — Blood",
+            1080.0,
+            960.0,
+            state,
+            draw,
+            { mut s, move msg, mut cmds => on_msg(mut s, move msg, mut cmds) },
+        )
+    }
+}

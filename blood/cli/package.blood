@@ -1,0 +1,9 @@
+Package {
+    name: "streak_cli"
+    version: "0.1.0"
+    entry: "streak.cli.main"
+    deps: [
+        Dep { name: "streak_core", source: .Path { path: "../core" } }
+    ]
+    caps: [.Stdio]
+}

@@ -1,0 +1,1712 @@
+/// Platform-independent study decisions, ported from `crates/streak-core`.
+/// All time comes from the request clock; no host services are needed.
+namespace streak.core
+
+pub const HISTORY_WEEKS: u64 = 17
+pub const HISTORY_DAYS: u64 = 119
+pub const COMPLETED_DAYS: u64 = 118
+pub const AVERAGE_DAYS: u64 = 30
+const HOUR_MS: f64 = 3_600_000.0
+const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991
+const MAX_DATE_MS: f64 = 8_640_000_000_000_000.0
+pub const ROLLOVER_HOUR: i64 = 4
+pub const REVIEW_TARGET: i64 = 20
+pub const NEW_TARGET: i64 = 5
+pub const STREAK_TARGET: i64 = 7
+pub const MAX_GOAL: i64 = 9999
+
+@derive(Copy, Eq)
+pub enum Failure {
+    BadJson,
+    Invalid,
+    InvalidHistory,
+    InvalidExclusions,
+    InvalidDate,
+    InvalidExpires,
+    InvalidDaily,
+}
+
+enum JValue {
+    Null,
+    Bool(bool),
+    Number(str),
+    Str(str),
+    Array(Vec<JValue>),
+    Object(Vec<(str, JValue)>),
+}
+
+struct Clock {
+    at: i64,
+    zone: str,
+    offset: i64,
+    changes: i64,
+}
+
+struct History {
+    counts: Vec<i64>,
+    today_row: i64,
+}
+
+struct Snapshot {
+    kind: str,
+    today: i64,
+    new_today: i64,
+    due_reviews: i64,
+    streak: i64,
+    clock: Clock,
+    history: History,
+    active_exclusions: Vec<str>,
+    configured_exclusions: Vec<str>,
+    reward_day: str,
+    expires_at: i64,
+    queue_cleared: bool,
+    daily_reviewed: i64,
+    daily_learned: i64,
+    celebrate: bool,
+    older_days: Option<Vec<i64>>,
+}
+
+struct RewardDecision {
+    day: str,
+    animate: bool,
+    notification: bool,
+}
+
+struct Observed {
+    today: i64,
+    new_today: i64,
+    introduced: i64,
+    due_reviews: i64,
+    included_today: Option<i64>,
+}
+
+struct Decks {
+    excluded: Vec<str>,
+    known: Vec<str>,
+}
+
+struct ReadPrefs {
+    milestone: str,
+    target: i64,
+    animate: bool,
+    notifications: bool,
+    last_celebration_day: str,
+    last_notification_day: str,
+}
+
+struct Finished {
+    clock: Clock,
+    excluded: Vec<str>,
+    milestone: str,
+    target: i64,
+}
+
+struct EvaluatedRead {
+    clock: Clock,
+    finished: Finished,
+    prefs: ReadPrefs,
+    decks: Decks,
+    observed: Observed,
+}
+
+struct RefreshSnapshot {
+    clock: Clock,
+    prefs: PrefsMap,
+    excluded: Vec<str>,
+}
+
+struct RefreshHistory {
+    unchanged: bool,
+    saved: Option<str>,
+    live: Option<Vec<i64>>,
+}
+
+struct RefreshRequest {
+    force: bool,
+    started: RefreshSnapshot,
+    finished: RefreshSnapshot,
+    known_decks: Vec<str>,
+    observed: Observed,
+    history: RefreshHistory,
+}
+
+struct FallbackRequest {
+    saved: str,
+    clock: Clock,
+    event_only: Option<bool>,
+    excluded: Option<Vec<str>>,
+    last: Option<JValue>,
+}
+
+struct Activity {
+    today: i64,
+    new_today: i64,
+    streak: i64,
+    queue_cleared: bool,
+    history: Option<SavedCounts>,
+}
+
+struct SavedCounts {
+    counts: Vec<i64>,
+}
+
+struct Progress {
+    activity: Activity,
+    prefs: PrefsMap,
+}
+
+struct SavedHistory {
+    clock: Clock,
+    history: SavedCounts,
+    older_days: Option<Vec<i64>>,
+}
+
+struct SavedFallback {
+    streak: Option<i64>,
+    streak_pending: Option<bool>,
+}
+
+@derive(std.Eq)
+struct DateParts {
+    year: i64,
+    month: i64,
+    day: i64,
+    weekday: i64,
+}
+
+enum Request {
+    Refresh(RefreshRequest),
+    Fallback(FallbackRequest),
+    Progress(Progress),
+}
+
+// A small map of preference strings. Keys are user-controlled, so plain lookup by
+// scanning avoids depending on hash-map ordering or growth behavior.
+struct PrefsMap {
+    entries: Vec<(str, str)>,
+}
+
+fn PrefsMap.lookup(p: PrefsMap, key: str) -> Option<str> {
+    let found: Option<str> = .None
+    for pair in p.entries {
+        if pair.0 == key {
+            found = .Some(pair.1.clone())
+        }
+    }
+    found
+}
+
+fn PrefsMap.insert(mut p: PrefsMap, key: str, value: str) {
+    for i in 0..p.entries.len() {
+        if p.entries[i].0 == key {
+            p.entries[i].1 = value.clone()
+            return
+        }
+    }
+    p.entries.push((key.clone(), value.clone()))
+}
+
+// ---------------------------------------------------------------------------
+// JSON parsing into a strict intermediate value tree
+
+fn parse_json_value(mut p: std.json.Pull) -> JValue fails { std.json.Bad, std.Malformed } {
+    match p.peek_kind()? {
+        .Null => {
+            p.read_null()?
+            .Null
+        }
+        .Bool => .Bool(p.read_bool()?)
+        .Number => {
+            let raw = p.read_raw()?
+            let text = std.text.from_utf8_slice(raw)?
+            .Number(text)
+        }
+        .Str => .Str(p.read_str()?)
+        .Array => {
+            p.enter_array()?
+            let items: Vec<JValue> = Vec.new<JValue>()
+            loop {
+                let .Some(_kind) = p.next_elem_kind()? else { break }
+                items.push(parse_json_value(mut p)?)
+            }
+            .Array(move items)
+        }
+        .Object => {
+            p.enter_object()?
+            let fields: Vec<(str, JValue)> = Vec.new<(str, JValue)>()
+            loop {
+                let .Some(raw_key) = p.next_field_key()? else { break }
+                let key = std.json.key_str(raw_key)?
+                let value = parse_json_value(mut p)?
+                fields.push((key, value))
+            }
+            .Object(move fields)
+        }
+    }
+}
+
+fn parse_document(src: [u8]) -> Result<JValue, Failure> {
+    try {
+        let p = std.json.Pull.new(src)
+        let value = parse_json_value(mut p)?
+        if p.at_end() {
+            .Ok(value)
+        } else {
+            .Err(.BadJson)
+        }
+    } catch { _ => .Err(.BadJson) }
+}
+
+fn parse_json_str(input: str) -> Result<JValue, Failure> {
+    let bytes = std.bytes.of_str(input)
+    parse_document(bytes.view_of())
+}
+
+fn j_string(v: JValue) -> Result<str, Failure> {
+    match v {
+        .Str(s) => .Ok(s.clone()),
+        _ => .Err(.BadJson),
+    }
+}
+
+fn j_bool(v: JValue) -> Result<bool, Failure> {
+    match v {
+        .Bool(b) => .Ok(b),
+        _ => .Err(.BadJson),
+    }
+}
+
+fn j_int(v: JValue) -> Result<i64, Failure> {
+    match v {
+        .Number(text) => {
+            let parsed: Result<i64, Failure> = try {
+                let n = std.num.parse_i64(text)?
+                .Ok(n)
+            } catch { _ => .Err(.BadJson) }
+            parsed
+        }
+        _ => .Err(.BadJson),
+    }
+}
+
+fn j_vec_i64(v: JValue) -> Result<Vec<i64>, Failure> {
+    match v {
+        .Array(items) => {
+            let out: Vec<i64> = Vec.new<i64>()
+            for item in items {
+                out.push(j_int(item)?)
+            }
+            .Ok(out)
+        }
+        _ => .Err(.BadJson),
+    }
+}
+
+fn j_vec_str(v: JValue) -> Result<Vec<str>, Failure> {
+    match v {
+        .Array(items) => {
+            let out: Vec<str> = Vec.new<str>()
+            for item in items {
+                out.push(j_string(item)?)
+            }
+            .Ok(out)
+        }
+        _ => .Err(.BadJson),
+    }
+}
+
+fn j_object(v: JValue) -> Result<Vec<(str, JValue)>, Failure> {
+    match v {
+        .Object(fields) => .Ok(fields.clone()),
+        _ => .Err(.BadJson),
+    }
+}
+
+fn j_prefs(v: JValue) -> Result<PrefsMap, Failure> {
+    let fields = j_object(v)?
+    let prefs = PrefsMap { entries: [] }
+    for pair in fields {
+        let (k, val) = pair
+        // Structure keys are strings; duplicate preference keys use the last value.
+        let s = j_string(val)?
+        prefs.insert(k, s)
+    }
+    .Ok(prefs)
+}
+
+fn parse_clock(v: JValue) -> Result<Clock, Failure> {
+    let fields = j_object(v)?
+    let at: Option<i64> = .None
+    let zone: Option<str> = .None
+    let offset: Option<i64> = .None
+    let changes: Option<i64> = .None
+    for pair in fields {
+        let (k, val) = pair
+        if k == "at" {
+            if at.is_some() { return .Err(.BadJson) }
+            at = .Some(j_int(val)?)
+        } else if k == "zone" {
+            if zone.is_some() { return .Err(.BadJson) }
+            zone = .Some(j_string(val)?)
+        } else if k == "offset" {
+            if offset.is_some() { return .Err(.BadJson) }
+            offset = .Some(j_int(val)?)
+        } else if k == "changes" {
+            if changes.is_some() { return .Err(.BadJson) }
+            changes = .Some(j_int(val)?)
+        } else {
+            return .Err(.BadJson)
+        }
+    }
+    let .Some(at) = at else { return .Err(.BadJson) }
+    let .Some(zone) = zone else { return .Err(.BadJson) }
+    let .Some(offset) = offset else { return .Err(.BadJson) }
+    let .Some(changes) = changes else { return .Err(.BadJson) }
+    .Ok(Clock { at, zone, offset, changes })
+}
+
+fn parse_observed(v: JValue) -> Result<Observed, Failure> {
+    let fields = j_object(v)?
+    let today: Option<i64> = .None
+    let new_today: Option<i64> = .None
+    let introduced: Option<i64> = .None
+    let due_reviews: Option<i64> = .None
+    let included_today: Option<Option<i64>> = .None
+    for pair in fields {
+        let (k, val) = pair
+        if k == "today" {
+            if today.is_some() { return .Err(.BadJson) }
+            today = .Some(j_int(val)?)
+        } else if k == "newToday" {
+            if new_today.is_some() { return .Err(.BadJson) }
+            new_today = .Some(j_int(val)?)
+        } else if k == "introduced" {
+            if introduced.is_some() { return .Err(.BadJson) }
+            introduced = .Some(j_int(val)?)
+        } else if k == "dueReviews" {
+            if due_reviews.is_some() { return .Err(.BadJson) }
+            due_reviews = .Some(j_int(val)?)
+        } else if k == "includedToday" {
+            if included_today.is_some() { return .Err(.BadJson) }
+            included_today = .Some(.Some(j_int(val)?))
+        } else {
+            return .Err(.BadJson)
+        }
+    }
+    let .Some(today) = today else { return .Err(.BadJson) }
+    let .Some(new_today) = new_today else { return .Err(.BadJson) }
+    let .Some(introduced) = introduced else { return .Err(.BadJson) }
+    let .Some(due_reviews) = due_reviews else { return .Err(.BadJson) }
+    let included: Option<i64> = match included_today {
+        .Some(inner) => inner,
+        .None => .None,
+    }
+    .Ok(Observed { today, new_today, introduced, due_reviews, included_today: included })
+}
+
+fn parse_refresh_snapshot(v: JValue) -> Result<RefreshSnapshot, Failure> {
+    let fields = j_object(v)?
+    let clock: Option<Clock> = .None
+    let prefs: Option<PrefsMap> = .None
+    let excluded: Option<Vec<str>> = .None
+    for pair in fields {
+        let (k, val) = pair
+        if k == "clock" {
+            if clock.is_some() { return .Err(.BadJson) }
+            clock = .Some(parse_clock(val)?)
+        } else if k == "prefs" {
+            if prefs.is_some() { return .Err(.BadJson) }
+            prefs = .Some(j_prefs(val)?)
+        } else if k == "excluded" {
+            if excluded.is_some() { return .Err(.BadJson) }
+            excluded = .Some(j_vec_str(val)?)
+        } else {
+            return .Err(.BadJson)
+        }
+    }
+    let .Some(clock) = clock else { return .Err(.BadJson) }
+    let .Some(prefs) = prefs else { return .Err(.BadJson) }
+    let .Some(excluded) = excluded else { return .Err(.BadJson) }
+    .Ok(RefreshSnapshot { clock, prefs, excluded })
+}
+
+fn parse_refresh_history(v: JValue) -> Result<RefreshHistory, Failure> {
+    let fields = j_object(v)?
+    let unchanged: Option<bool> = .None
+    let saved: Option<Option<str>> = .None
+    let live: Option<Option<Vec<i64>>> = .None
+    for pair in fields {
+        let (k, val) = pair
+        if k == "unchanged" {
+            if unchanged.is_some() { return .Err(.BadJson) }
+            unchanged = .Some(j_bool(val)?)
+        } else if k == "saved" {
+            if saved.is_some() { return .Err(.BadJson) }
+            saved = .Some(.Some(j_string(val)?))
+        } else if k == "live" {
+            if live.is_some() { return .Err(.BadJson) }
+            live = .Some(.Some(j_vec_i64(val)?))
+        } else {
+            return .Err(.BadJson)
+        }
+    }
+    let unchanged = unchanged ?? false
+    let saved_value: Option<str> = match saved {
+        .Some(inner) => inner,
+        .None => .None,
+    }
+    let live_value: Option<Vec<i64>> = match live {
+        .Some(inner) => inner,
+        .None => .None,
+    }
+    .Ok(RefreshHistory { unchanged, saved: saved_value, live: live_value })
+}
+
+fn parse_refresh_request(fields: Vec<(str, JValue)>) -> Result<RefreshRequest, Failure> {
+    let force: Option<bool> = .None
+    let started: Option<RefreshSnapshot> = .None
+    let finished: Option<RefreshSnapshot> = .None
+    let known_decks: Option<Vec<str>> = .None
+    let observed: Option<Observed> = .None
+    let history: Option<RefreshHistory> = .None
+    for pair in fields {
+        let (k, val) = pair
+        if k == "force" {
+            if force.is_some() { return .Err(.BadJson) }
+            force = .Some(j_bool(val)?)
+        } else if k == "started" {
+            if started.is_some() { return .Err(.BadJson) }
+            started = .Some(parse_refresh_snapshot(val)?)
+        } else if k == "finished" {
+            if finished.is_some() { return .Err(.BadJson) }
+            finished = .Some(parse_refresh_snapshot(val)?)
+        } else if k == "knownDecks" {
+            if known_decks.is_some() { return .Err(.BadJson) }
+            known_decks = .Some(j_vec_str(val)?)
+        } else if k == "observed" {
+            if observed.is_some() { return .Err(.BadJson) }
+            observed = .Some(parse_observed(val)?)
+        } else if k == "history" {
+            if history.is_some() { return .Err(.BadJson) }
+            history = .Some(parse_refresh_history(val)?)
+        } else {
+            return .Err(.BadJson)
+        }
+    }
+    let .Some(force) = force else { return .Err(.BadJson) }
+    let .Some(started) = started else { return .Err(.BadJson) }
+    let .Some(finished) = finished else { return .Err(.BadJson) }
+    let .Some(known_decks) = known_decks else { return .Err(.BadJson) }
+    let .Some(observed) = observed else { return .Err(.BadJson) }
+    let .Some(history) = history else { return .Err(.BadJson) }
+    .Ok(RefreshRequest { force, started, finished, known_decks, observed, history })
+}
+
+fn parse_fallback_request(fields: Vec<(str, JValue)>) -> Result<FallbackRequest, Failure> {
+    let saved: Option<str> = .None
+    let clock: Option<Clock> = .None
+    let event_only: Option<Option<bool>> = .None
+    let excluded: Option<Option<Vec<str>>> = .None
+    let last: Option<Option<JValue>> = .None
+    for pair in fields {
+        let (k, val) = pair
+        if k == "saved" {
+            if saved.is_some() { return .Err(.BadJson) }
+            saved = .Some(j_string(val)?)
+        } else if k == "clock" {
+            if clock.is_some() { return .Err(.BadJson) }
+            clock = .Some(parse_clock(val)?)
+        } else if k == "eventOnly" {
+            if event_only.is_some() { return .Err(.BadJson) }
+            event_only = .Some(.Some(j_bool(val)?))
+        } else if k == "excluded" {
+            if excluded.is_some() { return .Err(.BadJson) }
+            excluded = .Some(.Some(j_vec_str(val)?))
+        } else if k == "last" {
+            if last.is_some() { return .Err(.BadJson) }
+            last = .Some(match val {
+                .Null => .None,
+                other => .Some(other.clone()),
+            })
+        } else {
+            return .Err(.BadJson)
+        }
+    }
+    let .Some(saved) = saved else { return .Err(.BadJson) }
+    let .Some(clock) = clock else { return .Err(.BadJson) }
+    let event_value: Option<bool> = match event_only {
+        .Some(inner) => inner,
+        .None => .None,
+    }
+    let excluded_value: Option<Vec<str>> = match excluded {
+        .Some(inner) => inner,
+        .None => .None,
+    }
+    let last_value: Option<JValue> = match last {
+        .Some(inner) => inner,
+        .None => .None,
+    }
+    .Ok(FallbackRequest {
+        saved,
+        clock,
+        event_only: event_value,
+        excluded: excluded_value,
+        last: last_value,
+    })
+}
+
+fn parse_saved_counts(v: JValue) -> Result<SavedCounts, Failure> {
+    let fields = j_object(v)?
+    let counts: Option<Vec<i64>> = .None
+    for pair in fields {
+        let (k, val) = pair
+        if k == "counts" {
+            if counts.is_some() { return .Err(.BadJson) }
+            counts = .Some(j_vec_i64(val)?)
+        }
+        // Unknown fields are ignored, matching SavedCounts serde output.
+    }
+    let .Some(counts) = counts else { return .Err(.BadJson) }
+    .Ok(SavedCounts { counts })
+}
+
+fn parse_activity(v: JValue) -> Result<Activity, Failure> {
+    let fields = j_object(v)?
+    let today: Option<i64> = .None
+    let new_today: Option<i64> = .None
+    let streak: Option<i64> = .None
+    let queue_cleared: Option<bool> = .None
+    let history: Option<Option<SavedCounts>> = .None
+    for pair in fields {
+        let (k, val) = pair
+        if k == "today" {
+            if today.is_some() { return .Err(.BadJson) }
+            today = .Some(j_int(val)?)
+        } else if k == "newToday" {
+            if new_today.is_some() { return .Err(.BadJson) }
+            new_today = .Some(j_int(val)?)
+        } else if k == "streak" {
+            if streak.is_some() { return .Err(.BadJson) }
+            streak = .Some(j_int(val)?)
+        } else if k == "queueCleared" {
+            if queue_cleared.is_some() { return .Err(.BadJson) }
+            queue_cleared = .Some(j_bool(val)?)
+        } else if k == "history" {
+            if history.is_some() { return .Err(.BadJson) }
+            history = .Some(match val {
+                .Null => .None,
+                other => .Some(parse_saved_counts(other)?),
+            })
+        }
+    }
+    let .Some(today) = today else { return .Err(.BadJson) }
+    let .Some(new_today) = new_today else { return .Err(.BadJson) }
+    let .Some(streak) = streak else { return .Err(.BadJson) }
+    let queue = queue_cleared ?? false
+    let history_value: Option<SavedCounts> = match history {
+        .Some(inner) => inner,
+        .None => .None,
+    }
+    .Ok(Activity { today, new_today, streak, queue_cleared: queue, history: history_value })
+}
+
+fn parse_progress(fields: Vec<(str, JValue)>) -> Result<Progress, Failure> {
+    let activity: Option<Activity> = .None
+    let prefs: Option<PrefsMap> = .None
+    for pair in fields {
+        let (k, val) = pair
+        if k == "activity" {
+            if activity.is_some() { return .Err(.BadJson) }
+            activity = .Some(parse_activity(val)?)
+        } else if k == "prefs" {
+            if prefs.is_some() { return .Err(.BadJson) }
+            prefs = .Some(j_prefs(val)?)
+        } else {
+            return .Err(.BadJson)
+        }
+    }
+    let .Some(activity) = activity else { return .Err(.BadJson) }
+    let .Some(prefs) = prefs else { return .Err(.BadJson) }
+    .Ok(Progress { activity, prefs })
+}
+
+fn parse_request(input: str) -> Result<Request, Failure> {
+    let root = parse_json_str(input)?
+    let fields = j_object(root)?
+    let phase: Option<str> = .None
+    let rest: Vec<(str, JValue)> = Vec.new<(str, JValue)>()
+    for pair in fields {
+        let (k, val) = pair
+        if k == "phase" {
+            if phase.is_some() { return .Err(.BadJson) }
+            phase = .Some(j_string(val)?)
+        } else {
+            rest.push((k.clone(), val.clone()))
+        }
+    }
+    let .Some(phase) = phase else { return .Err(.BadJson) }
+    if phase == "refresh" {
+        .Ok(.Refresh(parse_refresh_request(rest)?))
+    } else if phase == "fallback" {
+        .Ok(.Fallback(parse_fallback_request(rest)?))
+    } else if phase == "progress" {
+        .Ok(.Progress(parse_progress(rest)?))
+    } else {
+        .Err(.BadJson)
+    }
+}
+
+fn parse_saved_history(v: JValue) -> Result<SavedHistory, Failure> {
+    let fields = j_object(v)?
+    let clock: Option<Clock> = .None
+    let history: Option<SavedCounts> = .None
+    let older_days: Option<Option<Vec<i64>>> = .None
+    for pair in fields {
+        let (k, val) = pair
+        if k == "clock" {
+            if clock.is_some() { return .Err(.BadJson) }
+            clock = .Some(parse_clock(val)?)
+        } else if k == "history" {
+            if history.is_some() { return .Err(.BadJson) }
+            history = .Some(parse_saved_counts(val)?)
+        } else if k == "olderDays" {
+            if older_days.is_some() { return .Err(.BadJson) }
+            older_days = .Some(.Some(j_vec_i64(val)?))
+        }
+    }
+    let .Some(clock) = clock else { return .Err(.BadJson) }
+    let .Some(history) = history else { return .Err(.BadJson) }
+    let older: Option<Vec<i64>> = match older_days {
+        .Some(inner) => inner,
+        .None => .None,
+    }
+    .Ok(SavedHistory { clock, history, older_days: older })
+}
+
+fn parse_history(v: JValue) -> Result<History, Failure> {
+    let fields = j_object(v)?
+    let counts: Option<Vec<i64>> = .None
+    let today_row: Option<i64> = .None
+    for pair in fields {
+        let (k, val) = pair
+        if k == "counts" {
+            if counts.is_some() { return .Err(.BadJson) }
+            counts = .Some(j_vec_i64(val)?)
+        } else if k == "todayRow" {
+            if today_row.is_some() { return .Err(.BadJson) }
+            today_row = .Some(j_int(val)?)
+        }
+    }
+    let .Some(counts) = counts else { return .Err(.BadJson) }
+    let .Some(today_row) = today_row else { return .Err(.BadJson) }
+    .Ok(History { counts, today_row })
+}
+
+fn parse_snapshot(v: JValue) -> Result<Snapshot, Failure> {
+    let fields = j_object(v)?
+    let kind: Option<str> = .None
+    let today: Option<i64> = .None
+    let new_today: Option<i64> = .None
+    let due_reviews: Option<i64> = .None
+    let streak: Option<i64> = .None
+    let clock: Option<Clock> = .None
+    let history: Option<History> = .None
+    let active: Option<Vec<str>> = .None
+    let configured: Option<Vec<str>> = .None
+    let reward_day: Option<str> = .None
+    let expires_at: Option<i64> = .None
+    let queue_cleared: Option<bool> = .None
+    let daily_reviewed: Option<i64> = .None
+    let daily_learned: Option<i64> = .None
+    let celebrate: Option<bool> = .None
+    let older_days: Option<Option<Vec<i64>>> = .None
+    for pair in fields {
+        let (k, val) = pair
+        if k == "kind" {
+            if kind.is_some() { return .Err(.BadJson) }
+            kind = .Some(j_string(val)?)
+        } else if k == "today" {
+            if today.is_some() { return .Err(.BadJson) }
+            today = .Some(j_int(val)?)
+        } else if k == "newToday" {
+            if new_today.is_some() { return .Err(.BadJson) }
+            new_today = .Some(j_int(val)?)
+        } else if k == "dueReviews" {
+            if due_reviews.is_some() { return .Err(.BadJson) }
+            due_reviews = .Some(j_int(val)?)
+        } else if k == "streak" {
+            if streak.is_some() { return .Err(.BadJson) }
+            streak = .Some(j_int(val)?)
+        } else if k == "clock" {
+            if clock.is_some() { return .Err(.BadJson) }
+            clock = .Some(parse_clock(val)?)
+        } else if k == "history" {
+            if history.is_some() { return .Err(.BadJson) }
+            history = .Some(parse_history(val)?)
+        } else if k == "activeExclusions" {
+            if active.is_some() { return .Err(.BadJson) }
+            active = .Some(j_vec_str(val)?)
+        } else if k == "configuredExclusions" {
+            if configured.is_some() { return .Err(.BadJson) }
+            configured = .Some(j_vec_str(val)?)
+        } else if k == "rewardDay" {
+            if reward_day.is_some() { return .Err(.BadJson) }
+            reward_day = .Some(j_string(val)?)
+        } else if k == "expiresAt" {
+            if expires_at.is_some() { return .Err(.BadJson) }
+            expires_at = .Some(j_int(val)?)
+        } else if k == "queueCleared" {
+            if queue_cleared.is_some() { return .Err(.BadJson) }
+            queue_cleared = .Some(j_bool(val)?)
+        } else if k == "dailyReviewed" {
+            if daily_reviewed.is_some() { return .Err(.BadJson) }
+            daily_reviewed = .Some(j_int(val)?)
+        } else if k == "dailyLearned" {
+            if daily_learned.is_some() { return .Err(.BadJson) }
+            daily_learned = .Some(j_int(val)?)
+        } else if k == "celebrate" {
+            if celebrate.is_some() { return .Err(.BadJson) }
+            celebrate = .Some(j_bool(val)?)
+        } else if k == "olderDays" {
+            if older_days.is_some() { return .Err(.BadJson) }
+            older_days = .Some(.Some(j_vec_i64(val)?))
+        }
+        // Unknown snapshot fields are ignored by serde.
+    }
+    let .Some(kind) = kind else { return .Err(.BadJson) }
+    let .Some(today) = today else { return .Err(.BadJson) }
+    let .Some(new_today) = new_today else { return .Err(.BadJson) }
+    let .Some(due_reviews) = due_reviews else { return .Err(.BadJson) }
+    let .Some(streak) = streak else { return .Err(.BadJson) }
+    let .Some(clock) = clock else { return .Err(.BadJson) }
+    let .Some(history) = history else { return .Err(.BadJson) }
+    let .Some(active) = active else { return .Err(.BadJson) }
+    let .Some(configured) = configured else { return .Err(.BadJson) }
+    let .Some(reward_day) = reward_day else { return .Err(.BadJson) }
+    let .Some(expires_at) = expires_at else { return .Err(.BadJson) }
+    let .Some(queue_cleared) = queue_cleared else { return .Err(.BadJson) }
+    let .Some(daily_reviewed) = daily_reviewed else { return .Err(.BadJson) }
+    let .Some(daily_learned) = daily_learned else { return .Err(.BadJson) }
+    let .Some(celebrate) = celebrate else { return .Err(.BadJson) }
+    let older: Option<Vec<i64>> = match older_days {
+        .Some(inner) => inner,
+        .None => .None,
+    }
+    .Ok(Snapshot {
+        kind,
+        today,
+        new_today,
+        due_reviews,
+        streak,
+        clock,
+        history,
+        active_exclusions: active,
+        configured_exclusions: configured,
+        reward_day,
+        expires_at,
+        queue_cleared,
+        daily_reviewed,
+        daily_learned,
+        celebrate,
+        older_days: older,
+    })
+}
+
+fn parse_saved_fallback(v: JValue) -> Result<SavedFallback, Failure> {
+    let fields = j_object(v)?
+    let streak_set = false
+    let streak: Option<i64> = .None
+    let pending_set = false
+    let pending: Option<bool> = .None
+    for pair in fields {
+        let (k, val) = pair
+        if k == "streak" {
+            if streak_set { return .Err(.BadJson) }
+            streak_set = true
+            streak = .Some(j_int(val)?)
+        } else if k == "streakPending" {
+            if pending_set { return .Err(.BadJson) }
+            pending_set = true
+            pending = .Some(j_bool(val)?)
+        }
+    }
+    .Ok(SavedFallback { streak, streak_pending: pending })
+}
+
+// ---------------------------------------------------------------------------
+// Validation and time helpers
+
+fn count(value: i64) -> bool {
+    value >= 0 && value <= MAX_SAFE_INTEGER
+}
+
+fn counts(days: [i64]) -> bool {
+    for value in days {
+        if !count(value) {
+            return false
+        }
+    }
+    true
+}
+
+fn Clock.valid(c: Clock) -> bool {
+    count(c.at)
+        && count(c.changes)
+        && !c.zone.is_empty()
+        && c.offset >= -2_147_483_648
+        && c.offset <= 2_147_483_647
+}
+
+fn Observed.valid(o: Observed) -> bool {
+    count(o.today)
+        && count(o.new_today)
+        && count(o.introduced)
+        && count(o.due_reviews)
+        && match o.included_today {
+            .Some(v) => count(v),
+            .None => true,
+        }
+}
+
+fn Activity.valid(a: Activity) -> bool {
+    count(a.today)
+        && count(a.new_today)
+        && count(a.streak)
+        && match a.history {
+            .Some(h) => counts(h.counts),
+            .None => true,
+        }
+}
+
+fn div_euclid(a: i64, b: i64) -> i64 {
+    let q = a / b
+    let r = a % b
+    if r < 0 { q - 1 } else { q }
+}
+
+fn rem_euclid(a: i64, b: i64) -> i64 {
+    let r = a % b
+    if r < 0 { r + b } else { r }
+}
+
+fn civil_from_days(days_since_epoch: i64) -> (i64, i64, i64) {
+    let z = days_since_epoch + 719_468
+    let era = div_euclid(z, 146_097)
+    let doe = rem_euclid(z, 146_097)
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365
+    let y = yoe + era * 400
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = mp + if mp < 10 { 3 } else { -9 }
+    let year = y + if month <= 2 { 1 } else { 0 }
+    (year, month, day)
+}
+
+fn date_parts(ms: f64) -> Option<DateParts> {
+    if !std.f64.is_finite(ms) || std.f64.abs(ms) > MAX_DATE_MS {
+        return .None
+    }
+    let truncated = std.f64.trunc(ms)
+    let time = std.f64.to_i64(truncated)
+    let days = div_euclid(time, 86_400_000)
+    let weekday = rem_euclid(days + 4, 7)
+    let (year, month, day) = civil_from_days(days)
+    .Some(DateParts { year, month, day, weekday })
+}
+
+fn local_day(clock: Clock) -> Option<DateParts> {
+    let ms = clock.at.to_f64() + clock.offset.to_f64() - ROLLOVER_HOUR.to_f64() * HOUR_MS
+    date_parts(ms)
+}
+
+fn reward_day_from(parts: Option<DateParts>) -> str {
+    match parts {
+        .Some(p) => "${p.year}-${p.month}-${p.day}",
+        .None => "NaN-NaN-NaN",
+    }
+}
+
+fn reward_day(clock: Clock) -> str {
+    reward_day_from(local_day(clock))
+}
+
+fn bucket(clock: Clock) -> f64 {
+    std.f64.floor((clock.at.to_f64() + clock.offset.to_f64()) / HOUR_MS)
+}
+
+fn continuous_clock(candidate: Clock, current: Clock) -> bool {
+    current.at >= candidate.at
+        && current.zone == candidate.zone
+        && current.offset == candidate.offset
+        && candidate.changes == current.changes
+}
+
+fn same_clock(candidate: Clock, current: Clock) -> bool {
+    continuous_clock(candidate, current) && bucket(candidate) == bucket(current)
+}
+
+fn valid_goal(value: str) -> Option<i64> {
+    let parsed: Result<i64, Failure> = try {
+        let n = std.num.parse_i64(value)?
+        .Ok(n)
+    } catch { _ => .Err(.BadJson) }
+    match parsed {
+        .Ok(number) => {
+            if number > 0 && number <= MAX_GOAL && "${number}" == value {
+                .Some(number)
+            } else {
+                .None
+            }
+        }
+        .Err(_) => .None,
+    }
+}
+
+fn parse_target(milestone: str, value: str) -> i64 {
+    if value.len() > 0 {
+        if valid_goal(value) is .Some(goal) {
+            return goal
+        }
+    }
+    if milestone == "reviewTarget" {
+        REVIEW_TARGET
+    } else if milestone == "newTarget" {
+        NEW_TARGET
+    } else if milestone == "streakTarget" {
+        STREAK_TARGET
+    } else {
+        0
+    }
+}
+
+fn settings_of(prefs: PrefsMap) -> ReadPrefs {
+    let milestone = match prefs.lookup("milestone") {
+        .Some(value) => {
+            if !value.is_empty() { value } else { "firstReview".clone() }
+        }
+        .None => "firstReview".clone(),
+    }
+    let target_value = prefs.lookup(milestone) ?? ""
+    let target = parse_target(milestone, target_value)
+    let animate = match prefs.lookup("animate") {
+        .Some(value) => value != "off",
+        .None => true,
+    }
+    let notifications = match prefs.lookup("notifications") {
+        .Some(value) => value == "on",
+        .None => false,
+    }
+    let last_celebration_day = prefs.lookup("lastCelebrationDay") ?? ""
+    let last_notification_day = prefs.lookup("lastNotificationDay") ?? ""
+    ReadPrefs {
+        milestone,
+        target,
+        animate,
+        notifications,
+        last_celebration_day,
+        last_notification_day,
+    }
+}
+
+fn same_members(left: Vec<str>, right: Vec<str>) -> bool {
+    // Set equality: ignore duplicates and ordering.
+    let left_unique: Vec<str> = Vec.with_capacity<str>(left.len())
+    for value in left {
+        if !contains_str(left_unique, value) {
+            left_unique.push(value.clone())
+        }
+    }
+    let right_unique: Vec<str> = Vec.with_capacity<str>(right.len())
+    for value in right {
+        if !contains_str(right_unique, value) {
+            right_unique.push(value.clone())
+        }
+    }
+    if left_unique.len() != right_unique.len() {
+        return false
+    }
+    for value in left_unique {
+        if !contains_str(right_unique, value) {
+            return false
+        }
+    }
+    true
+}
+
+fn contains_str(items: Vec<str>, needle: str) -> bool {
+    for item in items {
+        if item == needle {
+            return true
+        }
+    }
+    false
+}
+
+fn utf16_units(s: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.new<u32>()
+    for c: u32 in s.chars() {
+        if c <= 0xFFFF {
+            out.push(c)
+        } else {
+            let v = c - 0x10000
+            out.push(0xD800 + (v >> 10))
+            out.push(0xDC00 + (v & 0x3FF))
+        }
+    }
+    out
+}
+
+fn utf16_cmp(a: str, b: str) -> std.Ordering {
+    let au = utf16_units(a)
+    let bu = utf16_units(b)
+    let n = std.num.min<u64>(au.len(), bu.len())
+    for i in 0..n {
+        if au[i] < bu[i] { return .Less }
+        if au[i] > bu[i] { return .Greater }
+    }
+    if au.len() < bu.len() {
+        .Less
+    } else if au.len() > bu.len() {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+fn sorted_unique(values: Vec<str>) -> Vec<str> {
+    let sorted: Vec<str> = Vec.with_capacity<str>(values.len())
+    for value in values {
+        sorted.push(value.clone())
+    }
+    sorted.sort_by { a, b => utf16_cmp(a, b) }
+    let out: Vec<str> = Vec.with_capacity<str>(sorted.len())
+    for value in sorted {
+        if out.len() == 0 || out[out.len() - 1] != value {
+            out.push(value.clone())
+        }
+    }
+    out
+}
+
+fn active_exclusions(decks: Decks) -> Vec<str> {
+    let filtered: Vec<str> = Vec.with_capacity<str>(decks.excluded.len())
+    for id in decks.excluded {
+        if contains_str(decks.known, id) {
+            filtered.push(id.clone())
+        }
+    }
+    sorted_unique(filtered)
+}
+
+fn eligible_history(days: Vec<i64>) -> bool {
+    if days.len() < COMPLETED_DAYS {
+        return false
+    }
+    for value in days {
+        if value == 0 {
+            return true
+        }
+    }
+    false
+}
+
+fn decode_saved_history(saved: str) -> Option<SavedHistory> {
+    let parsed = parse_json_str(saved)
+    let value = match parsed {
+        .Ok(v) => v,
+        .Err(_) => return .None,
+    }
+    let data = match parse_saved_history(value) {
+        .Ok(d) => d,
+        .Err(_) => return .None,
+    }
+    if !data.clock.valid() {
+        return .None
+    }
+    if data.history.counts.len() != HISTORY_DAYS {
+        return .None
+    }
+    if !counts(data.history.counts) {
+        return .None
+    }
+    match data.older_days {
+        .Some(days) => {
+            if !counts(days) { return .None }
+        }
+        .None => {}
+    }
+    .Some(data)
+}
+
+fn saved_days(saved: SavedHistory) -> Option<Vec<i64>> {
+    let days: Vec<i64> = Vec.with_capacity<i64>(COMPLETED_DAYS)
+    let i = COMPLETED_DAYS
+    while i > 0 {
+        i -= 1
+        days.push(saved.history.counts[i])
+    }
+    match saved.older_days {
+        .Some(older) => {
+            for value in older {
+                days.push(value)
+            }
+        }
+        .None => {}
+    }
+    if eligible_history(days) {
+        .Some(days)
+    } else {
+        .None
+    }
+}
+
+fn chosen_history(input: RefreshRequest, current: Clock) -> Option<Vec<i64>> {
+    match input.history.live {
+        .Some(live) => {
+            if eligible_history(live) {
+                return .Some(live.clone())
+            }
+            return .None
+        }
+        .None => {}
+    }
+    if input.force {
+        return .None
+    }
+    let saved_text = match input.history.saved {
+        .Some(s) => s.clone(),
+        .None => return .None,
+    }
+    let saved = match decode_saved_history(saved_text) {
+        .Some(d) => d,
+        .None => return .None,
+    }
+    let valid = if input.history.unchanged {
+        if !continuous_clock(saved.clock, current) {
+            return .None
+        }
+        let saved_day = match local_day(saved.clock) {
+            .Some(d) => d,
+            .None => return .None,
+        }
+        let current_day = match local_day(current) {
+            .Some(d) => d,
+            .None => return .None,
+        }
+        saved_day == current_day
+    } else {
+        same_clock(saved.clock, current)
+    }
+    if !valid {
+        return .None
+    }
+    saved_days(saved)
+}
+
+fn refresh_view(input: RefreshRequest) -> EvaluatedRead {
+    let started = settings_of(input.started.prefs.clone())
+    let finished = settings_of(input.finished.prefs.clone())
+    EvaluatedRead {
+        clock: input.started.clock.clone(),
+        finished: Finished {
+            clock: input.finished.clock.clone(),
+            excluded: input.finished.excluded.clone(),
+            milestone: finished.milestone,
+            target: finished.target,
+        },
+        prefs: ReadPrefs {
+            milestone: started.milestone,
+            target: started.target,
+            animate: finished.animate,
+            notifications: finished.notifications,
+            last_celebration_day: finished.last_celebration_day,
+            last_notification_day: finished.last_notification_day,
+        },
+        decks: Decks {
+            excluded: input.started.excluded.clone(),
+            known: input.known_decks.clone(),
+        },
+        observed: input.observed.clone(),
+    }
+}
+
+fn stale_read(input: EvaluatedRead) -> bool {
+    if !same_clock(input.clock, input.finished.clock) {
+        return true
+    }
+    !same_members(input.decks.excluded, input.finished.excluded)
+        || input.prefs.milestone != input.finished.milestone
+        || input.prefs.target != input.finished.target
+}
+
+fn count_from_f64(value: f64, kind: Failure) -> Result<i64, Failure> {
+    if !std.f64.is_finite(value) || std.f64.fract(value) != 0.0 || value < 0.0 || value > MAX_SAFE_INTEGER.to_f64() {
+        return .Err(kind)
+    }
+    .Ok(std.f64.to_i64(value))
+}
+
+// ---------------------------------------------------------------------------
+// Output encoding
+
+fn push_json_str(mut out: str, value: str) {
+    out.push(std.json.encode(value))
+}
+
+fn push_json_i64(mut out: str, value: i64) {
+    std.text.push_i64(mut out, value)
+}
+
+fn encode_clock(mut out: str, c: Clock) {
+    out.push("{\"at\":")
+    push_json_i64(mut out, c.at)
+    out.push(",\"zone\":")
+    push_json_str(mut out, c.zone)
+    out.push(",\"offset\":")
+    push_json_i64(mut out, c.offset)
+    out.push(",\"changes\":")
+    push_json_i64(mut out, c.changes)
+    out.push("}")
+}
+
+fn encode_snapshot_fields(mut out: str, s: Snapshot, include_older: bool) {
+    out.push("\"kind\":")
+    push_json_str(mut out, s.kind)
+    out.push(",\"today\":")
+    push_json_i64(mut out, s.today)
+    out.push(",\"newToday\":")
+    push_json_i64(mut out, s.new_today)
+    out.push(",\"dueReviews\":")
+    push_json_i64(mut out, s.due_reviews)
+    out.push(",\"streak\":")
+    push_json_i64(mut out, s.streak)
+    out.push(",\"clock\":")
+    encode_clock(mut out, s.clock)
+    out.push(",\"history\":{\"counts\":[")
+    for i in 0..s.history.counts.len() {
+        if i > 0 { out.push(",") }
+        push_json_i64(mut out, s.history.counts[i])
+    }
+    out.push("],\"todayRow\":")
+    push_json_i64(mut out, s.history.today_row)
+    out.push("},\"activeExclusions\":[")
+    for i in 0..s.active_exclusions.len() {
+        if i > 0 { out.push(",") }
+        push_json_str(mut out, s.active_exclusions[i])
+    }
+    out.push("],\"configuredExclusions\":[")
+    for i in 0..s.configured_exclusions.len() {
+        if i > 0 { out.push(",") }
+        push_json_str(mut out, s.configured_exclusions[i])
+    }
+    out.push("],\"rewardDay\":")
+    push_json_str(mut out, s.reward_day)
+    out.push(",\"expiresAt\":")
+    push_json_i64(mut out, s.expires_at)
+    out.push(",\"queueCleared\":")
+    out.push(if s.queue_cleared { "true" } else { "false" })
+    out.push(",\"dailyReviewed\":")
+    push_json_i64(mut out, s.daily_reviewed)
+    out.push(",\"dailyLearned\":")
+    push_json_i64(mut out, s.daily_learned)
+    out.push(",\"celebrate\":")
+    out.push(if s.celebrate { "true" } else { "false" })
+    if include_older {
+        if s.older_days is .Some(older) {
+            out.push(",\"olderDays\":[")
+            for i in 0..older.len() {
+                if i > 0 { out.push(",") }
+                push_json_i64(mut out, older[i])
+            }
+            out.push("]")
+        }
+    }
+}
+
+fn encode_snapshot(s: Snapshot) -> str {
+    let out = "{"
+    encode_snapshot_fields(mut out, s, true)
+    out.push("}")
+    out
+}
+
+fn ready_result_for(input: EvaluatedRead, days: Vec<i64>) -> Result<str, Failure> {
+    if days.len() < COMPLETED_DAYS {
+        return .Err(.InvalidHistory)
+    }
+    let observed = input.clock.clone()
+    let prefs = input.prefs.clone()
+    let counters = input.observed.clone()
+
+    let active = active_exclusions(input.decks)
+    let configured = sorted_unique(input.decks.excluded.clone())
+    for id in active {
+        if id.is_empty() { return .Err(.InvalidExclusions) }
+    }
+    for id in configured {
+        if id.is_empty() { return .Err(.InvalidExclusions) }
+    }
+
+    let milestone = prefs.milestone.clone()
+    let target: Option<i64> = if prefs.target > 0 { .Some(prefs.target) } else { .None }
+    let today = counters.today
+    let new_today = counters.new_today
+    let introduced = counters.introduced
+    let due_reviews = counters.due_reviews
+
+    let active_empty = active.len() == 0
+    let included_review = active_empty
+        || (today > 0 && due_reviews == 0 && (counters.included_today ?? 0) > 0)
+    let gap: Option<i64> = .None
+    let gap_i: i64 = 0
+    for n in days {
+        if n == 0 {
+            gap = .Some(gap_i)
+            break
+        }
+        gap_i += 1
+    }
+    let streak = (match gap {
+        .Some(index) => index,
+        .None => days.len().to_i64(),
+    }) + if today > 0 { 1 } else { 0 }
+    let queue_cleared = today > 0 && due_reviews == 0 && included_review
+    let reviewed: f64 = 0.0
+    let take = std.num.min<u64>(days.len(), AVERAGE_DAYS)
+    for i in 0..take {
+        reviewed += days[i].to_f64()
+    }
+
+    let reached = if milestone == "reviewTarget" {
+        today >= (match target { .Some(v) => v, .None => REVIEW_TARGET })
+    } else if milestone == "newTarget" {
+        new_today >= (match target { .Some(v) => v, .None => NEW_TARGET })
+    } else if milestone == "finishDue" {
+        queue_cleared
+    } else if milestone == "streakTarget" {
+        let goal = match target { .Some(v) => v, .None => STREAK_TARGET }
+        streak > 0 && streak % goal == 0
+    } else {
+        true
+    }
+
+    let observed_day = local_day(observed)
+    let reward_day = reward_day_from(observed_day)
+    let today_row = match observed_day {
+        .Some(parts) => rem_euclid(parts.weekday + 6, 7),
+        .None => return .Err(.InvalidDate),
+    }
+    let celebrate = today > 0 && reached
+
+    let expires_f = (bucket(observed) + 1.0) * HOUR_MS - observed.offset.to_f64()
+    let expires_at = count_from_f64(expires_f, .InvalidExpires)?
+    if expires_at <= observed.at {
+        return .Err(.InvalidExpires)
+    }
+    let daily_reviewed = count_from_f64(std.f64.round(reviewed / AVERAGE_DAYS.to_f64()), .InvalidDaily)?
+    let daily_learned = count_from_f64(std.f64.round(introduced.to_f64() / AVERAGE_DAYS.to_f64()), .InvalidDaily)?
+
+    let history_counts: Vec<i64> = Vec.with_capacity<i64>(HISTORY_DAYS)
+    let i = COMPLETED_DAYS
+    while i > 0 {
+        i -= 1
+        history_counts.push(days[i])
+    }
+    history_counts.push(today)
+    let history = History { counts: history_counts, today_row }
+
+    let reward: Option<RewardDecision> = if celebrate {
+        .Some(RewardDecision {
+            day: reward_day.clone(),
+            animate: prefs.animate && prefs.last_celebration_day != reward_day,
+            notification: prefs.notifications && prefs.last_notification_day != reward_day,
+        })
+    } else {
+        .None
+    }
+
+    let older_days: Option<Vec<i64>> = .None
+    if days.len() > COMPLETED_DAYS {
+        let older: Vec<i64> = Vec.with_capacity<i64>(days.len() - COMPLETED_DAYS)
+        for j in COMPLETED_DAYS..days.len() {
+            older.push(days[j])
+        }
+        older_days = .Some(older)
+    }
+    let snapshot = Snapshot {
+        kind: "ready".clone(),
+        today,
+        new_today,
+        due_reviews,
+        streak,
+        clock: observed,
+        history,
+        active_exclusions: active,
+        configured_exclusions: configured,
+        reward_day,
+        expires_at,
+        queue_cleared,
+        daily_reviewed,
+        daily_learned,
+        celebrate,
+        older_days,
+    }
+    let snapshot_json = encode_snapshot(snapshot.clone())
+
+    let snapshot_view = Snapshot {
+        kind: snapshot.kind,
+        today: snapshot.today,
+        new_today: snapshot.new_today,
+        due_reviews: snapshot.due_reviews,
+        streak: snapshot.streak,
+        clock: snapshot.clock,
+        history: snapshot.history,
+        active_exclusions: snapshot.active_exclusions,
+        configured_exclusions: snapshot.configured_exclusions,
+        reward_day: snapshot.reward_day,
+        expires_at: snapshot.expires_at,
+        queue_cleared: snapshot.queue_cleared,
+        daily_reviewed: snapshot.daily_reviewed,
+        daily_learned: snapshot.daily_learned,
+        celebrate: snapshot.celebrate,
+        older_days: .None,
+    }
+    let out = "{"
+    encode_snapshot_fields(mut out, snapshot_view, false)
+    out.push(",\"policy\":{\"snapshot\":")
+    push_json_str(mut out, snapshot_json)
+    out.push(",\"reward\":")
+    match reward {
+        .Some(r) => {
+            out.push("{\"day\":")
+            push_json_str(mut out, r.day)
+            out.push(",\"animate\":")
+            out.push(if r.animate { "true" } else { "false" })
+            out.push(",\"notification\":")
+            out.push(if r.notification { "true" } else { "false" })
+            out.push("}")
+        }
+        .None => out.push("null"),
+    }
+    out.push("}}")
+    .Ok(out)
+}
+
+fn loading_result(reread: str) -> str {
+    let out = "{\"kind\":\"loading\",\"plan\":{\"reread\":"
+    push_json_str(mut out, reread)
+    out.push("}}")
+    out
+}
+
+fn refresh_flow(input: RefreshRequest) -> Result<str, Failure> {
+    let normalized = refresh_view(input)
+    if stale_read(normalized) {
+        return .Ok(loading_result("fresh"))
+    }
+    let days = match chosen_history(input, normalized.clock) {
+        .Some(days) => days,
+        .None => return .Ok(loading_result("liveHistory")),
+    }
+    ready_result_for(normalized, days)
+}
+
+fn current_snapshot_ok(snapshot: Snapshot, current: Clock, excluded: Option<Vec<str>>) -> bool {
+    if snapshot.kind != "ready" {
+        return false
+    }
+    if !snapshot.clock.valid() {
+        return false
+    }
+    let scalars = [snapshot.today, snapshot.new_today, snapshot.due_reviews, snapshot.streak, snapshot.daily_reviewed, snapshot.daily_learned, snapshot.expires_at]
+    if !counts(scalars) {
+        return false
+    }
+    if snapshot.history.counts.len() != HISTORY_DAYS || !counts(snapshot.history.counts) {
+        return false
+    }
+    if snapshot.history.counts.len() == 0 || snapshot.history.counts[HISTORY_DAYS - 1] != snapshot.today {
+        return false
+    }
+    if snapshot.history.today_row < 0 || snapshot.history.today_row >= 7 {
+        return false
+    }
+    if snapshot.older_days is .Some(older) {
+        if !counts(older) { return false }
+    }
+    for value in snapshot.configured_exclusions {
+        if value.is_empty() { return false }
+    }
+    for value in snapshot.active_exclusions {
+        if value.is_empty() { return false }
+    }
+    if !same_clock(snapshot.clock, current) || current.at >= snapshot.expires_at {
+        return false
+    }
+    if snapshot.reward_day != reward_day(current) {
+        return false
+    }
+    if excluded is .Some(ids) {
+        if !same_members(snapshot.configured_exclusions, ids) {
+            return false
+        }
+    }
+    true
+}
+
+fn reused_ready(input: FallbackRequest) -> Option<Snapshot> {
+    if input.last is .Some(last) {
+        let parsed = parse_snapshot(last)
+        if parsed is .Ok(snapshot) {
+            if current_snapshot_ok(snapshot, input.clock, input.excluded) {
+                return .Some(snapshot)
+            }
+        }
+    }
+    let parsed = parse_json_str(input.saved)
+    if parsed is .Ok(value) {
+        let snapshot = parse_snapshot(value)
+        if snapshot is .Ok(snap) {
+            if current_snapshot_ok(snap, input.clock, input.excluded) {
+                return .Some(snap)
+            }
+        }
+    }
+    .None
+}
+
+fn saved_streak(saved: str) -> Option<i64> {
+    let parsed = parse_json_str(saved)
+    let value = match parsed {
+        .Ok(v) => v,
+        .Err(_) => return .None,
+    }
+    let decoded = match parse_saved_fallback(value) {
+        .Ok(d) => d,
+        .Err(_) => return .None,
+    }
+    match decoded.streak {
+        .Some(n) => {
+            if decoded.streak_pending is .None && count(n) {
+                .Some(n)
+            } else {
+                .None
+            }
+        }
+        .None => .None,
+    }
+}
+
+fn fallback_flow(input: FallbackRequest) -> str {
+    if input.event_only == .Some(true) {
+        if reused_ready(input.clone()) is .Some(snapshot) {
+            return encode_snapshot(snapshot)
+        }
+    }
+    let day = reward_day(input.clock)
+    let streak = saved_streak(input.saved)
+    let out = "{\"kind\":\"unavailable\",\"rewardDay\":"
+    push_json_str(mut out, day)
+    if streak is .Some(n) {
+        out.push(",\"streak\":")
+        push_json_i64(mut out, n)
+    }
+    out.push("}")
+    out
+}
+
+fn progress_target(prefs: PrefsMap, key: str) -> i64 {
+    parse_target(key, prefs.lookup(key) ?? "")
+}
+
+fn progress_evaluate(progress: Progress) -> str {
+    let prefs = progress.prefs.clone()
+    let a = progress.activity
+    let interval = progress_target(prefs, "streakTarget")
+    let rem = a.streak % interval
+    let remaining = if rem == 0 && a.streak > 0 && a.today > 0 {
+        0
+    } else {
+        interval - rem
+    }
+    let quests = [
+        a.today > 0,
+        a.today >= progress_target(prefs, "reviewTarget"),
+        a.new_today >= progress_target(prefs, "newTarget"),
+        a.queue_cleared,
+    ]
+    let completed: i64 = 0
+    for hit in quests {
+        if hit { completed += 1 }
+    }
+    let longest = a.streak
+    let run: i64 = 0
+    match a.history {
+        .Some(history) => {
+            for n in history.counts {
+                run = if n > 0 { run + 1 } else { 0 }
+                if run > longest { longest = run }
+            }
+        }
+        .None => {}
+    }
+    let awards: Vec<str> = Vec.new<str>()
+    if longest > 0 { awards.push("firstReview") }
+    if a.queue_cleared { awards.push("clearQueue") }
+    if longest >= 7 { awards.push("weekStreak") }
+    if longest >= 30 { awards.push("monthStreak") }
+
+    let out = "{\"awards\":["
+    for i in 0..awards.len() {
+        if i > 0 { out.push(",") }
+        push_json_str(mut out, awards[i])
+    }
+    out.push("],\"completed\":")
+    push_json_i64(mut out, completed)
+    out.push(",\"interval\":")
+    push_json_i64(mut out, interval)
+    out.push(",\"remaining\":")
+    push_json_i64(mut out, remaining)
+    out.push("}")
+    out
+}
+
+fn calculate_inner(input: str) -> Result<str, Failure> {
+    let request = parse_request(input)?
+    let valid = match request {
+        .Refresh(r) => {
+            r.started.clock.valid()
+                && r.finished.clock.valid()
+                && r.observed.valid()
+                && match r.history.live {
+                    .Some(live) => counts(live),
+                    .None => true,
+                }
+        }
+        .Fallback(r) => r.clock.valid(),
+        .Progress(p) => p.activity.valid(),
+    }
+    if !valid {
+        return .Err(.Invalid)
+    }
+    match request {
+        .Refresh(r) => refresh_flow(r),
+        .Fallback(r) => .Ok(fallback_flow(r)),
+        .Progress(p) => .Ok(progress_evaluate(p)),
+    }
+}
+
+pub fn calculate_study(input: str) -> Result<str, str> {
+    match calculate_inner(input) {
+        .Ok(output) => .Ok(output),
+        .Err(failure) => .Err(match failure {
+            .BadJson => "invalid request".clone(),
+            .Invalid => "Invalid clock, target or study count".clone(),
+            .InvalidHistory => "history: expected eligible history".clone(),
+            .InvalidExclusions => "exclusions: expected non-empty deck ids".clone(),
+            .InvalidDate => "history.todayRow: Invalid Date is not an integer".clone(),
+            .InvalidExpires => "expiresAt: must follow clock.at".clone(),
+            .InvalidDaily => "dailyReviewed: invalid count".clone(),
+        }),
+    }
+}

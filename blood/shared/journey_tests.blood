@@ -168,3 +168,48 @@ test "stale Agent decisions and late poll results cannot reactivate a paused ses
         assert app.agent.phase is .Ended && app.agent.session.is_empty() && app.agent.code.is_empty()
     }
 }
+
+test "Study Pulse keeps a prominent count and the localized caption on one line" {
+    for platform in NATIVE_PLATFORMS {
+        for (width, height) in [(360.0f32, 104.0f32), (280.0f32, 84.0f32), (140.0f32, 68.0f32)] {
+            let app = create(platform)
+            app.widget_only = true
+            app.prefs.tall = false
+            app.prefs.compactLayout = "studyPulse"
+            app.prefs.character = "emilia"
+            for locale in ["en", "ru"] {
+                app.prefs.language = locale.clone()
+                for today in [0i64, 1, 2, 12, 9999] {
+                    let scene = ui.Scene.open<Msg>(256, width, height)
+                    scene.prefer(.Instant)
+                    let window = ui.Window.headless(.Dark)
+                    app.activity = .Some(streak.core.Snapshot {
+                        kind: "ready", today, new_today: 0, due_reviews: 0, streak: 4
+                        clock: app.clock.study(), history: streak.core.History { counts: [today], today_row: 0 }
+                        active_exclusions: [], configured_exclusions: [], older_days: .None
+                        reward_day: "", expires_at: 1, queue_cleared: false
+                        daily_reviewed: 32, daily_learned: 5, celebrate: false
+                    })
+                    let _ = scene.step(app, mut window, ui.OutlineText {})
+                    let fb = window.core.fb
+                    assert fb.runs.len() == 8
+                    let count = std.simd.f32x4.to_array(fb.runs[0].rect)
+                    let label = std.simd.f32x4.to_array(fb.runs[1].rect)
+                    let detail = std.simd.f32x4.to_array(fb.runs[2].rect)
+                    assert label[0] > count[0] + count[2]
+                    assert label[1] < count[1] + count[3]
+                    assert label[1] + label[3] <= detail[1] + 0.1
+                    assert label[0] + label[2] <= width + 0.1
+                    assert fb.runs[0].size_milli > fb.runs[1].size_milli
+                    if width >= 280.0 && today < 100 {
+                        assert fb.runs[0].size_milli > 2 * fb.runs[1].size_milli
+                    }
+                    let data = if fb.text.len() > 0 { fb.text.view_of() } else { scene.slab.v.decl.bytes.view_of() }
+                    let at = fb.runs[1].byte_off.to_u64()
+                    let end = at + fb.runs[1].byte_len.to_u64()
+                    assert (std.text.from_utf8_slice(data[at..end]) ?? "") == cards_today(app, today)
+                }
+            }
+        }
+    }
+}

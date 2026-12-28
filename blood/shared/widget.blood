@@ -103,35 +103,60 @@ fn widget_goals(mut v: ui.View<Msg>, s: Model, a: WidgetStats, c: Character, w: 
     }
 }
 
+// The count and caption share a baseline even on short launcher cells.
+// Keep room for the localized caption before fitting a many-digit count.
+priv fn pulse_summary(mut v: ui.View<Msg>, s: Model, a: WidgetStats, width: f32, height: f32, k: f32) {
+    let count = "${a.today}"
+    let caption = cards_today(s, a.today)
+    let gap = std.num.min<f32>(7.0 * k, width * 0.045)
+    let label_limit = std.num.min<f32>(15.0 * k, height * 0.32)
+    let reserve = std.num.min<f32>(width * 0.58, v.measure_text(caption, widget_font(s, label_limit, false)))
+    let limit = std.num.min<f32>(46.0 * k, height * 0.76)
+    let size = widget_size_for(mut v, s, count, width - gap - reserve, limit, true)
+    let large = widget_font(s, size, true)
+    // Leave room for rounding when the host snaps glyph advances to pixels.
+    let remaining = width - v.measure_text(count, large) - gap - 2.0 * k
+    let small = widget_size_for(mut v, s, caption, remaining, label_limit, false)
+    if v.measure_text(caption, widget_font(s, small, false)) > remaining { small -= 0.5 * k }
+    let hero = v.style(ui.Style { color: .Some(rgb(IVORY)), font: large })
+    let label = v.style(ui.Style { color: .Some(rgb(WARM_GRAY)), font: widget_font(s, small, false) })
+    v.row("today", ui.Box { h: .Hug, gap, align: .Baseline }) { mut v =>
+        v.text("count", count, hero)
+        v.text_box("caption", caption, .Fill, .Hug, label)
+    }
+}
+
 fn pulse_card(mut v: ui.View<Msg>, s: Model, a: WidgetStats, c: Character, happy: bool,
     w: f32, h: f32, alpha: f32, k: f32) {
     let inset = if w < 240.0 * k { 8.0 * k } else { 12.0 * k }
     let rail = std.num.min<f32>(w * 0.285, h * 1.15)
     let available = w - rail - inset
-    let footer = std.f32.round(h * 0.42 / k) * k
+    let footer = std.f32.round(h * 0.43 / k) * k
     let column = available / 3.0
     let pad = ui.Insets { left: rail, right: inset }
-    let upper = surface(mut v, c.pulse.surface, 0.0, alpha)
-    let lower = surface(mut v, c.pulse.footer, 0.0, alpha)
-    v.col("pulse", ui.Box.fill()) { mut v =>
-        v.col("summary", ui.Box { h: .Fill, pad, style: upper, justify: .Center }) { mut v =>
-            let count = "${a.today}"
-            let size = fit(mut v, count, available, std.num.min<f32>(54.0 * k, (h - footer) * 0.6), true)
-            label(mut v, "count", count, c.pulse.hero, size, true, .Left, .Fill, .Fixed(size * 1.1))
-            let caption = cards_today(s, a.today)
-            let font = fit(mut v, caption, available, std.num.min<f32>(15.0 * k, (h - footer) * 0.25), false)
-            label(mut v, "caption", caption, IVORY, font)
+    let bg = surface(mut v, c.card, 0.0, alpha)
+    let line = surface(mut v, c.ink, 0.0, 0.2 * alpha)
+    v.col("pulse", ui.Box { h: .Fill, style: bg }) { mut v =>
+        v.col("summary", ui.Box { h: .Fill, pad, justify: .Center }) { mut v =>
+            pulse_summary(mut v, s, a, available, h - footer - k, k)
         }
-        v.row("averages", ui.Box { h: .Fixed(footer), pad, style: lower, align: .Center }) { mut v =>
-            let names = [tr(s, "streak", "серия"), tr(s, "avg. reviews", "ср. карт"), tr(s, "avg. new", "ср. новых")]
+        v.rect("divider", ui.Box { h: .Fixed(k), style: line })
+        v.row("averages", ui.Box { h: .Fixed(footer), pad, align: .Center }) { mut v =>
+            let reviews = if column < 42.0 * k { "avg. rev." } else { "avg. reviews" }
+            let names = [tr(s, "streak", "серия"), tr(s, reviews, "ср. карт"), tr(s, "avg. new", "ср. новых")]
+            let size = std.num.min<f32>(11.0 * k, footer * 0.26)
+            for name in names {
+                size = widget_size_for(mut v, s, name, column - 3.0 * k, size, false)
+            }
+            let hint = v.style(ui.Style { color: .Some(rgb(WARM_GRAY)), font: widget_font(s, size, false) })
             let values = [a.streak, a.daily_reviewed, a.daily_learned]
             for i in 0..3u64 {
                 v.col_ix(i, ui.Box {}) { mut v =>
-                    let size = fit(mut v, names[i], column - 3.0 * k, std.num.min<f32>(12.0 * k, footer * 0.27), false)
-                    label(mut v, "label", names[i], c.pulse.label, size)
                     let number = "${values[i]}"
-                    let font = fit(mut v, number, column - 3.0 * k, std.num.min<f32>(22.0 * k, footer * 0.4), true)
-                    label(mut v, "metric", number, c.pulse.value, font, true)
+                    let font = widget_size_for(mut v, s, number, column - 3.0 * k, std.num.min<f32>(18.0 * k, footer * 0.40), true)
+                    let value = v.style(ui.Style { color: .Some(rgb(c.ink)), font: widget_font(s, font, true) })
+                    v.text("label", names[i], hint)
+                    v.text("metric", number, value)
                 }
             }
         }

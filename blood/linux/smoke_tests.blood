@@ -34,11 +34,13 @@ priv fn saved(d: Desktop) -> Saved needs { std.sys.Fs } fails { std.sys.IoError,
 
 priv fn study(dir: str, today: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
     let media = std.json.encode("$dir/Profile/collection.media")
+    let included = std.num.min<i64>(21, today)
+    let learned = std.num.min<i64>(8, today)
     let json = r#"{
-        "profile":"Profile","decks":{"Default":1,"French":450},"includedToday":21,
-        "newToday":8,"introduced":90,"dueReviews":2,"history":{"1":14,"2":18,"3":13},
+        "profile":"Profile","decks":{"Default":1,"French":450},
+        "introduced":90,"dueReviews":2,"history":{"1":14,"2":18,"3":13},
     "#
-    json.push("\"mediaDir\":$media,\"today\":$today}")
+    json.push("\"includedToday\":$included,\"newToday\":$learned,\"mediaDir\":$media,\"today\":$today}")
     std.sys.Fs.write_atomic("$dir/study.json", std.bytes.of_str(json))?
 }
 
@@ -112,7 +114,7 @@ priv fn render(d: Desktop, name: str, width: u32, height: u32, today: i64, flag:
     verify(std.sys.Fs.read_text("${d.dir}/.config/AnkiStreak/desktop.json")? == LEGACY, "Changed legacy preferences")?
     verify((std.sys.Fs.stat(d.prefs)?.mode & 0o777u16) == 0o600u16, "Preferences are not private")?
     verify(!settings.pinned && settings.reviewTarget == 42 && settings.profile == "Profile", "$name preferences")?
-    verify(snapshot.kind == "ready" && snapshot.today == today && snapshot.newToday == 8, "$name review counts")?
+    verify(snapshot.kind == "ready" && snapshot.today == today && snapshot.newToday == std.num.min<i64>(8, today), "$name review counts")?
     verify(snapshot.activeExclusions.len() == 1 && snapshot.activeExclusions[0] == "450", "$name deck exclusion")?
     frame
 }
@@ -138,6 +140,34 @@ priv fn miku_match(picker: image.Image) -> u64 needs { std.sys.Fs } fails { std.
         if equal { matches += 1 }
     }
     matches
+}
+
+// OutlineText in the shared scene tests cannot predict pixel rounding in FreeType.
+// At 2x scale the smallest desktop widget has a 78-pixel summary above the rule.
+priv fn compact_caption(d: Desktop) needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
+    let prefs = r#"{"compactLayout":"studyPulse","compactWidth":140,"compactHeight":70,"character":"emilia","language":"ru"}"#
+    std.sys.Fs.write_atomic(d.prefs, std.bytes.of_str(prefs))?
+    study(d.dir, 2)?
+    let frame = render(d, "pulse", 140, 70, 2, "--widget")?
+    let right = 0u64
+    let baseline = 0u64
+    let top = 78u64
+    let bottom = 0u64
+    for y in 0..78u64 {
+        for x in 80..frame.w.to_u64() {
+            let red = frame.pixels[(y * frame.w.to_u64() + x) * 4]
+            if red >= 220 { baseline = y }
+            // Skip the portrait and leading 2 to isolate the caption.
+            if x >= 120 && red >= 120 {
+                right = std.num.max<u64>(right, x)
+                top = std.num.min<u64>(top, y)
+                bottom = y
+            }
+        }
+    }
+    verify(right >= 230 && bottom <= top + 20, "Wrapped or missing Study Pulse caption")?
+    verify(baseline > 0 && bottom + 6 >= baseline && bottom <= baseline + 6, "Study Pulse baseline mismatch")?
 }
 
 priv fn append_wal(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -237,6 +267,7 @@ priv fn journey(d: Desktop, wayland: bool)
     std.sys.Stdio.write_out("Miku matches $matched of 12100 Android reference pixels.\n")?
     verify(matched * 100 >= 99 * 12100, "Miku portrait match below 99%")?
 
+    compact_caption(d)?
     if wayland {
         launch(d, false)?
         launch(d, true)?

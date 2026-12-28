@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Maestro includes localized labels in assertion screenshot paths.
+export LC_ALL=C.UTF-8
 cd "$(dirname "$0")/.."
 root=$(pwd -P)
 serial=${ANDROID_SERIAL:-}
@@ -120,6 +122,7 @@ start_fixture() {
 declare -A versions=()
 for flow in "$@"; do
   case ${flow##*/} in
+    blood-add-review.yaml) app=com.ichi2.anki ;;
     blood-upgrade-before.yaml|blood-upgrade-after.yaml) app=com.ankistreak.anime ;;
     blood-credential.yaml|blood-images.yaml|blood-friends.yaml) app=com.ankistreak.blood.e2e ;;
     *) app=com.ankistreak.blood ;;

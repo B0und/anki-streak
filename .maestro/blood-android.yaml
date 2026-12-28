@@ -12,9 +12,11 @@ env:
 - extendedWaitUntil:
     visible: "Connect AnkiDroid"
     timeout: 15000
-- pressKey: Home
+- runFlow: blood-launcher.yaml
 - extendedWaitUntil:
-    visible: ".*Allow access to AnkiDroid.*"
+    visible:
+      id: "com.ankistreak.blood:id/card"
+      text: ".*Allow access to AnkiDroid.*"
     timeout: 15000
 - launchApp:
     permissions:
@@ -61,6 +63,11 @@ env:
 - inputText: "8"
 - assertVisible: "30 reviews · 8 new"
 - takeScreenshot: blood-goal-edit
+- runFlow:
+    when:
+      notVisible: Save goals
+    commands:
+      - hideKeyboard
 - tapOn: Save goals
 - assertVisible: "30 reviews · 8 new"
 - launchApp

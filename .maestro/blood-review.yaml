@@ -5,9 +5,11 @@ env:
 ---
 # Use a fresh fixture with the optional service enabled. End this Maestro
 # session after the answer so Android reconnects the service at the launcher.
-- pressKey: Home
+- runFlow: blood-launcher.yaml
 - extendedWaitUntil:
-    visible: "${REVIEWED} cards? today [01]-day streak.*"
+    visible:
+      id: "com.ankistreak.blood:id/card"
+      text: "${REVIEWED} cards? today [01]-day streak.*"
     timeout: 30000
 - takeScreenshot: blood-launcher-before-review
 - launchApp: com.ichi2.anki

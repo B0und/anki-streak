@@ -4,12 +4,18 @@ env:
 ---
 # The first assertion must never open the application. Returning to the
 # app can trigger an independent refresh and would mask a stale widget.
-- pressKey: Home
+- runFlow: blood-launcher.yaml
 - extendedWaitUntil:
-    visible: "${TODAY} cards? today 1-day streak.*"
+    visible:
+      id: "com.ankistreak.blood:id/card"
+      text: "${TODAY} cards? today 1-day streak.*"
     timeout: 30000
 - takeScreenshot: blood-launcher-reviewed
-- tapOn: "${TODAY} cards? today 1-day streak.*"
+- tapOn:
+    id: "com.ankistreak.blood:id/card"
+    text: "${TODAY} cards? today 1-day streak.*"
+# A warm activity can resume on the accessibility settings page.
+- tapOn: Home
 - extendedWaitUntil:
     visible: "Today’s reviews complete"
     timeout: 30000

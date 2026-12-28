@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="icon.png">
+  <title>Anki Streak</title>
+  <style>
+    @font-face { font-family: StreakRoboto; font-weight: 400; src: url("fonts/Roboto-Regular.ttf") format("truetype"); }
+    @font-face { font-family: StreakRoboto; font-weight: 700; src: url("fonts/Roboto-Bold.ttf") format("truetype"); }
+    body { margin: 0; overflow: hidden; }
+    #surface { height: 100vh; height: 100dvh; overflow: hidden; user-select: none; touch-action: pinch-zoom; }
+    #surface input { color: var(--ink); caret-color: var(--accent); font: var(--size) StreakRoboto, system-ui, sans-serif; }
+    #error { position: fixed; inset: 0; overflow: auto; margin: 0; padding: 1em; background: Canvas; color: CanvasText; }
+  </style>
+</head>
+<body>
+  <main id="surface" data-capture-scroll="true" aria-label="Anki Streak">
+    <canvas id="back"></canvas>
+    <canvas id="labels"></canvas>
+    <div id="access"></div>
+  </main>
+  <p id="error" role="alert" hidden></p>
+  <script type="module" src="host.js"></script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+appId: com.ankistreak.blood
+---
+# Restore the AVD even if a force-stop already disabled the service.
+- runFlow: blood-service-settings.yaml
+- runFlow:
+    when:
+      visible:
+        id: ".*:id/switch_widget"
+        checked: true
+    commands:
+      - tapOn: "Use Anki Streak · Blood"
+      - tapOn: "(?i)Stop|Turn off"
+- assertVisible:
+    id: ".*:id/switch_widget"
+    checked: false
+- takeScreenshot: blood-service-restored
+- pressKey: Back
+- runFlow:
+    when:
+      visible: "Downloaded apps|Installed apps"
+    commands:
+      - pressKey: Back
+- runFlow:
+    when:
+      visible: Accessibility
+    commands:
+      - pressKey: Back
+- pressKey: Home

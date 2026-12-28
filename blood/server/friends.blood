@@ -1,0 +1,168 @@
+namespace streak.server
+
+priv struct FriendLimit {
+    until: i64 = 0
+    calls: Option<std.SecureMap<str, u32>> = .None
+}
+
+struct Friends {
+    challenges: FriendLimit = FriendLimit {}
+    invitations: FriendLimit = FriendLimit {}
+}
+
+// One fixed minute for challenges per remote, another for all invitation
+// operations per authenticated account. Replace the map when the window closes.
+priv fn permit_friend_call(mut limit: FriendLimit, key: str, now: i64) -> bool
+    needs { std.sys.Random } fails { std.sys.IoError }
+{
+    if now >= limit.until || limit.calls.is_none() {
+        limit.calls = .Some(std.SecureMap.new<str, u32>()?)
+        limit.until = now + 60_000
+    }
+    let .Some(calls) = limit.calls.take() else { return false }
+    defer { limit.calls = .Some(move calls) }
+    let count = calls.get(key) ?? 0
+    if count >= 30 { return false }
+    calls.insert(key.clone(), count + 1)
+    true
+}
+
+priv fn friend_error(r: Request, status: i64, tag: str) -> Answer {
+    answer(r, status, "{\"_tag\":\"$tag\"}")
+}
+
+priv fn report_number(v: std.json.Value, key: str, max: f64) -> Option<i64> {
+    let .Some(n) = member(v, key).as_f64() else { return .None }
+    if n < 0.0 || n > max || std.f64.trunc(n) != n { return .None }
+    .Some(n.to_i64())
+}
+
+priv fn friend_report(v: std.json.Value) -> Option<FriendReport> {
+    let .Some(streak) = report_number(v, "streak", 100_000.0) else { return .None }
+    let .Some(observedAt) = report_number(v, "observedAt", 9_007_199_254_740_991.0) else { return .None }
+    .Some(FriendReport { streak, observedAt })
+}
+
+priv fn update_profile(r: Request, now: i64) -> Answer needs { sql.Db } fails { sql.Error } {
+    let data = as_object(r.body)
+    let name = text_field(data, "name")
+    let .Some(sharing) = member(data, "sharing").as_bool() else { return answer(r, 400) }
+    if !streak.core.display_name(name) { return answer(r, 400) }
+    let current: Option<FriendReport> = .None
+    if (try data.get("report")) is .Ok(raw) {
+        let .Some(report) = friend_report(raw) else { return answer(r, 400) }
+        // A bad device clock cannot prevent renaming or turning off sharing.
+        if sharing && report.observedAt <= now + 300_000 { current = .Some(report) }
+    }
+    put_profile(r.account, name, sharing, current)?
+    friends_board(r, now)?
+}
+
+priv fn update_report(r: Request, now: i64) -> Answer needs { sql.Db } fails { sql.Error } {
+    let data = as_object(r.body)
+    let .Some(report) = friend_report(data) else { return answer(r, 400) }
+    if report.observedAt > now + 300_000 { return friend_error(r, 400, "BadRequest") }
+    put_report(r.account, report)?
+    answer(r, 204)
+}
+
+priv enum FriendRoute {
+    Board
+    Profile
+    Report
+    Invite
+    Preview
+    Accept
+    Remove(str)
+    SignOut
+    Delete
+}
+
+priv fn friend_route(r: Request) -> Option<FriendRoute> {
+    match "${r.method} ${r.path}" {
+        "GET /v1/leaderboard" => .Some(.Board)
+        "PUT /v1/profile" => .Some(.Profile)
+        "PUT /v1/streak" => .Some(.Report)
+        "POST /v1/friends/invite" => .Some(.Invite)
+        "POST /v1/friends/preview" => .Some(.Preview)
+        "POST /v1/friends/accept" => .Some(.Accept)
+        "POST /v1/auth/sign-out" => .Some(.SignOut)
+        "DELETE /v1/account" => .Some(.Delete)
+        _ => {
+            if r.method != "DELETE" { return .None }
+            let .Ok(id) = try std.text.strip_prefix(r.path, "/v1/friends/") else { return .None }
+            if id.is_empty() || id.contains("/") { return .None }
+            .Some(.Remove(move id))
+        }
+    }
+}
+
+priv fn friend_invitation(mut limit: FriendLimit, r: Request, route: FriendRoute, now: i64) -> Answer
+    needs { sql.Db, std.sys.Random } fails { sql.Error, std.sys.IoError }
+{
+    let code = ""
+    let include = false
+    if !(route is .Invite) {
+        let data = as_object(r.body)
+        code = text_field(data, "code")
+        if code.len() != 22 || !streak.core.url_token(code) { return answer(r, 400) }
+        if route is .Preview && (try data.get("includeAccepted")) is .Ok(flag) {
+            include = flag.as_bool() ?? false
+            if !include { return answer(r, 400) }
+        }
+    }
+    if !permit_friend_call(mut limit, r.account, now)? { return friend_error(r, 429, "RateLimited") }
+    if route is .Invite {
+        code = random_token(16)?
+        if !store_invite(r.account, code, now)? { return friend_error(r, 409, "Conflict") }
+        return answer(r, 200, "{\"code\":\"$code\"}")
+    }
+    if route is .Preview {
+        let .Some(invite) = find_invite(r.account, code, now).query_opt<FriendInvite>()? else {
+            return friend_error(r, 404, "NotFound")
+        }
+        if !invite.accepted { return answer(r, 200, "{\"name\":${quote(profile_label(invite.name))}}") }
+        if !include { return friend_error(r, 404, "NotFound") }
+        return friends_board(r, now)?
+    }
+    match accept_invite(r.account, code, now)? {
+        200 => friends_board(r, now)?
+        409 => friend_error(r, 409, "Conflict")
+        _ => friend_error(r, 404, "NotFound")
+    }
+}
+
+fn friends(mut state: Friends, r: Request, now: i64, client_id: str) -> Answer
+    needs { sql.Db, std.sys.Random } fails { sql.Error, std.sys.IoError }
+{
+    if r.method == "POST" && r.path == "/v1/auth/challenge" {
+        if !permit_friend_call(mut state.challenges, r.remote, now)? { return friend_error(r, 429, "RateLimited") }
+        let nonce = random_token(32)?
+        store_nonce(nonce, now)?
+        return answer(r, 200, "{\"nonce\":\"$nonce\",\"webClientId\":${quote(client_id)}}")
+    }
+    if r.method == "POST" && r.path == "/v1/auth/google" {
+        let data = as_object(r.body)
+        let nonce = text_field(data, "nonce")
+        let token = text_field(data, "token")
+        defer std.text.zeroize(mut token)
+        if nonce.len() != 43 || !streak.core.url_token(nonce) || !streak.core.fits_field(token, 16_384) { return answer(r, 400) }
+        if !consume_nonce(nonce, now)? { return friend_error(r, 401, "Unauthorized") }
+        return Answer { id: r.id, action: "signin" }
+    }
+    let .Some(route) = friend_route(r) else { return answer(r, 404) }
+    if r.account.is_empty() { return friend_error(r, 401, "Unauthorized") }
+    match route {
+        .Board => friends_board(r, now)?
+        .Profile => update_profile(r, now)?
+        .Report => update_report(r, now)?
+        .Invite | .Preview | .Accept => friend_invitation(mut state.invitations, r, route, now)?
+        .Remove(id) => {
+            if !streak.core.fits_field(id, 100) { return answer(r, 400) }
+            remove_friend(r.account, id)?
+            friends_board(r, now)?
+        }
+        .SignOut => Answer { id: r.id, action: "signout" }
+        .Delete => Answer { id: r.id, action: "delete" }
+    }
+}

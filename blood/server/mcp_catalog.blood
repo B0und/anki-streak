@@ -1,0 +1,90 @@
+namespace streak.server
+
+priv const INSTRUCTIONS: str = r#"Check get_connection_status before any operation.
+If unavailable, ask the user to enable Agent mode in Anki Streak (under Settings on Android) and keep the app open. Wait for them.
+If awaiting approval, ask them to approve your client on the device and wait. Never ask for their pairing code.
+Check again after approval and after each read. Use a fresh readiness token for each edit.
+If the ready device lacks create_character, ask the user to update Anki Streak before importing images.
+For custom portraits read get_character_requirements. Check ready before each upload, preview, creation and widget update.
+PUT the raw image immediately to each uploadUrl. GET each preview downloadUrl immediately. Never print transfer URLs.
+Creating a character saves it privately. Use update_widget_settings separately to activate it only with user permission.
+Only report saved values confirmed by the device. For an unknown outcome reconnect and read back before proposing another edit."#
+
+priv fn object_schema(fields: str, required: [str]) -> str {
+    let names: Vec<str> = []
+    for key in required { names.push(key.clone()) }
+    "{\"type\":\"object\",\"properties\":{$fields},\"required\":${std.json.encode(names)},\"additionalProperties\":false}"
+}
+
+priv fn definition(name: str, about: str, schema: str, read_only: bool = false) -> mcp.Tool fails { mcp.Error } {
+    let entry = mcp.Tool.new(name.clone(), about.clone(), mcp.Schema.parse(schema)?)
+    if read_only { entry.annotations = .Some(mcp.Tool.Annotations { read_only_hint: .Some(true) }) }
+    move entry
+}
+
+priv fn mcp_new() -> mcp.Session fails { mcp.Error } {
+    let id = r#"{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9_-]+$"}"#
+    let asset = r#"{"type":"string","pattern":"^[A-Za-z0-9_-]{32}$"}"#
+    let transparency = r#"{"type":"integer","minimum":0,"maximum":100}"#
+    let keys: Vec<str> = []
+    for key in PALETTES { keys.push(key.clone()) }
+    let palette = "{\"type\":\"string\",\"enum\":${std.json.encode(keys)}}"
+    let custom = r#"{"type":"string","pattern":"^custom-[0-9a-f]{32}$"}"#
+    let theme = "{\"anyOf\":[$palette,$custom]}"
+    let ticket = "\"sessionId\":$id,\"requestId\":$id,\"readinessToken\":$id"
+    let appearance = "\"theme\":$theme,\"transparency\":$transparency"
+    let patch = "{\"type\":\"object\",\"properties\":{$appearance},\"additionalProperties\":false,\"minProperties\":1}"
+    let character = "\"name\":{\"type\":\"string\",\"minLength\":1},\"palette\":$palette,\"waiting\":$asset,\"happy\":$asset"
+    let empty = object_schema("", [])
+    let catalog = mcp.Catalog.new(tools: [
+        definition("get_character_requirements",
+            "Learn how to prepare a portrait and import it into an approved device.", empty, true)?
+        definition("begin_character_upload",
+            "Start a single live portrait upload. Use a unique requestId. PUT immediately and recheck readiness.",
+            object_schema(ticket, ["sessionId", "requestId", "readinessToken"]))?
+        definition("create_character",
+            "Save a character using staged asset IDs. Omit happy to reuse waiting. Returns the new theme ID without activating it.",
+            object_schema("$ticket,$character", ["sessionId", "requestId", "readinessToken", "name", "palette", "waiting"]))?
+        definition("preview_widget",
+            "Render the proposed theme with sample statistics. GET the single-use PNG URL immediately.",
+            object_schema("$ticket,$appearance,\"happy\":{\"type\":\"boolean\"}",
+                ["sessionId", "requestId", "readinessToken", "theme", "transparency", "happy"]))?
+        definition("get_connection_status",
+            "Ask the device for approval or confirm it is ready for one operation.", empty)?
+        definition("get_widget_settings",
+            "Read current widget appearance and character IDs. Check status again before writing.",
+            object_schema("\"sessionId\":$id", ["sessionId"]), true)?
+        definition("update_widget_settings",
+            "Save one appearance patch now. Use a unique requestId per edit. Do not retry an uncertain edit.",
+            object_schema("$ticket,\"patch\":$patch", ["sessionId", "requestId", "readinessToken", "patch"]))?
+    ])?
+    let config = mcp.Session.Config.new("anki-streak", "1.0.0")
+    config.instructions = .Some(INSTRUCTIONS.clone())
+    mcp.Session.new(move config, move catalog)?
+}
+
+priv fn trim_name(args: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = args else { return .Null }
+    let normalized = std.json.object()
+    for i in 0..keys.len() {
+        if keys[i] == "name" { normalized.push("name", .Str(text_field(args, "name").trim())) }
+        else { normalized.push(keys[i], values[i]) }
+    }
+    std.json.ObjectBuilder.finish(move normalized)
+}
+
+// mcp.Schema validates the schema shape. Reuse the relay's field checks
+// before looking up a device, including for unavailable or busy devices.
+priv fn mcp_arguments(name: str, raw: str) -> Option<str> {
+    let args = as_object(raw)
+    if name == "get_connection_status" || name == "get_character_requirements" {
+        return if has_only(args, []) { .Some("{}") } else { .None }
+    }
+    let kind = tool_kind(name)
+    if !streak.core.url_token(text_field(args, "sessionId")) { return .None }
+    if !(kind is .Read) && (!streak.core.url_token(text_field(args, "requestId"))
+        || !streak.core.url_token(text_field(args, "readinessToken"))) { return .None }
+    if kind is .Create { args = trim_name(args) }
+    if parameters(kind, args).is_none() { return .None }
+    .Some(std.json.encode(args))
+}

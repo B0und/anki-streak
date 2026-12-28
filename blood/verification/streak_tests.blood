@@ -1,0 +1,121 @@
+namespace streak.verification
+
+// Monday 26 February 2024, 04:00 UTC. The week includes leap day and March 1.
+priv const MONDAY: i64 = 1_708_920_000_000
+
+fn study_clock(at: i64, offset: i64 = 0) -> streak.core.Clock {
+    streak.core.Clock { at, offset, zone: "Local", changes: 0 }
+}
+
+fn study_read(clock: streak.core.Clock, today: i64, move days: Vec<i64>) -> streak.core.RefreshRequest {
+    let source = streak.core.RefreshSnapshot {
+        clock: clock.clone(), prefs: streak.core.PrefsMap { entries: [] }, excluded: []
+    }
+    streak.core.RefreshRequest {
+        started: source.clone(), finished: source, force: false, known_decks: []
+        observed: streak.core.Observed { today, new_today: 0, introduced: 0, due_reviews: 0, included_today: .None }
+        history: streak.core.RefreshHistory { unchanged: true, live: .Some(move days), saved: .None }
+    }
+}
+
+@derive(Copy, Eq, Hash)
+struct Day { index: i64 = 0, reviewed: bool = false, streak: i64 = 0, longest: i64 = 0 }
+
+@derive(Copy, Eq, std.Show)
+enum Study { Review, Rollover, Refresh }
+
+@derive(Copy)
+struct Week {}
+
+impl verify.Named<Study> for Week {
+    fn action_name(_m: Self, event: Study) -> str { std.text.show(event) }
+}
+
+impl verify.Model<Day, Study> for Week {
+    fn init(_m: Self, mut out: Vec<Day>) { out.push(Day {}) }
+
+    fn actions(_m: Self, s: Day, mut out: Vec<Study>) {
+        out.push(.Review)
+        out.push(.Refresh)
+        if s.index < 6 { out.push(.Rollover) }
+    }
+
+    // Only the first review extends a streak. An unfinished day breaks it at rollover.
+    fn step(_m: Self, s: Day, event: Study) -> Option<Day> {
+        let next = s
+        match event {
+            .Review => if !s.reviewed {
+                next.reviewed = true
+                next.streak += 1
+                next.longest = std.num.max(s.longest, next.streak)
+            }
+            .Rollover => {
+                if s.index == 6 { return .None }
+                next.index += 1
+                if !s.reviewed { next.streak = 0 }
+                next.reviewed = false
+            }
+            .Refresh => {}
+        }
+        .Some(next)
+    }
+}
+
+// Save the entire production wire snapshot. Two histories can show the same
+// streak and best run today but still need separate replay after a rollover.
+@derive(Eq)
+struct StudyStore { at: i64 = MONDAY, wire: str = "" }
+
+impl verify.Snapshot<StudyStore> for StudyStore {
+    fn save(s: Self) -> StudyStore { s.clone() }
+    fn restore(mut s: Self, move saved: StudyStore) { s = move saved }
+}
+
+impl verify.Sut<Day, Study> for StudyStore {
+    fn reset(mut s: Self) {
+        let read = study_read(study_clock(MONDAY), 0, Vec.filled<i64>(118, 0))
+        s = StudyStore {}
+        if streak.core.refresh(read) is .Ok(.Ready(snapshot, _)) { s.wire = streak.core.encode_snapshot(snapshot) }
+    }
+
+    fn apply(mut s: Self, event: Study) fails { verify.Refused } {
+        let .Some(old) = streak.core.restore(s.wire, study_clock(s.at), []) else { fail verify.Refused {} }
+        let roll = event is .Rollover
+        if roll && s.at == MONDAY + 6 * 86_400_000 { fail verify.Refused {} }
+        let at = if roll { s.at + 86_400_000 } else { s.at }
+        let today = match event { .Review => 1, .Rollover => 0, .Refresh => old.today }
+        let read = study_read(study_clock(at), today, [])
+        read.history.live = .None
+        read.history.saved = .Some(s.wire.clone())
+        if roll {
+            if !(streak.core.refresh(read) is .Ok(.LiveHistory)) { fail verify.Refused {} }
+            // The provider returns completed days newest first.
+            let days = old.history.counts.slice(1, 119)
+            days.reverse()
+            read.history.live = .Some(move days)
+        }
+        let .Ok(.Ready(snapshot, _)) = streak.core.refresh(read) else { fail verify.Refused {} }
+        s = StudyStore { at, wire: streak.core.encode_snapshot(snapshot) }
+    }
+
+    fn observe(s: Self) -> Day {
+        let .Some(data) = streak.core.restore(s.wire, study_clock(s.at), []) else { return Day { index: -1 } }
+        let score = streak.core.progress(data, streak.core.PrefsMap { entries: [] })
+        Day { index: data.history.today_row, reviewed: data.today > 0, streak: data.streak, longest: score.longest }
+    }
+}
+
+test "all review, refresh and rollover orders in one week refine the streak contract" {
+    let spec = verify.spec<Week, Day, Study>(Week {})
+    let graph = spec.explore(.{ name: "study", deadlock: true })
+    let store = StudyStore {}
+    let proof = spec.try_refine(graph, mut store, .{ name: "study" }) { day: Day => day }
+    if proof is .Violated { detail, witness: verify.Witness.Edge { steps, .. }, .. } {
+        std.r#test.fail_msg("$detail after ${std.text.show(steps)}")
+    }
+    proof.assert_proved()
+    assert graph.states_len() == 91 && graph.generated_edges() == 244
+    // Every binary review history of length 1 through 7, with repeated reviews
+    // and refreshes as self-loops. A full seven-day run takes 13 steps.
+    assert proof is .Proved { stats: verify.ProofStats.Graph { states: 254, edges: 634, depth: 13, .. } }
+}

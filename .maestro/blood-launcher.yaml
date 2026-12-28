@@ -1,0 +1,16 @@
+appId: com.ankistreak.blood
+---
+# The upgrade test leaves the launcher on a page with the release and e2e widgets.
+- pressKey: Home
+- waitForAnimationToEnd
+- repeat:
+    times: 3
+    while:
+      notVisible:
+        id: "com.ankistreak.blood:id/card"
+    commands:
+      - swipe:
+          direction: RIGHT
+      - waitForAnimationToEnd
+- assertVisible:
+    id: "com.ankistreak.blood:id/card"

@@ -1,0 +1,94 @@
+namespace streak.linux
+
+@derive(Copy, std.Json, Eq, std.Show)
+priv struct Geometry {
+    left: u64
+    top: u64
+    tallWidth: u64
+    tallHeight: u64
+}
+
+// The virtual compositor has a black background and exactly one mapped panel.
+// Count all non-black pixels so a second copy, a blank frame or an old location
+// cannot pass just because the JSON file has the expected width and height.
+priv fn visible_widget(path: str) -> Geometry needs { std.sys.Fs }
+    fails { std.sys.IoError, image.Error, Failure } {
+    let frame = image.decode(std.sys.Fs.read(path)?, image.Caps.default())?
+    let left = frame.w.to_u64()
+    let top = frame.h.to_u64()
+    let right = 0u64
+    let bottom = 0u64
+    let area = 0u64
+    for y in 0..frame.h.to_u64() {
+        for x in 0..frame.w.to_u64() {
+            if frame.pixels[(y * frame.w.to_u64() + x) * 4] < 16 { continue }
+            left = std.num.min<u64>(left, x)
+            right = std.num.max<u64>(right, x + 1)
+            top = std.num.min<u64>(top, y)
+            bottom = std.num.max<u64>(bottom, y + 1)
+            area += 1
+        }
+    }
+    verify(area > 0 && area * 10 > (right - left) * (bottom - top) * 9, "$path is blank or fragmented")?
+    Geometry { left, top, tallWidth: right - left, tallHeight: bottom - top }
+}
+
+priv fn kwin_gestures() needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
+    let home = std.r#test.TempDir.new_in("/tmp", "streak-kwin")?
+    defer std.r#test.TempDir.close_quiet(move home)
+    let dir = std.r#test.TempDir.path(home)
+    let root = std.sys.Fs.resolve(".")?
+    std.sys.Fs.make_dir_all("$dir/.config/AnkiStreak")?
+    let initial = r#"{"pinned":true,"tall":true,"left":360,"top":100,"tallWidth":460,"tallHeight":260,"automatic":false,"character":"emilia"}"#
+    std.sys.Fs.write("$dir/.config/AnkiStreak/desktop-blood.json", std.bytes.of_str(initial))?
+    let cmd = std.sys.command("dbus-run-session")
+    cmd.cwd = dir.clone()
+    cmd.timeout_ns = 45_000_000_000
+    let env: Vec<str> = ["PATH=/usr/bin:/bin", "HOME=$dir", "XDG_RUNTIME_DIR=$dir", "LANG=C.UTF-8",
+        "ANKI_STREAK_DESKTOP_FIXTURE=1", "ANKI_STREAK_ANKICONNECT=http://127.0.0.1:1/"]
+    let software = "/usr/share/vulkan/icd.d/lvp_icd.json"
+    if std.sys.Fs.exists(software)? { env.push("VK_DRIVER_FILES=$software") }
+    cmd.env = .Some(move env)
+    cmd.args = ["--", "bash", "$root/blood/linux/test-kwin.sh", "$root/$BINARY"]
+    // Start point and pointer delta, followed by expected screen bounds.
+    let moves: [(i64, i64, i64, i64, u64, u64, u64, u64); 5] = [
+        (590, 230, -192, 144, 168, 244, 460, 260),
+        (615, 493, 120, 72, 168, 244, 580, 332),
+        (180, 256, -56, -56, 112, 188, 636, 388),
+        (736, 200, -80, 40, 112, 228, 556, 348),
+        (124, 564, 56, -44, 168, 228, 500, 304),
+    ]
+    let targets: Vec<Geometry> = []
+    for (x, y, dx, dy, left, top, tallWidth, tallHeight) in moves {
+        for n in [x, y, dx, dy] { cmd.args.push("$n") }
+        targets.push(Geometry { left, top, tallWidth, tallHeight })
+    }
+    run(cmd)?
+    let trace = std.sys.Fs.read_text("$dir/widget.log")?
+    verify(std.text.count(trace, ".get_layer_surface(") == 1 && !trace.contains(".attach(nil,"),
+        "KWin remapped or detached the widget during a gesture")?
+    for i in 0..targets.len() {
+        let expected = targets[i]
+        let saved = std.json.decode_bytes<Geometry>(std.sys.Fs.read("$dir/$i.json")?)?
+        verify(saved == expected, "Gesture $i saved $saved, expected $expected")?
+        for phase in ["held", "drop"] {
+            let frame = visible_widget("$dir/$phase-$i.png")?
+            verify(frame == expected, "Gesture $i ($phase) displayed $frame, expected $expected")?
+        }
+    }
+}
+
+test "KWin moves and resizes one visible widget without remapping its surface" {
+    provide { std.sys.Host } {
+        if std.sys.which("kwin_wayland", .BinaryOnly).is_none() {
+            std.r#test.skip("Requires KWin's virtual Wayland output")
+            return
+        }
+        kwin_gestures() catch {
+            Failure { reason } => std.r#test.fail_msg(reason)
+            std.sys.IoError { path, kind } => std.r#test.fail_msg("$path: $kind")
+            e => fail e
+        }
+    }
+}

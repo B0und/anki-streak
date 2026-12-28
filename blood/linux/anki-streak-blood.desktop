@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Application
+Name=Anki Streak (Blood)
+Comment=Review progress and desktop widget
+Comment[ru]=Статистика повторений и виджет рабочего стола
+Exec=anki-streak-blood
+Icon=anki-streak-blood
+StartupWMClass=anki-streak-blood
+Categories=Education;
+Terminal=false
+Actions=Pin;Unpin;Quit;
+
+[Desktop Action Pin]
+Name=Show desktop widget
+Name[ru]=Показать виджет на рабочем столе
+Exec=anki-streak-blood --widget
+
+[Desktop Action Unpin]
+Name=Hide desktop widget
+Name[ru]=Скрыть виджет с рабочего стола
+Exec=anki-streak-blood --unpin
+
+[Desktop Action Quit]
+Name=Quit
+Name[ru]=Выйти
+Exec=anki-streak-blood --quit

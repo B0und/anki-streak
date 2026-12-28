@@ -1,0 +1,66 @@
+namespace streak.server
+
+fn consent(r: Request) -> Answer {
+    let v = as_object(r.body)
+    let query = html.escape_attr(text_field(v, "query"))
+    let client = html.escape_text(text_field(v, "clientName"))
+    let redirect = html.escape_text(text_field(v, "redirectUri"))
+    let error = html.escape_text(text_field(v, "error"))
+    let scopes = text_field(v, "scope").split(" ")
+    let title = if query.is_empty() { "Authorization error" } else { "Authorize Agent access" }
+    let page = """
+        <!doctype html>
+        <html lang="en">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>$title</title>
+          <style>
+            body { margin: 0; background: #f5f5f4; color: #1c1917; font: 16px/1.5 system-ui,sans-serif; }
+            main { max-width: 32rem; margin: 3rem auto; padding: 1.5rem; background: #fff; border: 1px solid #d6d3d1; border-radius: 12px; }
+            h1 { font-size: 1.3rem; margin-top: 0; }
+            label { display: block; font-weight: 600; margin: 1rem 0 .35rem; }
+            input[type=text] { box-sizing: border-box; width: 100%; padding: .65rem; border: 1px solid #a8a29e; border-radius: 8px; font: inherit; }
+            .actions { display: flex; gap: .75rem; margin-top: 1.25rem; }
+            button { padding: .65rem 1rem; border-radius: 8px; border: 1px solid #57534e; background: #fff; font: inherit; cursor: pointer; }
+            button[value=approve] { background: #1c1917; color: #fff; }
+            .error { padding: .75rem; border-radius: 8px; background: #fef2f2; color: #991b1b; }
+            .detail { overflow-wrap: anywhere; color: #44403c; }
+            ul { padding-left: 1.25rem; }
+          </style>
+        </head>
+        <body>
+          <main>
+            <h1>$title</h1>
+        """
+    if !error.is_empty() { page.push("<p class=\"error\" role=\"alert\">$error</p>") }
+    if !query.is_empty() {
+        let access = ""
+        if scopes.contains("widget:read") { access.push("<li>View widget settings and previews with sample statistics (widget:read)</li>") }
+        if scopes.contains("widget:write") { access.push("<li>Change widget appearance and import portraits (widget:write)</li>") }
+        if scopes.contains("offline_access") { access.push("<li>Refresh access without another browser sign-in (offline_access)</li>") }
+        page.push("""
+            <section>
+              <p><strong id="client">$client</strong> wants to connect to your Anki Streak account.</p>
+              <p class="detail">After approval, your browser will return to <span id="redirect">$redirect</span>.</p>
+              <p>Requested access</p>
+              <ul>
+                $access
+              </ul>
+              <p>Open <strong>Agent mode</strong> in Anki Streak on Linux or under <strong>Settings</strong> on Android. Enter the one-time code here within five minutes. Never paste it into a chat.</p>
+              <p>You’ll approve this client in Anki Streak before it can read or change your widget. Close the app to end the session.</p>
+              <form method="post" action="/oauth/authorize">
+                <input type="hidden" name="oauth_query" value="$query">
+                <label for="pairing_code">Pairing code from Agent mode</label>
+                <input id="pairing_code" name="pairing_code" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="256">
+                <div class="actions">
+                  <button type="submit" name="decision" value="approve">Approve access</button>
+                  <button type="submit" name="decision" value="deny">Deny</button>
+                </div>
+              </form>
+            </section>
+        """)
+    }
+    page.push("</main></body></html>")
+    Answer { id: r.id, status: if error.is_empty() { 200 } else { 400 }, body: move page }
+}

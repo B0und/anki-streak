@@ -1,0 +1,26 @@
+appId: com.ankistreak.blood
+---
+# Require the optional service to start disabled.
+- runFlow: blood-service-settings.yaml
+- assertVisible:
+    id: ".*:id/switch_widget"
+    checked: false
+- takeScreenshot: blood-service-off
+- tapOn: "Use Anki Streak · Blood"
+- tapOn: "(?i)Allow"
+- assertVisible:
+    id: ".*:id/switch_widget"
+    checked: true
+- takeScreenshot: blood-service-on
+- pressKey: Back
+- runFlow:
+    when:
+      visible: "Downloaded apps|Installed apps"
+    commands:
+      - pressKey: Back
+- runFlow:
+    when:
+      visible: Accessibility
+    commands:
+      - pressKey: Back
+- pressKey: Home

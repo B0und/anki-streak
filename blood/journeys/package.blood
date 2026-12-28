@@ -1,0 +1,14 @@
+Package {
+    name: "streak_journeys"
+    version: "0.1.0"
+    entry: "streak.journeys.main"
+    deps: [
+        Dep { name: "streak_pipe", source: .Path { path: "../pipe" }, caps: [.Stdio] }
+    ]
+    test_deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "streak_core", source: .Path { path: "../core" } }
+    ]
+    caps: [.Stdio]
+    test_caps: [.Fs, .Clock, .Stdio, .Env, .Process, .Net, .Scheduler, .Random]
+}

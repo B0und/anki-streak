@@ -1,0 +1,24 @@
+appId: com.ankistreak.blood
+---
+# Android 16 AVD only. Keep the Activity alive because force-stop can turn
+# off its service before the assertion.
+- launchApp:
+    stopApp: false
+- runFlow:
+    when:
+      notVisible: "Use Anki Streak · Blood"
+    commands:
+      - tapOn: Settings
+      - scrollUntilVisible:
+          element: AnkiDroid
+          direction: DOWN
+      - tapOn: AnkiDroid
+      - tapOn: Open accessibility settings
+      - assertVisible: "Accessibility"
+      - runFlow:
+          when:
+            visible: "Downloaded apps|Installed apps"
+          commands:
+            - tapOn: "Downloaded apps|Installed apps"
+      - tapOn: "Anki Streak · Blood"
+- assertVisible: "Use Anki Streak · Blood"

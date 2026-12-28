@@ -1,0 +1,154 @@
+/// Live and headless workers use the same commands and the same reply
+/// construction. Java owns the serial executor and Android I/O primitives.
+namespace streak.android
+
+extern service Worker {
+    fn facts(host: u64, state: bool, sizes: bool) -> u64 = "streak_facts"
+    fn clock(host: u64) -> u64 = "streak_clock"
+    fn execute(host: u64, id: u64, op: [u8], body: [u8]) -> u64 = "streak_execute"
+}
+
+@derive(std.Json)
+struct Signal {
+    clock: streak.Clock
+    dark: bool
+    ru: bool
+    access: str
+    event: str = ""
+    trigger: str = ""
+    settings: str = ""
+    previous: str = ""
+    widgets: std.json.Value = .Null
+    origin: str = ""
+    background: bool = false
+    account: bool = false
+    social: bool = false
+    images: bool = false
+}
+
+@derive(std.Json)
+struct Response {
+    clock: streak.Clock
+    event: str = "reply"
+    id: u64 = 0
+    body: str = ""
+    status: u64 = 0
+    error: str = ""
+    op: str = ""
+}
+
+fn now(host: u64) -> streak.Clock needs { Worker, Android } {
+    std.json.decode<streak.Clock>(java_text(Worker.clock(host))) ?? streak.Clock {}
+}
+
+fn signal(host: u64, event: str, reason: str) -> str needs { Worker, Android, Artwork, std.sys.Fs } {
+    if event == "actionError" {
+        return std.json.encode(Response { clock: now(host), event: "actionError", op: reason.clone() })
+    }
+    let start = event == "start"
+    let raw = Worker.facts(host, start || event == "widget", start || event == "resume")
+    let .Ok(data) = try std.json.decode<Signal>(java_text(raw)) else { return "" }
+    if data.settings.is_empty() && !data.previous.is_empty() {
+        data.settings = streak.import_android(data.previous, |path: str| -> std.sys.FileKind { file_kind(path) })
+        data.previous = ""
+    }
+    if event == "widget" {
+        return std.json.encode(streak.WidgetState {
+            clock: move data.clock, settings: move data.settings, dark: data.dark, ru: data.ru, access: move data.access
+        })
+    }
+    data.event = event.clone()
+    data.trigger = reason.clone()
+    data.social = start && !data.background
+    data.images = data.social
+    std.json.encode(data)
+}
+
+@export("Java_com_ankistreak_blood_Platform_signal")
+pub fn device_event(_env: u64, host: u64, event: u64, reason: u64) -> u64 {
+    provide { Android, Worker, Artwork, std.sys.SystemFs } { java_output(signal(host, java_text(event), java_text(reason))) }
+}
+
+@export("Java_com_ankistreak_blood_Platform_reply")
+pub fn async_reply(_env: u64, host: u64, id: u64, status: u32, body: u64, error: u64) -> u64 {
+    provide { Android, Worker } {
+        java_output(std.json.encode(Response {
+            clock: now(host), id, status: status.to_u64(), body: java_text(body), error: java_text(error)
+        }))
+    }
+}
+
+/// A transfer is authorized only by its one-time URL. The bearer-token
+/// channel accepts neither transfer URLs nor Google credential exchanges.
+fn api_route(raw: str) -> str {
+    let .Ok(call) = try std.json.decode<streak.HttpRequest>(raw) else { return "" }
+    let path = call.path
+    if !path.starts_with("/v1/") || path.len() <= 4 || path.contains("..") || path.contains("//")
+        || path.contains("/./") || path.ends_with("/.") || path.starts_with("/v1/transfer/")
+        || path == "/v1/auth/google" || call.body.len() > 32 * 1024
+        || (!call.sessionId.is_empty() && !streak.url_token(call.sessionId)) { return "" }
+    for i in 4..path.len() {
+        let c = path.byte(i)
+        if !(std.text.is_ascii_alnum(c) || c == '/' || c == '_' || c == '-' || c == '.') { return "" }
+    }
+    match call.method {
+        "GET" => {
+            if !call.body.is_empty() { return "" }
+            if path == "/v1/agent/next" && call.auth && streak.url_token(call.sessionId) { "poll" } else { "api" }
+        }
+        "DELETE" => if path == "/v1/agent/session" { "disconnect" } else { "api" }
+        "POST" | "PUT" => "api"
+        _ => ""
+    }
+}
+
+fn perform(host: u64, req: streak.Request) -> str needs { Worker, Android } {
+    let op = if req.op == "api" { api_route(req.body) } else { req.op.clone() }
+    let id = req.id
+    if op.is_empty() { return std.json.encode(Response { clock: now(host), id, status: 400 }) }
+    let raw = Worker.execute(host, id, std.bytes.of_str(op).view_of(), std.bytes.of_str(req.body).view_of())
+    let body = java_text(raw)
+    if req.op == "save" && raw == 0 && id == 0 { return "{\"event\":\"storageError\"}" }
+    if id == 0 { return "" }
+    let reply = Response { clock: now(host), id }
+    if raw == 0 {
+        reply.error = if op == "save" { "storageError" } else { "unavailable" }
+    } else {
+        match req.op {
+            "api" | "credential" | "media" => return ""
+            "save" | "clear" => reply.status = 200
+            "decks" | "cards" => {
+                if body.starts_with("[") { reply.body = move body } else { reply.error = move body }
+            }
+            "notify" => reply.body = move body
+            _ => reply.error = "unsupported"
+        }
+    }
+    std.json.encode(reply)
+}
+
+@export("Java_com_ankistreak_blood_Platform_dispatch")
+pub fn dispatch_request(_env: u64, host: u64, raw: u64) -> u64 {
+    provide { Android, Worker } {
+        let .Ok(req) = try std.json.decode<streak.Request>(java_text(raw)) else { return 0 }
+        let reply = perform(host, req)
+        if reply.is_empty() { 0 } else { java_output(reply) }
+    }
+}
+
+@export("Java_com_ankistreak_blood_Platform_background")
+pub fn refresh(_env: u64, host: u64, reason: u64) {
+    provide { Android, Worker, Artwork, std.sys.SystemFs } {
+        let app = streak.create(.Android)
+        let cmds = ui.Cmds.new<streak.Msg>()
+        ui.App.on(mut app, streak.Msg.Host(signal(host, "start", java_text(reason))), mut cmds)
+        loop {
+            let requests = streak.take_requests(mut app)
+            if requests.is_empty() { break }
+            for request in requests {
+                let reply = perform(host, request)
+                if !reply.is_empty() { ui.App.on(mut app, streak.Msg.Host(move reply), mut cmds) }
+            }
+        }
+    }
+}

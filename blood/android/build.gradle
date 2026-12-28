@@ -1,0 +1,84 @@
+buildscript {
+    repositories {
+        def mirror = System.getenv("MAVEN_CACHE_DIR")
+        if (mirror) maven { url = uri(mirror) }
+        google()
+        mavenCentral()
+    }
+    dependencies { classpath "com.android.tools.build:gradle:9.2.1" }
+}
+apply plugin: 'com.android.application'
+
+def output = file('../../target/blood/android')
+layout.buildDirectory.set(new File(output, 'gradle'))
+
+def tag = providers.gradleProperty('streakVersion').orNull
+def code = 1
+if (tag != null) {
+    if (!(tag ==~ /^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)$/)) {
+        throw new GradleException('Expected a stable version with minor and patch below 100')
+    }
+    def parts = tag.tokenize('.').collect { it as long }
+    def calculated = parts[0] * 10000 + parts[1] * 100 + parts[2]
+    if (calculated < 1 || calculated > 2100000000) throw new GradleException('Android versionCode out of range')
+    code = calculated as int
+}
+
+android {
+    buildFeatures { buildConfig true }
+    namespace 'com.ankistreak.blood'
+    compileSdk 37
+    ndkVersion '27.1.12297006'
+    defaultConfig {
+        applicationId tag ? 'com.ankistreak.anime' : 'com.ankistreak.blood'
+        manifestPlaceholders = [compactProvider: 'com.ankistreak.blood.Widgets$Compact',
+                                reviewService: 'com.ankistreak.blood.ReviewEvents']
+        minSdk 28
+        targetSdk 37
+        versionCode code
+        versionName tag ?: '0.1-blood'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    buildTypes {
+        release {
+            // Keep the installed widget and the user's accessibility grant on APK upgrade.
+            manifestPlaceholders = [compactProvider: 'com.ankistreak.anime.AnkiStreakProvider',
+                                    reviewService: 'com.ankistreak.anime.AnkiAccessibilityService']
+        }
+        e2e {
+            initWith debug
+            applicationIdSuffix '.e2e'
+            versionNameSuffix '-e2e'
+            matchingFallbacks = ['debug']
+        }
+    }
+    sourceSets {
+        debug.java.srcDirs = ['service/java']
+        release.java.srcDirs = ['service/java']
+        release.res.srcDirs = ['release/res']
+        e2e {
+            java.srcDirs = ['e2e/java']
+            manifest.srcFile 'e2e/AndroidManifest.xml'
+            res.srcDirs = ['e2e/res']
+        }
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['java', 'sdk/java']
+            res.srcDirs = ['res', new File(output, 'res')]
+            jniLibs.srcDirs = [new File(output, 'lib')]
+            assets.srcDirs = ['../../target/blood/art']
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    androidResources { noCompress += 'rgba' }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.18.0'
+    implementation 'androidx.credentials:credentials:1.6.0'
+    implementation 'androidx.credentials:credentials-play-services-auth:1.6.0'
+    implementation 'com.google.android.libraries.identity.googleid:googleid:1.2.0'
+}

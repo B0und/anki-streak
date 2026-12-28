@@ -1,0 +1,20 @@
+namespace streak.server
+
+fn entropy(n: u64) -> Vec<u8> needs { std.sys.Random } fails { std.sys.IoError } {
+    let bytes = try { std.sys.Random.bytes(n)? } catch {
+        error => fail std.sys.io_of(error.code, "random")
+    }
+    if bytes.len() != n { fail std.sys.io_of(std.os.EIO, "random") }
+    move bytes
+}
+
+fn random_token(n: u64) -> str needs { std.sys.Random } fails { std.sys.IoError } {
+    let bytes = entropy(n)?
+    std.enc.base64_str(bytes.view_of(), .UrlNoPad)
+}
+
+fn digest(value: str) -> str {
+    let data = std.bytes.of_str(value)
+    let hash = std.crypto.sha256(data.view_of())
+    std.enc.hex_str(hash)
+}

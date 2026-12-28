@@ -1,0 +1,83 @@
+namespace streak.app
+
+// Keep all collection access on the metadata side of AnkiConnect. A checkpoint
+// can replace the WAL or remove it entirely while leaving the DB path intact.
+struct Collection {
+    database: str = ""
+    revision: str = ""
+}
+
+fn fingerprint(path: str) -> str needs { std.sys.Fs } {
+    let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return "" }
+    if !(stat.kind is .File) { return "" }
+    "${stat.dev}:${stat.inode}:${stat.len}:${stat.modified.ns}"
+}
+
+fn revision(database: str) -> str needs { std.sys.Fs } {
+    if database.is_empty() { return "" }
+    let db = fingerprint(database)
+    if db.is_empty() { return "" }
+    let wal = fingerprint("${database}-wal")
+    "${database}|${db}|${wal}"
+}
+
+fn Collection.observe(mut c: Collection, media: str) needs { std.sys.Fs } {
+    c.database = ""
+    if std.text.starts_with(media, "/") {
+        let parent = std.path.parent(media) ?? ""
+        if !parent.is_empty() { c.database = std.path.join(parent, "collection.anki2") }
+    }
+    c.revision = revision(c.database)
+}
+
+fn Collection.changed(mut c: Collection) -> bool needs { std.sys.Fs } {
+    let current = revision(c.database)
+    if current == c.revision { return false }
+    c.revision = move current
+    true
+}
+
+struct ResultBody {
+    id: u64
+    op: str = ""
+    body: str = ""
+    error: str = ""
+    status: u16 = 0
+}
+
+fn anki_post(url: str, action: streak.Request) -> ResultBody needs { http.Client } {
+    let id = action.id
+    let req = http.ClientRequest.post(url)
+        .with_json_body(action.body)
+        .with_timeout(http.ClientTimeout { connect_ms: 2_000, headers_ms: 5_000, total_ms: 10_000, idle_ms: 3_000 })
+    try {
+        let response = http.Client.execute(req)?
+        if response.status != 200 { return ResultBody { id, error: "unavailable", status: response.status } }
+        let body = response.text()?
+        ResultBody { id, body, status: response.status }
+    } catch {
+        http.ClientError.Request { .. } => ResultBody { id, error: "unavailable" }
+        http.ClientError.Response { .. } => ResultBody { id, error: "unavailable" }
+    }
+}
+
+// One FIFO serializes the HTTP calls and desktop services. Only the UI thread
+// touches the app, its surfaces and the on-disk preference snapshot.
+fn worker(url: str, jobs: std.sync.Channel<streak.Request>, results: std.sync.Channel<ResultBody>)
+    needs { http.Client, std.sys.Process }
+{
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed {} => return }
+        if job.op == "notify" {
+            let body = if notify(job.body) { "posted" } else { "blocked" }
+            let _ = results.try_send(ResultBody { id: job.id, body })
+        } else if job.op == "open" {
+            let error = if open_anki() { "" } else { "unavailable" }
+            let _ = results.try_send(ResultBody { id: job.id, op: "open", error })
+        } else if job.op == "appearance" {
+            let _ = results.try_send(ResultBody { id: 0, body: appearance() })
+        } else {
+            let _ = results.try_send(anki_post(url, job))
+        }
+    }
+}

@@ -1,0 +1,90 @@
+/// RemoteViews accepts a bitmap. Reuse the app's retained scene and forward its
+/// final frame to a software Canvas, with coordinates still in density-independent points.
+namespace streak.android
+
+extern service Canvas {
+    fn clip(target: u64, x: f32, y: f32, w: f32, h: f32, radius: f32) = "streak_clip"
+    fn rect(target: u64, x: f32, y: f32, w: f32, h: f32, radius: f32, color: u32, line: f32, ink: u32) = "streak_rect"
+    fn image(target: u64, x: f32, y: f32, w: f32, h: f32, alpha: f32, image: u64) = "streak_image"
+    fn text(target: u64, x: f32, y: f32, w: f32, h: f32, size: f32, weight: u32, align: u32, color: u32, value: [u8]) = "streak_text"
+}
+
+priv fn argb(r: u8, g: u8, b: u8, a: u8) -> u32 {
+    (a.to_u32() << 24) | (r.to_u32() << 16) | (g.to_u32() << 8) | b.to_u32()
+}
+
+priv fn ink(value: simd<f16, 4>) -> u32 {
+    let fill = std.simd.f16x4.to_array(value)
+    let a = fill[3].to_f32()
+    if a <= 0.0 { return 0 }
+    argb(ui.linear_to_srgb_u8(fill[0].to_f32() / a), ui.linear_to_srgb_u8(fill[1].to_f32() / a),
+        ui.linear_to_srgb_u8(fill[2].to_f32() / a), (a * 255.0 + 0.5).to_u8())
+}
+
+priv fn apply_clip(target: u64, clips: [ui.engine.ClipRect], raw: simd<f32, 4>, slot: u32) needs { Canvas } {
+    if slot.to_u64() < clips.len() {
+        let c = clips[slot.to_u64()]
+        let r = std.simd.f32x4.to_array(c.rect)
+        Canvas.clip(target, r[0], r[1], r[2], r[3], std.simd.f32x4.to_array(c.radii)[0])
+    } else {
+        let r = std.simd.f32x4.to_array(raw)
+        Canvas.clip(target, r[0], r[1], r[2], r[3], 0.0)
+    }
+}
+
+@export("Java_com_ankistreak_blood_Snapshot_paint")
+pub fn paint(_env: u64, target: u64, raw: u64, width: f32, height: f32, sample: bool) -> bool {
+    let payload = provide { Android } { java_bytes(raw) }
+    let app = if sample {
+        let .Ok(body) = try std.text.from_utf8_slice(payload.view_of()) else { return false }
+        streak.preview_model(.Android, body)
+    } else {
+        let .Ok(init) = try std.json.decode_bytes<streak.WidgetState>(payload.view_of()) else { return false }
+        streak.restore_widget(.Android, init)
+    }
+    let scene = ui.Scene.open<streak.Msg>(256, width, height)
+    scene.prefer(.Instant)
+    let window = ui.Window.headless(if app.dark { .Dark } else { .Light })
+    let _ = scene.step(app, mut window, ui.OutlineText {})
+    let fb = window.core.fb
+    let bytes: [u8] = if fb.text.len() > 0 { fb.text.view_of() } else { scene.slab.v.decl.bytes.view_of() }
+    provide { Canvas, Android, Artwork, std.sys.SystemFs } {
+        for q in fb.quads {
+            let clip = if (q.flags & ui.engine.QUAD_CLIP_INDEX) != 0 { q.flags >> 16 } else { ui.engine.NO_CLIP }
+            apply_clip(target, fb.clips.view_of(), q.clip, clip)
+            let r = std.simd.f32x4.to_array(q.rect)
+            Canvas.rect(target, r[0], r[1], r[2], r[3], std.simd.f16x4.to_array(q.radii)[0].to_f32(),
+                ink(q.fill), std.simd.f16x4.to_array(q.border)[0].to_f32(), ink(q.second_ink))
+        }
+        for item in fb.images {
+            if item.image == 0 || item.image.to_u64() > streak.art_count(app) { continue }
+            let name = streak.art_name(app, item.image.to_u64() - 1)
+            let .Some(art) = artwork(target, true, name) else {
+                if sample { return false }
+                continue
+            }
+            let clip = if (item.flags & ui.engine.IMAGE_CLIP_INDEX) != 0 { item.flags >> 16 } else { ui.engine.NO_CLIP }
+            apply_clip(target, fb.clips.view_of(), item.clip, clip)
+            let r = std.simd.f32x4.to_array(item.rect)
+            Canvas.image(target, r[0], r[1], r[2], r[3], std.simd.f16x4.to_array(item.tint)[3].to_f32(), art.array)
+        }
+        for run in fb.runs {
+            let start = run.byte_off.to_u64()
+            let end = start + run.byte_len.to_u64()
+            if end > bytes.len() { continue }
+            let clip = if (run.align & ui.engine.RUN_CLIP_INDEX) != 0 { std.simd.f32x4.to_array(run.clip)[0].to_bits() } else { ui.engine.NO_CLIP }
+            if clip == ui.engine.NO_CLIP && (run.align & ui.engine.RUN_CLIP_INDEX) != 0 {
+                Canvas.clip(target, 0.0, 0.0, width, height, 0.0)
+            } else {
+                apply_clip(target, fb.clips.view_of(), run.clip, clip)
+            }
+            let r = std.simd.f32x4.to_array(run.rect)
+            let shift = std.simd.f32x2.to_array(run.shift)
+            let c = run.rgba
+            let weight: u32 = match run.face { 1 => 500, 2 => 600, 3 => 700, 5 => 300, _ => 400 }
+            Canvas.text(target, r[0] + shift[0], r[1] + shift[1], r[2], r[3], run.size_milli.to_f32() / 64.0,
+                weight, run.align.to_u32() & 3u32, argb(c[0], c[1], c[2], c[3]), bytes[start..end])
+        }
+    }
+    true
+}

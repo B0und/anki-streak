@@ -1,0 +1,146 @@
+namespace streak.app
+
+extern service SampleFrame {
+    fn transparent(host: u64) -> u64 = "streak_begin_transparent_frame"
+}
+
+struct MediaQueue {
+    jobs: std.sync.Channel<Operation>
+    epoch: std.sync.Atomic<u64>
+}
+
+fn MediaQueue.cancel(q: MediaQueue) {
+    let generation = q.epoch.fetch_add(1, .AcqRel) + 1
+    let _ = q.jobs.try_send(Operation { request: streak.Request { op: "dropMedia" }, generation })
+}
+
+fn media_field(data: std.json.Value, key: str) -> str {
+    (data.get(key) ?? .Null).as_str() ?? ""
+}
+
+fn transfer_id(key: str, length: u64) -> bool {
+    key.len() == length && streak.url_token(key)
+}
+
+fn live(q: MediaQueue, generation: u64, deadline: i64) -> bool needs { std.sys.Clock } {
+    q.epoch.load(.Acquire) == generation && deadline > std.sys.Clock.wall().ns / 1_000_000
+}
+
+fn stage_portrait(mut staging: streak.Staging, q: MediaQueue, origin: str, data: std.json.Value, deadline: i64)
+    -> Option<str> needs { std.sys.Clock, std.sys.Process }
+{
+    let key = media_field(data, "asset")
+    let token = media_field(data, "downloadToken")
+    if !transfer_id(key, 32) || !transfer_id(token, 43) { return .None }
+    let config = "url = \"$origin/v1/transfer/$token\"\n"
+    defer std.text.zeroize(mut config)
+    let reply = curl(origin, config, q.epoch, staging.generation, 45, streak.PORTRAIT_BYTES, deadline)
+    defer reply.body.zeroize()
+    if reply.status != 200 || !live(q, staging.generation, deadline) { return .None }
+    let result = staging.stage(key, reply.body.view_of())
+    if !live(q, staging.generation, deadline) { return .None }
+    move result
+}
+
+// The sample owns a headless surface and a new shared model. Nothing from the
+// live dashboard or its GPU slots is available to this render.
+fn render_sample(art: str, config: str, mut model: streak.Model, path: str) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost, SampleFrame }
+{
+    let w = streak.PREVIEW_WIDTH.to_f32()
+    let h = streak.PREVIEW_HEIGHT.to_f32()
+    let surface = Surface {
+        window: ui.Window.open(w, h, "anki-streak-blood-sample", .Light, .Headless {})
+        scene: ui.Scene.open_in<streak.Msg>(4, 128, w, h)
+    }
+    if !surface.window.is_open() { return false }
+    defer surface.window.close()
+    surface.load_art(art)
+    surface.bind(mut model, config)
+    for i in 0..surface.images.len() {
+        if streak.art_active(model, i) && surface.images[i].image.is_none() { return false }
+    }
+    if SampleFrame.transparent(surface.window.host_handle()) == 0 { return false }
+    surface.frame(model)
+    let size = surface.window.pixel_size()
+    size.w.to_u64() == streak.PREVIEW_WIDTH * 2 && size.h.to_u64() == streak.PREVIEW_HEIGHT * 2
+        && surface.window.screenshot(path)
+}
+
+// WindowHost stays on the owning UI thread. The private file passes only to
+// the worker, which deletes it even if the session ends before dispatch.
+fn capture_sample(art: str, config: str, payload: str) -> str
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, ui.WindowHost, SampleFrame }
+{
+    let data = std.json.Value.parse(payload) catch { std.json.Bad { .. } => return "" }
+    if media_field(data, "kind") != "preview" { return "" }
+    let deadline = (data.get("deadline") ?? .Null).as_i64() ?? 0
+    if deadline <= std.sys.Clock.wall().ns / 1_000_000 { return "" }
+    let suffix = streak.random_suffix()
+    if suffix.is_empty() { return "" }
+    let dir = std.path.join(config, ".preview-$suffix")
+    std.sys.Fs.create_dir_mode(dir, 0o700u32) catch { std.sys.IoError { .. } => return "" }
+    let path = std.path.join(dir, "sample.png")
+    let sample = streak.preview_model(.Linux, payload)
+    if (try std.sys.Fs.write_atomic(path, [])) is .Ok(_) && render_sample(art, config, mut sample, path) {
+        return move dir
+    }
+    std.sys.Fs.remove_tree(dir) ?? ()
+    ""
+}
+
+fn preview(q: MediaQueue, job: Operation, origin: str, data: std.json.Value, deadline: i64)
+    -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+{
+    let token = media_field(data, "uploadToken")
+    if !transfer_id(token, 43) || job.sample.is_empty() { return .None }
+    let path = std.path.join(job.sample, "sample.png")
+    let info = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return .None }
+    if info.len == 0 || info.len > 1_048_576 || !live(q, job.generation, deadline) { return .None }
+    let upload = "url = \"$origin/v1/transfer/$token\"\nupload-file = ${std.json.encode(path)}\nheader = \"content-type: image/png\"\nheader = \"Expect:\"\n"
+    defer std.text.zeroize(mut upload)
+    let reply = curl(origin, upload, q.epoch, job.generation, 45, 4096, deadline)
+    if reply.status < 200 || reply.status >= 300 || !live(q, job.generation, deadline) { return .None }
+    .Some("")
+}
+
+fn media_reply(mut staging: streak.Staging, q: MediaQueue, job: Operation, origin: str, config: str) -> ResultBody
+    needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Clock }
+{
+    let id = job.request.id
+    let data = std.json.Value.parse(job.request.body) catch { std.json.Bad { .. } => return ResultBody { id, error: "unavailable" } }
+    let session = media_field(data, "sessionId")
+    let deadline = (data.get("deadline") ?? .Null).as_i64() ?? 0
+    if !live(q, job.generation, deadline) { return ResultBody { id, error: "expired" } }
+    if session.len() > 128 || !transfer_id(session, session.len()) || (session != staging.session && !staging.session.is_empty()) {
+        return ResultBody { id, error: "unavailable" }
+    }
+    staging.session = move session
+    let result: Option<str> = match media_field(data, "kind") {
+        "stage" => stage_portrait(mut staging, q, origin, data, deadline)
+        "create" => {
+            let generation = job.generation
+            staging.promote(config, media_field(data, "waiting"), media_field(data, "happy"),
+                |path: str| -> bool { directory(path) }, || -> bool { live(q, generation, deadline) })
+        }
+        "preview" => preview(q, job, origin, data, deadline)
+        _ => .None
+    }
+    if result is .Some(body) { return ResultBody { id, status: 200, body: body.clone() } }
+    ResultBody { id, error: if live(q, job.generation, deadline) { "unavailable" } else { "expired" } }
+}
+
+fn media_worker(q: MediaQueue, results: std.sync.Channel<ResultBody>, origin: str, config: str)
+    needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Clock }
+{
+    let staging = streak.Staging {}
+    loop {
+        let job = q.jobs.recv() catch { std.sync.ChannelClosed {} => return }
+        if job.generation != staging.generation { staging = streak.Staging { generation: job.generation } }
+        if job.request.op == "dropMedia" { continue }
+        defer std.text.zeroize(mut job.request.body)
+        let result = media_reply(mut staging, q, job, origin, config)
+        if !job.sample.is_empty() { std.sys.Fs.remove_tree(job.sample) ?? () }
+        let _ = results.try_send(move result)
+    }
+}

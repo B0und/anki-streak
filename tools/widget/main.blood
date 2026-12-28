@@ -1,0 +1,150 @@
+namespace streak.screenshot
+
+@derive(cli.Command)
+@cli.Command(name: "screenshot", about: "Compare widget captures or measure visible text edges.")
+enum Command {
+    @cli.Command(help: "Save the reference, capture and amplified RGB difference as one PNG")
+    Compare(CompareArgs)
+    @cli.Command(help: "Report count and label positions and fail on excessive horizontal offset")
+    Rail(RailArgs)
+}
+
+@derive(cli.Command)
+struct CompareArgs {
+    @cli.Command(positional: true)
+    reference: str
+    @cli.Command(positional: true)
+    capture: str
+    @cli.Command(help: "Path for the comparison PNG")
+    output: str
+    @cli.Command(help: "Reference bounds in pixels, left,top,right,bottom (exclusive)")
+    reference_crop: Option<str>
+    @cli.Command(help: "Capture bounds in pixels, left,top,right,bottom (exclusive)")
+    actual_crop: Option<str>
+    @cli.Command(default: "16", help: "Report pixels exceeding this RGB channel difference")
+    pixel_tolerance: u8
+    @cli.Command(help: "Resize the capture for review if aspect ratios agree within 2%")
+    scale_for_review: bool
+    @cli.Command(help: "Fail if a 30px tile's RGBA mean or standard deviation changes by more than 1", conflicts: "scale_for_review")
+    golden: bool
+}
+
+@derive(cli.Command)
+struct RailArgs {
+    @cli.Command(positional: true)
+    capture: str
+    @cli.Command(help: "Capture bounds in pixels, left,top,right,bottom (exclusive)")
+    crop: Option<str>
+    @cli.Command(help: "Count box relative to crop, left,top,right,bottom")
+    count_box: str
+    @cli.Command(help: "Label box relative to crop, left,top,right,bottom")
+    label_box: str
+    @cli.Command(help: "Count text color as a CSS name or #RRGGBB")
+    count_color: str
+    @cli.Command(help: "Label text color as a CSS name or #RRGGBB")
+    label_color: str
+    @cli.Command(default: "24", help: "Maximum difference per RGB channel")
+    color_tolerance: u8
+    @cli.Command(default: "2", help: "Maximum horizontal offset in pixels")
+    max_offset: u64
+}
+
+@derive(Copy)
+struct Box { left: u64, top: u64, right: u64, bottom: u64 }
+
+fn bounds(text: str, src: image.Image) -> Box fails { cli.Usage } {
+    let parts = text.split(",")
+    let invalid = "Expected a nonempty box as left,top,right,bottom in pixels."
+    if parts.len() != 4 { fail cli.refuse(invalid) }
+    let coords = [0u64; 4]
+    for i in 0..4 {
+        let value = parts[i].trim()
+        if value.starts_with("+") { fail cli.refuse(invalid) }
+        let .Some(n) = (try std.num.parse_u64(value)).ok() else { fail cli.refuse(invalid) }
+        coords[i] = n
+    }
+    let b = Box { left: coords[0], top: coords[1], right: coords[2], bottom: coords[3] }
+    if b.right <= b.left || b.bottom <= b.top { fail cli.refuse(invalid) }
+    if b.right > src.w.to_u64() || b.bottom > src.h.to_u64() {
+        fail cli.refuse("Box extends outside the ${src.w} × ${src.h} image.")
+    }
+    b
+}
+
+fn load(path: str, crop: Option<str>) -> image.Image needs { std.sys.Fs } fails { cli.Usage, std.sys.IoError, image.Error } {
+    let src = image.decode(std.sys.Fs.read(path)?, image.Caps.default())?
+    let .Some(text) = crop else { return src }
+    let b = bounds(text, src)?
+    let width = b.right - b.left
+    let height = b.bottom - b.top
+    let pixels: Vec<u8> = Vec.with_capacity(width * height * 4)
+    for y in b.top..b.bottom {
+        let start = (y * src.w.to_u64() + b.left) * 4
+        pixels.push_bytes(src.pixels.view_of()[start..(start + width * 4)])
+    }
+    image.Image { w: width.to_u32(), h: height.to_u32(), pixels }
+}
+
+fn rgb(text: str) -> [u8; 3] fails { cli.Usage } {
+    let value = text.trim()
+    let packed = if value.starts_with("#") {
+        color.parse_hex(value)
+    } else if value.ends_with(")") {
+        color.parse_rgb(value)
+    } else {
+        color.lookup_named(value)
+    }
+    let .Some(n) = packed else { fail cli.refuse("Expected a CSS color name or #RRGGBB, got '$text'.") }
+    [(n >> 24).to_u8(), (n >> 16).to_u8(), (n >> 8).to_u8()]
+}
+
+fn delta(a: u8, b: u8) -> u8 { if a > b { a - b } else { b - a } }
+
+@derive(Copy)
+struct Ink { left: i64, top: i64, bottom: i64 }
+
+fn ink(src: image.Image, text: str, paint: str, tolerance: u8) -> Ink fails { cli.Usage } {
+    let b = bounds(text, src)?
+    let c = rgb(paint)?
+    let left = b.right
+    let top = b.bottom
+    let bottom = b.top
+    for y in b.top..b.bottom {
+        for x in b.left..b.right {
+            let at = (y * src.w.to_u64() + x) * 4
+            if delta(src.pixels[at], c[0]) > tolerance
+                || delta(src.pixels[at + 1], c[1]) > tolerance
+                || delta(src.pixels[at + 2], c[2]) > tolerance { continue }
+            left = std.num.min(left, x)
+            top = std.num.min(top, y)
+            bottom = y + 1
+        }
+    }
+    if left == b.right { fail cli.refuse("No text pixels near $paint inside the requested box.") }
+    Ink { left: left.to_i64(), top: top.to_i64(), bottom: bottom.to_i64() }
+}
+
+fn rail(args: RailArgs) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { cli.Usage, std.sys.IoError, image.Error } {
+    let src = load(args.capture, args.crop)?
+    let count = ink(src, args.count_box, args.count_color, args.color_tolerance)?
+    let label = ink(src, args.label_box, args.label_color, args.color_tolerance)?
+    let offset = count.left - label.left
+    let gap = label.top - count.bottom
+    std.sys.Stdio.write_out("${args.capture}: count x=${count.left}, label x=${label.left}, offset=${offset}px, gap=${gap}px\n")?
+    if offset.unsigned_abs() > args.max_offset { 1 } else { 0 }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        match cli.parse<Command>(std.os.args())? {
+            .Rail(args) => rail(args)?
+            .Compare(args) => compare(args)?
+        }
+    } catch {
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("$path: $kind"); 1 }
+        image.Error.Malformed => { std.sys.Stdio.eprintln("Malformed image."); 1 }
+        image.Error.Unsupported => { std.sys.Stdio.eprintln("Unsupported image."); 1 }
+        image.Error.PixelLimit { w, h } => { std.sys.Stdio.eprintln("Image exceeds the pixel limit ($w × $h)."); 1 }
+        u => cli.report(u)
+    }
+}

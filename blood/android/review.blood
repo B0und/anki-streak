@@ -1,0 +1,38 @@
+/// Keep only the last accepted transition on the Android service. Returning
+/// zero leaves that state and any pending refresh untouched.
+namespace streak.android
+
+priv const REVIEW_ENTER: i32 = 1
+priv const REVIEW_LEAVE: i32 = 2
+priv const REVIEW_CONNECT: i32 = 3
+
+@export("Java_com_ankistreak_blood_ReviewEvents_connected")
+pub fn review_connected(_env: u64, _class: u64) -> i32 {
+    // Reconnecting resets foreground tracking, even after an interrupted exit.
+    REVIEW_CONNECT
+}
+
+@export("Java_com_ankistreak_blood_ReviewEvents_screenOff")
+pub fn review_screen_off(_env: u64, _class: u64, previous: i32) -> i32 {
+    if previous == REVIEW_ENTER { REVIEW_LEAVE } else { 0 }
+}
+
+@export("Java_com_ankistreak_blood_ReviewEvents_windowChanged")
+pub fn review_window_changed(_env: u64, _class: u64, previous: i32, anki: bool) -> i32 {
+    if (previous == REVIEW_ENTER) == anki { return 0 }
+    if anki { REVIEW_ENTER } else { REVIEW_LEAVE }
+}
+
+@export("Java_com_ankistreak_blood_ReviewEvents_delayMillis")
+pub fn review_delay(_env: u64, _class: u64, signal: i32) -> i32 {
+    // Give AnkiDroid time to commit the final review. An immediate return
+    // replaces the delayed refresh with the new foreground signal.
+    if signal == REVIEW_LEAVE { 500 } else { 0 }
+}
+
+@export("Java_com_ankistreak_blood_ReviewEvents_trigger")
+pub fn review_trigger(_env: u64, _class: u64, signal: i32) -> u64 {
+    provide { Android } {
+        java_output(if signal == REVIEW_CONNECT { "reconnect" } else { "reviewed" })
+    }
+}

@@ -1,0 +1,172 @@
+namespace streak.journeys
+
+@derive(std.Json)
+priv struct Challenge { nonce: str, webClientId: str }
+
+@derive(std.Json)
+priv struct Token { token: str }
+
+@derive(std.Json)
+priv struct Phone { sessionId: str, code: str }
+
+priv fn challenge(s: Fixture) -> str needs { http.Client } fails { Failure } {
+    let auth = read<Challenge>(s.call(.Post, "/v1/auth/challenge", 200)?)?
+    verify(auth.nonce.len() == 43 && streak.core.url_token(auth.nonce)
+        && auth.webClientId == "leaderboard-test.apps.googleusercontent.com", "Invalid Google challenge")?
+    auth.nonce.clone()
+}
+
+priv fn signin(s: Fixture, name: str, status: u16 = 200, nonce: str = "", signed: str = "", audience: str = "")
+    -> str needs { http.Client } fails { Failure }
+{
+    let key = if nonce.is_empty() { challenge(s)? } else { nonce.clone() }
+    let proof = if signed.is_empty() { key.clone() } else { signed.clone() }
+    let aud = if audience.is_empty() { "" } else { ",\"audience\":\"$audience\"" }
+    let request = "{\"subject\":\"$name\",\"nonce\":\"$proof\"$aud}"
+    let google = read<Token>(s.call(.Post, "/__e2e/google", 200, "", request)?)?
+    let body = "{\"nonce\":\"$key\",\"token\":${std.json.encode(google.token)}}"
+    let r = s.call(.Post, "/v1/auth/google", status, "", body)?
+    if status != 200 { return "" }
+    let session = read<Token>(r)?
+    verify(!session.token.is_empty(), "Missing signed session")?
+    session.token.clone()
+}
+
+priv fn reconnect(s: Fixture, alice: str) needs { http.Client } fails { Failure } {
+    let other = signin(s, "alice")?
+    let path = "/v1/agent/connect"
+    let legacy = r#"{"version":1,"device":"android"}"#
+    let current = r#"{"version":2,"device":"android","images":true}"#
+    let first = read<Phone>(s.call(.Post, path, 200, alice, legacy)?)?
+    let _ = s.call(.Post, path, 409, other, current)?
+    let second = read<Phone>(s.call(.Post, path, 200, alice, current)?)?
+    verify(streak.core.url_token(first.sessionId) && streak.core.url_token(second.sessionId)
+        && !first.code.is_empty() && !second.code.is_empty() && first.code != second.code
+        && first.sessionId != second.sessionId, "Reconnect retained a previous session or code")?
+    let _ = s.call(.Delete, "/v1/agent/session", 410, alice, "", first.sessionId)?
+    let _ = s.call(.Delete, "/v1/agent/session", 410, other, "", second.sessionId)?
+    let _ = s.call(.Delete, "/v1/agent/session", 204, alice, "", second.sessionId)?
+}
+
+@derive(std.Json, Eq, Copy)
+priv struct Report { streak: i64, observedAt: i64 }
+
+@derive(std.Json)
+priv struct Profile { name: str, sharing: bool, report: Option<Report> }
+
+@derive(std.Json, Eq)
+priv struct Friend { id: str, name: str, report: Option<Report> }
+
+@derive(std.Json)
+priv struct Board { asOf: i64, me: Option<Profile>, friends: Vec<Friend> }
+
+@derive(std.Json)
+priv struct Invite { code: str }
+
+@derive(std.Json)
+priv struct Preview { name: str }
+
+priv fn board(s: Fixture, token: str) -> Board needs { http.Client } fails { Failure } {
+    let b = read<Board>(s.call(.Get, "/v1/leaderboard", 200, token)?)?
+    verify(b.asOf > 0, "Board missing server time")?
+    for member in b.friends {
+        verify(streak.core.url_token(member.id) && member.id.len() <= 100 && streak.core.display_name(member.name),
+            "Malformed friend in leaderboard")?
+    }
+    move b
+}
+
+priv fn only_friend(s: Fixture, token: str) -> Friend needs { http.Client } fails { Failure } {
+    let b = board(s, token)?
+    verify(b.friends.len() == 1, "Expected exactly one friend")?
+    b.friends[0].clone()
+}
+
+priv fn invite(s: Fixture, token: str) -> Invite needs { http.Client } fails { Failure } {
+    let created = read<Invite>(s.call(.Post, "/v1/friends/invite", 200, token)?)?
+    let code = created.code
+    verify(code.len() == 22 && streak.core.url_token(code), "Invalid invitation code")?
+    let link = std.url.parse(streak.core.invite_link(code)) catch { _ => fail Failure { reason: "Invalid invitation URL" } }
+    verify(link.text == "https://calendar.unbound-dev.com/anki-streak/invite/$code"
+        && link.path == "/anki-streak/invite/$code" && streak.core.invite_code(link.text) == code, "Invitation URL changed")?
+    let app = "${streak.core.APP_INVITE_PREFIX}$code"
+    verify(app == "ankistreak:///anki-streak/invite/$code" && streak.core.invite_code(app) == code, "App link changed")?
+    verify(streak.core.invite_code("https://invalid.test/anki-streak/invite/$code").is_empty()
+        && streak.core.invite_code("$app/extra").is_empty(), "Invalid invitation link accepted")?
+    move created
+}
+
+priv fn profiles(s: Fixture, alice: str, bob: str, carol: str, now: i64) needs { http.Client } fails { Failure } {
+    let first = Report { streak: 9, observedAt: now - 1_000 }
+    for report in [first, Report { streak: 17, observedAt: now - 2_000 }, Report { streak: 17, observedAt: now + 600_000 }] {
+        let data = std.json.encode(Profile { name: "Alice", sharing: true, report: .Some(report) })
+        let saved = read<Board>(s.call(.Put, "/v1/profile", 200, alice, data)?)?
+        verify(saved.me is .Some(me) && me.sharing && me.report == .Some(first), "Stale or future score became current")?
+    }
+    let _ = s.call(.Put, "/v1/profile", 200, bob, r#"{"name":"Bob","sharing":true}"#)?
+    let hidden = std.json.encode(Profile { name: "Carol", sharing: false, report: .Some(first) })
+    let _ = s.call(.Put, "/v1/profile", 200, carol, hidden)?
+    verify((board(s, carol)?).me is .Some(me) && !me.sharing && me.report.is_none(), "Private report retained")?
+    let _ = s.call(.Put, "/v1/streak", 204, bob, std.json.encode(Report { streak: 4, observedAt: now - 1_000 }))?
+}
+
+priv fn invitations(s: Fixture, alice: str, bob: str, carol: str, now: i64) needs { http.Client } fails { Failure } {
+    let preview = "/v1/friends/preview"
+    let accept = "/v1/friends/accept"
+    let created = invite(s, alice)?
+    let body = std.json.encode(created)
+    let lookup = "{\"code\":\"${created.code}\",\"includeAccepted\":true}"
+    let _ = s.call(.Post, preview, 404, alice, body)?
+    let shown = read<Preview>(s.call(.Post, preview, 200, bob, body)?)?
+    verify(shown.name == "Alice" && (board(s, bob)?).friends.is_empty(), "Preview changed membership")?
+    for _ in 0..2 { let _ = s.call(.Post, accept, 200, bob, body)? }
+    let _ = s.call(.Post, preview, 404, bob, body)?
+    let accepted = read<Board>(s.call(.Post, preview, 200, bob, lookup)?)?
+    verify(accepted.friends == (board(s, bob)?).friends, "Claimed invitation could not be recovered")?
+    let _ = s.call(.Post, preview, 404, carol, lookup)?
+    let _ = s.call(.Post, preview, 404, alice, lookup)?
+    let _ = s.call(.Post, accept, 404, carol, body)?
+    verify((board(s, carol)?).friends.is_empty(), "Invitation leaked to a third user")?
+
+    let friend = only_friend(s, alice)?
+    verify(friend.report is .Some(report) && report.streak == 4, "Missing shared Bob score")?
+    verify((only_friend(s, bob)?).report is .Some(report) && report.streak == 9, "Missing shared Alice score")?
+    for report in [Report { streak: 0, observedAt: now }, Report { streak: 15, observedAt: now - 1 }] {
+        let _ = s.call(.Put, "/v1/streak", 204, bob, std.json.encode(report))?
+    }
+    verify((only_friend(s, alice)?).report is .Some(reset) && reset.streak == 0, "Stale score undid reset")?
+    let _ = s.call(.Put, "/v1/profile", 200, bob, r#"{"name":"Bob","sharing":false}"#)?
+    let _ = s.call(.Put, "/v1/streak", 204, bob, std.json.encode(Report { streak: 3, observedAt: now + 1 }))?
+    verify((only_friend(s, alice)?).report.is_none(), "Private score disclosed")?
+    let _ = s.call(.Delete, "/v1/friends/${friend.id}", 200, alice)?
+    let _ = s.call(.Post, preview, 404, bob, lookup)?
+    let _ = s.call(.Post, accept, 404, bob, body)?
+    verify((board(s, bob)?).friends.is_empty(), "Removed friendship restored by old code")?
+
+    let _ = s.call(.Post, accept, 200, bob, std.json.encode(invite(s, alice)?))?
+    let _ = s.call(.Delete, "/v1/account", 204, bob)?
+    let _ = s.call(.Get, "/v1/leaderboard", 401, bob)?
+    verify((board(s, alice)?).friends.is_empty(), "Deleted account still appears")?
+    let fresh = std.json.encode(invite(s, alice)?)
+    verify((read<Preview>(s.call(.Post, preview, 200, carol, fresh)?)?).name == "Alice", "New invite preview")?
+    let _ = s.call(.Post, accept, 200, carol, fresh)?
+    verify((only_friend(s, carol)?).name == "Alice" && (only_friend(s, alice)?).name == "Carol", "Missing mutual friends")?
+}
+
+fn friends(s: Fixture, now: i64) needs { http.Client } fails { Failure } {
+    let denied = s.call(.Get, "/v1/leaderboard", 401)?
+    verify((denied.text() ?? "") == r#"{"_tag":"Unauthorized"}"#, "Missing unauthorized error")?
+    let _ = s.call(.Get, "/v1/leaderboard", 401, "invalid-session")?
+    let nonce = challenge(s)?
+    let _ = signin(s, "alice", 401, nonce, "wrong")?
+    let _ = signin(s, "alice", 401, nonce)?
+    let _ = signin(s, "alice", 401, "", "", "another-client")?
+    let alice = signin(s, "alice")?
+    reconnect(s, alice)?
+    let bob = signin(s, "bob")?
+    let carol = signin(s, "carol")?
+    profiles(s, alice, bob, carol, now)?
+    invitations(s, alice, bob, carol, now)?
+    let _ = s.call(.Post, "/v1/auth/sign-out", 204, alice)?
+    let _ = s.call(.Get, "/v1/leaderboard", 401, alice)?
+}

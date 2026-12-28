@@ -1,0 +1,231 @@
+namespace streak
+
+// Traverse the actual clickable declarations, including links inside scroll
+// containers. No route list is supplied to the search.
+priv fn routes(platform: Platform, width: f32, height: f32) needs { std.r#test.Asserts } {
+    let start = create(platform)
+    start.prefs.awards = ["firstReview"]
+    start.prefs.milestone = "streakTarget"
+    start.friends.social = true
+    start.friends.account = true
+    start.friends.board = .Some(Board {
+        asOf: 1000, me: .Some(Profile { name: "Me", sharing: false, report: .None }), friends: []
+    })
+    let states: Vec<(Page, Page)> = [(start.page, start.parent)]
+    let queue: Vec<Model> = [move start]
+    let edges = 0u64
+    let head = 0u64
+    let view = ui.View.new<Msg>(512, width, height)
+    while head < queue.len() {
+        let s = queue[head].clone()
+        head += 1
+        view.begin()
+        ui.App.draw(s, mut view)
+        view.finish_build()
+        for slot in view.decl.msg {
+            let .Some(id) = slot else { continue }
+            let msg = view.msgs[id.to_u64()]
+            let destination = match msg {
+                .Go(to) => to
+                .Medal(_) => Page.Award
+                _ => continue
+            }
+            let next = s.clone()
+            app_step(mut next, msg.clone())
+            assert next.page == destination
+            edges += 1
+            let key = (next.page, next.parent)
+            if !states.contains(key) {
+                states.push(key)
+                queue.push(move next)
+            }
+        }
+        let restored = create(platform)
+        restored.prefs = s.prefs.clone()
+        restored.friends.social = s.friends.social
+        restored.friends.account = s.friends.account
+        restore_session(mut restored, session(s))
+        assert restored.page == s.page && restored.parent == s.parent
+        for _ in 0..4 {
+            if !can_back(restored) { break }
+            app_step(mut restored, .Back)
+        }
+        assert restored.page is .Home && !can_back(restored)
+    }
+    for page in PAGES {
+        let found = false
+        for key in states { if key.0 == page { found = true; break } }
+        if !found { std.r#test.fail_msg("unreachable ${page_title(queue[0], page)} at width $width") }
+    }
+    // Keep silent losses of alternate entry points visible even if a page
+    // remains reachable through a different screen.
+    if platform is .Android { assert states.len() == 46 && edges == 308 }
+    else { assert states.len() == 61 && edges == 524 }
+}
+
+test "all pages are reachable through registered controls and back exits after recreation" {
+    routes(.Android, 360.0, 760.0)
+    routes(.Linux, 830.0, 635.0)
+}
+
+priv fn open_editor(mut s: Model, index: u64) {
+    app_step(mut s, .Go(.Settings))
+    if index == 2 {
+        app_step(mut s, .Go(.Celebrations))
+        app_step(mut s, .Go(.Interval))
+    } else { app_step(mut s, .Go(.Goals)) }
+}
+
+test "undo during another edit cannot resurrect a saved value in an untouched field" {
+    for platform in [Platform.Android, .Linux] {
+        for first in 0..3u64 {
+            for second in 0..3u64 {
+                if first == second { continue }
+                let s = create(platform)
+                s.prefs.milestone = "streakTarget"
+                let initial = targets(s.prefs)
+                open_editor(mut s, first)
+                app_step(mut s, .GoalText(first, "42"))
+                app_step(mut s, .Submit)
+                assert s.undo == .Some(initial.clone())
+                open_editor(mut s, second)
+                app_step(mut s, .GoalText(second, "55"))
+                app_step(mut s, .Undo)
+                assert targets(s.prefs) == initial
+                app_step(mut s, .Submit)
+                let actual = targets(s.prefs)
+                assert goal_value(actual, second) == "55"
+                if goal_value(actual, first) != goal_value(initial, first) {
+                    std.r#test.fail_msg("field $first saved as 42, then undone during field $second edit, restored by submit")
+                }
+            }
+        }
+    }
+}
+
+test "generated goal saves, discards, undos and notice timeouts agree with durable preferences" (seed: u64, mut t: std.Tape) {
+    let s = create(if t.bool() { Platform.Android } else { .Linux })
+    // Draw the whole trace before checking it so a fix can replay past the
+    // original failure without asking the reduced tape for another draw.
+    let trace: Vec<(u64, u64, i64)> = []
+    for _ in 0..t.uint_span(4, 12) {
+        let event = t.pick(7)
+        if event < 4 { trace.push((event, t.pick(3), t.int_span(1, 9999))) }
+        else { trace.push((event, 0, 0)) }
+    }
+    s.prefs.milestone = "streakTarget"
+    let committed = targets(s.prefs)
+    let previous: Option<Goals> = .None
+    let durable = std.json.encode(s.prefs)
+    let id = 0u64
+    for (event, field, n) in trace {
+        let saves = false
+        if event < 4 {
+            open_editor(mut s, field)
+            let text = if event == 3 { "0" } else { "$n" }
+            app_step(mut s, .GoalText(field, text.clone()))
+            let changed = goal_value(committed, field) != text
+            if event == 2 || event == 3 {
+                if event == 3 {
+                    app_step(mut s, .Submit)
+                    assert s.editing == field && (s.page is .Goals || s.page is .Interval)
+                }
+                app_step(mut s, .Back)
+                assert s.discard.is_some() == changed
+                if changed { app_step(mut s, .Discard) }
+            } else {
+                app_step(mut s, .Submit)
+                if changed {
+                    previous = .Some(committed.clone())
+                    match field {
+                        0 => committed.reviews = text
+                        1 => committed.new_cards = text
+                        _ => committed.streak = text
+                    }
+                    id += 1
+                    saves = true
+                }
+            }
+        } else if event == 4 {
+            app_step(mut s, .Undo)
+            if previous is .Some(old) {
+                committed = old.clone()
+                previous = .None
+                saves = true
+            }
+        } else if event == 5 {
+            app_step(mut s, .Expire(id))
+            previous = .None
+        } else if id > 0 { app_step(mut s, .Expire(id - 1)) }
+        let count = 0u64
+        for request in take_requests(mut s) {
+            if request.op == "save" {
+                count += 1
+                durable = request.body.clone()
+            }
+        }
+        assert count == (if saves { 1 } else { 0 })
+        assert targets(s.prefs) == committed && targets(load_prefs("", durable)) == committed
+        assert s.undo == previous && s.notice_id == id
+    }
+}
+
+priv fn profile_start(profile: str, shared: str) -> Model {
+    let s = create(.Android)
+    let prefs = Prefs { profile: profile.clone(), sharedProfile: shared.clone() }
+    let settings = std.json.encode(std.json.encode(prefs))
+    app_step(mut s, .Host("{\"event\":\"start\",\"social\":true,\"account\":true,\"settings\":$settings}"))
+    let _ = take_requests(mut s)
+    move s
+}
+
+priv fn profile_session(shared: str, toggle: bool) -> str {
+    let s = profile_start("Study", shared)
+    app_step(mut s, .Go(.Friends))
+    let id = s.friends.id
+    host_response(mut s, id, r#"{"asOf":1000,"me":{"name":"Alice","sharing":true,"report":null},"friends":[]}"#)
+    app_step(mut s, .Go(.Profile))
+    app_step(mut s, .Text("Alicia"))
+    if toggle { app_step(mut s, .Social(.Toggle)) }
+    session(s)
+}
+
+test "recreated Friends profile submits the edited name and chosen sharing state" {
+    for shared in ["Study", ""] {
+        for toggle in [false, true] {
+            let saved = profile_session(shared, toggle)
+            assert !saved.contains("Alice")
+            let s = profile_start("Study", shared)
+            restore_session(mut s, saved)
+            let sharing = (shared == "Study") != toggle
+            app_step(mut s, .Submit)
+            assert s.requests.len() == 1
+            let call = std.json.decode<HttpRequest>(s.requests[0].body)?
+            assert call.method == "PUT" && call.path == "/v1/profile"
+            assert call.body == "{\"name\":\"Alicia\",\"sharing\":$sharing}"
+        }
+    }
+}
+
+test "recreation cannot retarget sharing to a different Anki profile" {
+    let s = profile_start("Other", "Study")
+    restore_session(mut s, profile_session("Study", false))
+    app_step(mut s, .Submit)
+    assert s.requests.is_empty() && !s.friends.failure.is_empty()
+    assert !s.friends.sharing && s.friends.profile == "Other"
+}
+
+test "a Friends profile draft cannot carry sharing through sign-out" {
+    let s = create(.Android)
+    app_step(mut s, .Host(r#"{"event":"start","social":true,"account":false}"#))
+    restore_session(mut s, profile_session("Study", false))
+    assert s.page is .Friends && s.editor.value.is_empty() && !s.friends.sharing
+}
+
+test "text-only profile sessions reload Friends before saving" {
+    let s = profile_start("Study", "Study")
+    let old = r#"{"page":8,"parent":3,"goal":0,"draft":{},"text":"Alice","anchor":5,"caret":5,"selected":-1,"discard":-1}"#
+    restore_session(mut s, old)
+    app_step(mut s, .Submit)
+    assert s.page is .Friends && s.friends.op is .Board
+}

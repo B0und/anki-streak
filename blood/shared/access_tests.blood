@@ -1,0 +1,360 @@
+namespace streak
+
+// Exercise the event boundary, including the shared request-ID guard.
+fn app_step(mut s: Model, move action: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    ui.App.on(mut s, action, mut cmds)
+}
+
+fn host_response(mut s: Model, id: u64, body: str = "", status: i64 = 200) {
+    app_step(mut s, .Host("{\"event\":\"reply\",\"id\":$id,\"status\":$status,\"body\":${std.json.encode(body)}}"))
+}
+
+priv const ALICE: str = r#"{"asOf":1000,"me":{"name":"Alice","sharing":true,"report":null},"friends":[]}"#
+priv const BOB: str = r#"{"name":"Bob"}"#
+priv const CODE: str = "abcdefghijklmnopqrstuv"
+priv const OTHER: str = "wxyzABCDEFGHIJKLMNOPQR"
+
+priv fn signed_in(platform: Platform) -> Model {
+    let s = create(platform)
+    app_step(mut s, .Host(r#"{"event":"start","social":true,"account":true,"clock":{"at":1000}}"#))
+    app_step(mut s, .Go(.Friends))
+    let get = s.friends.id
+    host_response(mut s, get, ALICE)
+    move s
+}
+
+test "only the issuer of the current invite can be shown and explicitly accepted" {
+    for platform in [Platform.Android, .Linux] {
+        for before in [true, false] {
+            for edit in [CODE, streak.core.invite_link(CODE), OTHER, "invalid", ""] {
+                let s = signed_in(platform)
+                app_step(mut s, .Go(.Invite))
+                app_step(mut s, .Text(CODE))
+                app_step(mut s, .Submit)
+                assert s.friends.op is .Preview
+                let lookup = s.friends.id
+                app_step(mut s, .Social(.Accept))
+                assert s.friends.id == lookup && s.friends.op is .Preview
+                if before { app_step(mut s, .Text(edit.clone())) }
+                host_response(mut s, lookup, BOB)
+                if !before { app_step(mut s, .Text(edit.clone())) }
+                let same = edit == CODE || edit == streak.core.invite_link(CODE)
+                if s.friends.preview != (if same { "Bob" } else { "" }) {
+                    std.r#test.fail_msg("preview $CODE, edit to '$edit' before reply = $before, displayed '${s.friends.preview}'")
+                }
+                assert s.friends.op is .Idle
+                let _ = take_requests(mut s)
+                app_step(mut s, .Social(.Accept))
+                if same {
+                    assert s.friends.op is .Accept && s.requests.len() == 1
+                    let call = std.json.decode<HttpRequest>(s.requests[0].body)?
+                    assert call.path == "/v1/friends/accept" && call.body == "{\"code\":\"$CODE\"}"
+                } else {
+                    assert s.friends.op is .Idle && s.requests.is_empty()
+                }
+            }
+        }
+    }
+}
+
+test "a second invite arriving during lookup reaches its own preview" {
+    for platform in [Platform.Android, .Linux] {
+        let s = signed_in(platform)
+        app_step(mut s, .Go(.Invite))
+        app_step(mut s, .Text(CODE))
+        app_step(mut s, .Submit)
+        let first = s.friends.id
+        app_step(mut s, .Host("{\"event\":\"invite\",\"trigger\":\"${streak.core.INVITE_PREFIX}$OTHER\"}"))
+        host_response(mut s, first, BOB)
+        if s.friends.op is .Board {
+            let lookup = s.friends.id
+            host_response(mut s, lookup, ALICE)
+        }
+        assert s.page is .Invite && s.friends.op is .Preview && s.friends.code == OTHER
+        assert s.friends.preview.is_empty()
+        let next = s.friends.id
+        host_response(mut s, next, r#"{"name":"Carol"}"#)
+        assert s.friends.preview == "Carol"
+    }
+}
+
+priv const CONNECTED: str = r#"{"sessionId":"session","code":"example"}"#
+priv const APPROVAL: str = r#"{"kind":"approve","requestId":"approval","client":"Client","deadline":12000}"#
+priv const PATCH: str = r#"{"kind":"update","requestId":"edit","patch":{"transparency":25},"deadline":13000}"#
+
+// Closing can race any of the six steps, including the local save.
+priv fn agent_step(mut s: Model, step: u64) {
+    let id = s.agent.id
+    match step {
+        0 => app_step(mut s, .Agent(.Connect))
+        1 => host_response(mut s, id, CONNECTED)
+        2 => host_response(mut s, id, APPROVAL)
+        3 => {
+            let ticket = s.agent.ticket
+            app_step(mut s, .Agent(.Decide(ticket, true)))
+        }
+        4 => host_response(mut s, id)
+        5 => host_response(mut s, id, PATCH)
+        _ => host_response(mut s, id)
+    }
+}
+
+@derive(Copy)
+priv enum Close { End, Pause, Expired, Idle }
+
+test "closed Agent sessions reject delayed approvals, commands and save acknowledgements" {
+    let phases = [AgentPhase.Connecting, .Waiting, .Approval, .Granting, .Active, .Active]
+    for platform in [Platform.Android, .Linux] {
+        for close in [Close.End, .Pause, .Expired, .Idle] {
+            for cut in 1..=phases.len() {
+                let s = signed_in(platform)
+                for i in 0..cut { agent_step(mut s, i) }
+                assert s.agent.phase == phases[cut - 1]
+                if cut == 6 { assert s.agent.call is .Save && s.prefs.transparency == 25 }
+                let pending = s.agent.id
+                let ticket = s.agent.ticket
+                match close {
+                    .End => app_step(mut s, .Agent(.End))
+                    .Pause => app_step(mut s, .Host(r#"{"event":"pause"}"#))
+                    .Expired => {
+                        app_step(mut s, .Social(.Reload))
+                        let board = s.friends.id
+                        host_response(mut s, board, "", 401)
+                        assert !s.friends.account && s.friends.expired
+                    }
+                    .Idle => app_step(mut s, .Host(r#"{"event":"tick","clock":{"at":901000}}"#))
+                }
+                let _ = take_requests(mut s)
+                let value = s.prefs.transparency
+                app_step(mut s, .Agent(.Decide(ticket, true)))
+                let body = match cut { 1 => CONNECTED, 2 => APPROVAL, 5 => PATCH, _ => "" }
+                host_response(mut s, pending, body)
+                host_response(mut s, pending, PATCH)
+                assert s.agent.phase is .Ended && s.agent.id == 0 && s.agent.ticket == 0
+                assert s.agent.code.is_empty() && s.agent.session.is_empty() && s.agent.write.is_none()
+                assert s.prefs.transparency == value
+                // A cancelled connect may still have allocated a session on the relay.
+                for req in s.requests {
+                    assert req.op == "api" && cut == 1
+                    let call = std.json.decode<HttpRequest>(req.body)?
+                    assert call.method == "DELETE" && call.sessionId == "session"
+                }
+            }
+        }
+    }
+}
+
+test "expiry from Friends, reporting or Agent clears all three channels exactly once" {
+    for platform in [Platform.Android, .Linux] {
+        for first in 0..3u64 {
+            for reverse in [false, true] {
+                let s = signed_in(platform)
+                s.prefs.profile = "Main"
+                s.prefs.sharedProfile = "Main"
+                app_step(mut s, .Social(.Reload))
+                let sent = api(mut s, HttpRequest { method: "PUT", path: "/v1/streak" })
+                s.friends.report_id = sent
+                for i in 0..5u64 { agent_step(mut s, i) }
+                let ids = [s.friends.id, sent, s.agent.id]
+                assert ids[0] != 0 && ids[2] != 0 && s.agent.phase is .Active
+                let _ = take_requests(mut s)
+                host_response(mut s, ids[first], "", 401)
+                assert !s.friends.account && s.friends.expired && s.friends.op is .Clear
+                assert s.friends.board.is_none() && s.prefs.sharedProfile.is_empty()
+                assert s.agent.phase is .Ended && s.friends.report_id == 0
+                let clear = s.friends.id
+                let writes = 0u64
+                for req in take_requests(mut s) {
+                    if req.op == "clear" { assert req.id == clear; writes += 1 }
+                    if req.op == "save" { assert load_prefs("", req.body).sharedProfile.is_empty() }
+                }
+                assert writes == 1
+                host_response(mut s, clear)
+                for i in 1..3u64 {
+                    let ix = (first + if reverse { 3 - i } else { i }) % 3
+                    host_response(mut s, ids[ix], if ix == 2 { PATCH } else { ALICE })
+                }
+                assert s.requests.is_empty() && s.friends.op is .Idle && s.friends.board.is_none()
+                assert !s.friends.account && s.friends.reported == -1 && s.prefs.transparency == 0
+            }
+        }
+    }
+}
+
+test "an old Agent connect cannot sign out a newly authenticated account" {
+    for platform in [Platform.Android, .Linux] {
+        let s = signed_in(platform)
+        app_step(mut s, .Agent(.Connect))
+        let old = s.agent.id
+        app_step(mut s, .Social(.Reload))
+        let board = s.friends.id
+        host_response(mut s, board, "", 401)
+        let clear = s.friends.id
+        host_response(mut s, clear)
+        app_step(mut s, .Social(.SignIn))
+        let challenge = s.friends.id
+        host_response(mut s, challenge, r#"{"nonce":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ","webClientId":"test"}"#)
+        assert s.friends.op is .Credential
+        let prompt = s.friends.id
+        host_response(mut s, prompt)
+        assert s.friends.account && s.friends.op is .Board
+        let current = s.friends.id
+        host_response(mut s, old, "", 401)
+        assert s.friends.account && s.friends.id == current && !s.friends.expired
+    }
+}
+
+priv const READ_AT: i64 = 1_709_265_600_000
+priv const SCORED: str = r#"{"asOf":1709265600000,"me":{"name":"Alice","sharing":true,"report":{"streak":1,"observedAt":1709265600000}},"friends":[]}"#
+
+priv fn reading_profile(shared: str, profile: str = "AnkiDroid") -> Model {
+    let s = create(.Android)
+    let prefs = Prefs { automatic: false, profile: profile.clone(), sharedProfile: shared.clone() }
+    let settings = std.json.encode(std.json.encode(prefs))
+    app_step(mut s, .Host("{\"event\":\"start\",\"social\":true,\"account\":true,\"clock\":{\"at\":$READ_AT},\"settings\":$settings}"))
+    app_step(mut s, .Go(.Friends))
+    let get = s.friends.id
+    host_response(mut s, get, ALICE)
+    move s
+}
+
+priv fn finish_android_read(mut s: Model) needs { std.r#test.Asserts } {
+    for _ in 0..10 {
+        let body = match s.read.phase {
+            .Decks => r#"[{"id":"7","name":"Main"}]"#
+            .Counts => "[2,1,3,0]"
+            .History => std.json.encode(Vec.filled<i64>(s.read.queries.len(), 0))
+            _ => break
+        }
+        let id = s.read.id
+        host_response(mut s, id, body)
+    }
+    assert s.status is .Ready && s.activity is .Some(a) && a.streak == 1
+}
+
+test "sharing reconciles a read completed during profile save exactly once" {
+    for profile in ["AnkiDroid", "Previous"] {
+        for board in [ALICE, SCORED, SCORED.replace("1709265600000", "1709265599999")] {
+            let s = reading_profile("", profile)
+            app_step(mut s, .Go(.Profile))
+            app_step(mut s, .Social(.Toggle))
+            app_step(mut s, .Submit)
+            let update = s.friends.id
+            assert s.friends.op is .Update
+            finish_android_read(mut s)
+            assert s.friends.report_id == 0
+            let _ = take_requests(mut s)
+            host_response(mut s, update, board)
+            assert (s.prefs.sharedProfile == "AnkiDroid") == (profile == "AnkiDroid")
+            let reports = 0u64
+            for req in take_requests(mut s) {
+                if req.op != "api" { continue }
+                let call = std.json.decode<HttpRequest>(req.body)?
+                assert call.method == "PUT" && call.path == "/v1/streak"
+                let report = std.json.decode<StreakReport>(call.body)?
+                assert report.streak == 1 && report.observedAt == READ_AT
+                reports += 1
+                host_response(mut s, req.id, "", 204)
+            }
+            assert reports == (if profile == "AnkiDroid" && board != SCORED { 1 } else { 0 })
+            assert s.requests.is_empty() && s.friends.report_id == 0
+        }
+    }
+}
+
+test "leaderboard refreshes once after an overlapping successful report in either reply order" {
+    for report_first in [true, false] {
+        let s = reading_profile("AnkiDroid")
+        app_step(mut s, .Go(.Leaders))
+        let get = s.friends.id
+        finish_android_read(mut s)
+        let put = s.friends.report_id
+        assert put != 0 && s.friends.op is .Board
+        let _ = take_requests(mut s)
+        if report_first { host_response(mut s, put, "", 204) }
+        assert s.requests.is_empty()
+        host_response(mut s, get, ALICE)
+        if !report_first { host_response(mut s, put, "", 204) }
+        assert s.requests.len() == 1 && s.friends.op is .Board
+        let call = std.json.decode<HttpRequest>(s.requests[0].body)?
+        assert call.method == "GET" && call.path == "/v1/leaderboard"
+        let reload = s.friends.id
+        let _ = take_requests(mut s)
+        host_response(mut s, reload, SCORED)
+        assert s.friends.rankings.len() == 1 && s.friends.rankings[0].me
+        assert s.requests.is_empty() && s.friends.op is .Idle
+    }
+}
+
+test "incoming invitation during link creation previews only the incoming code" {
+    let s = signed_in(.Android)
+    app_step(mut s, .Go(.Invite))
+    app_step(mut s, .Social(.NewLink))
+    let create_id = s.friends.id
+    let link = streak.core.invite_link(OTHER)
+    app_step(mut s, .Host("{\"event\":\"invite\",\"trigger\":\"$link\"}"))
+    assert s.friends.op is .Create
+    host_response(mut s, create_id, "{\"code\":\"$CODE\"}")
+    assert s.friends.created == CODE && s.page is .Invite && s.friends.op is .Preview
+    assert s.friends.code == OTHER && s.friends.pending.is_empty() && s.friends.preview.is_empty()
+    let preview = s.friends.id
+    app_step(mut s, .Social(.Accept))
+    assert s.friends.id == preview
+    host_response(mut s, preview, BOB)
+    assert s.friends.op is .Idle && s.friends.preview == "Bob"
+    app_step(mut s, .Social(.Accept))
+    assert s.friends.op is .Accept
+}
+
+test "unsharing suppresses a pending read and retires an older report" {
+    for already_sent in [true, false] {
+        let s = reading_profile("AnkiDroid")
+        if already_sent { finish_android_read(mut s) }
+        let sent = s.friends.report_id
+        assert (sent != 0) == already_sent
+        app_step(mut s, .Go(.Profile))
+        app_step(mut s, .Social(.Toggle))
+        app_step(mut s, .Submit)
+        let update = s.friends.id
+        assert s.friends.op is .Update && !s.friends.sharing
+        if !already_sent { finish_android_read(mut s) }
+        assert s.friends.report_id == sent
+        host_response(mut s, update, r#"{"asOf":1000,"me":{"name":"Alice","sharing":false,"report":null},"friends":[]}"#)
+        let _ = take_requests(mut s)
+        if already_sent { host_response(mut s, sent, "", 204) }
+        assert s.prefs.sharedProfile.is_empty() && s.requests.is_empty()
+        assert s.friends.report_id == 0 && s.friends.reported == -1 && s.friends.sending == -1
+    }
+}
+
+test "two successful reports during one board request coalesce and respect navigation and expiry" {
+    for outcome in ["reload", "leave", "expire"] {
+        let s = reading_profile("AnkiDroid")
+        app_step(mut s, .Go(.Leaders))
+        let get = s.friends.id
+        for offset in 0..2i64 {
+            if offset > 0 {
+                let now = READ_AT + offset
+                app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":$now}}"))
+                app_step(mut s, .Refresh)
+            }
+            finish_android_read(mut s)
+            let put = s.friends.report_id
+            assert put != 0
+            host_response(mut s, put, "", 204)
+            assert s.friends.id == get && s.friends.reported == READ_AT + offset
+        }
+        let _ = take_requests(mut s)
+        if outcome == "leave" { app_step(mut s, .Go(.Home)) }
+        host_response(mut s, get, ALICE, if outcome == "expire" { 401 } else { 200 })
+        if outcome == "expire" { assert s.friends.expired && s.friends.op is .Clear }
+        else if outcome == "leave" { assert s.requests.is_empty() && s.friends.op is .Idle }
+        else {
+            assert s.requests.len() == 1 && s.friends.op is .Board
+            let reload = s.friends.id
+            host_response(mut s, reload, ALICE)
+            assert s.requests.len() == 1 && s.friends.op is .Idle
+        }
+    }
+}

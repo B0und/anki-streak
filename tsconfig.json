@@ -3,32 +3,9 @@
     "strict": true,
     "allowImportingTsExtensions": true,
     "noEmit": true,
-    "paths": {
-      "nsh": [
-        "./native-shell/.nsh/types/nsh/index.d.ts"
-      ],
-      "nsh/*": [
-        "./native-shell/.nsh/types/nsh/*.d.ts"
-      ]
-    },
     "noUncheckedIndexedAccess": true,
     "types": [
       "bun"
-    ],
-    "plugins": [
-      {
-        "name": "@effect/language-service",
-        "includeSuggestionsInTsc": false,
-        "diagnosticSeverity": {
-          "floatingEffect": "error",
-          "missingStarInYieldEffectGen": "error",
-          "missingEffectContext": "error",
-          "missingEffectError": "error",
-          "missingLayerContext": "error",
-          "globalTimersInEffect": "error",
-          "tryCatchInEffectGen": "error"
-        }
-      }
     ],
     "target": "ESNext",
     "module": "Preserve",
@@ -37,11 +14,7 @@
     "allowSyntheticDefaultImports": true
   },
   "include": [
-    "lingui.config.ts",
-    "src/**/*.ts",
-    "release/**/*.ts",
-    "tools/**/*.ts",
-    "desktop/*.ts",
-    ".maestro/**/*.ts"
+    "blood/web/build.ts",
+    "server/**/*.ts"
   ]
 }

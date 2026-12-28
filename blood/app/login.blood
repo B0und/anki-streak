@@ -1,0 +1,93 @@
+namespace streak.app
+
+@derive(std.Json)
+struct Challenge {
+    nonce: str
+    webClientId: str
+}
+
+// The one-use registered Google Identity Services origin is deliberately
+// separate from the remote API. No bearer credential reaches the page.
+fn login_html(c: Challenge) -> str {
+    let html = "<!doctype html><meta charset=utf-8><title>Anki Streak</title>"
+    html.push("<style>body{font:18px system-ui;color-scheme:light dark;margin:15vh auto;max-width:22em}</style>")
+    html.push("<h1>Anki Streak</h1><main></main><script src='https://accounts.google.com/gsi/client'></script>")
+    html.push("<script nonce='${c.nonce}'>const main=document.querySelector('main');")
+    html.push("google.accounts.id.initialize({client_id:'${c.webClientId}',nonce:'${c.nonce}',")
+    html.push("callback:async ({credential})=>{const r=await fetch(location.pathname,{method:'POST',")
+    html.push("body:credential,headers:{'Content-Type':'application/jwt'}});")
+    html.push("if(r.ok) window.close();main.textContent='↩ Anki Streak';}});")
+    html.push("google.accounts.id.renderButton(main,{type:'standard',size:'large'});</script>")
+    move html
+}
+
+service Login {
+    fn done() -> bool
+    fn take() -> str
+}
+
+fn forget(move lock: std.sync.Mutex<str>) {
+    let token = std.sync.Mutex.into_inner(move lock)
+    std.text.zeroize(mut token)
+}
+
+layer Callback(move path: str, move html: str, move nonce: str): http.App, Login {
+    let token: std.sync.Mutex<str> = std.sync.Mutex.new<str>("")
+    defer forget(move token)
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, path, 0)?
+        b.add(.Post, path, 1)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(rejection) { return rejection }
+        if (req.header("host") ?? "") != "localhost:43829" { return http.Response.empty(404) }
+        if req.route_id() == 0 {
+            let policy = "default-src 'none'; script-src 'nonce-${nonce}' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/; frame-ancestors 'none'"
+            return http.Response.text(200, html.clone())
+                .with_header("content-type", "text/html;charset=utf-8")
+                .with_header("cache-control", "no-store")
+                .with_header("referrer-policy", "strict-origin")
+                .with_header("content-security-policy", policy)
+        }
+        if (req.header("origin") ?? "") != "http://localhost:43829"
+            || (req.header("content-type") ?? "") != "application/jwt" { return http.Response.empty(403) }
+        let jwt = std.bytes.to_str(req.body_bytes()) ?? ""
+        if jwt.is_empty() { return http.Response.empty(400) }
+        token.with(|mut current: str| { if current.is_empty() { current = jwt.clone() } })
+        http.Response.empty(204)
+    }
+
+    fn done() -> bool { token.with(|mut current: str| -> bool { !current.is_empty() }) }
+
+    fn take() -> str { token.with(|mut current: str| -> str { std.mem.replace(mut current, "") }) }
+}
+
+fn credential(c: Challenge, epoch: std.sync.Atomic<u64>, generation: u64) -> str
+    needs { std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.Clock }
+{
+    if c.nonce.len() != 43 || !identifier(c.nonce) || !identifier(c.webClientId)
+        || !std.text.ends_with(c.webClientId, ".apps.googleusercontent.com") { return "" }
+    let bytes = std.sys.Random.bytes(24) catch { std.os.Errno { .. } => return "" }
+    let path = "/${std.enc.hex_str(bytes.view_of())}"
+    let address = std.sys.SocketAddr.localhost(43829)
+    let listener = std.sys.Net.listen(address, std.sys.ListenOptions { backlog: 4 }) catch {
+        std.sys.IoError { .. } => return ""
+    }
+    defer std.sys.Net.close_quiet(move listener)
+    if !launch_external("xdg-open", ["http://localhost:43829$path"]) { return "" }
+    provide { Callback(move path, login_html(c), c.nonce.clone()) } {
+        let options = http.ServeOptions {
+            tick_ms: .Some(100), max_conns: 4, drain_ms: 100
+            config: http.Config { max_body: 16_384, idle_ms: 10_000 }
+        }
+        let until = std.sys.Clock.now() + 300_000_000_000
+        http.serve_on(listener, options, |_ms: u64| -> http.TickAction {
+            if Login.done() || std.sys.Clock.now() >= until || epoch.load(.Acquire) != generation {
+                .Stop
+            } else { .Continue }
+        }) ?? ()
+        Login.take()
+    }
+}

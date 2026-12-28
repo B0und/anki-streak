@@ -1,0 +1,45 @@
+appId: com.ankistreak.anime
+---
+# Install the signed Blood APK with adb install -r between the two Maestro runs.
+# The first launch must not clear storage or replace the original widget.
+- pressKey: Home
+- waitForAnimationToEnd
+- repeat:
+    times: 3
+    while:
+      notVisible:
+        id: "com.ankistreak.anime:id/card"
+    commands:
+      - swipe:
+          direction: LEFT
+      - waitForAnimationToEnd
+- extendedWaitUntil:
+    visible:
+      id: "com.ankistreak.anime:id/card"
+      text: "[0-9]+ cards? today.*"
+    timeout: 30000
+- takeScreenshot: blood-upgrade-launcher-after
+- tapOn:
+    id: "com.ankistreak.anime:id/card"
+- extendedWaitUntil:
+    visible: Cards today
+    timeout: 30000
+- tapOn: Settings
+- assertVisible: "30 reviews · 15 new"
+- tapOn: Appearance
+- assertVisible:
+    containsChild: Dark
+    checked: true
+- tapOn: Back
+- assertVisible: "1 excluded"
+- tapOn: Widget
+- tapOn: Compact
+- assertVisible: Emilia
+- assertVisible: "avg. reviews"
+- takeScreenshot: blood-upgrade-after
+- launchApp
+- tapOn: Settings
+- assertVisible: "30 reviews · 15 new"
+- tapOn: Widget
+- assertVisible: Emilia
+- assertVisible: "avg. reviews"

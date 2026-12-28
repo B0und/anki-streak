@@ -1,0 +1,249 @@
+/// Blood ui.web ABI based on upstream tools/ui-preview/frame.blood.
+namespace streak.web
+
+priv struct State {
+    model: streak.Model
+    lines: Vec<ui.engine.TextRun> = []
+    surface: ui.web.Surface<streak.Msg>
+    next_tick: u64 = 0
+    outgoing: str = ""
+    controls: Option<Controls> = .None
+}
+
+@derive(Eq, std.Json)
+priv struct Controls {
+    lang: str
+    ink: u32
+    accent: u32
+    size: f32
+    inputMode: str
+    enterKeyHint: str
+}
+
+priv fn controls(s: streak.Model) -> Controls {
+    Controls {
+        lang: if streak.russian(s) { "ru" } else { "en" }
+        ink: streak.foreground(s)
+        accent: streak.accent(s)
+        size: s.editor.size
+        inputMode: match s.editor.keyboard {
+            .Number => "numeric"
+            .Link => "url"
+            _ => "text"
+        }
+        enterKeyHint: match s.editor.action {
+            .Search => "search"
+            .Next => "next"
+            .Go => "go"
+            .Send => "send"
+            _ => "done"
+        }
+    }
+}
+
+@export("open_surface")
+pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
+    std.hot.box_new<State>(State {
+        model: streak.create(.Web)
+        surface: ui.web.Surface.open<streak.Msg>(width, height, reduced)
+    })
+}
+
+@export("close_surface")
+pub fn close_surface(handle: u64) -> bool {
+    std.hot.try_box_drop<State>(handle)
+}
+
+@export("step_surface")
+pub fn step_surface(
+    handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32],
+) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let h = s.surface.step(mut s.model, now_ns, kind, mods, a, b)
+    s.lines.clear()
+    if h.runs > 0 {
+        layout_lines(mut s.lines, s.surface)
+        h.runs = s.lines.len().to_u32()
+    }
+    let requests = streak.take_requests(mut s.model)
+    let attrs = controls(s.model)
+    let changed = match s.controls { .Some(old) => old != attrs, .None => true }
+    if changed {
+        requests.push(streak.Request { op: "controls", body: std.json.encode(attrs) })
+        s.controls = .Some(move attrs)
+    }
+    // Let ui.web wake an idle tab. Only the shared model decides if work is due.
+    if now_ns >= s.next_tick {
+        if s.next_tick != 0 { requests.push(streak.Request { op: "clock" }) }
+        s.next_tick = std.u64.saturating_add(now_ns, 15_000_000_000u64)
+    }
+    h.wakeup = ui.Wakeup.join(h.wakeup, .At { deadline_ns: s.next_tick })
+    if requests.len() > 0 { s.outgoing = std.json.encode(requests) }
+    ui.web.write_header(h, mut header)
+}
+
+@export("streak_event")
+pub fn streak_event(handle: u64, widget: bool, data: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if widget {
+        // A separate display must never overwrite the main tab's preferences.
+        let .Ok(w) = try std.json.decode_bytes<streak.WidgetState>(data) else { return false }
+        s.model = streak.restore_widget(.Web, w)
+        s.surface.win.invalidate()
+        return true
+    }
+    let raw = try { std.text.from_utf8_slice(data)? } catch { std.Malformed => return false }
+    ui.dispatch(mut s.surface.win, mut s.model, streak.Msg.Host(move raw))
+    true
+}
+
+@export("streak_submit")
+pub fn streak_submit(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    ui.dispatch(mut s.surface.win, mut s.model, streak.Msg.Submit)
+    true
+}
+
+// Use the same length-query / complete-copy convention as the frame planes.
+@export("streak_requests")
+pub fn streak_requests(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let n = s.outgoing.len()
+    if n > 0 && out.len() >= n {
+        let _ = std.slice.copy_from<u8>(mut out[0u64..n], s.outgoing)
+        s.outgoing = ""
+    }
+    n.to_u32()
+}
+
+@export("streak_assets")
+pub fn streak_assets(_handle: u64, mut out: [u8]) -> u32 {
+    let assets: Vec<str> = []
+    for i in 0..streak.ART_COUNT { assets.push(streak.asset(i)) }
+    let data = std.json.encode(assets)
+    if out.len() >= data.len() { let _ = std.slice.copy_from<u8>(mut out, data) }
+    data.len().to_u32()
+}
+
+@export("edit_surface")
+pub fn edit_surface(
+    handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8],
+) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.surface.edit(mut s.model, id, time_ns, basis, command, anchor, caret, data)
+}
+
+// Reborrow `out` as `out[0u64..len]` so its scope ends before `defer` restores `s`
+// (all `Surface.copy_*` planes hold plain `Copy` values, never views into `s`).
+@export("read_surface_text")
+pub fn read_surface_text(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_text(mut out[0u64..len])
+}
+
+@export("read_surface_quads")
+pub fn read_surface_quads(handle: u64, mut out: [ui.engine.QuadInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_quads(mut out[0u64..len])
+}
+
+@export("read_surface_tris")
+pub fn read_surface_tris(handle: u64, mut out: [ui.engine.TriInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_tris(mut out[0u64..len])
+}
+
+@export("read_surface_icons")
+pub fn read_surface_icons(handle: u64, mut out: [ui.engine.IconRun]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_icons(mut out[0u64..len])
+}
+
+@export("read_surface_runs")
+pub fn read_surface_runs(handle: u64, mut out: [ui.engine.TextRun]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    if len < s.lines.len() { return s.lines.len().to_u32() }
+    for i in 0..s.lines.len() { out[i] = s.lines[i] }
+    s.lines.len().to_u32()
+}
+
+@export("read_surface_glyphs")
+pub fn read_surface_glyphs(handle: u64, mut out: [ui.engine.GlyphInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_glyphs(mut out[0u64..len])
+}
+
+@export("read_surface_strokes")
+pub fn read_surface_strokes(handle: u64, mut out: [ui.engine.StrokeInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_strokes(mut out[0u64..len])
+}
+
+@export("read_surface_images")
+pub fn read_surface_images(handle: u64, mut out: [ui.engine.ImageInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_images(mut out[0u64..len])
+}
+
+@export("read_surface_clips")
+pub fn read_surface_clips(handle: u64, mut out: [ui.engine.ClipRect]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_clips(mut out[0u64..len])
+}
+
+@export("read_surface_controls")
+pub fn read_surface_controls(handle: u64, mut out: [ui.engine.A11yNode]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    let count = s.surface.copy_controls(mut out[0u64..len])
+    if count.to_u64() > len { return count }
+    // Clickable containers carry their accessible names in View.describe's
+    // value. Keep editable values private, and expose every button by name.
+    for i in 0..count.to_u64() {
+        if out[i].label_len == 0 && out[i].role != ui.engine.Role.TextField.raw() {
+            out[i].label_at = out[i].value_at
+            out[i].label_len = out[i].value_len
+        }
+    }
+    count
+}
+
+@export("read_surface_names")
+pub fn read_surface_names(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_names(mut out[0u64..len])
+}
+
+@export("read_surface_surfaces")
+pub fn read_surface_surfaces(handle: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_surfaces(mut out[0u64..len])
+}

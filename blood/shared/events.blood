@@ -1,0 +1,146 @@
+namespace streak
+
+const REFRESH_INTERVAL: i64 = 15 * 60 * 1000
+const COLLECTION_SETTLE: i64 = 30_000
+
+fn clock_from(data: std.json.Value) -> Option<Clock> {
+    let c = field(data, "clock")
+    let at = integer(c, "at", -1)
+    let offset = integer(c, "offset", 0)
+    let changes = integer(c, "changes", 0)
+    if at < 0 || at > 8_640_000_000_000_000 || offset < -86_400_000 || offset > 86_400_000 || changes < 0 {
+        return .None
+    }
+    let zone = string(c, "zone", "Local")
+    if zone.is_empty() { return .None }
+    .Some(Clock { at, offset, changes, zone })
+}
+
+fn android_cause(name: str) -> RefreshCause {
+    match name {
+        "reviewed" => .Anki
+        "reconnect" => .Reconnect
+        _ => .Widget
+    }
+}
+
+fn android_refresh(mut s: Model, trigger: str) {
+    if !s.prefs.automatic && trigger != "widget" { return }
+    let cause = android_cause(trigger)
+    if cause is .Anki || s.read.phase is .Idle { refresh(mut s, false, cause) }
+}
+
+fn clear_pending_notification(mut s: Model) {
+    s.notification_id = 0
+    s.notification_day = ""
+}
+
+fn notification_reply(mut s: Model, data: std.json.Value) {
+    if string(data, "error").is_empty() && string(data, "body") == "posted" {
+        s.prefs.lastNotificationDay = s.notification_day.clone()
+        save(mut s)
+    }
+    clear_pending_notification(mut s)
+}
+
+fn expire_activity(mut s: Model) {
+    let .Some(data) = s.activity else { return }
+    if streak.core.current_snapshot_ok(data, s.clock.study(), .Some(s.prefs.excluded.clone())) { return }
+    s.activity = .None
+    s.score = .None
+    if s.read.phase is .Idle {
+        s.status = .Offline
+        // Expiry can arrive on a non-study reply. Keep the next tick due
+        // until a new read records a valid (nonnegative) attempt time.
+        s.last_attempt = -1
+    }
+}
+
+fn tick(mut s: Model) {
+    if !(s.read.phase is .Idle) || !s.prefs.automatic { return }
+    let urgent = s.last_attempt < 0 || s.clock.at < s.last_attempt
+    if !urgent && s.changed_at is .Some(at) {
+        if s.clock.at < at || s.clock.at - at >= COLLECTION_SETTLE { refresh(mut s, false) }
+        return
+    }
+    if urgent || s.clock.at - s.last_attempt >= REFRESH_INTERVAL {
+        let cause = if s.platform is .Android { RefreshCause.Widget } else { RefreshCause.App }
+        refresh(mut s, false, cause)
+    }
+}
+
+/// All hosts deliver data through this boundary. In particular late HTTP
+/// replies cannot update the clock or bring a previous profile back.
+fn receive(mut s: Model, raw: str) {
+    let data = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return }
+    let event = string(data, "event")
+    if event == "storageError" {
+        s.storage_error = true
+        return
+    }
+    let id = field(data, "id").as_u64() ?? 0
+    if event == "reply" && (id == 0 || (id != s.read.id && id != s.friends.id
+        && id != s.friends.report_id && id != s.agent.id && id != s.notification_id)) { return }
+    if clock_from(data) is .Some(now) {
+        s.clock = now
+        expire_activity(mut s)
+    }
+    s.dark = flag(data, "dark", s.dark)
+    s.ru = flag(data, "ru", s.ru)
+    s.access = string(data, "access", s.access)
+    match event {
+        "start" => {
+            s.background = flag(data, "background", false)
+            s.widget_only = flag(data, "widget", s.widget_only)
+            s.prefs = load_prefs(string(data, "legacy"), string(data, "settings"))
+            read_widgets(mut s, data, true)
+            sync_portraits(mut s)
+            s.image_support = !s.widget_only && flag(data, "images", false)
+            if s.widget_only { s.prefs.pinned = true }
+            s.friends.social = flag(data, "social", false) && !s.widget_only
+            s.friends.account = flag(data, "account", false) && s.friends.social
+            s.agent.origin = string(data, "origin", s.agent.origin)
+            if s.friends.social && !s.friends.account { s.prefs.sharedProfile = "" }
+            schedule(mut s)
+            restore_activity(mut s)
+            if s.platform is .Android && s.background {
+                android_refresh(mut s, string(data, "trigger"))
+            } else { refresh(mut s, false) }
+        }
+        "invite" => open_invitation(mut s, string(data, "trigger"))
+        "pause" => {
+            s.background = true
+            end_agent(mut s)
+        }
+        "resume" => {
+            s.background = false
+            read_widgets(mut s, data, false)
+            if (s.page is .Friends || s.page is .Leaders) && s.friends.confirm is .None { load_board(mut s) }
+            if s.read.phase is .Idle || s.access != "ready" { refresh(mut s, false) }
+        }
+        "actionError" => {
+            s.notice = if string(data, "op") == "pin" {
+                tr(s, "Hold the home screen and choose Widgets, then Anki Streak.", "Зажмите главный экран и выберите Виджеты, затем Anki Streak.")
+            } else {
+                tr(s, "Couldn't complete that action.", "Не удалось выполнить действие.")
+            }
+        }
+        "reviewed" => android_refresh(mut s, "reviewed")
+        "refresh" => android_refresh(mut s, string(data, "trigger"))
+        "changed" => s.changed_at = .Some(s.clock.at)
+        "tick" => {
+            agent_tick(mut s)
+            tick(mut s)
+        }
+        "reply" => {
+            if id == s.notification_id { return notification_reply(mut s, data) }
+            if id == s.friends.id { return social_reply(mut s, data) }
+            if id == s.friends.report_id { return report_reply(mut s, data) }
+            if id == s.agent.id { return agent_reply(mut s, data) }
+            if study_reply(mut s, string(data, "body"), string(data, "error")) is .Err(reason) {
+                fail_read(mut s, reason)
+            }
+        }
+        _ => {}
+    }
+}

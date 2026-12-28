@@ -1,0 +1,67 @@
+namespace streak.screenshot
+
+test "rail reports crop-relative ink, signed offset and exclusive vertical gap" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let src = image.Image { w: 64, h: 32, pixels: Vec.filled(64 * 32 * 4, 0u8) }
+        for y in 3..12 { src.pixels[(y * 64 + 43) * 4] = 231 }
+        for y in 19..24 { src.pixels[(y * 64 + 47) * 4 + 2] = 255 }
+        std.sys.Fs.write("/widget.png", image.png_encode(src)?)?
+        let .Rail(args) = cli.parse<Command>([
+            "rail", "/widget.png", "--crop", "3,2,64,32",
+            "--count-box", "0,0,61,10", "--label-box", "0,10,61,30",
+            "--count-color", "red", "--label-color", "#0000FF",
+        ])? else { assert false; return }
+        assert rail(args)? == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == "/widget.png: count x=40, label x=44, offset=-4px, gap=7px\n"
+        args.max_offset = 4
+        assert rail(args)? == 0
+        args.color_tolerance = 23
+        let missing: Option<u8> = try rail(args)
+        assert missing is .None
+        assert (try bounds("0,0,65,32", src)).is_err()
+        assert (try bounds("0,2,64,2", src)).is_err()
+        assert (try bounds("1,2.5,64,30", src)).is_err()
+    }
+}
+
+test "compare reports peak RGB differences above tolerance and writes a saturated 3x panel" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let src = image.Image { w: 2, h: 1, pixels: [0, 0, 0, 255, 0, 0, 0, 255] }
+        std.sys.Fs.write("/ref.png", image.png_encode(src)?)?
+        src.pixels[0] = 16
+        src.pixels[6] = 100
+        std.sys.Fs.write("/actual.png", image.png_encode(src)?)?
+        let .Compare(args) = cli.parse<Command>([
+            "compare", "/ref.png", "/actual.png", "--output", "/review/sheet.png",
+        ])? else { assert false; return }
+        assert compare(args)? == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "50.00% of pixels exceed a channel difference of 16. /review/sheet.png\n"
+        let report = load(args.output, .Some("20,22,22,23"))?
+        assert report.pixels == [48u8, 0, 0, 255, 0, 0, 255, 255]
+        args.golden = true
+        assert compare(args)? == 1
+        assert (try cli.parse<Command>(["compare", "a", "b", "--output", "c", "--scale-for-review", "--golden"])).is_err()
+    }
+}
+
+test "golden detects equal-mean texture changes and alpha changes at partial edges" {
+    let a = image.Image { w: 31, h: 31, pixels: Vec.filled(31 * 31 * 4, 100u8) }
+    let b = image.Image { w: 31, h: 31, pixels: Vec.filled(31 * 31 * 4, 101u8) }
+    assert first_changed_tile(a, b) is .None
+    b.pixels[31 * 31 * 4 - 1] = 102
+    assert first_changed_tile(a, b) == .Some((1u64, 1u64))
+    for x in 0..30 { b.pixels[(30 * 31 + x) * 4] = if x % 2 == 0 { 90u8 } else { 110u8 } }
+    assert first_changed_tile(a, b) == .Some((0u64, 1u64))
+}
+
+test "scaling is restricted to review and matching aspect ratios" {
+    let a = image.Image { w: 2, h: 1, pixels: Vec.filled(8, 255u8) }
+    let b = image.Image { w: 4, h: 2, pixels: Vec.filled(32, 255u8) }
+    let c = image.Image { w: 4, h: 4, pixels: Vec.filled(64, 255u8) }
+    let distorted: Option<image.Image> = try align(a, move c, true)
+    assert distorted is .None
+    let unscaled: Option<image.Image> = try align(a, image.Image { w: 4, h: 2, pixels: b.pixels.clone() }, false)
+    assert unscaled is .None
+    let scaled = align(a, move b, true)?
+    assert scaled.w == a.w && scaled.h == a.h && scaled.pixels == a.pixels
+}

@@ -1,0 +1,419 @@
+namespace streak.linux
+
+const BINARY: str = "target/blood/linux/desktop/bin/anki-streak-blood"
+priv const NS: u64 = 1_000_000_000
+priv const LEGACY: str = r#"{"pinned":true,"reviewTarget":"42","excluded":["450"],"language":"en","appearance":"light","character":"miku"}"#
+
+@derive(std.Json)
+priv struct Saved {
+    pinned: bool
+    reviewTarget: i64
+    profile: str
+    lastCheck: i64
+    lastNotificationDay: str = ""
+    snapshot: str
+}
+
+@derive(std.Json)
+priv struct Study {
+    kind: str
+    today: i64
+    newToday: i64
+    activeExclusions: Vec<str>
+}
+
+priv struct Desktop {
+    dir: str
+    prefs: str
+    env: Vec<str>
+    binary: str
+}
+
+priv fn saved(d: Desktop) -> Saved needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    std.json.decode_bytes<Saved>(std.sys.Fs.read(d.prefs)?)?
+}
+
+priv fn study(dir: str, today: i64, all_new: bool = false) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let media = std.json.encode("$dir/Profile/collection.media")
+    let included = if all_new { today } else { std.num.min<i64>(21, today) }
+    let learned = if all_new { today } else { std.num.min<i64>(8, today) }
+    let json = r#"{
+        "profile":"Profile","decks":{"Default":1,"French":450},
+        "introduced":90,"dueReviews":2,"history":{"1":14,"2":18,"3":13},
+    "#
+    json.push("\"includedToday\":$included,\"newToday\":$learned,\"mediaDir\":$media,\"today\":$today}")
+    std.sys.Fs.write_atomic("$dir/study.json", std.bytes.of_str(json))?
+}
+
+priv fn desktop(dir: str, port: u16, wayland: bool) -> Desktop
+    needs { std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError } {
+    let env: Vec<str> = ["PATH=$dir", "HOME=$dir", "LANG=en_US.UTF-8", "ANKI_STREAK_DESKTOP_FIXTURE=1", "ANKI_STREAK_ANKICONNECT=http://127.0.0.1:$port/"]
+    if wayland {
+        for key in ["XDG_RUNTIME_DIR", "WAYLAND_DISPLAY"] {
+            let .Some(value) = std.sys.Env.var(key) else { fail std.sys.io(.NotFound, key) }
+            env.push("$key=$value")
+        }
+    } else {
+        env.push("XDG_RUNTIME_DIR=$dir")
+    }
+    let root = std.sys.Fs.resolve(".")?
+    Desktop { dir: dir.clone(), env, binary: "$root/$BINARY", prefs: "$dir/.config/AnkiStreak/desktop-blood.json" }
+}
+
+priv fn application(d: Desktop, args: Vec<str>, seconds: u64) -> std.sys.Command {
+    let cmd = std.sys.command(d.binary)
+    cmd.args = args.clone()
+    cmd.env = .Some(d.env.clone())
+    cmd.cwd = d.dir.clone()
+    cmd.timeout_ns = seconds * NS
+    cmd
+}
+
+@derive(std.Show)
+struct Failure { reason: str }
+
+fn verify(ok: bool, reason: str) fails { Failure } {
+    if !ok { fail Failure { reason: reason.clone() } }
+}
+
+fn run(cmd: std.sys.Command) needs { std.sys.Process } fails { std.sys.IoError, Failure } {
+    let result = std.sys.Process.run_status(cmd)?
+    verify(result.status is .Code(0) && !result.stderr.contains("Anki Streak cannot load"),
+        "Desktop exited ${result.status}: ${result.stderr}")?
+}
+
+priv fn has_contrast(frame: image.Image) -> bool {
+    // At least one channel must have a standard deviation above 10.
+    let count = frame.w.to_u64() * frame.h.to_u64()
+    for c in 0..4u64 {
+        let sum = 0u64
+        let squares = 0u64
+        for p in 0..count {
+            let v = frame.pixels[p * 4 + c].to_u64()
+            sum += v
+            squares += v * v
+        }
+        if squares * count - sum * sum > 100 * count * count { return true }
+    }
+    false
+}
+
+priv fn capture(d: Desktop, name: str, width: u32, height: u32, flag: str) -> image.Image
+    needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, image.Error, Failure } {
+    let path = "${d.dir}/$name.png"
+    let args: Vec<str> = ["--headless-render", path.clone(), "--frames", "4"]
+    if !flag.is_empty() { args.push(flag.clone()) }
+    run(application(d, args, 30))?
+    let frame = image.decode(std.sys.Fs.read(path)?, image.Caps.default())?
+    verify(frame.w == 2 * width && frame.h == 2 * height, "$name rendered at ${frame.w} × ${frame.h}")?
+    verify(has_contrast(frame), "$name is blank")?
+    frame
+}
+
+priv fn render(d: Desktop, name: str, width: u32, height: u32, today: i64, flag: str = "") -> image.Image
+    needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
+    let frame = capture(d, name, width, height, flag)?
+    let settings = saved(d)?
+    let snapshot = std.json.decode<Study>(settings.snapshot)?
+    verify(std.sys.Fs.read_text("${d.dir}/.config/AnkiStreak/desktop.json")? == LEGACY, "Changed legacy preferences")?
+    verify((std.sys.Fs.stat(d.prefs)?.mode & 0o777u16) == 0o600u16, "Preferences are not private")?
+    verify(!settings.pinned && settings.reviewTarget == 42 && settings.profile == "Profile", "$name preferences")?
+    verify(snapshot.kind == "ready" && snapshot.today == today && snapshot.newToday == std.num.min<i64>(8, today), "$name review counts")?
+    verify(snapshot.activeExclusions.len() == 1 && snapshot.activeExclusions[0] == "450", "$name deck exclusion")?
+    frame
+}
+
+// The fixture PATH contains only the scratch directory. Exercise both exit
+// codes without contacting a notification daemon on the user's desktop.
+priv fn notification_delivery(d: Desktop) needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
+    let prefs = r#"{"notifications":"on","milestone":"firstReview"}"#
+    std.sys.Fs.write_atomic(d.prefs, std.bytes.of_str(prefs))?
+    let helper = "${d.dir}/notify-send"
+    for (name, posted) in [("false", false), ("true", true)] {
+        std.sys.Fs.symlink("/usr/bin/$name", helper)?
+        let _ = render(d, "notify-$name", 830, 635, 43)?
+        std.sys.Fs.remove(helper)?
+        verify(!saved(d)?.lastNotificationDay.is_empty() == posted, "notify-send returned $name")?
+    }
+}
+
+priv fn miku_match(picker: image.Image) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    // Use Maestro's selected portrait, cropped inside the border at 110 points.
+    let baseline = image.decode(std.sys.Fs.read(".maestro/baselines/blood-miku.png")?, image.Caps.default())?
+    let expected = image.resize(baseline, 110, 110)?
+    let pixels: Vec<u8> = Vec.with_capacity(220 * 220 * 4)
+    for row in 156u64..376u64 {
+        let start = (row * picker.w.to_u64() + 180) * 4
+        pixels.push_bytes(picker.pixels.view_of()[start..(start + 220 * 4)])
+    }
+    let actual = image.resize(image.Image { w: 220, h: 220, pixels }, 110, 110)?
+    let matches = 0u64
+    for p in 0..(110u64 * 110) {
+        let equal = true
+        for c in 0..3u64 {
+            let i = p * 4 + c
+            let diff = actual.pixels[i].to_i32() - expected.pixels[i].to_i32()
+            if diff < -40 || diff > 40 { equal = false }
+        }
+        if equal { matches += 1 }
+    }
+    matches
+}
+
+// Accessibility text stays intact when the renderer cuts off the bottom of a
+// glyph. Measure the baseline and descenders in the actual 2x Linux image.
+priv fn check_descenders(frame: image.Image, lang: str) fails { Failure } {
+    let rows = [0u64; 48]
+    let last = 0u64
+    for x in 12..220u64 {
+        let bottom = 0u64
+        for y in 0..rows.len() {
+            let at = ((y + 130) * frame.w.to_u64() + x) * 4
+            let red = frame.pixels[at]
+            // Caption is gray. Exclude the large white count above it.
+            if red >= 110 && red <= 195 && frame.pixels[at + 2] < red - 8u8 { bottom = y }
+        }
+        if bottom > 0 {
+            rows[bottom] += 1
+            last = std.num.max<u64>(last, bottom)
+        }
+    }
+    let baseline = 0u64
+    for y in 1..rows.len() {
+        if rows[y] > rows[baseline] { baseline = y }
+    }
+    verify(rows[baseline] >= 10 && last >= baseline + 3, "Clipped $lang caption, descender depth ${last - baseline}px")?
+}
+
+priv fn daily_captions(d: Desktop) needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
+    study(d.dir, 0)?
+    for lang in ["ru", "en"] {
+        let prefs = "{\"language\":\"$lang\",\"character\":\"emilia\",\"tall\":true,\"tallWidth\":264,\"tallHeight\":166}"
+        std.sys.Fs.write_atomic(d.prefs, std.bytes.of_str(prefs))?
+        let frame = render(d, "daily-$lang", 264, 166, 0, "--widget")?
+        check_descenders(frame, lang)?
+    }
+}
+
+// OutlineText in the shared scene tests cannot predict pixel rounding in FreeType.
+// At 2x scale the smallest desktop widget has 82 pixels above the footer.
+priv fn compact_caption(d: Desktop) needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
+    let prefs = r#"{"compactLayout":"studyPulse","compactWidth":140,"compactHeight":70,"character":"emilia","language":"ru"}"#
+    std.sys.Fs.write_atomic(d.prefs, std.bytes.of_str(prefs))?
+    study(d.dir, 2)?
+    let frame = render(d, "pulse", 140, 70, 2, "--widget")?
+    // Check both sides of the seam away from the portrait and text.
+    for (row, color) in [(81u64, [52u8, 48, 55]), (82u64, [43u8, 40, 46])] {
+        let start = (row * frame.w.to_u64() + 104) * 4
+        for c in 0..3u64 {
+            verify(frame.pixels[start + c] == color[c], "Study Pulse background at row $row")?
+        }
+    }
+    let first = frame.w.to_u64()
+    let last = 0u64
+    let left = frame.w.to_u64()
+    let right = 0u64
+    let baseline = 0u64
+    let top = 82u64
+    let bottom = 0u64
+    for y in 0..82u64 {
+        for x in 104..frame.w.to_u64() {
+            let red = frame.pixels[(y * frame.w.to_u64() + x) * 4]
+            if red >= 220 {
+                first = std.num.min<u64>(first, x)
+                last = std.num.max<u64>(last, x)
+                baseline = y
+            }
+            // The caption starts to the right of the count, in warm gray.
+            if x >= 144 && red >= 120 {
+                left = std.num.min<u64>(left, x)
+                right = std.num.max<u64>(right, x)
+                top = std.num.min<u64>(top, y)
+                bottom = y
+            }
+        }
+    }
+    verify(right >= 230 && bottom <= top + 20, "Wrapped or missing Study Pulse caption")?
+    verify(first >= 110 && left >= last + 10, "No space around the Study Pulse count")?
+    let streak = frame.w.to_u64()
+    for y in 82..frame.h.to_u64() {
+        for x in 104..frame.w.to_u64() {
+            if frame.pixels[(y * frame.w.to_u64() + x) * 4] < 120 { continue }
+            verify(y >= 96 && y <= 126, "Study Pulse footer has no breathing room")?
+            streak = std.num.min<u64>(streak, x)
+        }
+    }
+    verify(streak <= first + 2 && first <= streak + 2, "Streak and count left edges differ")?
+    verify(baseline > 0 && bottom + 6 >= baseline && bottom <= baseline + 6, "Study Pulse baseline mismatch")?
+}
+
+// Use the native renderer's full string measurements as well as the shared
+// scene tests. These cases used to wrap weekdays or ellipsize the review count.
+priv fn narrow_layouts(d: Desktop) needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
+    study(d.dir, 9999, true)?
+    let max_goals = r#"{"language":"ru","tall":true,"tallLayout":"dailyQuests","tallWidth":141,"tallHeight":151,"reviewTarget":9999,"newTarget":9999}"#
+    std.sys.Fs.write_atomic(d.prefs, std.bytes.of_str(max_goals))?
+    let _ = capture(d, "max-goals", 141, 151, "--widget")?
+    study(d.dir, 99999)?
+    for locale in ["en", "ru"] {
+        for layout in ["current", "first", "focus", "dailyQuests", "studyPulse"] {
+            let tall = layout != "studyPulse"
+            let settings = "{\"language\":\"$locale\",\"tall\":$tall,\"tallLayout\":\"$layout\",\"compactLayout\":\"$layout\","
+            settings.push(r#""tallWidth":140,"tallHeight":150,"compactWidth":140,"compactHeight":70}"#)
+            std.sys.Fs.write_atomic(d.prefs, std.bytes.of_str(settings))?
+            let _ = render(d, "$layout-$locale", 140, if tall { 150 } else { 70 }, 99999, "--widget")?
+        }
+    }
+}
+
+// A failed AnkiConnect response should leave two compact lines beside the
+// portrait. Count the separated rows of ink at 2x, including a saved streak.
+priv fn offline_caption(d: Desktop) needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, image.Error, Failure } {
+    std.sys.Fs.write_atomic("${d.dir}/study.json", std.bytes.of_str("{}"))?
+    for saved in [false, true] {
+        let snapshot = if saved { r#"{"streak":42}"# } else { "" }
+        let prefs = r#"{"language":"ru","character":"emilia","compactWidth":140,"compactHeight":70,"snapshot":"#
+        prefs.push("${std.json.encode(snapshot)}}")
+        std.sys.Fs.write_atomic(d.prefs, std.bytes.of_str(prefs))?
+        let frame = capture(d, "offline-$saved", 140, 70, "--widget")?
+        let lines = 0u64
+        let previous = false
+        for y in 0..140u64 {
+            let ink = false
+            for x in 136..270u64 {
+                if frame.pixels[(y * 280 + x) * 4] >= 110 { ink = true; break }
+            }
+            if ink && !previous { lines += 1 }
+            previous = ink
+        }
+        verify(lines == 2, "Russian offline widget has $lines lines for saved=$saved, expected 2")?
+    }
+}
+
+priv fn append_wal(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open("$dir/Profile/collection.anki2-wal", .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str("review"))?
+}
+
+@derive(std.Show, Copy)
+priv enum Change { Refreshed(i64), Pinned, Reviewed(i64) }
+
+priv fn wait_for(d: Desktop, mut app: std.sys.IoChild, change: Change)
+    needs { std.sys.Fs, std.sys.Clock }
+    fails { std.sys.IoError, std.json.Bad, Failure } {
+    let seconds = if change is .Reviewed(_) { 65u64 } else { 10u64 }
+    let deadline = std.sys.Clock.now() + seconds * NS
+    while std.sys.Clock.now() < deadline {
+        verify(app.try_wait()?.is_none(), "Desktop exited before $change")?
+        let state = saved(d)?
+        let ready = match change {
+            .Refreshed(last) => state.lastCheck > last
+            .Pinned => state.pinned
+            .Reviewed(today) => state.pinned && std.json.decode<Study>(state.snapshot)?.today == today
+        }
+        if ready { return }
+        std.sys.Clock.sleep(std.time.millis(200))
+    }
+    fail Failure { reason: "Timed out waiting for $change" }
+}
+
+priv fn launch(d: Desktop, background: bool)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+    fails { std.sys.IoError, std.json.Bad, Failure } {
+    let before = saved(d)?.lastCheck
+    let args: Vec<str> = if background { ["--background"] } else { [] }
+    let app = std.sys.spawn_io(application(d, args, 90), std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Inherit, own_group: true, reset_sigpipe: true
+    })?
+    defer std.sys.IoChild.abort(move app)
+    wait_for(d, mut app, .Refreshed(before))?
+    if background {
+        // With only the pinned layer running, a real WAL change wakes the reader.
+        study(d.dir, 49)?
+        append_wal(d.dir)?
+        wait_for(d, mut app, .Reviewed(49))?
+        run(application(d, ["--unpin"], 5))?
+    } else {
+        run(application(d, ["--widget"], 5))?
+        wait_for(d, mut app, .Pinned)?
+        run(application(d, ["--quit"], 5))?
+    }
+    verify(app.wait_within(5 * NS)? is .Some(.Code(0)), "Desktop did not exit cleanly")?
+    verify(saved(d)?.pinned != background, "Incorrect pin state after exit")?
+}
+
+priv fn exercise()
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.tasks.Tasks }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
+    let scratch = std.r#test.TempDir.with_prefix("anki-streak")?
+    defer std.r#test.TempDir.close_quiet(move scratch)
+    let dir = std.r#test.TempDir.path(scratch)
+    std.sys.Fs.make_dir_all("$dir/.config/AnkiStreak")?
+    std.sys.Fs.make_dir_all("$dir/Profile/collection.media")?
+    std.sys.Fs.write("$dir/Profile/collection.anki2", [])?
+    std.sys.Fs.write("$dir/.config/AnkiStreak/desktop.json", std.bytes.of_str(LEGACY))?
+    study(dir, 37)?
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
+    defer std.sys.Net.close_quiet(move listener)
+    let stop = std.sync.Atomic.new(false)
+    // The real WAL settle time exceeds Blood's 30-second test timeout.
+    // ANKI_STREAK_TEST_WAYLAND=1 blood test blood/linux --timeout 120
+    let wayland = (std.sys.Env.var("ANKI_STREAK_TEST_WAYLAND") ?? "") == "1"
+    let d = desktop(dir, std.sys.Net.local_port(listener)?, wayland)?
+    let issue: Option<std.sys.IoError> = .None
+    scope {
+        let server = fork { streak.fixture.serve(listener, "$dir/study.json", "$dir/requests.jsonl", stop)? }
+        defer {
+            stop.store(true, .Release)
+            if std.tasks.Task.join(move server) is .Err(e) { issue = .Some(e) }
+        }
+        journey(d, wayland)?
+    }
+    if issue is .Some(e) { fail e }
+}
+
+priv fn journey(d: Desktop, wayland: bool)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
+    let dir = d.dir.clone()
+    let _ = render(d, "today", 830, 635, 37)?
+    verify(std.sys.Fs.read_text("$dir/requests.jsonl")?.contains("is:due -is:suspended -is:buried -did:450"), "Missing deck exclusion in due query")?
+    study(dir, 43)?
+    append_wal(dir)?
+    let _ = render(d, "widget", 380, 165, 43, "--widget")?
+    let picker = render(d, "characters", 830, 635, 43, "--characters")?
+    let matched = miku_match(picker)?
+    std.sys.Stdio.write_out("Miku matches $matched of 12100 Android reference pixels.\n")?
+    verify(matched * 100 >= 99 * 12100, "Miku portrait match below 99%")?
+
+    notification_delivery(d)?
+    offline_caption(d)?
+    narrow_layouts(d)?
+    daily_captions(d)?
+    compact_caption(d)?
+    if wayland {
+        launch(d, false)?
+        launch(d, true)?
+        std.sys.Stdio.write_out("Wayland pin, quit, background WAL refresh and unpin passed.\n")?
+    }
+}
+
+test "Linux desktop renders the dashboard, widget and selected portrait" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // A failed assertion exits without unwinding. Release live children first.
+        exercise() catch {
+            Failure { reason } => std.r#test.fail_msg(reason)
+            std.sys.IoError { path, kind } => std.r#test.fail_msg("$path: $kind")
+            e => fail e
+        }
+    }
+}

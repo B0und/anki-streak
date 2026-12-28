@@ -1,0 +1,64 @@
+/// Keep the two single-use capabilities and the deadline in the same actor
+/// as the phone session. The HTTP transport pipes bytes directly between peers.
+namespace streak.server
+
+struct Transfer {
+    asset: str = ""
+    upload: str = ""
+    download: str = ""
+    preview: bool = false
+    expires: i64 = 0
+    put: u64 = 0
+    get: u64 = 0
+    length: u64 = 0
+}
+
+fn new_transfer(preview: bool, now: i64) -> Transfer needs { std.sys.Random } fails { std.sys.IoError } {
+    Transfer {
+        asset: random_token(24)?, upload: random_token(32)?, download: random_token(32)?
+        preview, expires: now + streak.core.TRANSFER_MS
+    }
+}
+
+fn end_transfer(mut t: Transfer, mut out: Vec<Answer>, ok: bool = false) {
+    if !ok && t.get != 0 {
+        out.push(Answer { id: t.get, status: 410, action: "abort", peer: t.put })
+    }
+    reply_to(mut out, t.put, if ok { 204 } else { 410 })
+    t = Transfer {}
+}
+
+fn bad_upload(t: Transfer, r: Request) -> i64 {
+    if r.length.is_empty() { return 411 }
+    let size = std.num.parse_u64(r.length) ?? 0
+    if size == 0 { return 400 }
+    let max = if t.preview { streak.core.PREVIEW_BYTES } else { streak.core.PORTRAIT_BYTES }
+    if size > max { return 413 }
+    if r.chunked || !(r.encoding.is_empty() || std.text.ascii_lower_str(r.encoding) == "identity") { return 415 }
+    0
+}
+
+fn claim(mut t: Transfer, r: Request, mut out: Vec<Answer>, now: i64) {
+    if now >= t.expires {
+        end_transfer(mut t, mut out)
+        return reply_to(mut out, r.id, 410)
+    }
+    if r.method == "PUT" && r.path == "/v1/transfer/${t.upload}" {
+        if t.put != 0 { return reply_to(mut out, r.id, 409) }
+        let status = bad_upload(t, r)
+        if status != 0 {
+            end_transfer(mut t, mut out)
+            return reply_to(mut out, r.id, status)
+        }
+        t.put = r.id
+        t.length = std.num.parse_u64(r.length) ?? 0
+    } else if r.method == "GET" && r.path == "/v1/transfer/${t.download}" {
+        if t.get != 0 { return reply_to(mut out, r.id, 409) }
+        t.get = r.id
+    } else {
+        return reply_to(mut out, r.id, 405)
+    }
+    if t.put != 0 && t.get != 0 {
+        out.push(Answer { id: t.get, action: "stream", peer: t.put, body: "${t.length}" })
+    }
+}

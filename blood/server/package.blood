@@ -1,0 +1,15 @@
+Package {
+    name: "streak_server"
+    version: "0.1.0"
+    entry: "streak.server.main"
+    deps: [
+        Dep { name: "streak_pipe", source: .Path { path: "../pipe" }, caps: [.Stdio] }
+        Dep { name: "mcp", source: .Blood }
+        Dep { name: "jsonrpc", source: .Blood }
+        Dep { name: "html", source: .Blood }
+        Dep { name: "streak_core", source: .Path { path: "../core" } }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Fs, .Stdio, .Clock] }
+    ]
+    caps: [.Env, .Clock, .Stdio, .Fs, .Random]
+}

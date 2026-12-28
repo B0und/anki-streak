@@ -1,0 +1,9 @@
+<lint>
+    <!-- The locked BloodView source guards observeAnimations and putEdges at
+         their call sites with SDK >= 30, and only constructs Preview on 34+.
+         NewApi cannot follow these checks into the unmodified SDK helpers. -->
+    <issue id="NewApi">
+        <ignore path="sdk/java/org/bloodlang/ui/BloodView.java"
+            regexp="(WindowInsets|android.graphics.Insets|OnBackAnimationCallback|BackEvent|cast to Callback)" />
+    </issue>
+</lint>

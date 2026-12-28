@@ -1,0 +1,215 @@
+namespace streak
+
+fn quest_name(s: Model, index: u64) -> str {
+    match index {
+        0 => tr(s, "First review of the day", "Первое повторение за день")
+        1 => tr(s, "Review cards", "Повторить карты")
+        2 => tr(s, "Learn new cards", "Выучить новые карты")
+        _ => tr(s, "Clear due reviews", "Завершить повторения")
+    }
+}
+
+fn award_description(s: Model, i: u64) -> str {
+    match i {
+        0 => tr(s, "Review your first card.", "Повторить первую карту.")
+        1 => tr(s, "Finish a day’s due reviews.", "Завершить все повторения за день.")
+        2 => tr(s, "Review for 7 days in a row.", "Заниматься 7 дней подряд.")
+        _ => tr(s, "Review for 30 days in a row.", "Заниматься 30 дней подряд.")
+    }
+}
+
+fn summary_heading(mut v: ui.View<Msg>, p: Colors, key: str, title: str, summary: str) {
+    v.row(key, ui.Box { align: .Center, min_h: 22.0, pad: ui.Insets.xy(4.0, 0.0), gap: 8.0 }) { mut v =>
+        label(mut v, "title", title, p.muted, 15.0, true)
+        v.describe_heading()
+        label(mut v, "status", summary, p.muted, 14.0, false, .Right, .Hug)
+    }
+}
+
+fn quest_list(mut v: ui.View<Msg>, s: Model, p: Colors, a: streak.core.Snapshot, score: streak.core.Achievements, width: f32) {
+    let count = score.completed
+    summary_heading(mut v, p, "quests-label", tr(s, "Daily quests", "Ежедневные задания"),
+        tr(s, "$count of 4 done", "Выполнено $count из 4"))
+    let box = group_box(mut v, p)
+    let line = surface(mut v, p.line)
+    let glyphs: [Icon; 4] = [.Book, .Decks, .Layers, .Check]
+    v.col("quests", ui.Box { pad: ui.Insets.xy(15.0, 0.0), ..box }) { mut v =>
+        let targets = [1i64, s.prefs.reviewTarget, s.prefs.newTarget, 1i64]
+        let counts = [a.today, a.today, a.new_today, if a.queue_cleared { 1i64 } else { 0i64 }]
+        for i in 0..4u64 {
+            let goal = targets[i]
+            let n = std.num.min<i64>(counts[i], goal)
+            let done = score.quests[i]
+            let ink = if done { p.accent } else { p.muted }
+            let text = if done { tr(s, "Done", "Готово") } else if i == 3 {
+                tr(s, "${a.due_reviews} left", "Осталось ${a.due_reviews}")
+            } else { "$n / $goal" }
+            if i > 0 { v.rect("line-$i", ui.Box { style: line, h: .Fixed(1.0) }) }
+            v.row_ix(i, ui.Box { align: .Center, min_h: 56.0, gap: 10.0, pad: ui.Insets.xy(0.0, 7.0) }) { mut v =>
+                icon(mut v, "icon", glyphs[i], ink, 19.0)
+                v.col("detail", ui.Box { gap: 5.0 }) { mut v =>
+                    v.row("text", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                        label(mut v, "name", quest_name(s, i), p.text, 15.0, true)
+                        label(mut v, "state", text, ink, 14.0, false, .Right, .Hug)
+                    }
+                    if i == 1 || i == 2 { bar(mut v, "goal", n, goal, p.accent, width - 59.0, 4.0) }
+                }
+            }
+        }
+    }
+}
+
+const AWARD_ICONS: [Icon; 4] = [.Sparkles, .Check, .Fire, .Progress]
+
+fn progress_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    if s.activity is .Some(a) && s.score is .Some(score) {
+        quest_list(mut v, s, p, a, score, width)
+    } else {
+        label(mut v, "status", status_label(s), p.text)
+    }
+    let count = s.prefs.awards.len()
+    summary_heading(mut v, p, "awards-label", tr(s, "Achievements", "Достижения"),
+        tr(s, "$count of 4 earned", "Получено $count из 4"))
+    let group = group_box(mut v, p)
+    v.col("awards", group) { mut v =>
+        for i in 0..4u64 {
+            let id = AWARDS[i]
+            let earned = s.prefs.awards.contains(id)
+            let title = award_name(s, id)
+            let style = v.style(ui.Style {
+                opacity: if earned { 1.0 } else { 0.55 },
+                hover_bg: if earned { .Some(rgb(p.subtle)) } else { .None },
+                pressed_bg: if earned { .Some(rgb(p.hero)) } else { .None }
+            })
+            v.row_ix(i, ui.Box { style, align: .Center, gap: 10.0, min_h: 60.0, pad: ui.Insets.xy(15.0, 7.0) }) { mut v =>
+                icon(mut v, "seal", AWARD_ICONS[i], if earned { p.accent } else { p.muted }, 21.0)
+                v.col("info", ui.Box { gap: 2.0 }) { mut v =>
+                    label(mut v, "title", title, if earned { p.text } else { p.muted }, 15.0, true)
+                    label(mut v, "description", award_description(s, i), p.muted, 14.0)
+                }
+                icon(mut v, "state", if earned { .Play } else { .Lock }, p.muted, 16.0)
+            }
+            if earned {
+                v.on_click(.Medal(i))
+                v.describe_click_label(title)
+                v.describe(0, title)
+            } else {
+                v.describe(ui.DISABLED, tr(s, "$title · Locked", "$title · Пока нет"))
+            }
+        }
+    }
+    button(mut v, p, "goals", tr(s, "Edit goals", "Изменить цели"), .Go(.Goals))
+    if s.score is .Some(score) {
+        let n = score.longest
+        let text = tr(s, if n == 1 { "Best streak · 1 day" } else { "Best streak · $n days" }, "Рекорд · $n ${days_ru(n)}")
+        v.col("streak", ui.Box { gap: 9.0, pad: ui.Insets.all(15.0), ..group }) { mut v =>
+            label(mut v, "longest", text, p.text, 16.0, true)
+            bar(mut v, "target", score.interval - score.remaining, score.interval, p.accent, width - 30.0, 6.0)
+            label(mut v, "milestone", milestone(s), p.muted, 14.0)
+        }
+    }
+}
+
+fn goal_input(mut v: ui.View<Msg>, s: Model, p: Colors, id: u64) {
+    let name = goal_name(s, id)
+    let value = goal_value(s.draft, id)
+    let face = typeface(24.0, true, .Center)
+    let style = ui.Style {
+        font: face, color: .Some(rgb(p.text)), caret_ink: .Some(rgb(p.accent)), bg: .Some(rgb(p.subtle))
+        border: .Some(rgb(p.line)), border_w: 1.0, pressed_border: .Some(rgb(p.accent)),
+        pad: ui.Insets.xy(12.0, 10.0), radius: 12.0
+    }
+    let slot = v.style(style)
+    let spec = ui.FieldSpec { h: .Fixed(52.0), font: .Some(face), style: slot }
+    if !(s.platform is .Android) {
+        v.field("target", name, value, spec, { move text => Msg.GoalText(id, move text) })
+    } else if s.editing == id {
+        v.platform_field_with_hint("target", name, name, value, s.editor.selection, s.editor.revision, false, spec)
+    } else {
+        // Android has one live BloodEditor. Bind it to the newly selected
+        // field before requesting focus so stale IME writes stay isolated.
+        let field = v.scope_id().child("target")
+        v.button_box("select", value, .Fill, .Fixed(52.0), slot, .Goal(id, field))
+        v.describe_click_label(name)
+    }
+}
+
+fn goal_card(mut v: ui.View<Msg>, s: Model, p: Colors, id: u64, width: f32) {
+    let box = panel(mut v, p, 17.0)
+    let valid = streak.core.valid_goal(goal_value(s.draft, id))
+    let name = if id == 2 { tr(s, "Streak interval in days", "Интервал серии в днях") } else { goal_name(s, id) }
+    let handle = if s.platform is .Android { 48.0f32 } else { 40.0f32 }
+    v.col_at("goal", id, box) { mut v =>
+        v.row("heading", ui.Box { align: .Center, min_h: 28.0 }) { mut v =>
+            heading(mut v, "name", name, p)
+        }
+        v.row("input", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            icon_button(mut v, p, "dec", tr(s, "Decrease", "Уменьшить"), .Minus, .Step(id, -1), true, handle)
+            goal_input(mut v, s, p, id)
+            icon_button(mut v, p, "inc", tr(s, "Increase", "Увеличить"), .Plus, .Step(id, 1), true, handle)
+        }
+        let choices: [i64; 4] = if id == 0 { [10, 20, 30, 50] } else if id == 1 { [3, 5, 10, 15] } else { [3, 7, 14, 30] }
+        v.row("presets", ui.Box { gap: 6.0 }) { mut v =>
+            for value in choices {
+                option(mut v, p, "preset-$value", "$value", valid == .Some(value), .Preset(id, value))
+                v.describe_click_label("$name $value")
+            }
+        }
+        if valid is .Some(n) {
+            let current = if s.activity is .Some(a) {
+                if id == 0 { a.today } else if id == 1 { a.new_today } else { a.streak }
+            } else { -1i64 }
+            let title = if id == 2 { tr(s, "Day streak", "Серия") } else { tr(s, "Today", "Сегодня") }
+            let value = if current < 0 { "—" } else { "$current" }
+            label(mut v, "today", "$title · $value / $n", p.muted, 14.0, false, .Left, .Fill, .Fixed(20.0))
+            bar(mut v, "reached", current, n, p.accent, width - 34.0, 6.0)
+        } else {
+            label(mut v, "error", tr(s, "Enter a number from 1 to 9999.", "Введите число от 1 до 9999."), p.accent, 15.0, true)
+            v.describe_live_polite()
+        }
+    }
+}
+
+fn goal_editor(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    if s.discard.is_some() {
+        let box = panel(mut v, p)
+        v.col("discard", box) { mut v =>
+            heading(mut v, "question", tr(s, "Discard changes?", "Отменить изменения?"), p)
+            action_button(mut v, p, "keep", tr(s, "Keep editing", "Продолжить редактирование"), .Back, true)
+            action_button(mut v, p, "confirm", tr(s, "Discard", "Отменить изменения"), .Discard)
+        }
+        return
+    }
+    let dirty = s.draft != targets(s.prefs)
+    if s.page is .Interval {
+        goal_card(mut v, s, p, 2, width)
+    } else {
+        let summary = if dirty {
+            tr(s, "${s.draft.reviews} reviews · ${s.draft.new_cards} new", "Повторения ${s.draft.reviews} · Новые ${s.draft.new_cards}")
+        } else {
+            tr(s, "Progress, widgets and matching celebrations use these targets.",
+                "Эти цели используются в заданиях, виджетах и наградах.")
+        }
+        v.row("description", ui.Box { align: .Center, min_h: 20.0 }) { mut v =>
+            label(mut v, "hint", summary, p.muted, 14.0)
+        }
+        goal_card(mut v, s, p, 0, width)
+        goal_card(mut v, s, p, 1, width)
+    }
+    let valid = streak.core.valid_goal(s.draft.reviews).is_some() && streak.core.valid_goal(s.draft.new_cards).is_some()
+        && streak.core.valid_goal(s.draft.streak).is_some()
+    let save = tr(s, "Save goals", "Сохранить цели")
+    if dirty && valid {
+        action_button(mut v, p, "save", save, .Submit, true)
+    } else {
+        let bg = v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(rgb(p.background), rgb(p.accent), 0.57)), radius: 12.0 })
+        v.row("inactive", ui.Box { style: bg, align: .Center, h: .Fixed(if v.width() < 640.0 { 48.0 } else { 40.0 }), pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+            label(mut v, "label", save, p.on_accent, 16.0, true, if v.width() < 640.0 { .Center } else { .Left })
+        }
+        v.describe(ui.DISABLED, save)
+    }
+    v.row("actions", ui.Box { gap: 10.0 }) { mut v =>
+        action_button(mut v, p, "cancel", tr(s, "Cancel", "Отмена"), .Back)
+        action_button(mut v, p, "defaults", tr(s, "Defaults", "По умолчанию"), .Defaults)
+    }
+}

@@ -1,0 +1,18 @@
+Package {
+    name: "streak_android"
+    caps: [.Fs, .Clock, .Random]
+    deps: [
+        Dep { name: "streak_shared", source: .Path { path: "../shared" } }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.android", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["blood_android_*", "JNI_OnLoad", "streak_*", "Java_com_ankistreak_blood_*"]
+        common: Link {
+            c_sources: ["bridge.c", "activity.c", "vulkan.c", "text.c", "atlas.c", "vulkan_text.c"]
+            include_dirs: ["."]
+            c_flags: ["-std=c23", "-DBLOOD_ANDROID_VIEW"]
+            libs: ["android", "log", "m", "dl"]
+        }
+    }
+}

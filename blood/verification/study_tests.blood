@@ -1,0 +1,34 @@
+namespace streak.verification
+
+// Captured from PR #3 (974fdbc2) with the cbb480a study corpus and seed
+// 20261228. Each JSON line stores the original wire request. Empty output
+// means the reference CLI rejected it. Preserve duplicate keys and whitespace.
+@derive(std.Json)
+struct Vector { name: str, request: str, output: str }
+
+@derive(std.Show)
+struct Mismatch { name: str }
+
+test "study policy matches the 133 curated and 400 seeded reference cases" {
+    provide { std.sys.SystemFs } {
+        let file = std.sys.Fs.read("blood/verification/study.jsonl.gz")?
+        let bytes = std.compress.gzip.decompress(file.view_of(), 1_048_576)?
+        let corpus = std.bytes.to_str(bytes.view_of())?
+        let rows = corpus.split("\n")
+        assert rows.len() == 533
+        let accepted = 0u64
+        for line in rows {
+            let item = std.json.decode<Vector>(line)?
+            let result = streak.core.calculate_study(item.request)
+            let matches = match result {
+                .Ok(value) => {
+                    accepted += 1
+                    !item.output.is_empty() && value == item.output
+                }
+                .Err(_) => item.output.is_empty()
+            }
+            if !matches { fail Mismatch { name: item.name } }
+        }
+        assert accepted == 248
+    }
+}

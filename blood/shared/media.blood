@@ -1,0 +1,136 @@
+/// Stored portraits extend the built-in catalog. A durable character ID
+/// identifies a pair of private files. A relay token never survives a session.
+namespace streak
+
+pub const PREVIEW_WIDTH: u64 = 360
+pub const PREVIEW_HEIGHT: u64 = 120
+
+@derive(std.Json)
+pub struct CustomCharacter {
+    id: str
+    name: str
+    palette: str
+    waitingWidth: i64
+    waitingHeight: i64
+    happyWidth: i64
+    happyHeight: i64
+}
+
+pub fn custom_id(key: str) -> bool { streak.core.custom_id(key) }
+
+fn custom_name(value: str) -> bool { streak.core.custom_name(value) }
+
+fn valid_size(w: i64, h: i64) -> bool {
+    w > 0 && h > 0 && w <= 384 && h <= 384 && w <= 32 * h && h <= 32 * w
+}
+
+fn builtin(key: str) -> bool { CHARACTERS[character_index(key)].key == key }
+
+fn known_character(p: Prefs, key: str) -> bool {
+    if builtin(key) { return true }
+    for item in p.custom {
+        if item.id == key { return true }
+    }
+    false
+}
+
+fn read_characters(mut p: Prefs, raw: std.json.Value) {
+    let .List { items } = field(raw, "custom") else { return }
+    let seen = std.Set.new<str>()
+    for i in 0..items.len() {
+        let item = items[i]
+        let id = string(item, "id")
+        let name = string(item, "name")
+        let palette = string(item, "palette")
+        if !custom_id(id) || !custom_name(name) || !builtin(palette) { continue }
+        let ww = integer(item, "waitingWidth", 0)
+        let wh = integer(item, "waitingHeight", 0)
+        let hw = integer(item, "happyWidth", 0)
+        let hh = integer(item, "happyHeight", 0)
+        if !valid_size(ww, wh) || !valid_size(hw, hh) || !seen.insert(id.clone()) { continue }
+        p.custom.push(CustomCharacter { id, name, palette, waitingWidth: ww, waitingHeight: wh, happyWidth: hw, happyHeight: hh })
+    }
+}
+
+pub fn art_count(s: Model) -> u64 { ART_COUNT + 2 * s.prefs.custom.len() }
+
+const CHARACTERS_PER_PAGE: u64 = 12
+
+fn picker_page(s: Model) -> u64 {
+    std.num.min<u64>(s.portrait_page, (art_count(s) / 2 - 1) / CHARACTERS_PER_PAGE)
+}
+
+fn picker_index(s: Model, slot: u64) -> u64 {
+    let count = art_count(s) / 2
+    let custom = s.prefs.custom.len()
+    if slot < custom { count - 1 - slot } else { slot - custom }
+}
+
+pub fn art_active(s: Model, index: u64) -> bool {
+    if index < ART_COUNT { return CHARACTERS[index / 2].key == s.prefs.character }
+    index < art_count(s) && s.prefs.custom[(index - ART_COUNT) / 2].id == s.prefs.character
+}
+
+/// Only the selected character uses both poses. The picker shows happy poses
+/// on one page, with the most recently created characters first.
+pub fn art_needed(s: Model, index: u64) -> bool {
+    if index >= art_count(s) { return false }
+    if art_active(s, index) { return true }
+    if s.widget_only || !(s.page is .Characters) || index % 2 == 0 { return false }
+    let slot = if index < ART_COUNT { s.prefs.custom.len() + index / 2 }
+        else { (art_count(s) - index - 1) / 2 }
+    slot / CHARACTERS_PER_PAGE == picker_page(s)
+}
+
+pub fn art_name(s: Model, index: u64) -> str {
+    if index < ART_COUNT { return asset(index) }
+    if index >= art_count(s) { return "" }
+    let id = s.prefs.custom[(index - ART_COUNT) / 2].id
+    if index % 2 == 0 { "${id}/waiting" } else { "${id}/happy" }
+}
+
+fn sync_portraits(mut s: Model) {
+    let size = art_count(s)
+    if s.images.len() > size { s.images.truncate(size) }
+    for i in s.images.len()..size {
+        s.images.push(ui.ImageId { raw: (i + 1).to_u32() })
+    }
+}
+
+fn character_at(s: Model, i: u64) -> Character {
+    if i < CHARACTERS.len() { return CHARACTERS[i].clone() }
+    let item = s.prefs.custom[i - CHARACTERS.len()]
+    let c = CHARACTERS[character_index(item.palette)].clone()
+    c.first = i * 2
+    c.key = item.id.clone()
+    c.name = item.name.clone()
+    c.source = tr(s, "Custom", "Свой персонаж")
+    c.waiting_ratio = item.waitingWidth.to_f32() / item.waitingHeight.to_f32()
+    c.happy_ratio = item.happyWidth.to_f32() / item.happyHeight.to_f32()
+    move c
+}
+
+fn selected_character(s: Model) -> Character {
+    if custom_id(s.prefs.character) {
+        for i in 0..s.prefs.custom.len() {
+            if s.prefs.custom[i].id == s.prefs.character { return character_at(s, CHARACTERS.len() + i) }
+        }
+    }
+    CHARACTERS[character_index(s.prefs.character)].clone()
+}
+
+/// An agent gets only a fixed sample. Don't deserialize preferences, live
+/// observations, goals, profile data or history into a preview.
+pub fn preview_model(platform: Platform, payload: str) -> Model {
+    let m = create(platform)
+    m.widget_only = true
+    let value = std.json.Value.parse(payload) catch { std.json.Bad { .. } => return move m }
+    read_characters(mut m.prefs, value)
+    let name = string(value, "theme")
+    if !known_character(m.prefs, name) { return move m }
+    m.prefs.character = move name
+    m.prefs.transparency = std.num.clamp<i64>(integer(value, "transparency", 0), 0, 100)
+    m.preview_face = .Some(flag(value, "happy", false))
+    sync_portraits(mut m)
+    move m
+}

@@ -1,0 +1,267 @@
+namespace streak.app
+
+@derive(std.Json)
+struct Exchange {
+    nonce: str
+    token: str
+}
+
+@derive(std.Json)
+struct Session {
+    token: str
+}
+
+struct Account {
+    origin: str
+    fixture: bool
+    token: str = ""
+    stored: bool = false
+}
+
+struct Operation {
+    request: streak.Request
+    sample: str = ""
+    generation: u64
+}
+
+struct Poll {
+    origin: str
+    id: u64
+    call: streak.HttpRequest
+    token: str
+    generation: u64
+}
+
+fn identifier(value: str) -> bool {
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != 95 && b != 45 && b != 46 { return false }
+    }
+    !value.is_empty()
+}
+
+fn keyring(action: str) -> std.sys.Command {
+    let cmd = std.sys.command("secret-tool")
+    cmd.timeout_ns = 3_000_000_000
+    cmd.args.push(action.clone())
+    if action == "store" { cmd.args.push("--label=Anki Streak (Blood)") }
+    cmd.args.push("service")
+    cmd.args.push("anki-streak-blood")
+    cmd.args.push("account")
+    cmd.args.push("friends")
+    move cmd
+}
+
+fn account(memory_only: bool, origin: str) -> Account needs { std.sys.Process } {
+    let a = Account { origin: origin.clone(), fixture: std.text.starts_with(origin, "http://127.0.0.1:") }
+    if memory_only { return move a }
+    let found = try std.sys.Process.run_status(keyring("lookup"))
+    if found is .Ok(output) && output.status is .Code { code: 0 } {
+        a.token = std.text.trim(output.stdout)
+        a.stored = !a.token.is_empty()
+    }
+    move a
+}
+
+fn store(token: str) -> bool needs { std.sys.Process } {
+    let pipe = std.sys.spawn_stdin(keyring("store")) catch { std.sys.IoError { .. } => return false }
+    let bytes = std.bytes.of_str(token)
+    defer bytes.zeroize()
+    pipe.write_all(bytes.view_of()) catch { std.sys.IoError { .. } => {
+        std.sys.PipeChild.abort(move pipe)
+        return false
+    } }
+    let output = std.sys.PipeChild.close(move pipe) catch { std.sys.IoError { .. } => return false }
+    output.status is .Code { code: 0 }
+}
+
+fn clear(mut a: Account, id: u64) -> ResultBody needs { std.sys.Process } {
+    std.text.zeroize(mut a.token)
+    if a.stored {
+        let result = try std.sys.Process.run_status(keyring("clear"))
+        if !(result is .Ok(output) && output.status is .Code { code: 0 }) {
+            return ResultBody { id, error: "unavailable" }
+        }
+        a.stored = false
+    }
+    ResultBody { id, status: 200 }
+}
+
+fn valid_path(path: str) -> bool {
+    if !std.text.starts_with(path, "/v1/") || std.text.contains(path, "..") { return false }
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != 47 && b != 45 && b != 46 && b != 95 && b != 37 { return false }
+    }
+    true
+}
+
+// System curl verifies TLS and uses no redirects. Its configuration arrives
+// through stdin, keeping authorization, session headers and payloads out of ps.
+fn request(origin: str, token: str, id: u64, call: streak.HttpRequest, epoch: std.sync.Atomic<u64>, generation: u64)
+    -> ResultBody needs { std.sys.Process, std.sys.Clock }
+{
+    if epoch.load(.Acquire) != generation { return ResultBody { id, error: "cancelled" } }
+    if !valid_path(call.path) || (call.method != "GET" && call.method != "POST" && call.method != "PUT" && call.method != "DELETE")
+        || (!call.sessionId.is_empty() && !identifier(call.sessionId)) {
+        return ResultBody { id, error: "unsupported" }
+    }
+    if call.auth && token.is_empty() { return ResultBody { id, status: 401 } }
+    if call.auth && (std.text.contains(token, "\r") || std.text.contains(token, "\n")) {
+        return ResultBody { id, error: "unavailable" }
+    }
+    let config = "url = \"$origin${call.path}\"\nrequest = \"${call.method}\"\nheader = \"content-type: application/json\"\n"
+    defer std.text.zeroize(mut config)
+    if call.auth { config.push("header = ${std.json.encode("Authorization: Bearer $token")}\n") }
+    if !call.sessionId.is_empty() { config.push("header = \"x-agent-session: ${call.sessionId}\"\n") }
+    if !call.body.is_empty() { config.push("data-raw = ${std.json.encode(call.body)}\n") }
+    let timeout = if call.path == "/v1/agent/next" { 45u64 }
+        else if call.path == "/v1/agent/session" && call.method == "DELETE" { 2u64 }
+        else { 12u64 }
+    let reply = curl(origin, config, epoch, generation, timeout, 4_194_304)
+    defer reply.body.zeroize()
+    let body = std.bytes.to_str(reply.body.view_of()) ?? ""
+    ResultBody { id, status: reply.status, error: reply.error, body }
+}
+
+struct CurlResult {
+    status: u16 = 0
+    error: str = "unavailable"
+    body: Vec<u8> = []
+}
+
+// The final four bytes are curl's status trailer. Preserve arbitrary binary
+// data before it and keep both response and child lifetime bounded.
+fn curl(origin: str, config: str, epoch: std.sync.Atomic<u64>, generation: u64,
+    timeout: u64, limit: u64, deadline: i64 = 0) -> CurlResult needs { std.sys.Process, std.sys.Clock }
+{
+    if epoch.load(.Acquire) != generation { return CurlResult { error: "cancelled" } }
+    let cmd = std.sys.command("curl")
+    let protocol = if std.text.starts_with(origin, "http://127.0.0.1:") { "=http" } else { "=https" }
+    cmd.args = ["--disable", "--silent", "--globoff", "--noproxy", "127.0.0.1", "--proto", protocol, "--connect-timeout", "6",
+        "--max-time", "$timeout", "--max-filesize", "$limit", "--write-out", "\n%{http_code}", "--config", "-"]
+    cmd.timeout_ns = (timeout + 2) * 1_000_000_000
+    if deadline != 0 {
+        let left = deadline - std.sys.Clock.wall().ns / 1_000_000
+        if left <= 0 { return CurlResult { error: "expired" } }
+        cmd.timeout_ns = std.num.min(cmd.timeout_ns / 1_000_000, left.to_u64()) * 1_000_000
+    }
+    let stop = std.sys.Clock.now() + cmd.timeout_ns
+    let pipe = std.sys.spawn_stdin(cmd) catch { std.sys.IoError { .. } => return CurlResult {} }
+    let bytes = std.bytes.of_str(config)
+    defer bytes.zeroize()
+    if epoch.load(.Acquire) != generation {
+        std.sys.PipeChild.abort(move pipe)
+        return CurlResult { error: "cancelled" }
+    }
+    pipe.write_all(bytes.view_of()) catch { std.sys.IoError { .. } => {
+        std.sys.PipeChild.abort(move pipe)
+        return CurlResult {}
+    } }
+    pipe.close_stdin()
+    let output = std.bytes.Bytes.new()
+    defer output.zeroize()
+    loop {
+        if epoch.load(.Acquire) != generation {
+            std.sys.PipeChild.abort(move pipe)
+            return CurlResult { error: "cancelled" }
+        }
+        let now = std.sys.Clock.now()
+        if now >= stop || output.len() > limit + 4 {
+            std.sys.PipeChild.abort(move pipe)
+            return CurlResult {}
+        }
+        let wait = std.num.min(100_000_000u64, stop - now)
+        let count = pipe.read_within(mut output, wait) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => continue
+            std.sys.IoError { .. } => {
+                std.sys.PipeChild.abort(move pipe)
+                return CurlResult {}
+            }
+        }
+        if count == 0 { break }
+    }
+    let result = std.sys.PipeChild.close(move pipe) catch { std.sys.IoError { .. } => return CurlResult {} }
+    if !(result.status is .Code { code: 0 }) || output.len() < 4 { return CurlResult {} }
+    let n = output.len() - 4
+    let all = output.view_of()
+    if all[n] != 10 { return CurlResult {} }
+    let suffix = std.bytes.to_str(all[n + 1..n + 4]) ?? ""
+    let status = std.num.parse_u16(suffix) ?? 0
+    CurlResult { status, error: "", body: std.slice.to_vec(all[0..n]) }
+}
+
+fn login(mut a: Account, r: streak.Request, epoch: std.sync.Atomic<u64>, generation: u64) -> ResultBody
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random }
+{
+    let id = r.id
+    let challenge = std.json.decode<Challenge>(r.body) catch {
+        std.json.Bad { .. } => return ResultBody { id, error: "noProvider" }
+    }
+    let jwt = if a.fixture { "fixture" } else { credential(challenge, epoch, generation) }
+    if jwt.is_empty() || epoch.load(.Acquire) != generation { return ResultBody { id, error: "cancelled" } }
+    let exchange = Exchange { nonce: challenge.nonce, token: jwt }
+    defer std.text.zeroize(mut exchange.token)
+    let call = streak.HttpRequest { method: "POST", path: "/v1/auth/google", body: std.json.encode(exchange), auth: false }
+    defer std.text.zeroize(mut call.body)
+    let reply = request(a.origin, "", id, call, epoch, generation)
+    defer std.text.zeroize(mut reply.body)
+    if reply.status != 200 { return ResultBody { id, status: reply.status, error: reply.error } }
+    let session = std.json.decode<Session>(reply.body) catch {
+        std.json.Bad { .. } => return ResultBody { id, error: "unavailable" }
+    }
+    if session.token.is_empty() { return ResultBody { id, error: "unavailable" } }
+    std.text.zeroize(mut a.token)
+    a.token = move session.token
+    a.stored = !a.fixture && store(a.token)
+    ResultBody { id, status: 200 }
+}
+
+fn social_worker(memory_only: bool, origin: str, ready: std.sync.Channel<bool>, jobs: std.sync.Channel<Operation>, polls: std.sync.Channel<Poll>,
+    results: std.sync.Channel<ResultBody>, epoch: std.sync.Atomic<u64>, poll_epoch: std.sync.Atomic<u64>)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random }
+{
+    let a = account(memory_only, origin)
+    let _ = ready.try_send(!a.token.is_empty())
+    defer std.text.zeroize(mut a.token)
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed {} => return }
+        let generation = job.generation
+        let r = job.request
+        let id = r.id
+        if r.op == "clear" {
+            let _ = poll_epoch.fetch_add(1, .AcqRel)
+            let _ = results.try_send(clear(mut a, id))
+        } else if epoch.load(.Acquire) != generation {
+            let _ = results.try_send(ResultBody { id, error: "cancelled" })
+        } else if r.op == "credential" {
+            let _ = results.try_send(login(mut a, r, epoch, generation))
+        } else {
+            let call = std.json.decode<streak.HttpRequest>(r.body) catch { std.json.Bad { .. } => {
+                let _ = results.try_send(ResultBody { id, error: "unsupported" })
+                continue
+            } }
+            if call.path == "/v1/agent/next" {
+                let ticket = poll_epoch.fetch_add(1, .AcqRel) + 1
+                let _ = polls.try_send(Poll { id, call, generation: ticket, origin: a.origin.clone(), token: a.token.clone() })
+            } else if call.path == "/v1/auth/google" {
+                let _ = results.try_send(ResultBody { id, error: "unsupported" })
+            } else {
+                if call.method == "DELETE" && call.path == "/v1/agent/session" {
+                    let _ = poll_epoch.fetch_add(1, .AcqRel)
+                }
+                let _ = results.try_send(request(a.origin, a.token, id, call, epoch, generation))
+            }
+        }
+    }
+}
+
+fn poll_worker(polls: std.sync.Channel<Poll>, results: std.sync.Channel<ResultBody>,
+    epoch: std.sync.Atomic<u64>) needs { std.sys.Process, std.sys.Clock }
+{
+    loop {
+        let job = polls.recv() catch { std.sync.ChannelClosed {} => return }
+        defer std.text.zeroize(mut job.token)
+        let _ = results.try_send(request(job.origin, job.token, job.id, job.call, epoch, job.generation))
+    }
+}

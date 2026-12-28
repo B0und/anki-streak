@@ -1,0 +1,134 @@
+namespace streak.verification
+
+priv const HOUR: i64 = 3_600_000
+priv const DAY: i64 = 24 * HOUR
+priv const MARCH: i64 = 1_709_265_600_000 // 2024-03-01, 04:00 UTC
+
+test "the local study day starts at four and cached history never crosses a clock discontinuity" {
+    for minutes in [-720i64, -210, 0, 345, 570, 840] {
+        let offset = minutes * 60_000
+        let start = study_clock(MARCH - offset, offset)
+        let before = study_clock(start.at - 1, offset)
+        assert streak.core.day_at(before, 0) == (2024, 2, 29)
+        assert streak.core.day_at(start, 0) == (2024, 3, 1)
+        assert streak.core.day_at(start, 1) == (2024, 2, 29)
+        let read = study_read(start, 1, Vec.filled<i64>(118, 0))
+        let .Ok(.Ready(base, _)) = streak.core.refresh(read) else { return std.r#test.fail_msg("no snapshot at offset $minutes") }
+        assert base.reward_day == "2024-3-1" && base.history.today_row == 4 && base.expires_at == start.at + HOUR
+        let wire = streak.core.encode_snapshot(base)
+        for change in 0..8u64 {
+            let now = start.clone()
+            match change {
+                0 => now.at += HOUR - 1
+                1 => now.at += HOUR
+                2 => now.at += DAY - 1
+                3 => now.at += DAY
+                4 => now.at -= 1
+                5 => now.zone = "Elsewhere"
+                6 => now.changes += 1
+                _ => { now.at += HOUR; now.offset -= HOUR } // Repeated wall hour.
+            }
+            let inflight = read.clone()
+            inflight.finished.clock = now.clone()
+            let decision = streak.core.refresh(inflight)
+            if change == 0 { assert decision is .Ok(.Ready(_, _)) }
+            else { assert decision is .Ok(.Fresh) }
+            assert streak.core.restore(wire, now, []).is_some() == (change == 0)
+            for trusted in [true, false] {
+                for force in [true, false] {
+                    let later = study_read(now, 2, [])
+                    later.force = force
+                    later.history = streak.core.RefreshHistory { saved: .Some(wire.clone()), live: .None, unchanged: trusted }
+                    let next = streak.core.refresh(later)
+                    if !force && (change == 0 || (trusted && change < 3)) {
+                        assert next is .Ok(.Ready(data, _)) && data.today == 2
+                    } else { assert next is .Ok(.LiveHistory) }
+                }
+            }
+        }
+    }
+}
+
+test "all five milestones use current preferences and independently deduplicate animation and posting" {
+    // Reached, below goal, excluded-only, unfinished queue, missed day, second interval.
+    for (today, learned, due, included, run) in [
+        (2i64, 2i64, 0i64, 1i64, 1i64), (1, 1, 1, 1, 0), (2, 1, 0, 0, 0),
+        (3, 0, 1, 1, 2), (0, 0, 0, 0, 2), (4, 3, 0, 2, 3)
+    ] {
+        let reached = [today > 0, today >= 2, learned >= 2, due == 0 && included > 0, today > 0 && (run == 1 || run == 3)]
+        let names = ["firstReview", "reviewTarget", "newTarget", "finishDue", "streakTarget"]
+        for i in 0..names.len() {
+            let days = Vec.filled<i64>(118, 0)
+            for j in 0..run.to_u64() { days[j] = 1 }
+            let r = study_read(study_clock(MARCH), today, move days)
+            r.observed.new_today = learned
+            r.observed.due_reviews = due
+            r.observed.included_today = .Some(included)
+            r.known_decks = ["1", "2"]
+            r.started.excluded = ["2"]
+            r.started.prefs.entries = [("milestone", names[i].clone()), ("reviewTarget", "2"), ("newTarget", "2"), ("streakTarget", "2")]
+            r.finished = r.started.clone()
+            for flags in 0..16u64 {
+                r.finished.prefs.insert("animate", if flags & 1 == 0 { "off" } else { "on" })
+                r.finished.prefs.insert("notifications", if flags & 2 == 0 { "off" } else { "on" })
+                r.finished.prefs.insert("lastCelebrationDay", if flags & 4 == 0 { "2024-2-29" } else { "2024-3-1" })
+                r.finished.prefs.insert("lastNotificationDay", if flags & 8 == 0 { "2024-2-29" } else { "2024-3-1" })
+                let result = streak.core.refresh(r)
+                assert result is .Ok(.Ready(snapshot, reward)) && snapshot.celebrate == reached[i] && reward.is_some() == reached[i]
+                if result is .Ok(.Ready(_, .Some(action))) {
+                    assert action.day == "2024-3-1"
+                    assert action.animate == (flags & 5 == 1)
+                    assert action.notification == (flags & 10 == 2)
+                }
+            }
+        }
+    }
+}
+
+test "generated review histories preserve the first gap even outside the calendar" {
+    verify.property(name: "history", seed: 20261229, trials: 256) { mut t =>
+        let gap = t.uint_span(0, 366)
+        let today = if t.bool() { t.int_span(1, 9999) } else { 0 }
+        let count = t.int_span(1, 1000)
+        let days = Vec.filled<i64>(std.num.max<u64>(118, gap + 2), count)
+        days[gap] = 0
+        t.show("gap", gap)
+        t.show("today", today)
+        let read = study_read(study_clock(MARCH), today, move days)
+        let expected = gap.to_i64() + if today == 0 { 0 } else { 1 }
+        let .Ok(.Ready(data, _)) = streak.core.refresh(read) else { return false }
+        let saved = streak.core.encode_snapshot(data)
+        let cached = read.clone()
+        cached.history.live = .None
+        cached.history.saved = .Some(saved.clone())
+        cached.observed.today = 1
+        data.streak == expected && data.history.counts.len() == 119 && data.history.counts[118] == today
+            && streak.core.saved_streak(saved) == .Some(expected)
+            && streak.core.refresh(cached) is .Ok(.Ready(next, _)) && next.streak == gap.to_i64() + 1
+    }
+}
+
+test "generated edits only invalidate reads when the active policy or excluded set changes" {
+    verify.property(name: "edits", seed: 20261230, trials: 256) { mut t =>
+        let target = t.int_span(1, 9998)
+        let id = t.uint_span(1, 100_000)
+        let change_goal = t.bool()
+        let change_rule = t.bool()
+        let change_deck = t.bool()
+        t.show("goal changed", change_goal)
+        t.show("milestone changed", change_rule)
+        t.show("deck changed", change_deck)
+        let r = study_read(study_clock(MARCH), target, Vec.filled<i64>(118, 0))
+        r.started.prefs.entries = [("milestone", "reviewTarget"), ("reviewTarget", "$target")]
+        r.started.excluded = ["0", "$id"]
+        r.known_decks = ["$id"]
+        r.finished = r.started.clone()
+        r.finished.excluded = if change_deck { ["0"] } else { ["$id", "0", "$id"] }
+        r.finished.prefs.insert("newTarget", "${t.int_span(1, 9999)}")
+        if change_rule { r.finished.prefs.insert("milestone", "newTarget") }
+        if change_goal { r.finished.prefs.insert("reviewTarget", "${target + 1}") }
+        let result = streak.core.refresh(r)
+        if change_goal || change_rule || change_deck { result is .Ok(.Fresh) }
+        else { result is .Ok(.Ready(data, _)) && data.celebrate && data.active_exclusions == ["$id"] }
+    }
+}

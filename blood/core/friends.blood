@@ -1,0 +1,37 @@
+namespace streak.core
+
+pub const INVITE_PREFIX: str = "https://calendar.unbound-dev.com/anki-streak/invite/"
+
+pub fn invite_link(code: str) -> str {
+    if code.len() == 22 && url_token(code) { "$INVITE_PREFIX$code" } else { "" }
+}
+
+// Match the Android/web contract's UTF-16 limits and String.trim whitespace.
+pub fn fits_field(value: str, max: u64, trimmed: bool = false) -> bool {
+    let count = 0u64
+    let space = false
+    for ch: u32 in value.chars() {
+        space = ch == 0xfeff || (ch != 0x85 && std.text.is_whitespace(std.text.Char(ch)))
+        if trimmed && count == 0 && space { return false }
+        count += if ch >= 0x10000 { 2u64 } else { 1u64 }
+        if count > max { return false }
+    }
+    count > 0 && !(trimmed && space)
+}
+
+
+pub fn display_name(value: str) -> bool { fits_field(value, 40, true) && safe_label(value) }
+
+pub const APP_INVITE_PREFIX: str = "ankistreak:///anki-streak/invite/"
+
+pub fn invite_code(value: str) -> str {
+    let input = value.trim()
+    let code = input.clone()
+    if input.starts_with(INVITE_PREFIX) || input.starts_with(APP_INVITE_PREFIX) {
+        let path = input.split("?")[0].split("#")[0]
+        let parts = path.split("/")
+        code = parts[parts.len() - 1].clone()
+        if path != "$INVITE_PREFIX$code" && path != "$APP_INVITE_PREFIX$code" { return "" }
+    }
+    if code.len() == 22 && url_token(code) { code } else { "" }
+}

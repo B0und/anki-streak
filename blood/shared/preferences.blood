@@ -1,0 +1,116 @@
+namespace streak
+
+const LANGUAGES: [str; 3] = ["system", "en", "ru"]
+const APPEARANCES: [str; 3] = ["system", "light", "dark"]
+
+fn connect(mut s: Model) {
+    if s.platform is .Android && s.access == "permission" {
+        emit(mut s, "open", "permission")
+        return
+    }
+    if s.platform is .Web && !s.prefs.connect {
+        s.prefs.connect = true
+        save(mut s)
+    }
+    refresh(mut s, true)
+}
+
+fn study(mut s: Model) {
+    if (s.platform is .Android && s.access == "permission") || s.platform is .Web {
+        connect(mut s)
+    } else {
+        emit(mut s, "open", "anki")
+    }
+}
+
+fn toggle_deck(mut s: Model, id: str) {
+    let ids: Vec<str> = []
+    if s.prefs.excluded.contains(id) {
+        for saved in s.prefs.excluded { if saved != id { ids.push(saved.clone()) } }
+    } else {
+        let found = false
+        for deck in s.decks { if deck.id == id { found = true } }
+        if !found { return }
+        ids = s.prefs.excluded.clone()
+        ids.push(id.clone())
+    }
+    s.prefs.excluded = move ids
+    filter_changed(mut s)
+}
+
+fn filter_changed(mut s: Model) {
+    restore_activity(mut s)
+    save(mut s)
+    refresh(mut s, true)
+}
+
+fn apply_preference(mut s: Model, pref: Preference) {
+    let reread = false
+    match pref {
+        .Language(i) => if i < 3 { s.prefs.language = LANGUAGES[i].clone() }
+        .Appearance(i) => if i < 3 { s.prefs.appearance = APPEARANCES[i].clone() }
+        .Character(i) => if i < art_count(s) / 2 { s.prefs.character = character_at(s, i).key.clone() }
+        .Tall(tall) => {
+            if s.platform is .Android && tall != s.prefs.tall { s.selected_widget = 0 }
+            s.prefs.tall = tall
+        }
+        .Layout(i) => {
+            if i >= 5 || !valid_layout(LAYOUTS[i], s.prefs.tall) { return }
+            if s.prefs.tall { s.prefs.tallLayout = LAYOUTS[i].clone() }
+            else { s.prefs.compactLayout = LAYOUTS[i].clone() }
+        }
+        .Transparency(n) => {
+            s.drag_alpha = .None
+            s.prefs.transparency = std.num.clamp<i64>(n, 0, 100)
+        }
+        .Lock => s.prefs.positionLocked = !s.prefs.positionLocked
+        .ResetPosition => {
+            if s.prefs.positionLocked { return }
+            s.prefs.left = -1
+            s.prefs.top = 20
+        }
+        .ResetSize => {
+            if s.prefs.positionLocked { return }
+            if s.prefs.tall {
+                s.prefs.tallWidth = 380
+                s.prefs.tallHeight = 225
+            } else {
+                s.prefs.compactWidth = 380
+                s.prefs.compactHeight = 165
+            }
+        }
+        .Automatic => {
+            s.prefs.automatic = !s.prefs.automatic
+            schedule(mut s)
+            reread = s.prefs.automatic
+        }
+        .Milestone(i) => {
+            if i >= 5 { return }
+            s.prefs.milestone = MILESTONES[i].clone()
+            reread = true
+        }
+        .Animate => {
+            s.prefs.animate = enabled(s.prefs.animate != "on")
+            if s.prefs.animate == "off" {
+                s.prefs.pendingCelebration = ""
+                s.celebrated = false
+            }
+        }
+        .Notifications => {
+            s.prefs.notifications = enabled(s.prefs.notifications != "on")
+            if s.prefs.notifications == "on" { emit(mut s, "notifyPermission") }
+        }
+        .Disconnect => {
+            if !(s.platform is .Web) { return }
+            s.prefs.connect = false
+            s.prefs.snapshot = ""
+            s.prefs.revision = ""
+            s.prefs.sharedProfile = ""
+            s.read = Read {}
+            s.decks.clear()
+            restore_activity(mut s)
+        }
+    }
+    save(mut s)
+    if reread { refresh(mut s, false) }
+}

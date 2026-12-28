@@ -1,0 +1,103 @@
+/// Read the previous Android and Linux preferences on the first launch after an upgrade.
+/// Keep the original preferences and PNGs intact, including after a partial import.
+namespace streak
+
+priv fn imported_pose(directory: str, mood: str, suffix: str, kind: |str| -> std.sys.FileKind from { kind }) -> Option<(i64, i64)> needs { std.sys.Fs } {
+    let target = std.path.join(directory, "$mood.rgba")
+    if (try std.sys.Fs.lstat(target)) is .Ok(info) {
+        if !(kind(target) is .File) || info.len < 8 || info.len > 8 + 4 * PORTRAIT_EDGE * PORTRAIT_EDGE { return .None }
+        let .Ok(data) = try std.sys.Fs.read(target) else { return .None }
+        if data.len() < 8 { return .None }
+        let w = std.bytes.load_u32_le(data.view_of(), 0).to_i64()
+        let h = std.bytes.load_u32_le(data.view_of(), 4).to_i64()
+        if !valid_size(w, h) || data.len() != (8 + 4 * w * h).to_u64() { return .None }
+        return .Some((w, h))
+    }
+    let source = std.path.join(directory, "$mood$suffix")
+    let .Ok(info) = try std.sys.Fs.lstat(source) else { return .None }
+    if !(kind(source) is .File) || info.len > PORTRAIT_BYTES { return .None }
+    let .Ok(png) = try std.sys.Fs.read(source) else { return .None }
+    let .Some(image) = read_portrait(png.view_of(), 1, PORTRAIT_EDGE) else { return .None }
+    let w = image.width.to_i64()
+    let h = image.height.to_i64()
+    if !valid_size(w, h) { return .None }
+
+    // Publish only a complete pose and never replace a file created by another launch.
+    let (pid, nonce) = std.sys.Fs.temp_seed(target)
+    let temp = std.path.join(directory, ".import-$mood-$pid-$nonce")
+    write_pose(temp, image.data.view_of()) catch { std.sys.IoError { .. } => return .None }
+    defer { std.sys.Fs.remove(temp) ?? () }
+    std.sys.Fs.link_os(std.path.OsPath.from_str(temp), std.path.OsPath.from_str(target)) catch {
+        std.sys.IoError { .. } => return .None
+    }
+    .Some((w, h))
+}
+
+priv fn import_characters(mut prefs: Prefs, root: str, suffix: str, kind: |str| -> std.sys.FileKind from { kind }) needs { std.sys.Fs } {
+    if !root.starts_with("/") { return }
+    let base = std.path.join(root, "characters")
+    if !(kind(base) is .Dir) { return }
+    let .Ok(entries) = try std.sys.Fs.list(base) else { return }
+    let items: Vec<(i64, CustomCharacter)> = []
+    for entry in entries {
+        if !custom_id(entry.name) || known_character(prefs, entry.name) { continue }
+        let path = std.path.join(base, entry.name)
+        if !(kind(path) is .Dir) { continue }
+        let manifest = std.path.join(path, "info.json")
+        let .Ok(info) = try std.sys.Fs.lstat(manifest) else { continue }
+        if !(kind(manifest) is .File) { continue }
+        let text = std.sys.Fs.read_text(manifest) ?? ""
+        let .Ok(meta) = try std.json.Value.parse(text) else { continue }
+        let name = string(meta, "name")
+        let palette = string(meta, "palette")
+        if entry.name != string(meta, "id") || !custom_name(name) || !builtin(palette) { continue }
+        let .Some((ww, wh)) = imported_pose(path, "waiting", suffix, kind) else { continue }
+        let .Some((hw, hh)) = imported_pose(path, "happy", suffix, kind) else { continue }
+        if !(try sync_directory(path)).is_ok() { continue }
+        items.push((info.modified.ns, CustomCharacter { id: entry.name.clone(), name, palette,
+            waitingWidth: ww, waitingHeight: wh, happyWidth: hw, happyHeight: hh }))
+    }
+    items.sort_by({ a, b => a.0.cmp(b.0) })
+    for (_, item) in items { prefs.custom.push(item.clone()) }
+}
+
+pub fn import_android(raw: str, kind: |str| -> std.sys.FileKind from { kind }) -> str needs { std.sys.Fs } {
+    let .Ok(prior) = try std.json.Value.parse(raw) else { return "" }
+    let widget = field(prior, "widget")
+    let prefs = load_prefs(raw, "")
+    import_characters(mut prefs, string(prior, "directory"), "", kind)
+    let theme = string(widget, "theme")
+    if known_character(prefs, theme) { prefs.character = theme }
+    prefs.transparency = std.num.clamp<i64>(integer(widget, "backgroundTransparency", 0), 0, 100)
+    prefs.snapshot = string(prior, "last-review-activity")
+    prefs.pendingCelebration = string(prior, "pendingCelebration")
+    if field(widget, "dueReviewExcludedDecks") is .List { items } {
+        for i in 0..items.len() {
+            if items[i].as_str() is .Some(id) && deck_id(id) && !prefs.excluded.contains(id) {
+                prefs.excluded.push(id)
+            }
+        }
+    }
+    std.json.encode(prefs)
+}
+
+priv fn linux_kind(path: str) -> std.sys.FileKind needs { std.sys.Fs } {
+    let .Ok(info) = try std.sys.Fs.lstat(path) else { return .Other }
+    info.kind
+}
+
+pub fn import_linux(legacy: str, root: str, settings: str = "") -> str needs { std.sys.Fs } {
+    if !root.starts_with("/") || !(linux_kind(root) is .Dir) { return settings.clone() }
+    if !settings.is_empty() && !(try std.json.decode<Prefs>(settings)).is_ok() { return settings.clone() }
+    let prefs = load_prefs(legacy, settings)
+    let count = prefs.custom.len()
+    import_characters(mut prefs, root, ".png", |path: str| -> std.sys.FileKind { linux_kind(path) })
+    if prefs.custom.len() == count { return settings.clone() }
+    if settings.is_empty() {
+        if (try std.json.Value.parse(legacy)) is .Ok(prior) {
+            let selected = string(prior, "character")
+            if known_character(prefs, selected) { prefs.character = selected }
+        }
+    }
+    std.json.encode(prefs)
+}

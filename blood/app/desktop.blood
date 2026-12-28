@@ -1,0 +1,220 @@
+namespace streak.app
+
+fn config_dir() -> str needs { std.sys.Env } {
+    let override = std.sys.Env.var("ANKI_STREAK_CONFIG_DIR") ?? ""
+    if !override.is_empty() { return override }
+    let xdg = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    if std.text.starts_with(xdg, "/") { return std.path.join(xdg, "AnkiStreak") }
+    let home = std.sys.Env.var("HOME") ?? ""
+    std.path.join(home, ".config/AnkiStreak")
+}
+
+fn write(path: str, text: str, durable: bool = false) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let bytes = std.bytes.of_str(text)
+    let staged = std.sys.AtomicFile.create(path, 0o600u32) catch { _ => {
+        std.sys.Stdio.eprintln("Anki Streak cannot stage $path")
+        return false
+    } }
+    staged.write_all(bytes.view_of()) catch { _ => {
+        std.sys.AtomicFile.abort(move staged)
+        std.sys.Stdio.eprintln("Anki Streak cannot write $path")
+        return false
+    } }
+    let sync: Option<std.os.SyncMode> = if durable { .Some(.Stable) } else { .None }
+    std.sys.AtomicFile.commit_with(move staged, sync) catch { _ => {
+        std.sys.Stdio.eprintln("Anki Streak cannot commit $path")
+        return false
+    } }
+    true
+}
+
+fn has_flag(name: str) -> bool needs { std.sys.Env } {
+    let i = 0u64
+    while std.sys.Env.arg(i) is .Some(arg) {
+        if arg == name { return true }
+        i += 1
+    }
+    false
+}
+
+fn art_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    let override = std.sys.Env.var("ANKI_STREAK_ART_DIR") ?? ""
+    if !override.is_empty() { return override }
+    let exe = std.sys.Fs.read_link("/proc/self/exe") ?? ""
+    let sibling = std.path.join(std.path.parent(exe) ?? ".", "art")
+    if std.sys.Fs.exists(sibling) ?? false { return sibling }
+    if std.sys.Fs.exists("target/blood/art") ?? false { return "target/blood/art" }
+    "../target/blood/art"
+}
+
+fn upload(mut window: ui.Window, path: str, previous: ui.ImageId, limit: u64) -> ui.ImageId needs { std.sys.Fs, ui.WindowHost } {
+    let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return ui.ImageId.none() }
+    if !(stat.kind is .File) || stat.len > 8 + limit * limit * 4 { return ui.ImageId.none() }
+    let data = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return ui.ImageId.none() }
+    if data.len() < 8 { return ui.ImageId.none() }
+    let w = std.bytes.load_u32_le(data.view_of(), 0).to_u64()
+    let h = std.bytes.load_u32_le(data.view_of(), 4).to_u64()
+    if w == 0 || h == 0 || w > limit || h > limit || data.len() != 8 + w * h * 4 {
+        return ui.ImageId.none()
+    }
+    window.replace_image(previous, data[8..data.len()], w, h)
+}
+
+fn register_face(mut window: ui.Window, dir: str, file: str, face: u8, weight: u8)
+    needs { std.sys.Fs, ui.WindowHost }
+{
+    let path = std.path.join(dir, file)
+    if !(std.sys.Fs.exists(path) ?? false) || !window.font(face, path, weight) {
+        let _ = window.font(face, "Roboto", weight)
+    }
+}
+
+struct Texture {
+    name: str = ""
+    image: ui.ImageId = ui.ImageId.none()
+}
+
+fn directory(path: str) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(path)) is .Ok(info) { return info.kind is .Dir }
+    false
+}
+
+fn custom_texture(mut window: ui.Window, config: str, name: str, previous: ui.ImageId)
+    -> ui.ImageId needs { std.sys.Fs, ui.WindowHost }
+{
+    let key = std.text.split_once(name, "/") catch { NotFound => return ui.ImageId.none() }
+    if !streak.custom_id(key.before) || (key.after != "waiting" && key.after != "happy") {
+        return ui.ImageId.none()
+    }
+    let base = std.path.join(config, "characters")
+    let dir = std.path.join(base, key.before)
+    if !directory(base) || !directory(dir) { return ui.ImageId.none() }
+    upload(mut window, std.path.join(dir, "${key.after}.rgba"), previous, streak.PORTRAIT_EDGE)
+}
+
+fn Surface.load_art(mut surface: Surface, dir: str) needs { std.sys.Fs, ui.WindowHost, std.sys.Stdio } {
+    register_face(mut surface.window, dir, "Roboto-Regular.ttf", ui.FACE_USER, 0)
+    register_face(mut surface.window, dir, "Roboto-Bold.ttf", ui.FACE_USER + 1u8, 3)
+    surface.images.clear()
+    for i in 0..streak.ART_COUNT {
+        let name = streak.asset(i)
+        let file = std.path.join(dir, "${name}.rgba")
+        let image = upload(mut surface.window, file, ui.ImageId.none(), 4096)
+        if image.is_none() { std.sys.Stdio.eprintln("Anki Streak cannot load $file") }
+        surface.images.push(Texture { name, image })
+    }
+}
+
+// Logical indexes may outnumber native texture slots. Each window keeps its own
+// handles and recycles only the textures the shared picker no longer needs.
+fn Surface.bind(mut surface: Surface, mut model: streak.Model, config: str) needs { std.sys.Fs, ui.WindowHost } {
+    let count = streak.art_count(model)
+    let spare: Vec<ui.ImageId> = []
+    let changed = surface.images.len() != count
+    for i in streak.ART_COUNT..surface.images.len() {
+        let current = surface.images[i]
+        if current.name.is_empty() { continue }
+        if i >= count || !streak.art_needed(model, i) || current.name != streak.art_name(model, i) {
+            if !current.image.is_none() { spare.push(current.image) }
+            surface.images[i] = Texture {}
+            changed = true
+        }
+    }
+    if surface.images.len() > count { surface.images.truncate(count) }
+    for i in surface.images.len()..count { surface.images.push(Texture {}) }
+    for i in streak.ART_COUNT..count {
+        if !surface.images[i].name.is_empty() || !streak.art_needed(model, i) { continue }
+        let name = streak.art_name(model, i)
+        let previous = spare.pop() ?? ui.ImageId.none()
+        let image = custom_texture(mut surface.window, config, name, previous)
+        if image.is_none() && !previous.is_none() { surface.window.release_image(previous) }
+        surface.images[i] = Texture { name, image }
+        changed = true
+    }
+    for image in spare { surface.window.release_image(image) }
+    set_images(mut model, surface.images)
+    // poll_inputs can already have drawn the new picker page with the old
+    // image map. Rebuild that frame before presenting the new textures.
+    if changed { surface.scene.invalidate() }
+}
+
+fn set_images(mut s: streak.Model, slots: Vec<Texture>) {
+    for i in 0..slots.len() { streak.set_image(mut s, i, slots[i].image) }
+}
+
+fn study_clock() -> streak.Clock needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let t = std.sys.Clock.wall()
+    let offset = std.sys.Clock.zone_offset(t) ?? 0
+    let local = std.sys.Fs.read_link("/etc/localtime") ?? "Local"
+    let parts = std.text.split(local, "zoneinfo/")
+    let zone = std.sys.Env.var("TZ") ?? parts[parts.len() - 1].clone()
+    streak.Clock { at: t.ns / 1_000_000, zone, offset: offset * 1000 }
+}
+
+fn russian() -> bool needs { std.sys.Env } {
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        let value = std.sys.Env.var(name) ?? ""
+        if !value.is_empty() { return std.text.starts_with(value, "ru") }
+    }
+    false
+}
+
+fn appearance() -> str needs { std.sys.Process } {
+    let portal = std.sys.command("gdbus")
+    portal.args = [
+        "call", "--session", "--dest", "org.freedesktop.portal.Desktop", "--object-path",
+        "/org/freedesktop/portal/desktop", "--method", "org.freedesktop.portal.Settings.Read",
+        "org.freedesktop.appearance", "color-scheme",
+    ]
+    portal.timeout_ns = 1_500_000_000
+    let result = try std.sys.Process.run_status(portal)
+    if result is .Ok(answer) {
+        if std.text.contains(answer.stdout, "uint32 1") { return "dark" }
+        if std.text.contains(answer.stdout, "uint32 2") { return "light" }
+    }
+    let settings = std.sys.command("gsettings")
+    settings.args = ["get", "org.gnome.desktop.interface", "color-scheme"]
+    settings.timeout_ns = 1_000_000_000
+    let fallback = try std.sys.Process.run_status(settings)
+    if fallback is .Ok(answer) {
+        if std.text.contains(answer.stdout, "prefer-dark") { return "dark" }
+        if std.text.contains(answer.stdout, "prefer-light") || std.text.contains(answer.stdout, "default") { return "light" }
+    }
+    ""
+}
+
+@derive(std.Json)
+struct Notice {
+    title: str
+    text: str
+}
+
+fn notify(raw: str) -> bool needs { std.sys.Process } {
+    let note = std.json.decode<Notice>(raw) catch { std.json.Bad { .. } => return false }
+    let cmd = std.sys.command("notify-send")
+    cmd.timeout_ns = 3_000_000_000
+    cmd.args = ["--app-name=Anki Streak", "--", note.title, note.text]
+    let sent = try std.sys.Process.run_status(cmd)
+    sent is .Ok(output) && output.status is .Code(0)
+}
+
+fn launch_external(program: str, move args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = move args
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true
+    }) catch { std.sys.IoError { .. } => return false }
+    let result = std.sys.IoChild.detach(move child)
+    match move result {
+        .Ok(_) => true
+        .Err(reason) => {
+            let std.sys.IoDetachError { child: failed, error: _ } = move reason
+            std.sys.IoChild.abort(move failed)
+            false
+        }
+    }
+}
+
+fn open_anki() -> bool needs { std.sys.Process } {
+    launch_external("anki", []) || launch_external("flatpak", ["run", "net.ankiweb.Anki"])
+}

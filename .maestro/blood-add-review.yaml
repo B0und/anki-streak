@@ -1,0 +1,32 @@
+appId: com.ichi2.anki
+env:
+  REVIEWED: "${typeof MAESTRO_REVIEWED === 'undefined' ? '0' : MAESTRO_REVIEWED}"
+---
+# Replenish the disposable Included deck before another launcher refresh run.
+# Use the English AnkiDroid test collection, with Basic as the current note type.
+- launchApp
+- extendedWaitUntil:
+    visible: Included
+    timeout: 15000
+- tapOn: Add
+- tapOn: Add
+- assertVisible: Basic
+- runFlow:
+    when:
+      notVisible: Included
+    commands:
+      - tapOn: "Excluded|Default"
+      - tapOn: Included
+- assertVisible: Included
+- tapOn: Front
+- inputText: "Review fixture ${REVIEWED}"
+- tapOn: Back
+- inputText: "Refresh"
+- tapOn: Save
+- extendedWaitUntil:
+    visible: "Front"
+    timeout: 10000
+- hideKeyboard
+- pressKey: Back
+- assertVisible: Included
+- pressKey: Home

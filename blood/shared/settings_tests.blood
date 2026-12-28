@@ -1,0 +1,29 @@
+namespace streak
+
+test "saved desktop awards replace legacy awards after switching profiles" {
+    let legacy = r#"{"profile":"old","earned-achievements":"monthStreak"}"#
+    let initial = load_prefs(legacy, "")
+    assert initial.awards.contains("monthStreak")
+    let reset = load_prefs(legacy, r#"{"profile":"new","awards":[]}"#)
+    assert reset.profile == "new" && reset.awards.is_empty()
+    let earned = load_prefs(legacy, r#"{"profile":"new","awards":["firstReview"]}"#)
+    assert earned.awards.len() == 1 && earned.awards.contains("firstReview")
+}
+
+priv fn migrated_android(raw: str) -> Prefs {
+    provide { std.sys.MemFs } {
+        let saved = import_android(raw, |_path: str| -> std.sys.FileKind { .Other })
+        load_prefs("", saved)
+    }
+}
+
+test "Android imports the generic widget layout independently for each size" {
+    let generic = migrated_android(r#"{"layout":"focus"}"#)
+    assert generic.compactLayout == "focus" && generic.tallLayout == "focus"
+    let compact = migrated_android(r#"{"layout":"focus","layout-compact":"first","layout-tall":"studyPulse"}"#)
+    assert compact.compactLayout == "first" && compact.tallLayout == "focus"
+    let tall = migrated_android(r#"{"layout":"focus","layout-compact":"unknown","layout-tall":"dailyQuests"}"#)
+    assert tall.compactLayout == "focus" && tall.tallLayout == "dailyQuests"
+    let pulse = migrated_android(r#"{"layout":"studyPulse"}"#)
+    assert pulse.compactLayout == "studyPulse" && pulse.tallLayout == "current"
+}

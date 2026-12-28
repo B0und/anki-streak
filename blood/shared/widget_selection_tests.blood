@@ -1,0 +1,79 @@
+namespace streak
+
+priv const SHORT: str = r#"{"id":7,"width":360,"height":120}"#
+priv const TALL: str = r#"{"id":8,"width":360,"height":240}"#
+priv const SECOND: str = r#"{"id":9,"width":380,"height":130}"#
+priv const RESIZED: str = r#"{"id":9,"width":380,"height":250}"#
+
+priv fn open_widget(platform: Platform, tall: bool, sizes: str) -> Model {
+    let s = create(platform)
+    let settings = std.json.encode(std.json.encode(Prefs { tall }))
+    app_step(mut s, .Host("{\"event\":\"start\",\"settings\":$settings,\"widgets\":[$sizes]}"))
+    app_step(mut s, .Go(.Widget))
+    move s
+}
+
+priv fn resume_widget(mut s: Model, sizes: str) {
+    app_step(mut s, .Host(r#"{"event":"pause"}"#))
+    app_step(mut s, .Host("{\"event\":\"resume\",\"widgets\":[$sizes]}"))
+}
+
+test "Android opens the only pinned widget class and edits its layout without saving selection" {
+    for tall in [false, true] {
+        let sizes = if tall { TALL } else { "$SHORT,$SECOND" }
+        let s = open_widget(.Android, !tall, sizes)
+        assert s.prefs.tall == tall
+        assert selected_bounds(s, candidates(s)).id != 0
+        for req in take_requests(mut s) { assert req.op != "save" }
+        app_step(mut s, .Set(.Layout(1)))
+        assert (s.prefs.tallLayout == "focus") == tall
+        assert (s.prefs.compactLayout == "focus") != tall
+    }
+}
+
+test "saved class survives ambiguous or absent pins and other platforms" {
+    for tall in [false, true] {
+        for sizes in ["", "$SHORT,$TALL"] {
+            let s = open_widget(.Android, tall, sizes)
+            assert s.prefs.tall == tall
+        }
+        for platform in [Platform.Linux, .Web] {
+            let s = open_widget(platform, tall, if tall { SHORT } else { TALL })
+            assert s.prefs.tall == tall
+        }
+    }
+}
+
+test "Android follows the selected widget across launcher resizes until a manual class switch" {
+    let s = open_widget(.Android, false, "$SHORT,$SECOND,$TALL")
+    app_step(mut s, .ChooseWidget(9))
+    resume_widget(mut s, "$SHORT,$TALL,$RESIZED")
+    assert s.prefs.tall && selected_bounds(s, candidates(s)).id == 9
+    resume_widget(mut s, "$SHORT,$SECOND,$TALL")
+    assert !s.prefs.tall && selected_bounds(s, candidates(s)).id == 9
+    for req in take_requests(mut s) { assert req.op != "save" }
+    app_step(mut s, .Set(.Tall(true)))
+    resume_widget(mut s, "$SHORT,$SECOND,$TALL")
+    assert s.prefs.tall && selected_bounds(s, candidates(s)).id == 8
+}
+
+test "a sole Android widget follows resize and unrelated resumes respect manual preview choice" {
+    let s = open_widget(.Android, false, SECOND)
+    resume_widget(mut s, RESIZED)
+    assert s.prefs.tall && selected_bounds(s, candidates(s)).id == 9
+    app_step(mut s, .Set(.Tall(false)))
+    resume_widget(mut s, RESIZED)
+    assert !s.prefs.tall && selected_bounds(s, candidates(s)).id == 0
+}
+
+test "duplicate launcher dimensions retain the selected Android ID until it disappears" {
+    let s = open_widget(.Android, false, "$SHORT,$SECOND,$TALL")
+    app_step(mut s, .ChooseWidget(9))
+    let same_size = r#"{"id":9,"width":360,"height":240}"#
+    resume_widget(mut s, "$SHORT,$TALL,$same_size")
+    let choices = candidates(s)
+    assert choices.len() == 1 && selected_bounds(s, choices).id == 9
+    resume_widget(mut s, "$SHORT,$TALL")
+    resume_widget(mut s, "$SHORT,$TALL,$SECOND")
+    assert s.prefs.tall && selected_bounds(s, candidates(s)).id == 8
+}

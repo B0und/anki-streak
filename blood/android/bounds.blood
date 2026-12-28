@@ -1,0 +1,73 @@
+/// Choose the actual launcher viewport and the full set of RemoteViews variants.
+namespace streak.android
+
+@derive(Copy, std.Json)
+struct Viewport {
+    width: f32
+    height: f32
+}
+
+@derive(std.Json)
+struct Options {
+    id: u64
+    pixels: u64
+    landscape: bool
+    portrait: Viewport
+    rotated: Viewport
+    fallback: Viewport
+    sizes: Vec<Viewport>
+}
+
+@derive(std.Json)
+struct Layout {
+    id: u64
+    width: u64
+    height: u64
+    budget: u64
+    sizes: Vec<Viewport>
+}
+
+priv fn add_viewport(mut sizes: Vec<Viewport>, size: Viewport) {
+    if size.width < 1.0 || size.height < 1.0 || size.width > 4096.0 || size.height > 4096.0 { return }
+    for other in sizes {
+        if other.width == size.width && other.height == size.height { return }
+    }
+    sizes.push(size)
+}
+
+priv fn distance(a: Viewport, b: Viewport) -> f32 {
+    std.f32.abs(a.width - b.width) + std.f32.abs(a.height - b.height)
+}
+
+priv fn launcher_layout(options: Options) -> Option<Layout> {
+    let sizes: Vec<Viewport> = []
+    // Android permits at most 16 size-specific RemoteViews in one map.
+    if options.sizes.len() <= 16 {
+        for size in options.sizes { add_viewport(mut sizes, size) }
+    }
+    if sizes.is_empty() {
+        add_viewport(mut sizes, options.portrait)
+        add_viewport(mut sizes, options.rotated)
+    }
+    if sizes.is_empty() { add_viewport(mut sizes, options.fallback) }
+    if sizes.is_empty() { return .None }
+
+    let target = if options.landscape { options.rotated } else { options.portrait }
+    let current = sizes[0]
+    for size in sizes {
+        if distance(size, target) < distance(current, target) { current = size }
+    }
+    // RemoteViews counts the bitmaps in all variants toward a single limit.
+    let budget = std.num.min<u64>(1_600_000, options.pixels) / sizes.len()
+    .Some(Layout { id: options.id, width: std.f32.round(current.width).to_u64(),
+        height: std.f32.round(current.height).to_u64(), budget, sizes: move sizes })
+}
+
+@export("Java_com_ankistreak_blood_Widgets_layout")
+pub fn layout_widget(_env: u64, _class: u64, raw: u64) -> u64 {
+    provide { Android } {
+        let .Ok(options) = try std.json.decode<Options>(java_text(raw)) else { return 0 }
+        let .Some(plan) = launcher_layout(options) else { return 0 }
+        java_output(std.json.encode(plan))
+    }
+}

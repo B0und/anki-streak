@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Maestro includes localized labels in assertion screenshot paths.
+export LC_ALL=C.UTF-8
 cd "$(dirname "$0")/.."
 root=$(pwd -P)
 serial=${ANDROID_SERIAL:-}
 fail() { echo "$*" >&2; exit 1; }
-for tool in adb maestro bun curl flock setpriv; do
+for tool in adb maestro curl flock setpriv; do
   command -v "$tool" >/dev/null || fail "Missing $tool on PATH"
 done
 
@@ -13,9 +15,9 @@ if [[ ${1:-} == --avd ]]; then
   avd=${2:?Provide the name of a disposable AVD}
   shift 2
 fi
-if (( $# == 0 )); then set -- .maestro/smoke.yaml; fi
+if (( $# == 0 )); then set -- .maestro/blood-android.yaml; fi
 for flow in "$@"; do
-  [[ $flow == *.yaml && -f $flow ]] || fail "Expected an existing Maestro YAML flow: $flow"
+  [[ -f $flow && $(realpath -- "$flow") == "$root"/.maestro/blood-*.yaml ]] || fail "Expected an Android Maestro flow: $flow"
 done
 
 # Serialize Maestro sessions across worktrees. Never boot a second copy for a busy device.
@@ -78,7 +80,7 @@ if [[ -n $avd ]]; then
       boot=(-snapshot "$ANKI_AVD_SNAPSHOT" -no-snapshot-save)
     fi
     setpriv --pdeathsig TERM emulator -avd "$avd" -port "$port" -no-window -no-audio "${boot[@]}" \
-      -gpu swiftshader -feature -Vulkan -cores 2 -memory 2048 9>&- &
+      -gpu swiftshader -feature Vulkan -cores 2 -memory 2048 9>&- &
     emulator_pid=$!
     for _ in {1..120}; do
       kill -0 "$emulator_pid" 2>/dev/null || fail "Could not start $avd."
@@ -93,23 +95,17 @@ fi
 [[ $serial =~ ^emulator-[0-9]+$ ]] || fail 'Set ANDROID_SERIAL or use --avd NAME for a disposable emulator.'
 adb -s "$serial" get-state | grep -qx device || fail "Unavailable emulator $serial"
 echo "Using $serial"
-version=$(adb -s "$serial" shell dumpsys package com.ankistreak.anime | sed -n 's/^[[:space:]]*versionName=//p')
-[[ -n $version ]] || fail "Install Anki Streak on $serial first."
 
 start_fixture() {
-  local port=$1
-  shift
-  if [[ $route == "tcp:$port" ]]; then
+  local port=8787
+  if [[ -n $pid ]]; then
     kill -0 "$pid" || fail 'Fixture exited unexpectedly.'
-    curl --noproxy '*' -fsS --max-time 3 -X POST "http://127.0.0.1:$port/__e2e/reset/$1"
+    curl --noproxy '*' -fsS --max-time 3 -X POST "http://127.0.0.1:$port/__e2e/reset/friends"
     return
   fi
-  stop_fixture
-  if [[ $1 == friends ]]; then
-    setpriv --pdeathsig TERM bun server/e2e/serve.ts 9>&- &
-  else
-    setpriv --pdeathsig TERM bun .maestro/msw/serve.ts "$@" 9>&- &
-  fi
+  command -v bun >/dev/null || fail "The local Better Auth fixture requires Bun"
+  server/build.sh --maestro
+  setpriv --pdeathsig TERM bun server/e2e/backend.ts --maestro 9>&- &
   pid=$!
   for _ in {1..75}; do
     kill -0 "$pid" 2>/dev/null || break
@@ -123,26 +119,26 @@ start_fixture() {
   fail "Test server failed to start on port $port"
 }
 
+declare -A versions=()
 for flow in "$@"; do
-  path=$(realpath -- "$flow")
-  case "$path" in
-    "$root"/.maestro/friends/*|"$root"/.maestro/upgrades/*)
-      [[ $version == *-e2e ]] || fail 'Install the isolated -e2e APK before running fixture flows.' ;;
+  case ${flow##*/} in
+    blood-add-review.yaml) app=com.ichi2.anki ;;
+    blood-upgrade-before.yaml|blood-upgrade-after.yaml) app=com.ankistreak.anime ;;
+    blood-credential.yaml|blood-images.yaml|blood-friends.yaml) app=com.ankistreak.blood.e2e ;;
+    *) app=com.ankistreak.blood ;;
   esac
-  case "$path" in
-    "$root"/.maestro/friends/*) start_fixture 8787 friends ;;
-    "$root"/.maestro/upgrades/ota-*)
-      case ${path##*/} in
-        ota-success.yaml|ota-automatic.yaml|ota-bundled.yaml|ota-rollback.yaml) mode=good ;;
-        ota-corrupted.yaml) mode=corrupt ;;
-        *) fail "Unknown OTA scenario: $flow" ;;
-      esac
-      start_fixture 9443 "$mode" "${OTA_FIXTURE_DIR:?Set OTA_FIXTURE_DIR to the prepared fixture directory}" ;;
-    "$root"/.maestro/upgrades/apk-*)
-      start_fixture 9443 apk "${OTA_FIXTURE_DIR:?Set OTA_FIXTURE_DIR to the prepared fixture directory}" ;;
-    *) stop_fixture ;;
-  esac
-  setpriv --pdeathsig TERM maestro --device "$serial" test "$flow" 9>&- &
+  if [[ -z ${versions[$app]:-} ]]; then
+    versions[$app]=$(adb -s "$serial" shell dumpsys package "$app" | sed -n 's/^[[:space:]]*versionName=//p')
+    [[ -n ${versions[$app]} ]] || fail "Install $app on $serial first."
+  fi
+  if [[ $app == *.e2e ]]; then
+    [[ ${versions[$app]} == *-e2e ]] || fail 'Install the isolated -e2e APK before running fixture flows.'
+    start_fixture
+  else
+    stop_fixture
+  fi
+  setpriv --pdeathsig TERM maestro --device "$serial" test \
+    --test-output-dir "$root/target/blood/android/journey" "$flow" 9>&- &
   test_pid=$!
   status=0
   wait "$test_pid" || status=$?

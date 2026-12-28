@@ -1,0 +1,80 @@
+namespace streak.server
+
+// The HTTP transport is stateless. A caller may reuse a JSON-RPC id while
+// another client is waiting on the same device, so key by transport id.
+struct Gateway {
+    pending: Map<u64, PendingTool> = Map.new<u64, PendingTool>()
+    ready: Option<mcp.Session> = .None
+}
+
+priv struct PendingTool {
+    session: mcp.Session
+    call: mcp.CallId
+}
+
+fn mcp_cancel(mut gateway: Gateway, peer: u64) {
+    let _ = gateway.pending.remove(peer)
+}
+
+priv fn mcp_output(mut session: mcp.Session, peer: u64, status: i64) -> Answer {
+    let frames = session.take_outbound()
+    if frames.is_empty() { return Answer { id: peer, status: 202 } }
+    Answer { id: peer, status, body: std.bytes.to_str(frames[0].bytes.view_of()) ?? "" }
+}
+
+fn mcp_finish(mut gateway: Gateway, mut out: Vec<Answer>) {
+    if gateway.pending.is_empty() { return }
+    for i in 0..out.len() {
+        let peer = out[i].id
+        if !out[i].action.is_empty() { continue }
+        let .Some(pending) = gateway.pending.remove(peer) else { continue }
+        if out[i].status != 200 { continue }
+        let value = if out[i].body == INVALID { mcp.Tool.Result.error(INVALID.clone()) }
+            else { mcp.Tool.Result.text(std.mem.replace(mut out[i].body, "")) }
+        let _ = pending.session.reply_tool(pending.call, move value)
+        out[i] = mcp_output(mut pending.session, peer, 200)
+    }
+}
+
+priv fn mcp_post(mut gateway: Gateway, initialize: bool) -> mcp.Session fails { mcp.Error } {
+    if initialize { return mcp_new()? }
+    if gateway.ready is .Some(template) { return template.clone() }
+
+    // Legacy HTTP clients negotiate once, then send independent POSTs with
+    // no session id. Retain only the fixed server capabilities, never the
+    // clientInfo or pending calls from a real initialization.
+    let session = mcp_new()?
+    let version = mcp.Version.latest_handshake().to_str()
+    let init = "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"$version\",\"capabilities\":{},\"clientInfo\":{\"name\":\"http\",\"version\":\"1\"}}}"
+    let _ = session.feed(init)
+    let _ = session.take_outbound()
+    let _ = session.feed(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+    gateway.ready = .Some(session.clone())
+    move session
+}
+
+fn mcp_request(mut gateway: Gateway, mut relay: Relay, r: Request, mut out: Vec<Answer>, now: i64)
+    needs { std.sys.Random } fails { std.sys.IoError }
+{
+    if r.account.is_empty() || r.grant.is_empty() { return reply_to(mut out, r.id, 401) }
+    let frame = try jsonrpc.parse_request_view(r.body)
+    let (start, status) = match frame {
+        .Ok(v) => if v.id is .Some(.Null) { (true, 400i64) }
+            else { (v.method_eq("initialize") || v.method_eq("server/discover"), 200i64) }
+        .Err(_) => (true, 400i64)
+    }
+    let session = mcp_post(mut gateway, start) catch { mcp.Error { .. } => fail std.sys.io(.Invalid, "MCP catalog") }
+    let .Some(.CallTool(call)) = session.feed(r.body) else {
+        return out.push(mcp_output(mut session, r.id, status))
+    }
+    let .Some(body) = mcp_arguments(call.name, call.arguments_raw) else {
+        let _ = session.reply_tool(call.id, mcp.Tool.Result.error(INVALID.clone()))
+        return out.push(mcp_output(mut session, r.id, 200))
+    }
+    let request = Request {
+        id: r.id, kind: "tool", path: call.name.clone(), body, account: r.account.clone(), grant: r.grant.clone()
+        scope: r.scope.clone(), client: r.client.clone()
+    }
+    gateway.pending.insert(r.id, PendingTool { session, call: call.id })
+    tool(mut relay, request, mut out, now)?
+}

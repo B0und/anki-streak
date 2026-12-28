@@ -1,0 +1,37 @@
+namespace streak.web
+
+/// ui.web measures paragraphs using ui.OutlineText. The browser paints one
+/// line per run. Keep each run's clip, alignment and original text offsets.
+priv fn append_lines(mut lines: Vec<ui.engine.TextRun>, run: ui.engine.TextRun, bytes: [u8]) {
+    let box = std.simd.f32x4.to_array(run.rect)
+    let scale = ui.Font.sized(run.size_milli.to_f32() / 64.0, run.face).effective_scale()
+    let metrics = ui.OutlineText {}
+    let step = metrics.line * scale
+    let size = run.byte_len.to_u64()
+    let start = run.byte_off.to_u64()
+    if step <= 0.0 || box[2u64] <= 0.0 || box[3u64] < 1.5 * step || size == 0 || start + size > bytes.len() {
+        lines.push(run)
+        return
+    }
+    let text = try { std.text.from_utf8_slice(bytes[start..start + size])? } catch { std.Malformed => return }
+    let cols = std.num.max<u64>(1, (box[2u64] / (metrics.advance * scale)).to_u64())
+    let at = 0u64
+    let y = box[1u64]
+    while at <= size {
+        let span = ui.tokens.next_wrapped_line(text, cols, mut at)
+        if span.end > span.start {
+            let item = run
+            item.rect = std.simd.f32x4.from_array([box[0u64], y, box[2u64], step])
+            item.byte_off += span.start.to_u32()
+            item.byte_len = (span.end - span.start).to_u32()
+            lines.push(item)
+        }
+        y += step
+    }
+}
+
+priv fn layout_lines(mut lines: Vec<ui.engine.TextRun>, surface: ui.web.Surface<streak.Msg>) {
+    let fb = surface.shell.core.fb.text.view_of()
+    let bytes = if fb.len() > 0 { fb } else { surface.win.slab.v.decl.bytes.view_of() }
+    for run in surface.runs { append_lines(mut lines, run, bytes) }
+}

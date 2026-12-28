@@ -1,0 +1,97 @@
+namespace streak
+
+fn rgb(value: u32, opacity: f32 = 1.0) -> ui.Color { ui.Color.from_rgb(value, opacity) }
+
+fn surface(mut v: ui.View<Msg>, color: u32, radius: f32 = 0.0, opacity: f32 = 1.0) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(rgb(color, opacity)), radius })
+}
+
+fn typeface(size: f32, bold: bool, align: ui.TextAlign = .Left) -> ui.Font {
+    ui.Font { size_pt: size, face: if bold { ui.FACE_BOLD } else { ui.FACE_REGULAR }, align, explicit_face: true }
+}
+
+fn label(mut v: ui.View<Msg>, key: str, text: str, color: u32, size: f32 = 15.0, bold: bool = false,
+    align: ui.TextAlign = .Left, w: ui.Sizing = .Fill, h: ui.Sizing = .Hug) {
+    let style = v.style(ui.Style { color: .Some(rgb(color)), font: typeface(size, bold, align) })
+    v.text_box(key, text, w, h, style)
+}
+
+fn fit(mut v: ui.View<Msg>, text: str, width: f32, size: f32, bold: bool) -> f32 {
+    let length = v.measure_text(text, typeface(size, bold))
+    if length <= width || length <= 0.0 { return size }
+    std.num.max<f32>(6.0, size * width / length)
+}
+
+fn portrait(mut v: ui.View<Msg>, s: Model, c: Character, happy: bool, width: f32, height: f32) {
+    let ratio = if happy { c.happy_ratio } else { c.waiting_ratio }
+    let h = std.num.max<f32>(1.0, std.num.min<f32>(height, width / ratio))
+    let i = if happy { c.first + 1 } else { c.first }
+    v.image("portrait", ui.Size { w: h * ratio, h }, s.images[i])
+    v.describe_image(c.name)
+}
+
+fn bar(mut v: ui.View<Msg>, key: str, value: i64, target: i64, color: u32, w: f32, h: f32) {
+    let bg = surface(mut v, color, h / 2.0, 0.2)
+    let fg = surface(mut v, color, h / 2.0)
+    let done = std.num.clamp<i64>(value, 0, target)
+    let fill = w * done.to_f32() / std.num.max<i64>(1, target).to_f32()
+    v.row(key, ui.Box { style: bg, w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        if fill > 0.0 { v.rect("done", ui.Box { style: fg, w: .Fixed(fill), h: .Fill }) }
+    }
+    v.describe_range(done.to_f32(), 0.0, target.to_f32())
+}
+
+fn weekday(s: Model, day: u64, short: bool) -> str {
+    let english = if short { ["mo", "tu", "we", "th", "fr", "sa", "su"] }
+        else { ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] }
+    let russian_names = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
+    tr(s, english[day], russian_names[day])
+}
+
+fn ru_form(n: i64, one: str, few: str, many: str) -> str {
+    let tens = n % 100
+    if tens >= 11 && tens <= 14 { return many.clone() }
+    let unit = n % 10
+    if unit == 1 { one.clone() } else if unit >= 2 && unit <= 4 { few.clone() } else { many.clone() }
+}
+
+fn days_ru(n: i64) -> str { ru_form(n, "день", "дня", "дней") }
+
+fn cards_ru(n: i64) -> str { ru_form(n, "карта", "карты", "карт") }
+
+fn day_count(s: Model, n: i64) -> str {
+    tr(s, if n == 1 { "1 day" } else { "$n days" }, "$n ${days_ru(n)}")
+}
+
+fn last_streak_title(s: Model) -> str { tr(s, "Last known streak", "Последняя серия") }
+
+fn streak_label(s: Model, count: i64) -> str {
+    tr(s, "$count-day streak", "$count ${days_ru(count)} подряд")
+}
+
+fn cards_today(s: Model, n: i64) -> str {
+    tr(s, if n == 1 { "card today" } else { "cards today" }, "${cards_ru(n)} сегодня")
+}
+
+// Compact widgets can break a message at the phrase boundary. The app
+// and accessibility description use the same words in one sentence.
+fn status_parts(s: Model) -> (str, str) {
+    let ru = russian(s)
+    match s.status {
+        .Ready => (tr(s, "Up to date", "Обновлено"), "")
+        .Reading => (tr(s, "Refreshing…", "Обновление…"), "")
+        .Permission => if ru { ("Разрешите доступ", "к AnkiDroid") } else { ("Allow access", "to AnkiDroid") }
+        .Missing => if ru { ("Установите", "AnkiDroid") } else { ("Install AnkiDroid", "to start") }
+        .Unsupported => if ru { ("Обновите", "AnkiDroid") } else { ("Update AnkiDroid", "to connect") }
+        .ProfileChanged => if ru { ("Профиль Anki", "изменился") } else { ("Anki profile", "changed") }
+        .Waiting => if ru { ("Подключить", "Anki") } else { ("Connect", "to Anki") }
+        .Offline => if s.activity.is_some() {
+            (tr(s, "Showing saved progress", "Сохранённые данные"), "")
+        } else if ru { ("Нет данных", "о занятиях") } else { ("Reviews", "unavailable") }
+    }
+}
+
+fn status_label(s: Model) -> str {
+    let (a, b) = status_parts(s)
+    if b.is_empty() { a } else { "$a $b" }
+}

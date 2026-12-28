@@ -1,0 +1,107 @@
+namespace streak.screenshot
+
+const HEADER: u64 = 22
+const GUTTER: u64 = 8
+
+/// Columns for the three fixed headings. Keep the report deterministic and
+/// usable on a headless machine without a font installation.
+fn glyph(c: u8) -> [u8; 5] {
+    match c {
+        'A' => [126, 9, 9, 9, 126]
+        'C' => [62, 65, 65, 65, 34]
+        'D' => [127, 65, 65, 34, 28]
+        'E' => [127, 73, 73, 73, 65]
+        'F' => [127, 9, 9, 9, 1]
+        'I' => [0, 65, 127, 65, 0]
+        'N' => [127, 4, 8, 16, 127]
+        'P' => [127, 9, 9, 9, 6]
+        'R' => [127, 9, 25, 41, 70]
+        'T' => [1, 1, 127, 1, 1]
+        'U' => [63, 64, 64, 64, 63]
+        'X' => [99, 20, 8, 20, 99]
+        '3' => [34, 65, 73, 73, 54]
+        _ => [0; 5]
+    }
+}
+
+fn headings(mut sheet: image.Image, width: u64) {
+    let scale = if width >= 164 { 2u64 } else { 1u64 }
+    let left = 0u64
+    for label in ["REFERENCE", "CAPTURE", "DIFFERENCE 3X"] {
+        for i in 0..label.len() {
+            if 4 + (i + 1) * 6 * scale > width { break }
+            let columns = glyph(label.byte(i))
+            for x in 0..(5 * scale) {
+                for y in 0..(7 * scale) {
+                    if (columns[x / scale] >> (y / scale).to_u8()) & 1 == 0 { continue }
+                    let row = (HEADER - 7 * scale) / 2 + y
+                    let pos = (row * sheet.w.to_u64() + left + 4 + i * 6 * scale + x) * 4
+                    for c in 0..3 { sheet.pixels[pos + c] = 255 }
+                }
+            }
+        }
+        left += width + GUTTER
+    }
+}
+
+fn review_sheet(reference: image.Image, actual: image.Image, tolerance: u8) -> (image.Image, u64) fails { image.Error } {
+    let width = reference.w.to_u64()
+    let height = reference.h.to_u64()
+    let stride = width + GUTTER
+    let w = (width + 2 * stride).to_u32()
+    let h = (height + HEADER).to_u32()
+    let size = image.pixel_bytes(w, h, image.MAX_RASTER_PIXELS)?
+    let sheet = image.Image { w, h, pixels: Vec.filled(size, 24u8) }
+    for i in 0..(size / 4) { sheet.pixels[i * 4 + 3] = 255 }
+    headings(mut sheet, width)
+    let changed = 0u64
+    for y in 0..height {
+        for x in 0..width {
+            let src = (y * width + x) * 4
+            let dst = ((y + HEADER) * w.to_u64() + x) * 4
+            let peak = 0u8
+            for c in 0..3 {
+                let a = reference.pixels[src + c]
+                let b = actual.pixels[src + c]
+                let diff = delta(a, b)
+                peak = std.num.max(peak, diff)
+                sheet.pixels[dst + c] = a
+                sheet.pixels[dst + stride * 4 + c] = b
+                sheet.pixels[dst + stride * 8 + c] = std.num.min(diff, 85u8) * 3
+            }
+            if peak > tolerance { changed += 1 }
+        }
+    }
+    (sheet, changed)
+}
+
+fn align(reference: image.Image, move capture: image.Image, scale: bool) -> image.Image fails { image.Error, cli.Usage } {
+    if reference.w == capture.w && reference.h == capture.h { return capture }
+    if !scale { fail cli.refuse("Use crops with equal dimensions or --scale-for-review.") }
+    let a = capture.w.to_u64() * reference.h.to_u64()
+    let b = reference.w.to_u64() * capture.h.to_u64()
+    if a * 100 < b * 98 || a * 100 > b * 102 {
+        fail cli.refuse("Use crops with matching aspect ratios for a scaled comparison.")
+    }
+    // The RGB review ignores alpha, including when scaling the capture.
+    for i in 0..(capture.pixels.len() / 4) { capture.pixels[i * 4 + 3] = 255 }
+    image.resize(capture, reference.w, reference.h)?
+}
+
+fn compare(args: CompareArgs) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { cli.Usage, std.sys.IoError, image.Error } {
+    let reference = load(args.reference, args.reference_crop)?
+    let actual = align(reference, load(args.capture, args.actual_crop)?, args.scale_for_review)?
+    let (sheet, changed) = review_sheet(reference, actual, args.pixel_tolerance)?
+    let directory = std.path.parent_in(std.path.host_flavor(), args.output) ?? ""
+    if !directory.is_empty() { std.sys.Fs.make_dir_all(directory)? }
+    std.sys.Fs.write_atomic(args.output, image.png_encode(sheet)?.view_of())?
+    let pixels = reference.w.to_u64() * reference.h.to_u64()
+    let percent = (changed * 10000 + pixels / 2) / pixels
+    let digits = "${percent / 100}.${percent / 10 % 10}${percent % 10}"
+    std.sys.Stdio.write_out("$digits% of pixels exceed a channel difference of ${args.pixel_tolerance}. ${args.output}\n")?
+    if args.golden && first_changed_tile(reference, actual) is .Some((x, y)) {
+        std.sys.Stdio.eprintln("Golden RGBA mismatch at tile ($x,$y), starting at pixel (${x * TILE},${y * TILE}).")
+        return 1
+    }
+    0
+}

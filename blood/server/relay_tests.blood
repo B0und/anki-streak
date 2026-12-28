@@ -1,0 +1,359 @@
+namespace streak.server
+
+priv fn agent_turn(mut service: Service, r: Request, now: i64 = 100) -> Vec<Answer>
+    needs { sql.Db, std.sys.Random } fails { sql.Error, std.sys.IoError }
+{
+    let out: Vec<Answer> = []
+    handle(mut service, r, mut out, now)?
+    move out
+}
+
+priv fn agent_service() -> Service {
+    Service { client_id: "relay-test", relay: Relay { origin: "http://localhost" } }
+}
+
+priv fn active_agent() -> Service {
+    let service = agent_service()
+    service.relay.devices.push(Device {
+        id: "session", account: "alice", login: "login", name: "Linux", modern: true, images: true,
+        seen: 100, active: 100, pairing: "", pair_until: 0, grant: "grant",
+        poll: 91, until: 30_100, ready: "token"
+    })
+    move service
+}
+
+priv fn agent_phone(id: u64, session: str = "session", login: str = "login") -> Request {
+    Request { id, account: "alice", login: login.clone(), method: "GET", path: "/v1/agent/next", session: session.clone() }
+}
+
+priv fn agent_result(id: u64, key: str, status: str, session: str = "session") -> Request {
+    Request {
+        id, account: "alice", login: "login", session: session.clone(), method: "POST", path: "/v1/agent/result",
+        body: "{\"requestId\":\"$key\",\"result\":{\"status\":\"$status\"}}"
+    }
+}
+
+priv fn agent_call(id: u64, path: str = "get_connection_status", body: str = "{}", grant: str = "grant") -> Request {
+    Request {
+        id, kind: "tool", path: path.clone(), body: body.clone(), account: "alice",
+        scope: "widget:read widget:write", grant: grant.clone(), client: "Blood"
+    }
+}
+
+priv fn edit(id: u64, key: str = "edit", token: str = "token", session: str = "session", theme: str = "2b") -> Request {
+    agent_call(id, "update_widget_settings",
+        "{\"sessionId\":\"$session\",\"requestId\":\"$key\",\"readinessToken\":\"$token\",\"patch\":{\"theme\":\"$theme\",\"transparency\":7}}")
+}
+
+test "Relay pairing is single use and belongs to the currently connected login" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        let s = agent_service()
+        let connect = Request {
+            id: 1, account: "alice", login: "login", method: "POST", path: "/v1/agent/connect",
+            body: r#"{"version":2,"device":"Linux","images":true}"#
+        }
+        let info = as_object(agent_turn(mut s, connect)?[0].body)
+        let session = text_field(info, "sessionId")
+        let code = text_field(info, "code")
+        assert !session.is_empty() && code.len() == 16
+        assert agent_turn(mut s, Request { id: 2, kind: "pair", body: "wrong" })?[0].status == 404
+        let pair = Request { id: 3, kind: "pair", body: " ${std.text.ascii_lower_str(code)} " }
+        let paired = as_object(agent_turn(mut s, pair)?[0].body)
+        assert text_field(paired, "sessionId") == session && text_field(paired, "accountId") == "alice"
+        assert agent_turn(mut s, pair)?[0].status == 404
+        assert agent_turn(mut s, agent_phone(4, session, "elsewhere"))?[0].status == 410
+        assert agent_turn(mut s, agent_phone(5, session))?.is_empty()
+        let rejected = connect.clone()
+        rejected.login = "elsewhere"
+        assert agent_turn(mut s, rejected)?[0].status == 409
+        let reconnect = agent_turn(mut s, connect)?
+        assert reconnect.len() == 2 && reconnect[0].id == 5 && reconnect[0].status == 410
+        let second = as_object(reconnect[1].body)
+        assert text_field(second, "sessionId") != session
+        assert agent_turn(mut s, agent_phone(6, session))?[0].status == 410
+        let expired = Request { id: 7, kind: "pair", body: text_field(second, "code") }
+        let deadline = number_field(second, "pairingExpiresAt")
+        for i in 1..11 {
+            let _ = agent_turn(mut s, agent_phone(i + 10, text_field(second, "sessionId")), 100 + 30_000 * i.to_i64())?
+        }
+        assert agent_turn(mut s, expired, deadline)?[0].status == 404
+        assert s.relay.devices.len() == 1
+    }
+}
+
+test "Relay denial ends the session and excludes a competing grant while approval is pending" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        let s = active_agent()
+        s.relay.devices[0].grant = ""
+        s.relay.devices[0].ready = ""
+        let approval = agent_turn(mut s, agent_call(1))?
+        assert approval.len() == 2 && approval[0].id == 91 && approval[1].body == WAIT
+        let command = as_object(approval[0].body)
+        assert text_field(command, "kind") == "approve" && text_field(command, "client") == "Blood"
+        assert agent_turn(mut s, agent_call(2, "get_connection_status", "{}", "other"))?[0].body == BUSY
+        assert agent_turn(mut s, edit(3))?[0].body == WAIT
+        assert agent_turn(mut s, agent_result(4, "stale", "approved"))?[0].status == 404
+        let key = text_field(command, "requestId")
+        assert agent_turn(mut s, agent_result(5, key, "denied"))?[0].status == 204
+        assert agent_turn(mut s, agent_result(6, key, "approved"))?[0].status == 410
+        assert agent_turn(mut s, agent_call(7))?[0].body == UNAVAILABLE
+    }
+}
+
+test "Relay readiness is bound to the approved grant, session and outstanding phone poll" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        let s = active_agent()
+        assert agent_turn(mut s, agent_call(1, "get_connection_status", "{}", "other"))?[0].body == BUSY
+        assert agent_turn(mut s, edit(2, "edit", "token", "stale"))?[0].body == UNAVAILABLE
+        assert agent_turn(mut s, edit(3, "edit", "wrong"))?[0].body == RECHECK
+        let readonly = edit(4)
+        readonly.scope = "widget:read"
+        assert text_field(as_object(agent_turn(mut s, readonly)?[0].body), "status") == "insufficient_scope"
+        let closed = agent_turn(mut s, Request { id: 0, kind: "cancel", peer: 91 })?
+        assert closed.len() == 1 && closed[0].id == 91 && closed[0].status == 204
+        assert agent_turn(mut s, edit(5))?[0].body == RECHECK
+        assert agent_turn(mut s, agent_call(6))?.is_empty()
+        let probe = as_object(agent_turn(mut s, agent_phone(7))?[0].body)
+        assert text_field(probe, "kind") == "probe"
+        let key = text_field(probe, "requestId")
+        assert agent_turn(mut s, agent_result(8, key, "ready"))?[0].status == 204
+        let ready = agent_turn(mut s, agent_phone(9))?
+        assert ready.len() == 1 && ready[0].id == 6
+        let token = text_field(as_object(ready[0].body), "readinessToken")
+        assert !token.is_empty() && token != "token"
+        assert agent_turn(mut s, edit(10))?[0].body == RECHECK
+        let command = agent_turn(mut s, edit(11, "edit", token))?
+        assert command.len() == 1 && command[0].id == 9
+        assert text_field(as_object(command[0].body), "kind") == "update"
+    }
+}
+
+test "Relay concurrent retries stay pending, detect changed input and replay after caller cancellation" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        let s = active_agent()
+        let sent = agent_turn(mut s, edit(1))?
+        assert sent.len() == 1 && sent[0].id == 91
+        let retry = agent_call(2, "update_widget_settings",
+            r#"{"sessionId":"session","requestId":"edit","readinessToken":"token","patch":{"transparency":7,"theme":"2b"}}"#)
+        assert text_field(as_object(agent_turn(mut s, retry)?[0].body), "status") == "pending"
+        let mismatch = edit(3, "edit", "token", "session", "miku")
+        assert text_field(as_object(agent_turn(mut s, mismatch)?[0].body), "reason") == "request_id_conflict"
+        assert agent_turn(mut s, edit(4, "next"))?[0].body == BUSY
+        assert agent_turn(mut s, agent_phone(5))?[0].status == 409
+        assert agent_turn(mut s, Request { id: 0, kind: "cancel", peer: 1 })?.is_empty()
+        assert agent_turn(mut s, agent_result(6, "old", "applied"))?[0].status == 404
+        let saved = agent_turn(mut s, agent_result(7, "edit", "applied"))?
+        assert saved.len() == 1 && saved[0].id == 7 && saved[0].status == 204
+        assert text_field(as_object(agent_turn(mut s, retry)?[0].body), "status") == "applied"
+        assert text_field(as_object(agent_turn(mut s, mismatch)?[0].body), "reason") == "request_id_conflict"
+        assert agent_turn(mut s, agent_phone(8))?.is_empty()
+        assert agent_turn(mut s, edit(9, "next"))?[0].body == RECHECK
+    }
+}
+
+test "Relay revocation cancels only the bound grant and discards late results" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        let s = active_agent()
+        assert agent_turn(mut s, edit(1))?[0].id == 91
+        assert agent_turn(mut s, Request { id: 0, kind: "revoke", grant: "other" })?.is_empty()
+        let closed = agent_turn(mut s, Request { id: 0, kind: "revoke", grant: "grant" })?
+        assert closed.len() == 1 && closed[0].id == 1 && closed[0].body == UNKNOWN
+        assert agent_turn(mut s, agent_result(2, "edit", "applied"))?[0].status == 410
+        assert agent_turn(mut s, agent_phone(3))?[0].status == 410
+        assert agent_turn(mut s, edit(4))?[0].body == UNAVAILABLE
+    }
+}
+
+test "Relay deadlines invalidate an idle poll, a silent probe and a late mutation" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        let s = active_agent()
+        let late = agent_turn(mut s, edit(1), 30_100)?
+        assert late.len() == 2 && late[0].id == 91 && late[0].status == 204 && late[1].body == RECHECK
+        assert agent_turn(mut s, agent_call(2), 30_101)?.is_empty()
+        let probe = agent_turn(mut s, agent_phone(3), 30_102)?
+        let stale = agent_result(4, text_field(as_object(probe[0].body), "requestId"), "ready")
+        let lost = agent_turn(mut s, stale, 35_101)?
+        assert lost.len() == 2 && lost[0].id == 2 && lost[0].body == UNAVAILABLE && lost[1].status == 410
+
+        let updating = active_agent()
+        let command = agent_turn(mut updating, edit(5))?
+        let deadline = number_field(as_object(command[0].body), "deadline")
+        assert agent_turn(mut updating, Request { kind: "tick", id: 0 }, deadline - 1)?.is_empty()
+        let timeout = agent_turn(mut updating, agent_result(6, "edit", "applied"), deadline)?
+        assert timeout.len() == 2 && timeout[0].id == 5 && timeout[0].body == UNKNOWN
+        assert timeout[1].id == 6 && timeout[1].status == 410
+        assert agent_turn(mut updating, edit(7), deadline + 1)?[0].body == UNAVAILABLE
+    }
+}
+
+priv fn media_request(preview: bool = false) -> Request {
+    if preview {
+        return agent_call(1, "preview_widget",
+            r#"{"sessionId":"session","requestId":"media","readinessToken":"token","theme":"miku","transparency":5,"happy":true}"#)
+    }
+    agent_call(1, "begin_character_upload", r#"{"sessionId":"session","requestId":"media","readinessToken":"token"}"#)
+}
+
+priv fn open_transfer(mut s: Service, preview: bool = false) -> (Request, Request)
+    needs { sql.Db, std.sys.Random } fails { sql.Error, std.sys.IoError }
+{
+    let sent = agent_turn(mut s, media_request(preview))?
+    assert sent.len() == 2 && sent[0].id == 1 && sent[1].id == 91
+    let ticket = as_object(sent[0].body)
+    let command = as_object(sent[1].body)
+    let url = text_field(ticket, if preview { "downloadUrl" } else { "uploadUrl" })
+    let client = std.text.strip_prefix(url, s.relay.origin) ?? ""
+    let peer = text_field(command, if preview { "uploadToken" } else { "downloadToken" })
+    assert client.starts_with("/v1/transfer/") && !peer.is_empty()
+    let device = "/v1/transfer/$peer"
+    let put = Request { id: 2, kind: "transfer", path: if preview { device.clone() } else { client.clone() }, method: "PUT", length: "12" }
+    let get = Request { id: 3, kind: "transfer", path: if preview { client } else { device }, method: "GET" }
+    (move put, move get)
+}
+
+test "Relay transfer capabilities are directional, single use and hidden once claimed" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        let s = active_agent()
+        let (put, get) = open_transfer(mut s)?
+        let resume = agent_turn(mut s, media_request())?
+        let asset = text_field(as_object(resume[0].body), "asset")
+        assert asset_id(asset) && text_field(as_object(resume[0].body), "uploadUrl") == "http://localhost${put.path}"
+        let wrong = put.clone()
+        wrong.method = "GET"
+        assert agent_turn(mut s, wrong)?[0].status == 405
+        put.length = "${streak.core.PORTRAIT_BYTES}"
+        put.encoding = "Identity"
+        assert agent_turn(mut s, put)?.is_empty()
+        let duplicate = put.clone()
+        duplicate.id = 4
+        assert agent_turn(mut s, duplicate)?[0].status == 409
+        let pending = as_object(agent_turn(mut s, media_request())?[0].body)
+        assert text_field(pending, "status") == "pending" && !has_field(pending, "uploadUrl")
+        let stream = agent_turn(mut s, get)?
+        assert stream.len() == 1 && stream[0].action == "stream" && stream[0].id == get.id
+        assert stream[0].peer == put.id && stream[0].body == put.length
+        let second = get.clone()
+        second.id = 5
+        assert agent_turn(mut s, second)?[0].status == 409
+        let done = agent_turn(mut s, Request { id: 0, kind: "complete", peer: put.id })?
+        assert done.len() == 1 && done[0].id == put.id && done[0].status == 204
+        assert agent_turn(mut s, get)?[0].status == 404 && agent_turn(mut s, put)?[0].status == 404
+        assert agent_turn(mut s, agent_result(6, "media", "ok"))?[0].status == 204
+        let replay = as_object(agent_turn(mut s, media_request())?[0].body)
+        assert text_field(replay, "status") == "ok" && text_field(replay, "asset") == asset
+        assert !has_field(replay, "uploadUrl")
+    }
+}
+
+test "Relay rejects malformed and oversized portrait or preview uploads and releases a waiting download" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        let cases: Vec<(str, bool, bool, str, i64)> = [
+            ("", false, false, "", 411), ("0", false, false, "", 400), ("x", false, false, "", 400),
+            ("${streak.core.PORTRAIT_BYTES + 1}", false, false, "", 413),
+            ("${streak.core.PREVIEW_BYTES + 1}", true, false, "", 413),
+            ("12", false, true, "", 415), ("12", false, false, "gzip", 415)
+        ]
+        for (size, preview, chunked, encoding, status) in cases {
+            let s = active_agent()
+            let (put, get) = open_transfer(mut s, preview)?
+            put.length = size.clone()
+            put.chunked = chunked
+            put.encoding = encoding.clone()
+            assert agent_turn(mut s, get)?.is_empty()
+            let rejected = agent_turn(mut s, put)?
+            assert rejected.len() == 2 && rejected[0].id == get.id && rejected[0].action == "abort"
+            assert rejected[1].id == put.id && rejected[1].status == status
+            assert agent_turn(mut s, put)?[0].status == 404 && agent_turn(mut s, get)?[0].status == 404
+        }
+    }
+}
+
+test "Relay aborting either preview peer invalidates both tickets and prevents stale completion" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        for peer in [2u64, 3u64] {
+            let s = active_agent()
+            let (put, get) = open_transfer(mut s, true)?
+            assert agent_turn(mut s, get)?.is_empty()
+            let pending = as_object(agent_turn(mut s, media_request(true))?[0].body)
+            assert text_field(pending, "status") == "pending" && !has_field(pending, "downloadUrl")
+            let stream = agent_turn(mut s, put)?
+            assert stream[0].id == get.id && stream[0].action == "stream" && stream[0].peer == put.id
+            let closed = agent_turn(mut s, Request { id: 0, kind: "cancel", peer })?
+            assert closed.len() == 2 && closed[0].id == get.id && closed[0].action == "abort"
+            assert closed[0].peer == put.id && closed[1].id == put.id && closed[1].status == 410
+            assert agent_turn(mut s, Request { id: 0, kind: "complete", peer: put.id })?.is_empty()
+            assert agent_turn(mut s, agent_result(4, "media", "failed"))?[0].status == 204
+            let replay = as_object(agent_turn(mut s, media_request(true))?[0].body)
+            assert text_field(replay, "status") == "failed" && !has_field(replay, "downloadUrl")
+            assert agent_turn(mut s, get)?[0].status == 404 && agent_turn(mut s, put)?[0].status == 404
+        }
+    }
+}
+
+test "Relay transfer expiry releases the sender, allows acknowledgement grace and ignores late success" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        let s = active_agent()
+        let (put, get) = open_transfer(mut s)?
+        assert agent_turn(mut s, put)?.is_empty()
+        let expires = 100 + streak.core.TRANSFER_MS
+        let tick = Request { id: 0, kind: "tick" }
+        assert agent_turn(mut s, tick, expires - 1)?.is_empty()
+        let expired = agent_turn(mut s, get, expires)?
+        assert expired.len() == 2 && expired[0].id == put.id && expired[0].status == 410 && expired[1].status == 404
+        let grace = agent_turn(mut s, media_request(), expires + 4_999)?
+        assert text_field(as_object(grace[0].body), "status") == "pending"
+        let timeout = agent_turn(mut s, media_request(), expires + 5_000)?
+        assert text_field(as_object(timeout[0].body), "status") == "failed"
+        assert agent_turn(mut s, agent_result(5, "media", "ok"), expires + 5_001)?[0].status == 204
+        let late = agent_turn(mut s, media_request(), expires + 5_002)?
+        assert late[0].body == timeout[0].body && s.relay.devices[0].assets.is_empty()
+        assert agent_turn(mut s, agent_phone(6), expires + 5_003)?.is_empty()
+    }
+}
+
+test "Relay cannot confirm an unmatched, aborted or expired portrait or preview" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        for preview in [false, true] {
+            for reason in ["unmatched", "aborted", "expired"] {
+                let s = active_agent()
+                let (put, get) = open_transfer(mut s, preview)?
+                assert agent_turn(mut s, put)?.is_empty()
+                if reason == "unmatched" {
+                    assert agent_turn(mut s, Request { id: 0, kind: "complete", peer: put.id })?.is_empty()
+                }
+                if reason == "aborted" {
+                    assert agent_turn(mut s, get)?[0].action == "stream"
+                    let _ = agent_turn(mut s, Request { id: 0, kind: "cancel", peer: get.id })?
+                }
+                let now = if reason == "expired" { 100 + streak.core.TRANSFER_MS } else { 100i64 }
+                let ack = agent_turn(mut s, agent_result(4, "media", "ok"), now)?
+                assert ack[ack.len() - 1].id == 4 && ack[ack.len() - 1].status == 204
+                let replay = as_object(agent_turn(mut s, media_request(preview), now)?[0].body)
+                assert text_field(replay, "status") == "failed"
+                assert s.relay.devices[0].assets.is_empty()
+                assert agent_turn(mut s, get, now)?[0].status == 404
+                assert agent_turn(mut s, agent_phone(5), now)?.is_empty()
+            }
+        }
+    }
+}
+
+test "Relay allows a completed stream to be acknowledged during grace, exactly once" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        for preview in [false, true] {
+            let s = active_agent()
+            let (put, get) = open_transfer(mut s, preview)?
+            assert agent_turn(mut s, get)?.is_empty()
+            assert agent_turn(mut s, put)?[0].action == "stream"
+            let expires = 100 + streak.core.TRANSFER_MS
+            let done = agent_turn(mut s, Request { id: 0, kind: "complete", peer: put.id }, expires - 1)?
+            assert done.len() == 1 && done[0].id == put.id && done[0].status == 204
+            assert agent_turn(mut s, agent_result(4, "media", "ok"), expires + 4_999)?[0].status == 204
+            let replay = agent_turn(mut s, media_request(preview), expires + 5_000)?
+            assert text_field(as_object(replay[0].body), "status") == "ok"
+            assert agent_turn(mut s, agent_result(5, "media", "ok"), expires + 6_000)?[0].status == 204
+            assert agent_turn(mut s, media_request(preview), expires + 6_001)?[0].body == replay[0].body
+            assert s.relay.devices[0].assets.len() == (if preview { 0u64 } else { 1u64 })
+        }
+    }
+}

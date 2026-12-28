@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
+case "$#:${1-}" in
+    0:) prefix="$root/target/blood/linux/desktop" ;;
+    2:--prefix) prefix=$(realpath -m -- "$2") ;;
+    1:--prefix=*) prefix=$(realpath -m -- "${1#*=}") ;;
+    *) echo "Usage: $0 [--prefix DIR]" >&2; exit 2 ;;
+esac
+wgpu=$(realpath -m -- "${WGPU_PREFIX:-/usr/local}")
+for path in include/webgpu/wgpu.h include/webgpu/webgpu.h lib/libwgpu_native.so; do
+    if [[ ! -f $wgpu/$path ]]; then
+        echo "Set WGPU_PREFIX to an unpacked wgpu-native v29 release. Missing $wgpu/$path" >&2
+        exit 1
+    fi
+done
+
+# Blood's ui package validates headers and libraries under /usr/local.
+sdk=()
+if [[ $wgpu != /usr/local ]]; then
+    sdk=(bwrap --dev-bind / / --ro-bind "$wgpu/include" /usr/local/include
+         --ro-bind "$wgpu/lib" /usr/local/lib --)
+fi
+cd "$root"
+blood pkg fetch --frozen
+blood run streak.assets.main --frozen
+name=anki-streak-blood
+lib="$prefix/lib/$name"
+mkdir -p "$lib" "$prefix/bin"
+BLOOD_CC="$root/blood/linux/wgpu-cc.sh" "${sdk[@]}" blood build streak.app.main --frozen -o "$lib/$name"
+install -m644 "$wgpu/lib/libwgpu_native.so" "$lib/"
+cp -R target/blood/art "$lib/"
+install -Dm644 assets/app-icon.png "$prefix/share/icons/hicolor/1024x1024/apps/$name.png"
+install -Dm644 "blood/linux/$name.desktop" "$prefix/share/applications/$name.desktop"
+link="../lib/$name/$name"
+exe="$prefix/bin/$name"
+[[ $(readlink "$exe") == "$link" ]] || ln -sT "$link" "$exe"
+printf '%s\n' "$exe"

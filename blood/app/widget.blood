@@ -1,0 +1,223 @@
+namespace streak.app
+
+extern service WidgetLayer {
+    fn capture(opening: u64) -> u64 = "streak_layer_capture"
+    fn clear() = "streak_layer_clear"
+    fn place(x: i32, y: i32, w: u32, h: u32, resize: u64) = "streak_layer_place"
+    fn mark() = "streak_layer_mark"
+    fn applied() -> u64 = "streak_layer_applied"
+}
+
+@derive(Copy, Eq)
+struct Placement {
+    x: i64 = 0
+    y: i64 = 0
+    w: i64 = 0
+    h: i64 = 0
+}
+
+@derive(Copy)
+enum Gesture { None, Open, Place(Placement), Remap, Close }
+
+struct Widget {
+    surface: Surface = Surface { scene: ui.Scene.open_in<streak.Msg>(2, 128, 380.0, 165.0) }
+    placement: Placement = Placement {}
+    previous: Placement = Placement {}
+    presented: u64 = 1
+    viewport: Placement = Placement {}
+    hover: bool = false
+    drag: Option<Drag> = .None
+}
+
+fn Widget.close(mut w: Widget) needs { ui.WindowHost, WidgetLayer } {
+    WidgetLayer.clear()
+    w.presented = 1
+    w.viewport = Placement {}
+    w.drag = .None
+    w.hover = false
+    w.surface.window.close()
+    w.placement = Placement {}
+}
+
+fn Widget.sync(mut w: Widget, prefs: streak.Prefs, art: str) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost, ui.WaylandHost, WidgetLayer }
+{
+    if !prefs.pinned {
+        if w.surface.window.is_open() { w.close() }
+        return true
+    }
+    if w.surface.window.is_open() { return true }
+    // Ask for the output's logical work area before mapping the first buffer.
+    // wl_output's integer scale is insufficient on fractional-scale screens.
+    let _ = WidgetLayer.capture(1)
+    w.surface.window = ui.Window.open_layer(1.0, 1.0, "anki-streak-blood-widget", .Dark,
+        .FloatingPanel { focus: .NoKey },
+        ui.WaylandOptions {
+            layer: .Some(.Bottom), keyboard: .None, exclusive_zone: 0
+            top: .Some(0), left: .Some(0), right: .Some(0), bottom: .Some(0)
+        })
+    if WidgetLayer.capture(0) == 0 || !w.surface.window.uses_layer_shell() {
+        w.close()
+        std.sys.Stdio.eprintln("Anki Streak needs Wayland layer-shell to pin a desktop widget.")
+        return false
+    }
+    let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 8]
+    let n = w.surface.window.poll(0, mut events[0..8])
+    for i in 0..n {
+        let e = events[i]
+        if e.kind == ui.engine.EV_RESIZE {
+            w.viewport = Placement { w: e.a.to_i64() / 16, h: e.b.to_i64() / 16 }
+        }
+    }
+    if w.viewport.w <= 40 || w.viewport.h <= 40 {
+        w.close()
+        std.sys.Stdio.eprintln("Wayland did not supply the widget work area.")
+        return false
+    }
+    w.surface.load_art(art)
+    w.surface.scene = ui.Scene.open_in<streak.Msg>(2, 128, 1.0, 1.0)
+    true
+}
+
+fn fit(prefs: streak.Prefs, bounds: Placement) -> Placement {
+    let (width, height) = streak.widget_size(prefs)
+    let w = std.num.min<i64>(width, bounds.w - 40)
+    let h = std.num.min<i64>(height, bounds.h - 40)
+    let right = bounds.w - w - 20
+    Placement {
+        x: if prefs.left < 0 { right } else { std.num.min<i64>(prefs.left, right) }
+        y: std.num.min<i64>(prefs.top, bounds.h - h - 20)
+        w, h
+    }
+}
+
+struct Drag {
+    origin: Placement
+    active: bool = false
+    start_x: i64
+    start_y: i64
+    dx: i64 = 0
+    dy: i64 = 0
+    side_x: i64 = 0
+    side_y: i64 = 0
+}
+
+// Wayland sends surface-local coordinates. Input queued while waiting for a
+// resized frame belongs to the old origin until the compositor accepts it.
+fn Drag.motion(d: Drag, current: Placement, previous: Placement, applied: u64,
+    time: u64, x: i64, y: i64) -> Drag {
+    let at = if applied == 0 || time < applied { previous } else { current }
+    let dx = x + at.x - d.origin.x - d.start_x
+    let dy = y + at.y - d.origin.y - d.start_y
+    let active = d.active || dx <= -4 || dx >= 4 || dy <= -4 || dy >= 4
+    Drag { dx, dy, active, ..d }
+}
+
+fn edge(n: i64, size: i64) -> i64 {
+    if n < 26 { -1 } else if n >= size - 26 { 1 } else { 0 }
+}
+
+fn press(x: i64, y: i64, p: Placement) -> Drag {
+    let a = edge(x, p.w)
+    let b = edge(y, p.h)
+    if a != 0 && b != 0 { return Drag { origin: p, start_x: x, start_y: y, side_x: a, side_y: b } }
+    Drag { origin: p, start_x: x, start_y: y }
+}
+
+fn axis(pos: i64, length: i64, delta: i64, side: i64, limit: i64, minimum: i64) -> (i64, i64) {
+    let end = limit - 20
+    let size = std.num.min<i64>(length, end - 20)
+    // Moving an imported widget must not enlarge it to the resize minimum.
+    let smallest = std.num.min<i64>(minimum, size)
+    let start = std.num.clamp<i64>(pos, 20, end - size)
+    if side == 0 {
+        let n = start + delta
+        let snap = if n <= 36 { 20 } else if n >= end - size - 16 { end - size } else { n }
+        (snap, size)
+    } else if side < 0 {
+        let n = std.num.clamp<i64>(size - delta, smallest, std.num.min<i64>(streak.MAX_WIDGET_SIDE, start + size - 20))
+        (start + size - n, n)
+    } else {
+        (start, std.num.clamp<i64>(size + delta, smallest, std.num.min<i64>(streak.MAX_WIDGET_SIDE, end - start)))
+    }
+}
+
+fn Drag.location(d: Drag, bounds: Placement, tall: bool) -> Placement {
+    let p = d.origin
+    let (x, w) = axis(p.x, p.w, d.dx, d.side_x, bounds.w, 304)
+    let (y, h) = axis(p.y, p.h, d.dy, d.side_y, bounds.h, if tall { 180 } else { 132 })
+    Placement { x, y, w, h }
+}
+
+fn Widget.dragging(w: Widget) -> bool { w.drag is .Some(_) }
+
+fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str) needs { std.sys.Fs, ui.WindowHost, WidgetLayer } {
+    let p = fit(model.prefs, w.viewport)
+    if w.drag is .Some(d) && d.active && !model.prefs.positionLocked {
+        p = d.location(w.viewport, model.prefs.tall)
+    }
+    let changed = w.presented != 0 && w.placement != p
+    if changed {
+        w.previous = w.placement
+        let resized = w.placement.w != p.w || w.placement.h != p.h
+        if resized {
+            w.surface.window.set_logical_size(p.w.to_u32(), p.h.to_u32())
+            w.surface.scene.input(mut model, .Resize { width: p.w.to_f32(), height: p.h.to_f32() })
+            w.surface.scene.invalidate()
+        }
+        WidgetLayer.place(p.x.to_i32(), p.y.to_i32(), p.w.to_u32(), p.h.to_u32(), if resized { 1 } else { 0 })
+        w.placement = p
+    }
+    model.widget_handles = (w.hover || w.dragging()) && !model.prefs.positionLocked
+    w.surface.bind(mut model, config)
+    w.surface.frame(model)
+    if changed && w.dragging() && (w.previous.x != p.x || w.previous.y != p.y) {
+        WidgetLayer.mark()
+        w.presented = 0
+    }
+    model.widget_handles = false
+}
+
+fn Widget.poll(mut w: Widget, wait: u64, mut events: [ui.engine.HostEvent], mut model: streak.Model) -> Gesture
+    needs { ui.WindowHost, WidgetLayer }
+{
+    let n = w.surface.window.poll_window(wait, mut events, mut w.surface.scene, ui.OutlineText {})
+    if w.presented == 0 { w.presented = WidgetLayer.applied() }
+    for i in 0..n {
+        let event = events[i]
+        if event.kind == ui.engine.EV_QUIT { return .Close }
+        if event.kind == ui.EV_HIDDEN { return .Remap }
+        if event.kind == ui.engine.EV_BLUR { w.drag = .None }
+        if event.kind == ui.engine.EV_RESIZE || event.kind == ui.engine.EV_TICK {
+            let _ = w.surface.window.route_event(event, mut w.surface.scene, mut model)
+        }
+        let x = event.a.to_i64() / 16
+        let y = event.b.to_i64() / 16
+        if event.kind == ui.engine.EV_DOWN && w.placement.w > 0 && ui.engine.button_from_mods(event.mods) is .Left {
+            w.drag = .Some(press(x, y, w.placement))
+        }
+        if event.kind == ui.engine.EV_MOVE {
+            let inside = x >= 0 && y >= 0 && x < w.placement.w && y < w.placement.h
+            if inside != w.hover {
+                w.hover = inside
+                w.surface.scene.invalidate()
+            }
+            let corner = press(x, y, w.placement).side_x != 0 && !model.prefs.positionLocked
+            let _ = w.surface.window.set_cursor(if corner { .ResizeEW } else { .Pointer })
+        }
+        if w.drag is .Some(d) {
+            if event.kind == ui.engine.EV_MOVE {
+                w.drag = .Some(d.motion(w.placement, w.previous, w.presented, event.t_ns, x, y))
+            }
+            if event.kind == ui.engine.EV_UP && ui.engine.button_from_mods(event.mods) is .Left {
+                let action = if !d.active { Gesture.Open }
+                    else if model.prefs.positionLocked { Gesture.None }
+                    else { Gesture.Place(d.location(w.viewport, model.prefs.tall)) }
+                w.drag = .None
+                w.surface.scene.invalidate()
+                return action
+            }
+        }
+    }
+    .None
+}

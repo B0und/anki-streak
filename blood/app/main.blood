@@ -1,0 +1,426 @@
+namespace streak.app
+
+const WIDTH: f32 = 830.0
+const HEIGHT: f32 = 635.0
+
+struct Surface {
+    window: ui.Window = ui.Window.headless(.Dark)
+    scene: ui.Scene<streak.Msg>
+    images: Vec<Texture> = []
+    active: bool = false
+}
+
+fn Surface.frame(mut surface: Surface, model: streak.Model) needs { ui.WindowHost } {
+    let kind = surface.scene.step_host(model, mut surface.window)
+    let active = surface.scene.wants_frame_now()
+    if !(kind is .Idle) || surface.window.has_pending_submit() || surface.active != active {
+        let _ = surface.window.present(mut surface.scene, kind, active)
+    }
+    surface.active = active
+}
+
+// The native renderer can ellipsize text even when the accessibility label
+// is complete. Check the original single line on headless widget captures.
+fn Surface.widget_fits(surface: Surface) -> bool needs { ui.WindowHost, std.sys.Stdio } {
+    let host = ui.engine.HostText { handle: surface.window.host_handle() }
+    let bounds = surface.scene.vp()
+    let fb = surface.window.core.fb
+    let bytes = if fb.text.len() > 0 { fb.text } else { surface.scene.slab.v.decl.bytes }
+    for i in 0..fb.runs.len() {
+        let run = fb.runs[i]
+        let font = ui.Font { size_pt: run.size_milli.to_f32() / 64.0, face: run.face, explicit_face: true }
+        let line = host.line(font, bytes, run.byte_off, run.byte_len)
+        let rect = std.simd.f32x4.to_array(run.rect)
+        // The large count uses cap height. Labels need ascenders and descenders.
+        let count = i == 0 && run.face == ui.FACE_USER + 1u8
+        let height = if count { line.cap } else { line.h }
+        if line.w > rect[2] + 0.5 || height > rect[3] + 0.5 || rect[0] < -0.5 || rect[1] < -0.5
+            || rect[0] + rect[2] > bounds.w + 0.5 || rect[1] + rect[3] > bounds.h + 0.5 {
+            let at = run.byte_off.to_u64()
+            let text = std.text.from_utf8_slice(bytes[at..(at + run.byte_len.to_u64())]) ?? ""
+            std.sys.Stdio.eprintln("Clipped widget text '$text' needs ${line.w}×$height in ${rect[2]}×${rect[3]} at ${rect[0]},${rect[1]} on ${bounds.w}×${bounds.h}")
+            return false
+        }
+    }
+    true
+}
+
+struct Desktop {
+    model: streak.Model = streak.create(.Linux)
+    main: Surface = Surface { scene: ui.Scene.open_in<streak.Msg>(1, 512, WIDTH, HEIGHT) }
+    widget: Widget = Widget {}
+    config: str
+    art: str
+    dark: bool
+    ru: bool
+    blurred: bool = false
+    collection: Collection = Collection {}
+    pending: u64 = 0
+}
+
+@derive(std.Json)
+struct Event {
+    event: str
+    op: str = ""
+    clock: streak.Clock = streak.Clock {}
+    settings: str = ""
+    legacy: str = ""
+    account: bool = false
+    social: bool = true
+    images: bool = false
+    origin: str = ""
+    background: bool = false
+    ru: bool = false
+    dark: bool = false
+    id: u64 = 0
+    body: str = ""
+    error: str = ""
+    status: u16 = 0
+}
+
+fn Desktop.dispatch(mut d: Desktop, msg: streak.Msg) {
+    ui.dispatch(mut d.main.scene, mut d.model, msg)
+    d.widget.surface.scene.invalidate()
+}
+
+fn Desktop.send(mut d: Desktop, move event: Event) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    event.clock = study_clock()
+    event.ru = d.ru
+    event.dark = d.dark
+    d.dispatch(.Host(std.json.encode(event)))
+}
+
+fn Desktop.show(mut d: Desktop) -> bool needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
+    if d.main.window.is_open() {
+        d.main.window.set_visible(true)
+        return true
+    }
+    let (w, h) = streak.widget_size(d.model.prefs)
+    let width = if d.model.widget_only { w.to_f32() } else { WIDTH }
+    let height = if d.model.widget_only { h.to_f32() } else { HEIGHT }
+    d.main.window = ui.Window.open(width, height, "anki-streak-blood", if d.dark { .Dark } else { .Light },
+        if d.model.widget_only { .Standard {} } else { .Standard { min_w_pt: 320.0, min_h_pt: 360.0 } })
+    if !d.main.window.is_open() { return false }
+    let _ = d.main.window.set_title("Anki Streak")
+    d.blurred = false
+    d.main.load_art(d.art)
+    d.main.bind(mut d.model, d.config)
+    d.main.scene.input(mut d.model, .Resize { width, height })
+    d.main.scene.invalidate()
+    true
+}
+
+// Preserve Blood's native IME, clipboard and focus routing while observing
+// focus transitions in the same event batch. A fresh buffer has zero at its
+// first unused slot, distinct from every native HostEvent kind.
+fn Desktop.poll(mut d: Desktop, wait: u64) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, ui.WindowHost } {
+    let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 64]
+    if !d.main.window.poll_inputs(wait, mut events[0..64], mut d.main.scene, mut d.model, ui.OutlineText {}) {
+        return false
+    }
+    for e in events {
+        if e.kind == 0 { break }
+        if e.kind == ui.engine.EV_BLUR { d.blurred = true }
+        if e.kind == ui.engine.EV_FOCUS && d.blurred {
+            d.blurred = false
+            d.send(Event { event: "resume" })
+        }
+    }
+    true
+}
+
+fn Desktop.pause(mut d: Desktop, epoch: std.sync.Atomic<u64>, media: MediaQueue) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    media.cancel()
+    // Cancel sign-in before asking the shared app to issue its final session close.
+    let _ = epoch.fetch_add(1, .AcqRel)
+    d.send(Event { event: "pause" })
+}
+
+fn Desktop.reply(mut d: Desktop, move result: ResultBody) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    if result.id == 0 {
+        if !result.error.is_empty() {
+            d.send(Event { event: "actionError", op: result.op })
+            return
+        }
+        if result.body.is_empty() || d.dark == (result.body == "dark") { return }
+        d.dark = result.body == "dark"
+        d.send(Event { event: "environment" })
+        return
+    }
+    d.send(Event { event: "reply", id: result.id, body: result.body, error: result.error, status: result.status })
+}
+
+fn Desktop.drain(mut d: Desktop, jobs: std.sync.Channel<streak.Request>, social: std.sync.Channel<Operation>, epoch: std.sync.Atomic<u64>, media: MediaQueue)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, SampleFrame, ui.WindowHost }
+{
+    loop {
+        let requests = streak.take_requests(mut d.model)
+        if requests.is_empty() { break }
+        for r in requests {
+            if r.op == "save" {
+                let saved = write(std.path.join(d.config, "desktop-blood.json"), r.body, r.id != 0)
+                if r.id != 0 {
+                    d.reply(if saved { ResultBody { id: r.id, status: 200 } } else {
+                        ResultBody { id: r.id, error: "storageError" }
+                    })
+                } else if !saved {
+                    d.send(Event { event: "storageError" })
+                }
+                d.widget.surface.scene.invalidate()
+            } else if r.op == "anki" || (r.op == "open" && r.body == "anki") {
+                let _ = jobs.try_send(r.clone())
+                d.pending += 1
+            } else if r.op == "revision" {
+                d.collection.observe(r.body)
+                let revision = d.collection.revision.clone()
+                d.reply(ResultBody { id: r.id, body: revision })
+            } else if r.op == "dropMedia" {
+                media.cancel()
+            } else if r.op == "media" {
+                let generation = media.epoch.load(.Acquire)
+                let sample = capture_sample(d.art, d.config, r.body)
+                let job = Operation { request: r.clone(), sample: sample.clone(), generation }
+                if media.jobs.try_send(move job).is_ok() {
+                    d.pending += 1
+                } else {
+                    if !sample.is_empty() { std.sys.Fs.remove_tree(sample) ?? () }
+                    d.reply(ResultBody { id: r.id, error: "unavailable" })
+                }
+            } else if r.op == "api" || r.op == "credential" || r.op == "clear" {
+                if r.op == "clear" {
+                    media.cancel()
+                    let _ = epoch.fetch_add(1, .AcqRel)
+                }
+                let _ = social.try_send(Operation { request: r.clone(), generation: epoch.load(.Acquire) })
+                d.pending += 1
+            } else if r.op == "share" || r.op == "copy" {
+                if !d.main.window.clipboard_write(r.body) { d.send(Event { event: "actionError", op: r.op.clone() }) }
+            } else if r.op == "notify" {
+                if jobs.try_send(r.clone()).is_ok() { d.pending += 1 }
+                else { d.reply(ResultBody { id: r.id, body: "blocked" }) }
+            } else if r.id != 0 {
+                d.reply(ResultBody { id: r.id, error: "unsupported" })
+            }
+        }
+    }
+}
+
+fn command() -> str needs { std.sys.Env } {
+    if has_flag("--quit") { return "quit" }
+    if has_flag("--unpin") { return "unpin" }
+    if has_flag("--background") { return "background" }
+    if has_flag("--widget") { return "widget" }
+    "show"
+}
+
+fn launch(mut d: Desktop, action: str) -> bool
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost }
+{
+    if action == "quit" { return false }
+    if action == "show" {
+        d.model.widget_only = false
+        if !d.show() { return false }
+        d.send(Event { event: "resume" })
+    } else if (action == "widget" && !d.model.prefs.pinned) || (action == "unpin" && d.model.prefs.pinned) {
+        d.dispatch(.Pin)
+    }
+    true
+}
+
+fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.Request>,
+    results: std.sync.Channel<ResultBody>, social: std.sync.Channel<Operation>, epoch: std.sync.Atomic<u64>, media: MediaQueue) -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, SampleFrame, ui.WindowHost, ui.WaylandHost, WidgetLayer }
+{
+    let headless = has_flag("--headless-render")
+    let widget_only = headless && action == "widget"
+    let command_path = std.path.join(dir, ".blood-command")
+    let d = Desktop { config: dir.clone(), art: art_dir(), dark: false, ru: russian() }
+    defer d.main.window.close()
+    defer d.widget.close()
+    defer {
+        if !headless && d.main.window.is_open() {
+            d.pause(epoch, media)
+            d.drain(jobs, social, epoch, media)
+        }
+    }
+    start.background = !headless && action != "show"
+    start.social = !headless
+    start.images = !headless && std.sys.which("curl", .BinaryOnly).is_some()
+    start.settings = std.sys.Fs.read_text(std.path.join(dir, "desktop-blood.json")) ?? ""
+    start.legacy = std.sys.Fs.read_text(std.path.join(dir, "desktop.json")) ?? ""
+    if !start.legacy.is_empty() { start.settings = streak.import_linux(start.legacy, dir, start.settings) }
+    d.send(move start)
+    // Rendering a card is a view choice, never a request to change startup preferences.
+    d.model.widget_only = widget_only || (!headless && action != "show")
+    if action == "background" && !d.model.prefs.pinned { return 0 }
+    if action == "show" || headless {
+        if !d.show() { return 1 }
+    } else if !launch(mut d, action) { return 0 }
+    let _ = jobs.try_send(streak.Request { op: "appearance" })
+    d.pending += 1
+    let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 64]
+    let now = std.sys.Clock.now()
+    let check = now
+    let next_tick = now + 15_000_000_000
+    let next_theme = now + 60_000_000_000
+    loop {
+        if !headless {
+            let time = ui.WindowHost.now_ns()
+            d.main.scene.rebase_clock(time)
+            d.main.scene.input(mut d.model, .Tick { now_ns: time })
+        }
+        while results.try_recv() is .Ok(response) {
+            d.pending -= 1
+            d.reply(move response)
+        }
+        d.drain(jobs, social, epoch, media)
+        // The native renderer consumes scripted frames without waiting for wall
+        // time. Drain initial requests before its first offscreen frame.
+        if headless && d.pending > 0 {
+            let response = results.recv() catch { std.sync.ChannelClosed {} => return 1 }
+            d.pending -= 1
+            d.reply(move response)
+            continue
+        }
+        // A static picker capture must precede the headless host's scripted
+        // Tab and Space events, which would navigate back to Today.
+        if headless && action == "show" && has_flag("--characters") {
+            d.dispatch(.Go(.Characters))
+            d.main.bind(mut d.model, d.config)
+            d.main.frame(d.model)
+            break
+        }
+        if !headless && !d.widget.sync(d.model.prefs, d.art) {
+            if !d.main.window.is_open() { return 1 }
+            d.dispatch(.Pin)
+            continue
+        }
+        if !d.main.window.is_open() && !d.widget.surface.window.is_open() { break }
+        let both = d.widget.surface.window.is_open() && d.main.window.is_open()
+        let wait = if d.widget.dragging() || d.widget.presented == 0 { 8u64 } else if d.pending > 0 || both { 32u64 } else { 200u64 }
+        if d.main.scene.next_deadline_ns() is .Some(deadline_ns) && !headless {
+            wait = ui.Wakeup.wait_ms(.At { deadline_ns }, ui.WindowHost.now_ns(), wait)
+        }
+        if d.main.window.is_open() {
+            if !d.poll(wait) {
+                d.main.window.close()
+                d.main.scene.input(mut d.model, .Cancel)
+                if !headless { d.pause(epoch, media) }
+                d.model.widget_only = true
+            } else {
+                d.main.bind(mut d.model, d.config)
+                if widget_only { let _ = SampleFrame.transparent(d.main.window.host_handle()) }
+                d.main.frame(d.model)
+                if widget_only && !d.main.widget_fits() { return 1 }
+            }
+        }
+        if d.widget.surface.window.is_open() {
+            let delay = if d.main.window.is_open() { 0u64 } else { wait }
+            d.model.widget_only = true
+            match d.widget.poll(delay, mut events[0..64], mut d.model) {
+                .None => {}
+                .Open => {
+                    d.model.widget_only = false
+                    let _ = launch(mut d, "show")
+                    d.model.widget_only = true
+                }
+                .Place(p) => d.dispatch(.Place(p.x, p.y, p.w, p.h))
+                .Remap => {
+                    d.widget.close()
+                    d.model.widget_only = !d.main.window.is_open()
+                    continue
+                }
+                .Close => return 1
+            }
+            d.widget.draw(mut d.model, d.config)
+            d.model.widget_only = !d.main.window.is_open()
+            set_images(mut d.model, d.main.images)
+        }
+        now = std.sys.Clock.now()
+        if now >= check && !headless {
+            check = now + 250_000_000
+            if std.sys.Fs.exists(command_path) ?? false {
+                let next = std.sys.Fs.read_text(command_path) ?? ""
+                std.sys.Fs.remove(command_path) ?? ()
+                if !launch(mut d, next) { break }
+            }
+            if d.collection.changed() { d.send(Event { event: "changed" }) }
+        }
+        if now >= next_tick {
+            d.send(Event { event: "tick" })
+            next_tick = now + 15_000_000_000
+        }
+        if now >= next_theme {
+            let _ = jobs.try_send(streak.Request { op: "appearance" })
+            d.pending += 1
+            next_theme = now + 60_000_000_000
+        }
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide {
+        ui.WindowHost, ui.WaylandHost, WidgetLayer, SampleFrame, std.sys.Host, std.tasks.PoolTasks,
+        http.DnsLookup,
+        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
+    } {
+        let dir = config_dir()
+        std.sys.Fs.make_dir_all(dir) catch { _ => {
+            std.sys.Stdio.eprintln("Anki Streak cannot create $dir")
+            return 1
+        } }
+        let action = command()
+        let marker = std.path.join(dir, ".blood-command")
+        let lock = std.sys.Fs.try_lock_path(std.path.join(dir, "desktop-blood")) catch { _ => {
+            std.sys.Stdio.eprintln("Anki Streak cannot lock the configuration directory $dir")
+            return 1
+        } }
+        let .Some(guard) = move lock else {
+            if has_flag("--headless-render") { return 1 }
+            if action == "background" || write(marker, action) { return 0 }
+            return 1
+        }
+        defer std.sys.Fs.Lock.release(move guard)
+        std.sys.Fs.remove(marker) ?? ()
+        if action == "quit" { return 0 }
+        let url = std.sys.Env.var("ANKI_STREAK_ANKICONNECT") ?? "http://127.0.0.1:8765/"
+        let jobs = std.sync.Channel.new<streak.Request>(0)
+        defer std.sync.Channel.release(move jobs)
+        let results = std.sync.Channel.new<ResultBody>(0)
+        defer std.sync.Channel.release(move results)
+        let social = std.sync.Channel.new<Operation>(0)
+        defer std.sync.Channel.release(move social)
+        let media = MediaQueue { jobs: std.sync.Channel.new<Operation>(0), epoch: std.sync.Atomic.new(0u64) }
+        defer std.sync.Channel.release(move media.jobs)
+        let polls = std.sync.Channel.new<Poll>(0)
+        defer std.sync.Channel.release(move polls)
+        let epoch = std.sync.Atomic.new(0u64)
+        let poll_epoch = std.sync.Atomic.new(0u64)
+        let fixture = (std.sys.Env.var("ANKI_STREAK_DESKTOP_FIXTURE") ?? "") == "1"
+        let port = std.num.parse_u16(std.sys.Env.var("FRIENDS_E2E_PORT") ?? "8787") ?? 8787
+        let origin = if fixture { "http://127.0.0.1:$port" } else { "https://192.145.45.73" }
+        let memory_only = fixture || has_flag("--headless-render")
+        let ready = std.sync.Channel.new<bool>(1)
+        defer std.sync.Channel.release(move ready)
+        scope {
+            let thread = fork { worker(url, jobs, results) }
+            let api = fork { social_worker(memory_only, origin, ready, social, polls, results, epoch, poll_epoch) }
+            let poll = fork { poll_worker(polls, results, poll_epoch) }
+            let images = fork { media_worker(media, results, origin, dir) }
+            let start = Event { event: "start", account: ready.recv() ?? false, origin: origin.clone() }
+            let code = run(dir, action, move start, jobs, results, social, epoch, media)
+            media.cancel()
+            media.jobs.close()
+            let _ = poll_epoch.fetch_add(1, .AcqRel)
+            jobs.close()
+            social.close()
+            polls.close()
+            std.tasks.Task.join_ok(move api)
+            std.tasks.Task.join_ok(move poll)
+            std.tasks.Task.join_ok(move images)
+            std.tasks.Task.join_ok(move thread)
+            code
+        }
+    }
+}

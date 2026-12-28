@@ -1,0 +1,189 @@
+namespace streak.server
+
+// The account adapter creates user and session first. Keep the existing table
+// and column names so upgraded installations retain friendships and reports.
+fn init_friends() needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("""
+        PRAGMA foreign_keys = ON;
+        CREATE TABLE IF NOT EXISTS profile (
+            id TEXT PRIMARY KEY NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+            name TEXT NOT NULL, sharing INTEGER NOT NULL CHECK (sharing IN (0, 1)),
+            streak INTEGER, observedAt INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS friendship (
+            firstId TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
+            secondId TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
+            PRIMARY KEY (firstId, secondId), CHECK (firstId < secondId)
+        );
+        CREATE INDEX IF NOT EXISTS friendship_second ON friendship(secondId);
+        CREATE TABLE IF NOT EXISTS friend_invite (
+            codeHash TEXT PRIMARY KEY NOT NULL, expiresAt INTEGER NOT NULL,
+            issuer TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
+            redeemedBy TEXT REFERENCES profile(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS google_challenge (
+            nonceHash TEXT PRIMARY KEY NOT NULL, expiresAt INTEGER NOT NULL
+        );
+    """)?
+}
+
+@derive(std.Json, Copy, Eq)
+struct FriendReport {
+    streak: i64
+    observedAt: i64
+}
+
+@derive(std.Json)
+struct OwnProfile {
+    name: str
+    sharing: bool
+    report: Option<FriendReport>
+}
+
+@derive(std.Json)
+struct FriendProfile {
+    id: str
+    name: str
+    report: Option<FriendReport>
+}
+
+@derive(std.Json)
+struct FriendsBoard {
+    asOf: i64
+    me: Option<OwnProfile> = .None
+    friends: Vec<FriendProfile> = []
+}
+
+@derive(sql.Row)
+priv struct ProfileRow {
+    id: str
+    name: str
+    sharing: bool
+    streak: Option<i64>
+    observedAt: Option<i64>
+}
+
+// Older profiles allowed controls and invisible formatting. Repair only the
+// response so the owner can still open the board and choose a new name.
+fn profile_label(name: str) -> str {
+    if streak.core.display_name(name) { return name.clone() }
+    let label = ""
+    for c: u32 in name.chars() {
+        if streak.core.safe_label_char(c) { std.text.push_char(mut label, std.text.Char(c)) } else { label.push(" ") }
+    }
+    let trimmed = label.trim()
+    if streak.core.display_name(trimmed) { trimmed } else { "?" }
+}
+
+fn friends_board(r: Request, now: i64) -> Answer needs { sql.Db } fails { sql.Error } {
+    let account = r.account
+    let rows = sql"""
+        SELECT id, name, sharing, streak, observedAt FROM profile WHERE id = $account
+        UNION ALL
+        SELECT p.id, p.name, p.sharing, p.streak, p.observedAt
+            FROM friendship f JOIN profile p ON p.id = f.secondId WHERE f.firstId = $account
+        UNION ALL
+        SELECT p.id, p.name, p.sharing, p.streak, p.observedAt
+            FROM friendship f JOIN profile p ON p.id = f.firstId WHERE f.secondId = $account
+    """.query_as<ProfileRow>()?
+    let board = FriendsBoard { asOf: now }
+    for row in rows {
+        let report: Option<FriendReport> = .None
+        if row.sharing && row.streak is .Some(streak) && row.observedAt is .Some(observedAt) {
+            report = .Some(FriendReport { streak, observedAt })
+        }
+        if row.id == account {
+            board.me = .Some(OwnProfile { name: profile_label(row.name), sharing: row.sharing, report })
+        } else {
+            board.friends.push(FriendProfile { id: row.id.clone(), name: profile_label(row.name), report })
+        }
+    }
+    answer(r, 200, std.json.encode(board))
+}
+
+fn put_profile(id: str, name: str, sharing: bool, current: Option<FriendReport>) needs { sql.Db } fails { sql.Error } {
+    let streak: Option<i64> = .None
+    let observed: Option<i64> = .None
+    if sharing && current is .Some(report) {
+        streak = .Some(report.streak)
+        observed = .Some(report.observedAt)
+    }
+    let _ = sql"""
+        INSERT INTO profile (id, name, sharing, streak, observedAt)
+        VALUES ($id, $name, $sharing, $streak, $observed)
+        ON CONFLICT (id) DO UPDATE SET name = excluded.name, sharing = excluded.sharing,
+            streak = CASE WHEN excluded.sharing = 0 THEN NULL
+                WHEN excluded.observedAt > COALESCE(profile.observedAt, -1) THEN excluded.streak ELSE profile.streak END,
+            observedAt = CASE WHEN excluded.sharing = 0 THEN NULL
+                WHEN excluded.observedAt > COALESCE(profile.observedAt, -1) THEN excluded.observedAt ELSE profile.observedAt END
+    """.exec()?
+}
+
+fn put_report(id: str, report: FriendReport) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"""
+        UPDATE profile SET streak = ${report.streak}, observedAt = ${report.observedAt}
+        WHERE id = $id AND sharing = 1 AND (observedAt IS NULL OR observedAt < ${report.observedAt})
+    """.exec()?
+}
+
+fn store_nonce(nonce: str, now: i64) needs { sql.Db } fails { sql.Error } {
+    let key = digest(nonce)
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        let _ = tx.exec(sql"DELETE FROM google_challenge WHERE expiresAt <= $now")?
+        let _ = tx.exec(sql"INSERT INTO google_challenge(nonceHash, expiresAt) VALUES ($key, ${now + 300_000})")?
+    })?
+}
+
+// The adapter can attempt verification exactly once, including failed exchanges.
+fn consume_nonce(nonce: str, now: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"DELETE FROM google_challenge WHERE nonceHash = ${digest(nonce)} AND expiresAt > $now".exec()? == 1
+}
+
+fn store_invite(id: str, code: str, now: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    let key = digest(code)
+    sql.tx_write(|mut tx: sql.Tx| -> bool {
+        let _ = tx.exec(sql"DELETE FROM friend_invite WHERE expiresAt <= $now")?
+        tx.exec(sql"""
+            INSERT INTO friend_invite (codeHash, expiresAt, issuer)
+            SELECT $key, ${now + 86_400_000}, id FROM profile WHERE id = $id
+        """)? == 1
+    })?
+}
+
+@derive(sql.Row)
+struct FriendInvite {
+    issuer: str
+    name: str
+    accepted: bool
+}
+
+// A consumed invitation is visible only to its recipient while the friendship
+// still exists. This also covers a retry after the first response was lost.
+fn find_invite(id: str, code: str, now: i64) -> sql.Query {
+    sql"""
+        SELECT i.issuer AS issuer, p.name AS name, i.redeemedBy IS NOT NULL AS accepted
+        FROM friend_invite i JOIN profile p ON p.id = i.issuer
+        LEFT JOIN friendship f ON f.firstId = min(i.issuer, $id) AND f.secondId = max(i.issuer, $id)
+        WHERE i.codeHash = ${digest(code)} AND i.expiresAt > $now AND i.issuer <> $id
+            AND (i.redeemedBy IS NULL OR (i.redeemedBy = $id AND f.firstId IS NOT NULL))
+    """
+}
+
+fn accept_invite(id: str, code: str, now: i64) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> i64 {
+        if tx.scalar<i64>(sql"SELECT count(*) FROM profile WHERE id = $id")? == 0 { return 409 }
+        let .Some(invite) = tx.query_opt<FriendInvite>(find_invite(id, code, now))? else { return 404 }
+        if invite.accepted { return 200 }
+        let issuer = invite.issuer
+        let _ = tx.exec(sql"UPDATE friend_invite SET redeemedBy = $id WHERE codeHash = ${digest(code)}")?
+        let _ = tx.exec(sql"""
+            INSERT INTO friendship(firstId, secondId) VALUES (min($id, $issuer), max($id, $issuer))
+            ON CONFLICT(firstId, secondId) DO NOTHING
+        """)?
+        200
+    })?
+}
+
+fn remove_friend(id: str, other: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM friendship WHERE firstId = min($id, $other) AND secondId = max($id, $other)".exec()?
+}

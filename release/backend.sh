@@ -21,13 +21,10 @@ case "${1:-}" in
     [[ $revision =~ ^[0-9a-f]{40}$ && $(git rev-parse HEAD) == "$revision" ]]
     expected=${2:?Expected running revision}
     [[ $expected =~ ^[0-9a-f]{40}$ ]]
-    work=$(mktemp -d)
-    trap 'rm -rf -- "$work"' EXIT
-    git archive "$revision" server src package.json bun.lock release/Dockerfile | tar -xf - -C "$work"
-    (cd "$work" && bun build server/main.ts --target=bun --packages=external --outfile=main.js)
-    cp "$work/release/Dockerfile" "$work/"
-    tar -C "$work" -cf - Dockerfile main.js package.json bun.lock |
-      "${remote[@]}" "docker build -t $service:$revision -"
+    git archive "$revision" release/Dockerfile package.json bun.lock workspace.blood package.lock \
+      'blood/**/*.blood' 'blood/android/*.c' 'tools/widget/*.blood' \
+      server/transport.ts server/native.ts server/agentOAuth.ts |
+      "${remote[@]}" "docker build -f release/Dockerfile -t $service:$revision -"
     "${remote[@]}" bash -s -- "$service" "$revision" "$expected" <<'REMOTE'
 set -euo pipefail
 name=$1

@@ -1,0 +1,61 @@
+/// Protocol constraints shared by devices and the relay.
+namespace streak.core
+
+pub const PAIRING_MS: i64 = 5 * 60_000
+pub const AGENT_IDLE_MS: i64 = 15 * 60_000
+pub const TRANSFER_MS: i64 = 60_000
+pub const MAX_UPLOADS: u64 = 4
+pub const PORTRAIT_BYTES: u64 = 2 * 1024 * 1024
+pub const PREVIEW_BYTES: u64 = 1024 * 1024
+pub const MIN_EDGE: u64 = 64
+pub const MAX_EDGE: u64 = 2048
+pub const PORTRAIT_EDGE: u64 = 384
+
+pub fn url_token(value: str) -> bool {
+    if value.is_empty() || value.len() > 128 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !(std.text.is_ascii_alpha(c) || std.text.is_ascii_digit(c) || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+pub fn safe_label_char(c: u32) -> bool {
+    !(c < 32 || (c >= 127 && c <= 159) || (c >= 0x2028 && c <= 0x202e)
+        || (c >= 0x200b && c <= 0x200f) || (c >= 0x2060 && c <= 0x2069) || c == 0xfeff)
+}
+
+pub fn safe_label(name: str) -> bool {
+    if name.is_empty() || name.len() > 800 || name.trim().is_empty() { return false }
+    let count = 0u64
+    for c: u32 in name.chars() {
+        if !safe_label_char(c) { return false }
+        count += 1
+    }
+    count <= 200
+}
+
+pub fn custom_id(key: str) -> bool {
+    if key.len() != 39 || !key.starts_with("custom-") { return false }
+    for i in 7..key.len() {
+        let c = key.byte(i)
+        if !std.text.is_ascii_digit(c) && !(c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+pub fn custom_name(value: str) -> bool {
+    if value.is_empty() || value != value.trim() { return false }
+    // Like the relay, reject control and formatting characters in names,
+    // including bidi overrides and invisible annotations.
+    for c: u32 in value.chars() {
+        if c < 32 || (c >= 127 && c <= 159) || c == 0xad || (c >= 0x600 && c <= 0x605)
+            || c == 0x61c || c == 0x6dd || c == 0x70f || c == 0x890 || c == 0x891 || c == 0x8e2
+            || c == 0x180e || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e)
+            || (c >= 0x2060 && c <= 0x2064) || (c >= 0x2066 && c <= 0x206f)
+            || c == 0xfeff || (c >= 0xfff9 && c <= 0xfffb) || c == 0x110bd || c == 0x110cd
+            || (c >= 0x13430 && c <= 0x1343f) || (c >= 0x1bca0 && c <= 0x1bca3)
+            || (c >= 0x1d173 && c <= 0x1d17a) || c == 0xe0001 || (c >= 0xe0020 && c <= 0xe007f) { return false }
+    }
+    true
+}

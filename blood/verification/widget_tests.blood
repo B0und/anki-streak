@@ -1,0 +1,122 @@
+/// A request queues work on Android's serial worker. After it acquires
+/// the publication permit, the worker must draw with the current inputs.
+namespace streak.verification
+
+@derive(Copy, Eq, Hash)
+enum Reviews { None, Earlier, Later, Unavailable }
+
+@derive(Copy, Eq, Hash)
+enum Theme { Miku, Emilia, Custom }
+
+@derive(Copy, Eq, Hash)
+struct Inputs {
+    reviews: Reviews
+    theme: Theme = .Miku
+    half: bool = false
+    measured: bool = false
+    russian: bool = false
+    edited: bool = false
+    tall: bool = false
+    shifted: bool = false
+}
+
+@derive(Copy, Eq, Hash)
+struct Publication {
+    current: Inputs
+    queued: Option<Inputs> = .None
+    submitted: Option<Inputs> = .None
+    expected: Option<Inputs> = .None
+}
+
+@derive(Copy, Eq, Hash)
+enum Change {
+    ReadFailed, Review, Measure, Character, Transparency, AgentPatch,
+    Language, Goal, Resize, TimeZone, ReviewQueue, Queue, Submit
+}
+
+@derive(Copy)
+struct WidgetRefresh { stale: bool }
+
+impl verify.Model<Publication, Change> for WidgetRefresh {
+    fn init(_model: Self, mut out: Vec<Publication>) {
+        out.push(Publication { current: Inputs { reviews: .None } })
+        out.push(Publication { current: Inputs { reviews: .Earlier } })
+    }
+
+    fn actions(_model: Self, s: Publication, mut out: Vec<Change>) {
+        let v = s.current
+        if v.reviews is .Earlier || v.reviews is .Later { out.push(.ReadFailed) }
+        if !(v.reviews is .Later) { out.push(.Review) }
+        if !v.measured { out.push(.Measure) }
+        if !(v.theme is .Emilia) { out.push(.Character) }
+        if !v.half { out.push(.Transparency) }
+        if !(v.theme is .Custom) || !v.half { out.push(.AgentPatch) }
+        if !v.russian { out.push(.Language) }
+        if !v.edited { out.push(.Goal) }
+        if !v.tall { out.push(.Resize) }
+        if !v.shifted { out.push(.TimeZone) }
+        if v.reviews is .Earlier { out.push(.ReviewQueue) }
+        if s.queued.is_some() { out.push(.Submit) }
+        else if !(v.reviews is .None) { out.push(.Queue) }
+    }
+
+    fn step(model: Self, s: Publication, action: Change) -> Option<Publication> {
+        let next = s
+        match action {
+            .ReadFailed => next.current.reviews = .Unavailable
+            .Review => next.current.reviews = .Later
+            .Measure => next.current.measured = true
+            .Character => next.current.theme = .Emilia
+            .Transparency => next.current.half = true
+            .AgentPatch => {
+                next.current.theme = .Custom
+                next.current.half = true
+            }
+            .Language => next.current.russian = true
+            .Goal => next.current.edited = true
+            .Resize => next.current.tall = true
+            .TimeZone => next.current.shifted = true
+            .ReviewQueue => {
+                next.current.reviews = .None
+                next.queued = .None
+            }
+            .Queue => next.queued = .Some(s.current)
+            .Submit => {
+                next.submitted = if model.stale { s.queued } else { .Some(s.current) }
+                next.expected = .Some(s.current)
+                next.queued = .None
+            }
+        }
+        .Some(next)
+    }
+
+    fn check(_model: Self, s: Publication, mut broken: Vec<verify.FailureId>) {
+        if s.submitted != s.expected || (s.submitted is .Some(v) && v.reviews is .None) {
+            broken.push(verify.FailureId.invariant("submission", .Custom("NoStalePublication")))
+        }
+    }
+}
+
+fn explore(stale: bool) -> verify.Proof<Change> {
+    let spec = verify.spec<WidgetRefresh, Publication, Change>(WidgetRefresh { stale })
+    spec.try_explore(.{ name: "widget", deadlock: true }).verdict
+}
+
+test "widget publication uses current artwork and data at handoff" {
+    let proof = explore(false)
+    if proof is .Proved { stats: verify.ProofStats.Graph { states, edges, depth, .. } } {
+        // The TLA+ baseline has two initial states. Treat the Agent patch
+        // as one action even when it changes both theme and transparency.
+        assert states == 623_635
+        assert edges == 2_906_163
+        assert depth == 16
+    } else { assert false }
+}
+
+test "a queued snapshot submitted after a change violates freshness" {
+    let proof = explore(true)
+    if proof is .Violated { id, witness: verify.Witness.Trace { steps, .. }, .. } {
+        assert id == verify.FailureId.in_suite("widget", "submission", .Custom("NoStalePublication"))
+        assert steps.len() == 3 && steps[0] is .Queue && steps[1] is .ReadFailed && steps[2] is .Submit
+    } else { assert false }
+}

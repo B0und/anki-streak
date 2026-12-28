@@ -1,0 +1,121 @@
+namespace streak.server
+
+const PALETTES: [str; 9] = ["miku", "2b", "emilia", "rudeus", "roxy", "sylphiette", "eris", "ruijerd", "astolfo"]
+const BUSY: str = "{\"status\":\"busy\"}"
+const WAIT: str = "{\"status\":\"awaiting_approval\"}"
+const INVALID: str = "{\"status\":\"rejected\",\"reason\":\"invalid_arguments\",\"message\":\"Invalid tool arguments.\"}"
+const UNAVAILABLE: str = "{\"status\":\"unavailable\",\"instructions\":\"Open Anki Streak → Settings → Agent mode, enable it, and keep the app open. Then call get_connection_status again.\"}"
+const RECHECK: str = "{\"status\":\"recheck_required\",\"message\":\"Call get_connection_status again before continuing.\"}"
+const UNKNOWN: str = "{\"status\":\"unknown\",\"message\":\"The device disconnected or timed out. Reconnect and verify the saved state before retrying.\"}"
+
+fn requirements() -> str {
+    let edge = "[${streak.core.MIN_EDGE},${streak.core.MAX_EDGE}]"
+    let bytes = streak.core.PORTRAIT_BYTES
+    let stages = streak.core.MAX_UPLOADS
+    let keys: Vec<str> = []
+    for key in PALETTES { keys.push(key.clone()) }
+    let palettes = std.json.encode(keys)
+    let instructions = "Prepare one image or two moods. Use begin_character_upload once per image, then PUT raw bytes with Content-Length within 60 seconds. Keep the asset ID. Confirm each upload before creating a character. Omit happy to reuse waiting. Previews use sample study data."
+    "{\"formats\":[\"PNG\",\"JPEG\",\"WebP\"],\"edgePixels\":$edge,\"maxBytesPerImage\":$bytes,\"palettes\":$palettes,\"maxUploadsPerSession\":$stages,\"instructions\":${quote(instructions)}}"
+}
+
+fn palette(key: str) -> bool {
+    for name in PALETTES { if name == key { return true } }
+    false
+}
+
+fn valid_theme(key: str) -> bool { palette(key) || streak.core.custom_id(key) }
+
+fn has_field(v: std.json.Value, key: str) -> bool { v.get_view(key).is_some() }
+
+fn valid_transparency(v: std.json.Value) -> bool {
+    let n = number_field(v, "transparency")
+    n >= 0 && n <= 100
+}
+
+fn asset_id(key: str) -> bool { key.len() == 32 && streak.core.url_token(key) }
+
+fn tool_kind(name: str) -> Operation {
+    match name {
+        "get_widget_settings" => .Read
+        "update_widget_settings" => .Update
+        "begin_character_upload" => .Stage
+        "preview_widget" => .Preview
+        "create_character" => .Create
+        _ => .None
+    }
+}
+
+// Use one canonical field order so an identical retry returns the saved
+// result even if the client serialized object properties in a different order.
+fn parameters(kind: Operation, data: std.json.Value) -> Option<str> {
+    let theme = text_field(data, "theme")
+    match kind {
+        .Read => {
+            if !has_only(data, ["sessionId"]) { return .None }
+            .Some("")
+        }
+        .Stage => {
+            if !has_only(data, ["sessionId", "readinessToken", "requestId"]) { return .None }
+            .Some("")
+        }
+        .Update => {
+            if !has_only(data, ["sessionId", "readinessToken", "requestId", "patch"]) { return .None }
+            let patch = member(data, "patch")
+            if !has_only(patch, ["theme", "transparency"]) { return .None }
+            let parts: Vec<str> = []
+            if has_field(patch, "theme") {
+                let key = text_field(patch, "theme")
+                if !valid_theme(key) { return .None }
+                parts.push("\"theme\":${quote(key)}")
+            }
+            if has_field(patch, "transparency") {
+                if !valid_transparency(patch) { return .None }
+                parts.push("\"transparency\":${number_field(patch, "transparency")}")
+            }
+            if parts.is_empty() { return .None }
+            .Some(",\"patch\":{${std.text.join(parts, ",")}}")
+        }
+        .Create => {
+            if !has_only(data, ["sessionId", "readinessToken", "requestId", "waiting", "happy", "name", "palette"]) { return .None }
+            let name = text_field(data, "name")
+            let color = text_field(data, "palette")
+            let waiting = text_field(data, "waiting")
+            if !streak.core.custom_name(name) || !palette(color) || !asset_id(waiting) { return .None }
+            let fields = ",\"waiting\":${quote(waiting)},\"name\":${quote(name)},\"palette\":${quote(color)}"
+            if has_field(data, "happy") {
+                let happy = text_field(data, "happy")
+                if !asset_id(happy) { return .None }
+                fields.push(",\"happy\":${quote(happy)}")
+            }
+            .Some(move fields)
+        }
+        .Preview => {
+            if !has_only(data, ["sessionId", "readinessToken", "requestId", "theme", "transparency", "happy"]) { return .None }
+            let .Some(happy) = member(data, "happy").as_bool() else { return .None }
+            if !valid_theme(theme) || !valid_transparency(data) { return .None }
+            .Some(",\"theme\":${quote(theme)},\"transparency\":${number_field(data, "transparency")},\"happy\":$happy")
+        }
+        _ => .None
+    }
+}
+
+fn valid_result(v: std.json.Value) -> bool {
+    if !has_only(v, ["status", "theme", "transparency", "characters", "message"]) { return false }
+    if has_field(v, "theme") && !valid_theme(text_field(v, "theme")) { return false }
+    if has_field(v, "transparency") && !valid_transparency(v) { return false }
+    if has_field(v, "characters") {
+        let .List { items } = member(v, "characters") else { return false }
+        for i in 0..items.len() { if !valid_theme(items[i].as_str() ?? "") { return false } }
+    }
+    if has_field(v, "message") {
+        let .Some(value) = member(v, "message").as_str() else { return false }
+        let length = 0u64
+        for c: u32 in value.chars() { length += if c > 0xffff { 2u64 } else { 1u64 } }
+        if length > 2000 { return false }
+    }
+    match text_field(v, "status") {
+        "ok" | "approved" | "denied" | "ready" | "applied" | "failed" => true
+        _ => false
+    }
+}

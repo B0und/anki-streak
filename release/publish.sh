@@ -9,13 +9,13 @@ notes=${2:?Provide a release notes file}
 commit=$(git rev-parse "refs/tags/$tag^{commit}")
 [[ $commit == "$(git rev-parse HEAD)" && $commit == "$(git ls-remote origin refs/heads/main | cut -f1)" ]]
 running=$(bash release/backend.sh revision)
-git diff --exit-code "$running" "$commit" -- server package.json bun.lock release/Dockerfile
+git diff --exit-code "$running" "$commit" -- server/{transport,native,agentOAuth}.ts blood/{core,pipe,server} workspace.blood package.lock package.json bun.lock release/Dockerfile
 bash release/backend.sh health
 
 export RELEASE_VERSION=${tag#v}
 blood check --frozen
 blood lint --frozen
-blood test blood/shared --frozen
+blood test blood/shared blood/verification tools/widget --frozen
 blood/android/build.sh --release
 apk=target/blood/android/Anki-Streak.apk
 [[ $(git rev-parse HEAD) == "$commit" && -z $(git status --porcelain) ]]

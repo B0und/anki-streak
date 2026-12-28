@@ -7,21 +7,6 @@
     "types": [
       "bun"
     ],
-    "plugins": [
-      {
-        "name": "@effect/language-service",
-        "includeSuggestionsInTsc": false,
-        "diagnosticSeverity": {
-          "floatingEffect": "error",
-          "missingStarInYieldEffectGen": "error",
-          "missingEffectContext": "error",
-          "missingEffectError": "error",
-          "missingLayerContext": "error",
-          "globalTimersInEffect": "error",
-          "tryCatchInEffectGen": "error"
-        }
-      }
-    ],
     "target": "ESNext",
     "module": "Preserve",
     "resolveJsonModule": true,

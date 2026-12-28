@@ -1,33 +1,14 @@
 {
   "name": "anki-streak",
-  "version": "1.0.0",
   "private": true,
-  "scripts": {
-    "e2e": "bash .maestro/run.sh",
-    "server": "bun server/main.ts",
-    "typecheck": "effect-tsgo tsrs --noEmit",
-    "lsp:effect": "effect-tsgo tsrs --lsp --stdio",
-    "lsp:patch-vscode": "effect-tsgo patch --no-typescript --tsrs"
-  },
-  "scriptDescriptions": {
-    "lsp:effect": "Run the Effect-aware TypeScript and JavaScript language server over stdio.",
-    "lsp:patch-vscode": "Patch the workspace tsrs SDK for VS Code. Repeat after reinstalling tsrs."
-  },
   "dependencies": {
     "@better-auth/oauth-provider": "1.7.31",
-    "@effect/platform-bun": "4.2.1",
-    "@modelcontextprotocol/sdk": "^1.32.3",
-    "@tursodatabase/database": "0.8.4",
     "better-auth": "1.7.31",
-    "effect": "4.2.1",
-    "kysely": "0.29.10",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@effect/tsgo": "0.78.3",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@types/bun": "1.5.0",
-    "msw": "^3.0.12",
-    "tla-ts": "0.0.22",
-    "tsrs": "7.1.0-rc.5"
+    "typescript": "6.0.3"
   }
 }

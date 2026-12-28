@@ -1,0 +1,181 @@
+namespace streak.server
+
+priv fn setup_accounts() needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("""
+        CREATE TABLE user(id TEXT PRIMARY KEY NOT NULL);
+        INSERT INTO user(id) VALUES ('alice'), ('bob'), ('carol');
+    """)?
+    init_friends()?
+}
+
+priv fn friend_call(mut state: Friends, who: str, method: str, path: str, status: i64,
+    body: str = "", now: i64 = 1_000_000, remote: str = "local") -> Answer
+    needs { sql.Db, std.sys.Random } fails { sql.Error, std.sys.IoError }
+{
+    let request = Request { id: 11, method: method.clone(), path: "/v1/$path",
+        account: who.clone(), remote: remote.clone(), body: body.clone() }
+    let out = friends(mut state, request, now, "client")?
+    assert out.id == request.id && out.status == status
+    if status != 200 { assert out.action.is_empty() }
+    if status == 204 { assert out.body.is_empty() }
+    move out
+}
+
+priv fn read_board(mut state: Friends, who: str) -> FriendsBoard
+    needs { sql.Db, std.sys.Random } fails { sql.Error, std.sys.IoError, std.json.Bad }
+{
+    let out = friend_call(mut state, who, "GET", "leaderboard", 200)?
+    std.json.decode<FriendsBoard>(out.body)?
+}
+
+test "Friends consumes a Google challenge exactly once before delegating proof verification" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        setup_accounts()?
+        let state = Friends {}
+        let denied = friend_call(mut state, "", "GET", "leaderboard", 401)?
+        assert denied.body == r#"{"_tag":"Unauthorized"}"#
+        let _ = friend_call(mut state, "", "DELETE", "account", 401)?
+        let _ = friend_call(mut state, "", "POST", "auth/sign-out", 401)?
+        let _ = friend_call(mut state, "", "GET", "auth/challenge", 404)?
+        let auth = friend_call(mut state, "", "POST", "auth/challenge", 200)?
+        let nonce = text_field(as_object(auth.body), "nonce")
+        assert nonce.len() == 43 && text_field(as_object(auth.body), "webClientId") == "client"
+        assert sql"SELECT nonceHash FROM google_challenge".scalar<str>()? == digest(nonce)
+        let _ = friend_call(mut state, "", "POST", "auth/google", 400, "{\"nonce\":\"$nonce\",\"token\":\"\"}")?
+        let max_token = "a"
+        for _ in 0..14 { max_token = "$max_token$max_token" }
+        let _ = friend_call(mut state, "", "POST", "auth/google", 400, "{\"nonce\":\"$nonce\",\"token\":\"$max_token!\"}")?
+        let login = "{\"nonce\":\"$nonce\",\"token\":\"$max_token\"}"
+        let out = friend_call(mut state, "", "POST", "auth/google", 200, login)?
+        assert out.action == "signin" && out.body.is_empty()
+        let _ = friend_call(mut state, "", "POST", "auth/google", 401, login)?
+        let next = friend_call(mut state, "", "POST", "auth/challenge", 200)?
+        let expired = text_field(as_object(next.body), "nonce")
+        let _ = friend_call(mut state, "", "POST", "auth/google", 401,
+            "{\"nonce\":\"$expired\",\"token\":\"proof\"}", 1_300_000)?
+        assert (friend_call(mut state, "alice", "POST", "auth/sign-out", 200)?).action == "signout"
+        assert (friend_call(mut state, "alice", "DELETE", "account", 200)?).action == "delete"
+    }
+}
+
+test "Friends rejects malformed profiles and preserves the newest shared score across edits" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        setup_accounts()?
+        let state = Friends {}
+        let board = read_board(mut state, "alice")?
+        assert board.asOf == 1_000_000 && board.me.is_none() && board.friends.is_empty()
+        let empty = friend_call(mut state, "alice", "GET", "leaderboard", 200)?
+        assert (try as_object(empty.body).get("me")) is .Ok(.Null)
+        for bad in [
+            "{}", r#"{"name":" Alice","sharing":true}"#, r#"{"name":"Alice","sharing":"false"}"#,
+            r#"{"name":"Alice","sharing":true,"report":null}"#,
+            r#"{"name":"Al\nice","sharing":false}"#, r#"{"name":"Al\u202eice","sharing":true}"#,
+            r#"{"name":"Alice\u00a0","sharing":true}"#,
+            r#"{"name":"123456789012345678901234567890123456789😀","sharing":true}"#
+        ] { let _ = friend_call(mut state, "alice", "PUT", "profile", 400, bad)? }
+        let _ = friend_call(mut state, "alice", "PUT", "profile", 200,
+            r#"{"name":"12345678901234567890123456789012345678😀","sharing":true}"#)?
+        for bad in [
+            r#"{"streak":-1,"observedAt":0}"#, r#"{"streak":100001,"observedAt":0}"#,
+            r#"{"streak":1.5,"observedAt":0}"#, r#"{"streak":4,"observedAt":-1}"#,
+            r#"{"streak":2,"observedAt":1300001}"#
+        ] { let _ = friend_call(mut state, "alice", "PUT", "streak", 400, bad)? }
+        let _ = friend_call(mut state, "alice", "PUT", "profile", 200,
+            r#"{"name":"Alice","sharing":true,"report":{"streak":9,"observedAt":999000}}"#)?
+        for time in [998000i64, 999000, 1600000] {
+            let _ = friend_call(mut state, "alice", "PUT", "profile", 200,
+                "{\"name\":\"Alice\",\"sharing\":true,\"report\":{\"streak\":17,\"observedAt\":$time}}")?
+        }
+        let current = read_board(mut state, "alice")?
+        assert current.me is .Some(me) && me.sharing && me.report is .Some(r) && r.streak == 9 && r.observedAt == 999000
+        let _ = friend_call(mut state, "alice", "PUT", "streak", 204, r#"{"streak":0,"observedAt":1000000}"#)?
+        let _ = friend_call(mut state, "alice", "PUT", "streak", 204, r#"{"streak":15,"observedAt":999999}"#)?
+        assert (read_board(mut state, "alice")?).me is .Some(me) && me.report is .Some(r) && r.streak == 0
+        let _ = friend_call(mut state, "alice", "PUT", "profile", 200,
+            r#"{"name":"A \"quoted\" name","sharing":false,"report":{"streak":8,"observedAt":1000001}}"#)?
+        let _ = friend_call(mut state, "alice", "PUT", "streak", 204, r#"{"streak":8,"observedAt":1000002}"#)?
+        let private = read_board(mut state, "alice")?
+        assert private.me is .Some(me) && me.name == "A \"quoted\" name" && !me.sharing && me.report.is_none()
+        let _ = friend_call(mut state, "alice", "PUT", "profile", 200, r#"{"name":"Alice","sharing":true}"#)?
+        assert (read_board(mut state, "alice")?).me is .Some(me) && me.report.is_none()
+        let _ = friend_call(mut state, "alice", "PUT", "streak", 204, r#"{"streak":100000,"observedAt":1300000}"#)?
+        assert (read_board(mut state, "alice")?).me is .Some(me) && me.report is .Some(r) && r.streak == 100000
+    }
+}
+
+test "Friends invitations survive retries, respect privacy and expire on removal or account deletion" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        setup_accounts()?
+        let state = Friends {}
+        let _ = friend_call(mut state, "alice", "POST", "friends/invite", 409)?
+        let _ = friend_call(mut state, "alice", "PUT", "profile", 200,
+            r#"{"name":"Alice","sharing":true,"report":{"streak":9,"observedAt":1}}"#)?
+        let created = friend_call(mut state, "alice", "POST", "friends/invite", 200)?
+        let code = text_field(as_object(created.body), "code")
+        assert code.len() == 22 && sql"SELECT codeHash FROM friend_invite".scalar<str>()? == digest(code)
+        init_friends()?
+        let lookup = "{\"code\":\"$code\",\"includeAccepted\":true}"
+        let _ = friend_call(mut state, "alice", "POST", "friends/preview", 404, created.body)?
+        let _ = friend_call(mut state, "alice", "POST", "friends/accept", 404, created.body)?
+        let _ = friend_call(mut state, "bob", "POST", "friends/accept", 409, created.body)?
+        let _ = friend_call(mut state, "bob", "POST", "friends/preview", 400, "{\"code\":\"$code\",\"includeAccepted\":false}")?
+        let _ = friend_call(mut state, "bob", "PUT", "profile", 200, r#"{"name":"Bob","sharing":true}"#)?
+        let _ = friend_call(mut state, "bob", "PUT", "streak", 204, r#"{"streak":4,"observedAt":900000}"#)?
+        let _ = friend_call(mut state, "carol", "PUT", "profile", 200, r#"{"name":"Carol","sharing":false}"#)?
+        let preview = friend_call(mut state, "bob", "POST", "friends/preview", 200, created.body)?
+        assert preview.body == r#"{"name":"Alice"}"#
+        assert (read_board(mut state, "bob")?).friends.is_empty()
+        let accepted = friend_call(mut state, "bob", "POST", "friends/accept", 200, created.body)?
+        let again = friend_call(mut state, "bob", "POST", "friends/accept", 200, created.body)?
+        assert again.body == accepted.body
+        let _ = friend_call(mut state, "bob", "POST", "friends/preview", 404, created.body)?
+        let recovered = friend_call(mut state, "bob", "POST", "friends/preview", 200, lookup)?
+        assert recovered.body == accepted.body
+        let _ = friend_call(mut state, "alice", "POST", "friends/preview", 404, lookup)?
+        let _ = friend_call(mut state, "carol", "POST", "friends/preview", 404, lookup)?
+        let _ = friend_call(mut state, "carol", "POST", "friends/accept", 404, created.body)?
+        assert (read_board(mut state, "carol")?).friends.is_empty()
+        let alice = read_board(mut state, "alice")?
+        let bob = read_board(mut state, "bob")?
+        assert alice.friends.len() == 1 && alice.friends[0].id == "bob" && alice.friends[0].report is .Some(r) && r.streak == 4
+        assert bob.friends.len() == 1 && bob.friends[0].name == "Alice" && bob.friends[0].report is .Some(r) && r.streak == 9
+        let _ = friend_call(mut state, "bob", "PUT", "profile", 200, r#"{"name":"Bob","sharing":false}"#)?
+        assert (read_board(mut state, "alice")?).friends[0].report.is_none()
+        let _ = friend_call(mut state, "alice", "DELETE", "friends/bob", 200)?
+        let _ = friend_call(mut state, "bob", "POST", "friends/preview", 404, lookup)?
+        let _ = friend_call(mut state, "bob", "POST", "friends/accept", 404, created.body)?
+        assert (read_board(mut state, "bob")?).friends.is_empty()
+        let other = friend_call(mut state, "bob", "POST", "friends/invite", 200)?
+        let _ = friend_call(mut state, "alice", "POST", "friends/accept", 200, other.body)?
+        let _ = sql"DELETE FROM user WHERE id = 'bob'".exec()?
+        assert (read_board(mut state, "alice")?).friends.is_empty()
+        assert sql"SELECT count(*) FROM friendship".scalar<i64>()? == 0
+        assert sql"SELECT count(*) FROM friend_invite".scalar<i64>()? == 0
+        let last = friend_call(mut state, "alice", "POST", "friends/invite", 200)?
+        let _ = friend_call(mut state, "carol", "POST", "friends/preview", 404, last.body, 87_400_000)?
+        let _ = friend_call(mut state, "carol", "POST", "friends/accept", 404, last.body, 87_400_000)?
+    }
+}
+
+test "Friends rate limits are independent by remote and user and reset at one minute" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        setup_accounts()?
+        let state = Friends {}
+        let unknown = r#"{"code":"abcdeFGHIJ0123456789_-"}"#
+        for malformed in [r#"{"code":"short"}"#, r#"{"code":"abcdeFGHIJ0123456789_!"}"#] {
+            let _ = friend_call(mut state, "alice", "POST", "friends/preview", 400, malformed)?
+            let _ = friend_call(mut state, "alice", "POST", "friends/accept", 400, malformed)?
+        }
+        for _ in 0..30 {
+            let _ = friend_call(mut state, "", "POST", "auth/challenge", 200)?
+            let _ = friend_call(mut state, "alice", "POST", "friends/preview", 404, unknown)?
+        }
+        let _ = friend_call(mut state, "", "POST", "auth/challenge", 429)?
+        let _ = friend_call(mut state, "", "POST", "auth/challenge", 200, "", 1_000_000, "other")?
+        let _ = friend_call(mut state, "alice", "POST", "friends/invite", 429)?
+        let _ = friend_call(mut state, "alice", "POST", "friends/accept", 429, unknown)?
+        let _ = friend_call(mut state, "bob", "POST", "friends/preview", 404, unknown)?
+        let _ = friend_call(mut state, "", "POST", "auth/challenge", 200, "", 1_060_000)?
+        let _ = friend_call(mut state, "alice", "POST", "friends/invite", 409, "", 1_060_000)?
+    }
+}

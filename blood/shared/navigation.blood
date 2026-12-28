@@ -142,7 +142,7 @@ fn select_goal(mut s: Model, index: u64) {
 }
 
 fn edited(mut s: Model) {
-    if s.page is .Invite && s.friends.code != invite_code(s.editor.value) {
+    if s.page is .Invite && s.friends.code != streak.core.invite_code(s.editor.value) {
         s.friends.code = ""
         s.friends.preview = ""
     }

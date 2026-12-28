@@ -1,0 +1,130 @@
+namespace streak.server
+
+fn connect(mut relay: Relay, r: Request, mut out: Vec<Answer>, now: i64) needs { std.sys.Random } fails { std.sys.IoError } {
+    let v = as_object(r.body)
+    let version = number_field(v, "version")
+    let name = text_field(v, "device")
+    let images = flag_field(v, "images")
+    if !(version == 1 || version == 2) || !streak.core.safe_label(name)
+        || !streak.core.fits_field(name, 80) || (has_field(v, "images") && !images)
+        || !has_only(v, ["version", "device", "images"]) { return reply_to(mut out, r.id, 400) }
+    for i in 0..relay.devices.len() {
+        if relay.devices[i].account == r.account {
+            if relay.devices[i].login != r.login { return reply_to(mut out, r.id, 409) }
+            disconnect(mut relay.devices[i], mut out)
+            let _ = relay.devices.swap_remove(i) catch { std.NotFound => return reply_to(mut out, r.id, 500) }
+            break
+        }
+    }
+    if relay.devices.len() >= 1024 { return reply_to(mut out, r.id, 503) }
+    let id = random_token(32)?
+    let secret = entropy(8)?
+    let code = std.text.ascii_upper_str(std.enc.hex_str(secret.view_of()))
+    let expires = now + streak.core.PAIRING_MS
+    relay.devices.push(Device {
+        id: id.clone(), account: r.account.clone(), login: r.login.clone(), name, modern: version == 2, images
+        seen: now, active: now, pairing: digest(code), pair_until: expires
+    })
+    reply_to(mut out, r.id, 200, "{\"sessionId\":\"$id\",\"code\":\"$code\",\"serverTime\":$now,\"pairingExpiresAt\":$expires}")
+}
+
+fn result(mut d: Device, request: std.json.Value, mut out: Vec<Answer>, now: i64) -> i64
+    needs { std.sys.Random } fails { std.sys.IoError }
+{
+    let key = text_field(request, "requestId")
+    let data = member(request, "result")
+    if !streak.core.url_token(key) || !valid_result(data) || !has_only(request, ["requestId", "result"]) { return 400 }
+    if key != d.job.key {
+        // The transfer endpoint can close before a device sees the acknowledgment.
+        for record in d.records {
+            if key == record.key && transferring(record.kind) && record.done { return 204 }
+        }
+        return 404
+    }
+    if !d.job.delivered || now >= d.job.deadline { return 409 }
+    let status = text_field(data, "status")
+    match d.job.kind {
+        .None => return 404
+        .Approval => {
+            if status == "approved" {
+                d.grant = std.mem.replace(mut d.approval, "")
+                d.job = Job {}
+                d.active = now
+            } else if status == "denied" || status == "failed" {
+                disconnect(mut d, mut out)
+            } else { return 400 }
+        }
+        .Probe => {
+            if status == "ready" {
+                d.job.ack = true
+                deliver(mut d, mut out)?
+            } else if status == "failed" {
+                disconnect(mut d, mut out)
+            } else { return 400 }
+        }
+        .Preview | .Stage => {
+            if !(status == "ok" || status == "failed") { return 400 }
+            // A device can acknowledge after the HTTP pair has expired. Only a
+            // completed stream may register a portrait or successful preview.
+            let ok = status == "ok" && d.job.streamed
+            let detail = if status == "ok" && !ok { "The image transfer did not complete." }
+                else { text_field(data, "message") }
+            finish_media(mut d, mut out, ok, detail)
+        }
+        .Read | .Create | .Update => {
+            let success = if d.job.kind is .Read { "ok" } else { "applied" }
+            if !(status == success || status == "failed") { return 400 }
+            let body = data.encode()
+            if d.job.kind is .Create && status == "applied" {
+                let first = d.job.waiting.clone()
+                let second = d.job.happy.clone()
+                d.assets.retain({ asset => asset != first && asset != second })
+            }
+            if !(d.job.kind is .Read) {
+                for i in 0..d.records.len() {
+                    if d.records[i].key == key {
+                        d.records[i].done = true
+                        d.records[i].result = body.clone()
+                        break
+                    }
+                }
+            }
+            notify_callers(mut d, mut out, body)
+        }
+    }
+    d.seen = now
+    204
+}
+
+fn phone(mut relay: Relay, r: Request, mut out: Vec<Answer>, now: i64) needs { std.sys.Random } fails { std.sys.IoError } {
+    if r.account.is_empty() || r.login.is_empty() { return reply_to(mut out, r.id, 401) }
+    let method = match r.path {
+        "/v1/agent/connect" | "/v1/agent/result" => "POST"
+        "/v1/agent/session" => "DELETE"
+        "/v1/agent/next" => "GET"
+        _ => return reply_to(mut out, r.id, 404)
+    }
+    if r.method != method { return reply_to(mut out, r.id, 405) }
+    if r.path == "/v1/agent/connect" { return connect(mut relay, r, mut out, now)? }
+    for i in 0..relay.devices.len() {
+        if relay.devices[i].id != r.session || relay.devices[i].login != r.login || relay.devices[i].account != r.account { continue }
+        return phone_command(mut relay.devices[i], r, mut out, now)?
+    }
+    reply_to(mut out, r.id, 410)
+}
+
+fn phone_command(mut d: Device, r: Request, mut out: Vec<Answer>, now: i64) needs { std.sys.Random } fails { std.sys.IoError } {
+    if r.method == "DELETE" {
+        disconnect(mut d, mut out)
+        return reply_to(mut out, r.id, 204)
+    }
+    if r.method == "POST" {
+        let status = result(mut d, as_object(r.body), mut out, now)?
+        return reply_to(mut out, r.id, status)
+    }
+    if d.poll != 0 || (d.job.delivered && !(d.job.kind is .Probe)) { return reply_to(mut out, r.id, 409) }
+    d.seen = now
+    d.until = now + 30_000
+    d.poll = r.id
+    deliver(mut d, mut out)?
+}

@@ -1,0 +1,117 @@
+/// Test-only controls for the Maestro fixture. This entry point is not linked
+/// into the public API server. Fake Google credentials stay in the test host.
+namespace streak.journeys
+
+@derive(std.Json)
+struct Event {
+    id: u64
+    kind: str
+    path: str = ""
+    account: str = ""
+    login: str = ""
+    body: str = ""
+}
+
+@derive(std.Json)
+struct Plan {
+    id: u64
+    status: i64 = 200
+    action: str = ""
+    body: str = ""
+}
+
+struct Maestro {
+    active: str = "alice"
+    failure: str = ""
+    idle: bool = false
+    sessions: Map<str, str> = Map.new<str, str>()
+    invites: Map<str, str> = Map.new<str, str>()
+}
+
+fn decide(mut f: Maestro, e: Event) -> Plan {
+    let id = e.id
+    match e.kind {
+        "reset" => {
+            f = Maestro {}
+            return Plan { id, status: 204 }
+        }
+        "subject" => {
+            if !(e.account == "alice" || e.account == "bob" || e.account == "carol") {
+                return Plan { id, status: 400 }
+            }
+            if e.path == "/fixture/identity" {
+                f.active = e.account.clone()
+                return Plan { id, body: "{\"subject\":\"${f.active}\"}" }
+            }
+            let .Ok(code) = try f.invites.get(e.account) else { return Plan { id, status: 404 } }
+            return Plan { id, body: "{\"code\":${std.json.encode(code)}}" }
+        }
+        "login" => {
+            f.sessions.insert(e.login.clone(), e.account.clone())
+            return Plan { id, status: 204 }
+        }
+        "invited" => {
+            if (try f.sessions.get(e.login)) is .Ok(who) { f.invites.insert(who.clone(), e.body.clone()) }
+            return Plan { id, status: 204 }
+        }
+        "renew" => {
+            f.idle = true
+            return Plan { id, status: 204 }
+        }
+        "idle" => {
+            let status = if f.idle { "renew" } else { "waiting" }
+            return Plan { id, body: "{\"status\":\"$status\"}" }
+        }
+        "arm" => {
+            match e.path {
+                "/fixture/board-unavailable" | "/fixture/signout-unavailable" | "/fixture/deletion-unavailable"
+                | "/fixture/lose-acceptance" | "/fixture/lose-signout" | "/fixture/lose-connect" | "/fixture/expire-poll" => {
+                    f.failure = e.path.clone()
+                    return Plan { id, status: 204 }
+                }
+                _ => return Plan { id, status: 404 }
+            }
+        }
+        "before" => {}
+        _ => return Plan { id, status: 400 }
+    }
+    let failure = f.failure
+    let route = e.path
+    if (failure == "/fixture/board-unavailable" && route == "/v1/leaderboard")
+        || (failure == "/fixture/signout-unavailable" && route == "/v1/auth/sign-out")
+        || (failure == "/fixture/deletion-unavailable" && route == "/v1/account") {
+        f.failure = ""
+        return Plan { id, status: 503 }
+    }
+    if (failure == "/fixture/lose-acceptance" && route == "/v1/friends/accept")
+        || (failure == "/fixture/lose-signout" && route == "/v1/auth/sign-out")
+        || (failure == "/fixture/lose-connect" && route == "/v1/agent/connect") {
+        f.failure = ""
+        return Plan { id, action: "lose" }
+    }
+    if failure == "/fixture/expire-poll" && route == "/v1/agent/next" {
+        f.failure = ""
+        return Plan { id, action: "expire" }
+    }
+    let action = match route {
+        "/v1/auth/google" => "sign"
+        "/v1/friends/invite" => "invite"
+        "/v1/agent/next" => "poll"
+        _ => "forward"
+    }
+    Plan { id, action, body: f.active.clone() }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let input = streak.pipe.Input {}
+    let state = Maestro {}
+    std.sys.Stdio.write_out("[{\"id\":0,\"action\":\"ready\",\"body\":\"{}\"}]\n")?
+    while input.next()? {
+        let .Ok(event) = try std.json.decode_bytes<Event>(input.line.view_of()) else {
+            fail std.sys.io(.Invalid, "fixture event")
+        }
+        if event.id == 0 { continue }
+        let plan = decide(mut state, event)
+        std.sys.Stdio.write_out("[${std.json.encode(plan)}]\n")?
+    }
+}

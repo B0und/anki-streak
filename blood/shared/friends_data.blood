@@ -2,7 +2,6 @@
 /// credential exchange and keep the bearer token out of the application.
 namespace streak
 
-const INVITE_PREFIX: str = "https://calendar.unbound-dev.com/anki-streak/invite/"
 const STALE_SCORE_MS: i64 = 48 * 60 * 60_000
 
 @derive(std.Json)
@@ -57,12 +56,7 @@ struct Ranking {
     me: bool = false
 }
 
-fn valid_name(name: str) -> bool {
-    if name != name.trim() || !safe_label(name) { return false }
-    let n = 0u64
-    for ch: u32 in name.chars() { n += if ch >= 0x10000 { 2u64 } else { 1u64 } }
-    n <= 40
-}
+fn valid_name(name: str) -> bool { streak.core.display_name(name) }
 
 fn valid_report(value: Option<StreakReport>) -> bool {
     if value is .Some(r) { return r.streak >= 0 && r.streak <= 100_000 && r.observedAt >= 0 }
@@ -83,19 +77,6 @@ fn parse_board(text: str) -> Option<Board> {
     .Some(move board)
 }
 
-const APP_INVITE_PREFIX: str = "ankistreak:///anki-streak/invite/"
-
-fn invite_code(value: str) -> str {
-    let input = value.trim()
-    let code = input.clone()
-    if input.starts_with(INVITE_PREFIX) || input.starts_with(APP_INVITE_PREFIX) {
-        let path = input.split("?")[0].split("#")[0]
-        let parts = path.split("/")
-        code = parts[parts.len() - 1].clone()
-        if path != "$INVITE_PREFIX$code" && path != "$APP_INVITE_PREFIX$code" { return "" }
-    }
-    if code.len() == 22 && url_token(code) { code } else { "" }
-}
 
 fn rank_board(board: Board) -> Vec<Ranking> {
     let rows: Vec<Ranking> = []

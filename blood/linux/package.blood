@@ -1,7 +1,10 @@
 Package {
     name: "streak_linux_tests"
     version: "0.1.0"
-    test_deps: [Dep { name: "image", source: .Blood }]
+    test_deps: [
+        Dep { name: "image", source: .Blood }
+        Dep { name: "streak_fixture", source: .Path { path: "../fixture" }, caps: [.Env, .Fs, .Clock, .Net, .Stdio, .Process, .Random, .Scheduler] }
+    ]
     caps: []
-    test_caps: [.Fs, .Clock, .Stdio, .Env, .Process]
+    test_caps: [.Fs, .Clock, .Stdio, .Env, .Process, .Net, .Scheduler, .Random]
 }

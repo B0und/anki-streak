@@ -1,0 +1,135 @@
+namespace streak.server
+
+fn reject(mut out: Vec<Answer>, r: Request, reason: str, message: str) {
+    reply_to(mut out, r.id, 200, "{\"status\":\"rejected\",\"reason\":${quote(reason)},\"message\":${quote(message)}}")
+}
+
+fn status_request(mut d: Device, r: Request, mut out: Vec<Answer>, now: i64)
+    needs { std.sys.Random } fails { std.sys.IoError }
+{
+    if d.grant.is_empty() {
+        if d.approval.is_empty() {
+            let client = if streak.core.safe_label(r.client) { r.client.trim() } else { "MCP client" }
+            let key = random_token(18)?
+            d.approval = r.grant.clone()
+            d.job = start_job(.Approval, "approve", key, ",\"client\":${quote(client)}", now + streak.core.PAIRING_MS, 0)
+            deliver(mut d, mut out)?
+        }
+        return reply_to(mut out, r.id, 200, WAIT)
+    }
+    if d.job.kind is .Probe {
+        if d.job.callers.len() >= 128 { return reply_to(mut out, r.id, 200, BUSY) }
+        d.job.callers.push(r.id)
+        return
+    }
+    if !(d.job.kind is .None) { return reply_to(mut out, r.id, 200, BUSY) }
+    if !d.ready.is_empty() { return reply_to(mut out, r.id, 200, ready(d)) }
+    d.job = start_job(.Probe, "probe", random_token(18)?, "", now + 5_000, r.id)
+    deliver(mut d, mut out)?
+}
+
+fn replay(d: Device, record: Record, kind: Operation, fields: str, r: Request, mut out: Vec<Answer>) {
+    if kind != record.kind || fields != record.fields {
+        return reject(mut out, r, "request_id_conflict", "Request ID was reused with different content.")
+    }
+    if record.done || (transferring(kind) && d.job.key == record.key && !d.transfer.asset.is_empty()
+        && (if kind is .Stage { d.transfer.put == 0 } else { d.transfer.get == 0 })) {
+        return reply_to(mut out, r.id, 200, record.result)
+    }
+    reply_to(mut out, r.id, 200, "{\"status\":\"pending\"}")
+}
+
+fn start_media(mut d: Device, origin: str, kind: Operation, key: str, fields: str, now: i64) -> str
+    needs { std.sys.Random } fails { std.sys.IoError }
+{
+    let preview = kind is .Preview
+    d.transfer = new_transfer(preview, now)?
+    let t = d.transfer
+    let base = "$origin/v1/transfer/"
+    let result = if preview { "{\"status\":\"preview\",\"downloadUrl\":${quote("$base${t.download}")}}" }
+        else { "{\"status\":\"upload\",\"asset\":${quote(t.asset)},\"uploadUrl\":${quote("$base${t.upload}")}}" }
+    let payload = if preview { "$fields,\"uploadToken\":${quote(t.upload)}" }
+        else { ",\"asset\":${quote(t.asset)},\"downloadToken\":${quote(t.download)}" }
+    d.job = start_job(kind, if preview { "preview" } else { "stage" }, key, payload, t.expires + 5000, 0)
+    d.job.asset = t.asset.clone()
+    if !preview { d.stages += 1 }
+    result
+}
+
+fn device_tool(mut d: Device, r: Request, mut out: Vec<Answer>, now: i64, origin: str, streams: u64)
+    needs { std.sys.Random } fails { std.sys.IoError }
+{
+    if (!d.grant.is_empty() && d.grant != r.grant) || (!d.approval.is_empty() && d.approval != r.grant) {
+        return reply_to(mut out, r.id, 200, BUSY)
+    }
+    let args = as_object(r.body)
+    if r.path == "get_connection_status" {
+        if !has_only(args, []) { return reply_to(mut out, r.id, 200, INVALID) }
+        return status_request(mut d, r, mut out, now)?
+    }
+    let kind = tool_kind(r.path)
+    if kind is .None { return reject(mut out, r, "unknown_tool", "Unknown tool.") }
+    if text_field(args, "sessionId") != d.id { return reply_to(mut out, r.id, 200, UNAVAILABLE) }
+    if d.grant != r.grant { return reply_to(mut out, r.id, 200, WAIT) }
+    if !d.images && !(kind is .Update || kind is .Read) {
+        return reject(mut out, r, "unsupported", "This device does not support image transfers.")
+    }
+    let .Some(fields) = parameters(kind, args) else { return reply_to(mut out, r.id, 200, INVALID) }
+    let key = text_field(args, "requestId")
+    let token = text_field(args, "readinessToken")
+    if !(kind is .Read) {
+        if !streak.core.url_token(key) || !streak.core.url_token(token) { return reply_to(mut out, r.id, 200, INVALID) }
+        for item in d.records {
+            if item.key == key { return replay(d, item, kind, fields, r, mut out) }
+        }
+        if d.records.len() >= 128 { return reject(mut out, r, "session_limit", "Session limit reached. Reconnect to continue.") }
+    }
+    if !(d.job.kind is .None) { return reply_to(mut out, r.id, 200, BUSY) }
+    if d.poll == 0 || d.ready.is_empty() || (!(kind is .Read) && d.ready != token) { return reply_to(mut out, r.id, 200, RECHECK) }
+    if kind is .Update && !d.images && streak.core.custom_id(text_field(member(args, "patch"), "theme")) {
+        return reject(mut out, r, "unsupported", "Custom characters are not supported by this device.")
+    }
+    if kind is .Stage && d.stages >= streak.core.MAX_UPLOADS {
+        return reject(mut out, r, "upload_limit", "End this session and reconnect to upload more portraits.")
+    }
+    if transferring(kind) && streams >= 8 { return reply_to(mut out, r.id, 200, BUSY) }
+    let waiting = text_field(args, "waiting")
+    let happy = text_field(args, "happy")
+    if kind is .Create && (!d.assets.contains(waiting) || (!happy.is_empty() && !d.assets.contains(happy))) {
+        return reject(mut out, r, "not_staged", "Upload and confirm each portrait before creating the character.")
+    }
+    if kind is .Read {
+        d.job = start_job(.Read, "read", random_token(18)?, "", now + 10_000, r.id)
+    } else {
+        let result = ""
+        if transferring(kind) {
+            result = start_media(mut d, origin, kind, key, fields, now)?
+            reply_to(mut out, r.id, 200, result)
+        } else {
+            d.job = start_job(kind, if kind is .Create { "create" } else { "update" }, key, fields, now + 10_000, r.id)
+            d.job.waiting = waiting
+            d.job.happy = happy
+        }
+        d.records.push(Record { kind, key, fields, result })
+    }
+    d.active = now
+    deliver(mut d, mut out)?
+}
+
+fn tool(mut relay: Relay, r: Request, mut out: Vec<Answer>, now: i64) needs { std.sys.Random } fails { std.sys.IoError } {
+    if r.grant.is_empty() || r.account.is_empty() { return reply_to(mut out, r.id, 401) }
+    let write = r.path == "update_widget_settings" || r.path == "create_character" || r.path == "begin_character_upload"
+    let scope = if write { "widget:write" } else { "widget:read" }
+    if r.path != "get_connection_status" && !r.scope.split(" ").contains(scope) {
+        return reply_to(mut out, r.id, 200, "{\"status\":\"insufficient_scope\"}")
+    }
+    if r.path == "get_character_requirements" { return reply_to(mut out, r.id, 200, requirements()) }
+    let streams = 0u64
+    for d in relay.devices { if !d.transfer.asset.is_empty() { streams += 1 } }
+    for i in 0..relay.devices.len() {
+        if relay.devices[i].account == r.account {
+            return device_tool(mut relay.devices[i], r, mut out, now, relay.origin, streams)?
+        }
+    }
+    reply_to(mut out, r.id, 200, UNAVAILABLE)
+}

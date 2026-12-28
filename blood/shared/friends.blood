@@ -100,8 +100,8 @@ fn save_profile(mut s: Model) {
 // A link may arrive before login or while the current account is loading.
 // Preview the issuer after the profile is ready. Only a tap can redeem it.
 fn open_invitation(mut s: Model, url: str) {
-    if !s.friends.social || (!url.starts_with(INVITE_PREFIX) && !url.starts_with(APP_INVITE_PREFIX)) { return }
-    let code = invite_code(url)
+    if !s.friends.social || (!url.starts_with(streak.core.INVITE_PREFIX) && !url.starts_with(streak.core.APP_INVITE_PREFIX)) { return }
+    let code = streak.core.invite_code(url)
     if code.is_empty() { return }
     s.friends.pending = move code
     if s.page is .Friends { load_board(mut s) }
@@ -109,7 +109,7 @@ fn open_invitation(mut s: Model, url: str) {
 }
 
 fn lookup_invite(mut s: Model, code: str, recover: bool) {
-    if invite_code(code) != code || code.is_empty() {
+    if streak.core.invite_code(code) != code || code.is_empty() {
         s.friends.failure = tr(s, "Check the invite link or code.", "Проверьте ссылку или код приглашения.")
         return
     }
@@ -159,16 +159,16 @@ fn social_action(mut s: Model, action: SocialMsg) {
         .Save => if s.page is .Profile { save_profile(mut s) }
         .NewLink => start_social(mut s, .Create, "POST", "/v1/friends/invite")
         .Share => if !s.friends.created.is_empty() {
-            let link = "$INVITE_PREFIX${s.friends.created}"
+            let link = streak.core.invite_link(s.friends.created)
             emit(mut s, "share", link)
         }
         .Preview => if s.page is .Invite {
-            let code = invite_code(s.editor.value)
+            let code = streak.core.invite_code(s.editor.value)
             lookup_invite(mut s, code, false)
         }
         .Accept => if s.page is .Invite && !s.friends.preview.is_empty() {
             let code = s.friends.code.clone()
-            if !code.is_empty() && invite_code(s.editor.value) == code {
+            if !code.is_empty() && streak.core.invite_code(s.editor.value) == code {
                 start_social(mut s, .Accept, "POST", "/v1/friends/accept", "{\"code\":\"$code\"}")
             }
         }
@@ -283,7 +283,7 @@ fn social_reply(mut s: Model, data: std.json.Value) {
             if (try std.json.Value.parse(body)) is .Ok(v) {
                 let name = string(v, "name")
                 if valid_name(name) {
-                    if s.page is .Invite && s.friends.code == invite_code(s.editor.value) { s.friends.preview = name }
+                    if s.page is .Invite && s.friends.code == streak.core.invite_code(s.editor.value) { s.friends.preview = name }
                     if op is .Recover { s.friends.failure = service_error(s, op, 0, "") }
                     return
                 }

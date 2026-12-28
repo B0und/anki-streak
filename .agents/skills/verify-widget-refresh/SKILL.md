@@ -7,11 +7,11 @@ description: Verify widget publication and launcher parity when changing AnkiDro
 
 When the app submits a widget snapshot, its artwork must reflect the review data, theme, and language current at that handoff. A slow render must never put old stats or the wrong character back on the launcher.
 
-Run `bun run tla verification/widget-refresh/WidgetRefresh.tla` and the [AnkiDroid](../../../.maestro/blood-review.yaml) and [launcher](../../../.maestro/blood-review-result.yaml) Maestro journeys. Verify the launcher before opening the app, since opening it can trigger a refresh.
+Run `blood test blood/verification --frozen` and the [AnkiDroid](../../../.maestro/blood-review.yaml) and [launcher](../../../.maestro/blood-review-result.yaml) Maestro journeys. Verify the launcher before opening the app, since opening it can trigger a refresh.
 
 ## Coverage and code mapping
 
-[WidgetRefresh.tla](../../../verification/widget-refresh/WidgetRefresh.tla) checks that a queued request submits the current inputs when it gets the publication permit. The submit step represents the handoff to Android. Manual theme and transparency changes can interleave with an approved agent patch that commits a custom theme and transparency together. Staging and previewing an image leave the widget unchanged. After editing the model, run `bun run tla -config verification/widget-refresh/StalePublication.cfg verification/widget-refresh/WidgetRefresh.tla -noGenerateSpecTE` and confirm the mutation violates `NoStalePublication`.
+The [Blood model](../../../blood/verification/widget_tests.blood) checks the inputs at the instant Android receives a widget. A review, failed read, size change, timezone change, language switch, manual edit or approved Agent patch can arrive while a publication waits on the serial worker. The proof covers 623,635 states. Its companion test deliberately sends the queued snapshot after a failed read and requires a three-step counterexample. Both run with the normal Blood test command.
 
 Replay failing model traces through the installed app where possible. Maestro verifies visible results after a review, permission recovery and preference changes. It cannot force a particular order of overlapping reads and native submissions. Compare the preview and launcher independently.
 

@@ -2,9 +2,6 @@
 /// advance this session. Nothing in Agent is part of the persisted preferences.
 namespace streak
 
-const PAIRING_MS: i64 = 5 * 60_000
-const AGENT_IDLE_MS: i64 = 15 * 60_000
-
 @derive(Copy, Eq)
 pub enum AgentMsg { Connect, Decide(u64, bool), End, CopyCode, CopyUrl }
 
@@ -53,25 +50,9 @@ struct AgentWrite {
     applied: AgentAppearance
 }
 
-pub fn url_token(value: str) -> bool {
-    if value.is_empty() || value.len() > 128 { return false }
-    for i in 0..value.len() {
-        let c = value.byte(i)
-        if !(std.text.is_ascii_alpha(c) || std.text.is_ascii_digit(c) || c == '_' || c == '-') { return false }
-    }
-    true
-}
+pub fn url_token(value: str) -> bool { streak.core.url_token(value) }
 
-fn safe_label(name: str) -> bool {
-    if name.is_empty() || name.len() > 800 || name.trim().is_empty() { return false }
-    let count = 0u64
-    for c: u32 in name.chars() {
-        if c < 32 || (c >= 127 && c <= 159) || (c >= 0x2028 && c <= 0x202e)
-            || (c >= 0x200b && c <= 0x200f) || (c >= 0x2060 && c <= 0x2069) || c == 0xfeff { return false }
-        count += 1
-    }
-    count <= 200
-}
+fn safe_label(name: str) -> bool { streak.core.safe_label(name) }
 
 fn agent_close(mut s: Model, reason: AgentNotice) {
     // A connect already sent can still allocate a session. Consume that one
@@ -130,7 +111,7 @@ fn agent_tick(mut s: Model) {
     let a = s.agent.phase
     if a is .Off || a is .Ended || a is .Ending { return }
     let now = s.clock.at
-    if now < s.agent.activity || now - s.agent.activity >= AGENT_IDLE_MS {
+    if now < s.agent.activity || now - s.agent.activity >= streak.core.AGENT_IDLE_MS {
         agent_close(mut s, .Inactive)
         return
     }
@@ -181,8 +162,8 @@ fn agent_connected(mut s: Model, body: str) {
     let server = integer(value, "serverTime", -1)
     let expires = integer(value, "pairingExpiresAt", -1)
     let lifetime = if server >= 0 && expires >= 0 {
-        std.num.clamp<i64>(expires - server, 0, PAIRING_MS)
-    } else { PAIRING_MS }
+        std.num.clamp<i64>(expires - server, 0, streak.core.PAIRING_MS)
+    } else { streak.core.PAIRING_MS }
     s.agent.code_until = s.agent.activity + lifetime
     if s.clock.at < s.agent.code_until { s.agent.code = move code }
     s.agent.activity = s.clock.at

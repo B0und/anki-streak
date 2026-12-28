@@ -1,0 +1,31 @@
+/// One JSON value per line on the private pipe to a native server.
+namespace streak.pipe
+
+pub struct Input {
+    chunk: std.bytes.Bytes = std.bytes.Bytes.new()
+    offset: u64 = 0
+    line: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+pub fn Input.next(mut feed: Input) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    feed.line.clear()
+    loop {
+        if feed.offset == feed.chunk.len() {
+            feed.chunk.clear()
+            feed.offset = 0
+            if std.sys.Stdio.read_in(mut feed.chunk)? == 0 {
+                if feed.line.len() != 0 { fail std.sys.io(.Invalid, "truncated transport frame") }
+                return false
+            }
+        }
+        let bytes = feed.chunk.view_of()
+        let from = feed.offset
+        while feed.offset < bytes.len && bytes[feed.offset] != 10u8 { feed.offset += 1 }
+        feed.line.push_bytes(bytes[from..feed.offset])
+        if feed.line.len() > 524288 { fail std.sys.io(.Invalid, "oversized transport frame") }
+        if feed.offset < bytes.len {
+            feed.offset += 1
+            if feed.line.len() > 0 { return true }
+        }
+    }
+}

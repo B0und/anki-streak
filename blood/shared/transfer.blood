@@ -71,7 +71,7 @@ fn prepare_transfer(mut s: Model, kind: str, data: std.json.Value) -> Option<str
         "stage" => {
             let asset = string(data, "asset")
             let token = string(data, "downloadToken")
-            if a.uploads >= 4 || asset.len() != 32 || !url_token(asset) || staged_index(a, asset).is_some()
+            if a.uploads >= streak.core.MAX_UPLOADS || asset.len() != 32 || !url_token(asset) || staged_index(a, asset).is_some()
                 || token.len() != 43 || !url_token(token) { return .None }
             s.agent.uploads += 1
             s.agent.transfer = .Stage(asset.clone())

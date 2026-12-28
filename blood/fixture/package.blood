@@ -1,0 +1,9 @@
+Package {
+    name: "streak_fixture"
+    version: "0.1.0"
+    entry: "streak.fixture.main"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    caps: [.Env, .Fs, .Clock, .Net, .Stdio, .Process, .Random, .Scheduler]
+}

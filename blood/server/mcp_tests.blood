@@ -1,0 +1,104 @@
+namespace streak.server
+
+priv fn post(mut gateway: Gateway, mut relay: Relay, peer: u64, body: str) -> Vec<Answer>
+    needs { std.sys.Random } fails { std.sys.IoError }
+{
+    let request = Request {
+        id: peer, kind: "mcp", account: "alice", grant: "grant", client: "test",
+        scope: "widget:read widget:write", body: body.clone()
+    }
+    let out: Vec<Answer> = []
+    mcp_request(mut gateway, mut relay, request, mut out, 100)?
+    mcp_finish(mut gateway, mut out)
+    move out
+}
+
+priv fn tool_text(reply: Answer) -> std.json.Value {
+    let result = member(as_object(reply.body), "result")
+    let content = member(result, "content").at(0) ?? .Null
+    as_object(text_field(content, "text"))
+}
+
+test "MCP stateless initialization, notifications, catalog and protocol errors" {
+    provide { std.sys.Random.Live } {
+        let gateway = Gateway {}
+        let relay = Relay { origin: "http://localhost" }
+        let init = post(mut gateway, mut relay, 1, r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"SDK","version":"1"}}}"#)?
+        let json = as_object(init[0].body)
+        let result = member(json, "result")
+        assert init[0].status == 200 && number_field(json, "id") == 0
+        assert text_field(result, "protocolVersion") == "2025-06-18"
+        assert text_field(member(result, "serverInfo"), "name") == "anki-streak"
+        assert text_field(result, "instructions").contains("Never print transfer URLs")
+
+        let note = post(mut gateway, mut relay, 2, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)?
+        assert note[0].status == 202 && note[0].body.is_empty()
+        let list = post(mut gateway, mut relay, 3, r#"{"jsonrpc":"2.0","id":"list","method":"tools/list"}"#)?
+        let catalog = member(member(as_object(list[0].body), "result"), "tools")
+        let .List(tools) = catalog else { assert false; return }
+        assert tools.len() == 7
+        assert text_field(tools[0], "name") == "get_character_requirements"
+        assert flag_field(member(tools[0], "annotations"), "readOnlyHint")
+        assert has_field(member(tools[6], "inputSchema"), "required")
+
+        let modern = post(mut gateway, mut relay, 4, r#"{"jsonrpc":"2.0","id":"client","method":"tools/call","params":{"name":"get_character_requirements","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}"#)?
+        assert text_field(member(as_object(modern[0].body), "result"), "resultType") == "complete"
+        assert tool_text(modern[0]) == as_object(requirements())
+        let bad = post(mut gateway, mut relay, 5, "{")?
+        assert bad[0].status == 400 && number_field(member(as_object(bad[0].body), "error"), "code") == -32700
+        let null_id = post(mut gateway, mut relay, 6, r#"{"jsonrpc":"2.0","method":"tools/list","id":null}"#)?
+        assert null_id[0].status == 400 && number_field(member(as_object(null_id[0].body), "error"), "code") == -32600
+        assert gateway.pending.is_empty()
+    }
+}
+
+test "MCP invalid edits do not consume readiness and deferred replies preserve the device poll" {
+    provide { std.sys.Random.Live } {
+        let gateway = Gateway {}
+        let relay = Relay { origin: "http://localhost", devices: [Device {
+            id: "s", account: "alice", login: "login", name: "Linux", modern: true, images: true,
+            seen: 1, active: 1, pairing: "", pair_until: 0, grant: "grant", poll: 91, ready: "token"
+        }] }
+        let bad = post(mut gateway, mut relay, 15, r#"{"jsonrpc":"2.0","id":"edit","method":"tools/call","params":{"name":"update_widget_settings","arguments":{"sessionId":"s","requestId":"one","readinessToken":"token","patch":{"theme":"2b","transparency":101}}}}"#)?
+        assert flag_field(member(as_object(bad[0].body), "result"), "isError")
+        assert text_field(tool_text(bad[0]), "reason") == "invalid_arguments"
+        assert relay.devices[0].ready == "token" && relay.devices[0].poll == 91
+        let edit = r#"{"jsonrpc":"2.0","id":"edit","method":"tools/call","params":{"name":"update_widget_settings","arguments":{"sessionId":"s","requestId":"one","readinessToken":"token","patch":{"theme":"emilia","transparency":50}}}}"#
+        let delivery = post(mut gateway, mut relay, 16, edit)?
+        assert delivery.len() == 1 && delivery[0].id == 91 && text_field(as_object(delivery[0].body), "kind") == "update"
+        assert gateway.pending.len() == 1
+        let data = as_object(r#"{"requestId":"one","result":{"status":"applied","theme":"emilia","transparency":50}}"#)
+        let out: Vec<Answer> = []
+        assert result(mut relay.devices[0], data, mut out, 101)? == 204
+        mcp_finish(mut gateway, mut out)
+        assert out.len() == 1 && out[0].id == 16 && text_field(as_object(out[0].body), "id") == "edit"
+        assert text_field(tool_text(out[0]), "status") == "applied"
+        let replay = post(mut gateway, mut relay, 17, edit)?
+        assert replay[0].id == 17 && tool_text(replay[0]) == tool_text(out[0])
+        assert gateway.pending.is_empty()
+    }
+}
+
+test "MCP callers may reuse JSON-RPC ids without sharing cancellation" {
+    provide { std.sys.Random.Live } {
+        let gateway = Gateway {}
+        let relay = Relay { origin: "http://localhost", devices: [Device {
+            id: "s", account: "alice", login: "login", name: "Android", modern: true, images: true,
+            seen: 1, active: 1, pairing: "", pair_until: 0, grant: "grant", poll: 25
+        }] }
+        let status = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_connection_status"}}"#
+        let poll = post(mut gateway, mut relay, 31, status)?
+        assert poll.len() == 1 && poll[0].id == 25
+        assert post(mut gateway, mut relay, 32, status)?.is_empty()
+        assert gateway.pending.len() == 2
+        let out: Vec<Answer> = []
+        mcp_cancel(mut gateway, 31)
+        cancel(mut relay.devices[0], 31, mut out)
+        assert gateway.pending.len() == 1
+        disconnect(mut relay.devices[0], mut out)
+        mcp_finish(mut gateway, mut out)
+        assert out.len() == 1 && out[0].id == 32 && number_field(as_object(out[0].body), "id") == 7
+        assert text_field(tool_text(out[0]), "status") == "unavailable"
+        assert gateway.pending.is_empty()
+    }
+}

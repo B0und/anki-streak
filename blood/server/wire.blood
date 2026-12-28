@@ -1,0 +1,60 @@
+namespace streak.server
+
+@derive(std.Json)
+struct Request {
+    id: u64
+    method: str = ""
+    path: str = ""
+    body: str = ""
+    account: str = ""
+    login: str = ""
+    remote: str = ""
+    session: str = ""
+    client: str = ""
+    grant: str = ""
+    scope: str = ""
+    kind: str = "http"
+    peer: u64 = 0
+    length: str = ""
+    encoding: str = ""
+    chunked: bool = false
+}
+
+@derive(std.Json)
+struct Answer {
+    id: u64
+    status: i64 = 200
+    body: str = ""
+    action: str = ""
+    peer: u64 = 0
+}
+
+fn answer(r: Request, status: i64, body: str = "") -> Answer {
+    Answer { id: r.id, status, body: body.clone() }
+}
+
+fn member(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+
+fn text_field(v: std.json.Value, key: str) -> str { member(v, key).as_str() ?? "" }
+
+fn number_field(v: std.json.Value, key: str) -> i64 { member(v, key).as_i64() ?? -1 }
+
+fn flag_field(v: std.json.Value, key: str) -> bool { member(v, key).as_bool() ?? false }
+
+fn as_object(data: str) -> std.json.Value { std.json.Value.parse(data) ?? .Null }
+
+fn quote(value: str) -> str { std.json.encode(value) }
+
+fn has_only(value: std.json.Value, names: [str]) -> bool {
+    let .Object { keys, .. } = value else { return false }
+    if keys.len() > names.len { return false }
+    for i in 0..keys.len() {
+        for key in names { if key == keys[i] { break } }
+        else { return false }
+    }
+    true
+}
+
+fn reply_to(mut out: Vec<Answer>, id: u64, status: i64, data: str = "") {
+    if id != 0 { out.push(Answer { id, status, body: data.clone() }) }
+}

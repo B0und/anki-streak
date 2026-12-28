@@ -1,0 +1,151 @@
+namespace streak.server
+
+@derive(Copy, Eq)
+enum Operation { None, Approval, Probe, Read, Update, Create, Stage, Preview }
+
+struct Job {
+    kind: Operation = .None
+    key: str = ""
+    deadline: i64 = 0
+    delivered: bool = false
+    ack: bool = false
+    streamed: bool = false
+    command: str = ""
+    callers: Vec<u64> = []
+    waiting: str = ""
+    happy: str = ""
+    asset: str = ""
+}
+
+struct Record {
+    kind: Operation
+    key: str
+    fields: str
+    result: str = ""
+    done: bool = false
+}
+
+struct Device {
+    id: str
+    account: str
+    login: str
+    name: str
+    modern: bool
+    images: bool
+    seen: i64
+    active: i64
+    pairing: str
+    pair_until: i64
+    paired: bool = false
+    approval: str = ""
+    grant: str = ""
+    poll: u64 = 0
+    until: i64 = 0
+    ready: str = ""
+    job: Job = Job {}
+    records: Vec<Record> = []
+    stages: u64 = 0
+    assets: Vec<str> = []
+    transfer: Transfer = Transfer {}
+    last: str = ""
+    closed: bool = false
+}
+
+struct Relay {
+    origin: str
+    devices: Vec<Device> = []
+}
+
+fn transferring(kind: Operation) -> bool { kind is .Stage || kind is .Preview }
+
+fn ready(device: Device) -> str {
+    let tools: Vec<str> = ["get_widget_settings", "update_widget_settings"]
+    if device.images {
+        tools.push("get_character_requirements")
+        tools.push("begin_character_upload")
+        tools.push("create_character")
+        tools.push("preview_widget")
+    }
+    let suffix = if device.last.is_empty() { "" } else { ",\"lastTransfer\":${device.last}" }
+    "{\"status\":\"ready\",\"sessionId\":${quote(device.id)},\"capabilities\":${std.json.encode(tools)},\"device\":${quote(device.name)},\"readinessToken\":${quote(device.ready)}$suffix}"
+}
+
+fn finish_poll(mut device: Device, mut out: Vec<Answer>, status: i64, data: str = "") {
+    reply_to(mut out, device.poll, status, data)
+    device.poll = 0
+    device.ready = ""
+}
+
+fn notify_callers(mut device: Device, mut out: Vec<Answer>, data: str) {
+    for id in device.job.callers { reply_to(mut out, id, 200, data) }
+    device.job = Job {}
+}
+
+fn disconnect(mut device: Device, mut out: Vec<Answer>) {
+    if device.closed { return }
+    device.closed = true
+    end_transfer(mut device.transfer, mut out)
+    finish_poll(mut device, mut out, 410)
+    let outcome = if device.job.kind is .Probe { UNAVAILABLE } else { UNKNOWN }
+    notify_callers(mut device, mut out, outcome)
+}
+
+fn finish_media(mut device: Device, mut out: Vec<Answer>, ok: bool, message: str) {
+    let what = if device.job.kind is .Preview { "preview" } else { "portrait" }
+    let status = if ok { "ok" } else { "failed" }
+    let asset = quote(device.job.asset)
+    let detail = if message.is_empty() { "" } else { ",\"message\":${quote(message)}" }
+    device.last = "{\"asset\":$asset,\"kind\":\"$what\",\"ok\":$ok$detail}"
+    if ok && device.job.kind is .Stage { device.assets.push(device.job.asset.clone()) }
+    for i in 0..device.records.len() {
+        if device.records[i].key == device.job.key {
+            device.records[i].done = true
+            device.records[i].result = "{\"status\":\"$status\",\"asset\":$asset$detail}"
+            break
+        }
+    }
+    end_transfer(mut device.transfer, mut out, ok)
+    device.job = Job {}
+}
+
+fn expire(mut device: Device, mut out: Vec<Answer>, now: i64) {
+    if device.poll != 0 && now >= device.until { finish_poll(mut device, mut out, 204) }
+    if device.transfer.expires > 0 && now >= device.transfer.expires { end_transfer(mut device.transfer, mut out) }
+    if transferring(device.job.kind) {
+        if now < device.job.deadline { return }
+        finish_media(mut device, mut out, false, "The device did not finish the transfer in time.")
+        device.seen = now
+    }
+    if (!(device.job.kind is .None) && now >= device.job.deadline)
+        || now - device.active >= streak.core.AGENT_IDLE_MS || now < device.active
+        || (now - device.seen > 45_000 && !(device.job.kind is .Approval && device.job.delivered)) {
+        disconnect(mut device, mut out)
+    }
+}
+
+fn deliver(mut device: Device, mut out: Vec<Answer>) needs { std.sys.Random } fails { std.sys.IoError } {
+    if device.poll == 0 { return }
+    if device.paired && !(device.job.kind is .Approval) {
+        device.paired = false
+        return finish_poll(mut device, mut out, 200, "{\"kind\":\"paired\"}")
+    }
+    if device.job.kind is .Probe && device.job.ack {
+        device.ready = random_token(32)?
+        let result = ready(device)
+        return notify_callers(mut device, mut out, result)
+    }
+    if device.job.kind is .None || device.job.delivered { return }
+    device.paired = false
+    device.job.delivered = true
+    let data = device.job.command.clone()
+    finish_poll(mut device, mut out, 200, data)
+}
+
+fn start_job(kind: Operation, name: str, key: str, fields: str, until: i64, caller: u64) -> Job {
+    let job = Job {
+        kind, key: key.clone(), deadline: until
+        command: "{\"kind\":\"$name\",\"requestId\":${quote(key)},\"deadline\":$until$fields}"
+    }
+    if caller > 0 { job.callers.push(caller) }
+    move job
+}

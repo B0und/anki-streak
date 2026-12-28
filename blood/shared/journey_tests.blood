@@ -115,7 +115,7 @@ test "invites survive sign-in, preview the issuer, and require explicit acceptan
         user(mut app, .Host("{\"event\":\"start\",\"social\":true,\"clock\":{\"at\":12345}}"))
         user(mut app, .Host("{\"event\":\"invite\",\"trigger\":\"https://invalid/anki-streak/invite/abcdefghijklmnopqrstuv\"}"))
         assert app.page is .Home
-        user(mut app, .Host("{\"event\":\"invite\",\"trigger\":\"${INVITE_PREFIX}abcdefghijklmnopqrstuv\"}"))
+        user(mut app, .Host("{\"event\":\"invite\",\"trigger\":\"${streak.core.INVITE_PREFIX}abcdefghijklmnopqrstuv\"}"))
         assert app.page is .Friends && app.friends.op is .Idle
         user(mut app, .Social(.SignIn))
         let id = app.friends.id

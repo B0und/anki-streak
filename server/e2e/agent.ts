@@ -3,21 +3,21 @@ import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
-import { Effect, Schema } from 'effect';
+import { z } from 'zod';
 
-const response = Schema.fromJsonString(Schema.Struct({
-  status: Schema.String,
-  uploadUrl: Schema.optional(Schema.String),
-  downloadUrl: Schema.optional(Schema.String),
-  asset: Schema.optional(Schema.String),
-  lastTransfer: Schema.optional(Schema.Struct({ ok: Schema.Boolean, asset: Schema.String })),
-  sessionId: Schema.optional(Schema.String),
-  readinessToken: Schema.optional(Schema.String),
-  characters: Schema.optional(Schema.Array(Schema.String)),
-  theme: Schema.optional(Schema.String),
-  transparency: Schema.optional(Schema.Number),
-}));
-const content = Schema.Struct({ content: Schema.Array(Schema.Struct({ text: Schema.String })) });
+const response = z.object({
+  status: z.string(),
+  uploadUrl: z.string().optional(),
+  downloadUrl: z.string().optional(),
+  asset: z.string().optional(),
+  lastTransfer: z.object({ ok: z.boolean(), asset: z.string() }).optional(),
+  sessionId: z.string().optional(),
+  readinessToken: z.string().optional(),
+  characters: z.array(z.string()).optional(),
+  theme: z.string().optional(),
+  transparency: z.number().optional(),
+});
+const content = z.object({ content: z.array(z.object({ text: z.string() })) });
 
 export async function connectHarness(origin: string, pairingCode: string) {
   const serverUrl = new URL('/mcp', origin);
@@ -83,8 +83,9 @@ export async function connectHarness(origin: string, pairingCode: string) {
   await client.connect(new StreamableHTTPClientTransport(serverUrl, { authProvider: provider }));
   const call = async (name: string, args: object = {}) => {
     const result = await client.callTool({ name, arguments: { ...args } });
-    const text = Schema.decodeUnknownSync(content)(result).content[0]?.text;
-    return Schema.decodeUnknownSync(response)(text);
+    const text = content.parse(result).content[0]?.text;
+    ok(text);
+    return response.parse(JSON.parse(text));
   };
   const status = () => call('get_connection_status');
   async function ticket(lastOk = true) {
@@ -95,7 +96,7 @@ export async function connectHarness(origin: string, pairingCode: string) {
         return { requestId: crypto.randomUUID(), sessionId: current.sessionId, readinessToken: current.readinessToken };
       }
       equal(current.status, 'busy');
-      await Effect.runPromise(Effect.sleep(150));
+      await Bun.sleep(150);
     }
     throw new Error('Phone did not finish transfer');
   }

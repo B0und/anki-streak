@@ -16,30 +16,9 @@ pub struct CustomCharacter {
     happyHeight: i64
 }
 
-pub fn custom_id(key: str) -> bool {
-    if key.len() != 39 || !key.starts_with("custom-") { return false }
-    for i in 7..key.len() {
-        let c = key.byte(i)
-        if !std.text.is_ascii_digit(c) && !(c >= 'a' && c <= 'f') { return false }
-    }
-    true
-}
+pub fn custom_id(key: str) -> bool { streak.core.custom_id(key) }
 
-fn custom_name(value: str) -> bool {
-    if value.is_empty() || value != value.trim() { return false }
-    // Like the relay, reject control and formatting characters in names,
-    // including bidi overrides and invisible annotations.
-    for c: u32 in value.chars() {
-        if c < 32 || (c >= 127 && c <= 159) || c == 0xad || (c >= 0x600 && c <= 0x605)
-            || c == 0x61c || c == 0x6dd || c == 0x70f || c == 0x890 || c == 0x891 || c == 0x8e2
-            || c == 0x180e || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e)
-            || (c >= 0x2060 && c <= 0x2064) || (c >= 0x2066 && c <= 0x206f)
-            || c == 0xfeff || (c >= 0xfff9 && c <= 0xfffb) || c == 0x110bd || c == 0x110cd
-            || (c >= 0x13430 && c <= 0x1343f) || (c >= 0x1bca0 && c <= 0x1bca3)
-            || (c >= 0x1d173 && c <= 0x1d17a) || c == 0xe0001 || (c >= 0xe0020 && c <= 0xe007f) { return false }
-    }
-    true
-}
+fn custom_name(value: str) -> bool { streak.core.custom_name(value) }
 
 fn valid_size(w: i64, h: i64) -> bool {
     w > 0 && h > 0 && w <= 384 && h <= 384 && w <= 32 * h && h <= 32 * w

@@ -42,13 +42,9 @@ priv fn study(dir: str, today: i64) needs { std.sys.Fs } fails { std.sys.IoError
     std.sys.Fs.write_atomic("$dir/study.json", std.bytes.of_str(json))?
 }
 
-priv fn desktop(dir: str, mut service: std.sys.IoChild, wayland: bool) -> Desktop
+priv fn desktop(dir: str, port: u16, wayland: bool) -> Desktop
     needs { std.sys.Fs, std.sys.Env }
-    fails { std.sys.IoError, std.Malformed } {
-    let reply = std.bytes.Bytes.new()
-    let _ = service.read_stdout_within(mut reply, 5 * NS)?
-    let port = std.num.parse_u64(std.text.trim(std.bytes.Bytes.into_str(move reply)?)) ?? 0
-    if port == 0 || port > 65535 { fail std.sys.io(.Invalid, "AnkiConnect fixture port") }
+    fails { std.sys.IoError } {
     let env: Vec<str> = ["PATH=$dir", "HOME=$dir", "LANG=en_US.UTF-8", "ANKI_STREAK_DESKTOP_FIXTURE=1", "ANKI_STREAK_ANKICONNECT=http://127.0.0.1:$port/"]
     if wayland {
         for key in ["XDG_RUNTIME_DIR", "WAYLAND_DISPLAY"] {
@@ -198,7 +194,7 @@ priv fn launch(d: Desktop, background: bool)
 }
 
 priv fn exercise()
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.tasks.Tasks }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
     let scratch = std.r#test.TempDir.with_prefix("anki-streak")?
     defer std.r#test.TempDir.close_quiet(move scratch)
@@ -208,13 +204,29 @@ priv fn exercise()
     std.sys.Fs.write("$dir/Profile/collection.anki2", [])?
     std.sys.Fs.write("$dir/.config/AnkiStreak/desktop.json", std.bytes.of_str(LEGACY))?
     study(dir, 37)?
-    let cmd = std.sys.argv_command(["python3", "blood/verification/anki_fixture.py", "$dir/study.json", "0", "$dir/requests.jsonl"])
-    let service = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
-    defer std.sys.IoChild.abort(move service)
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
+    defer std.sys.Net.close_quiet(move listener)
+    let stop = std.sync.Atomic.new(false)
     // The real WAL settle time exceeds Blood's 30-second test timeout.
     // ANKI_STREAK_TEST_WAYLAND=1 blood test blood/linux --timeout 120
     let wayland = (std.sys.Env.var("ANKI_STREAK_TEST_WAYLAND") ?? "") == "1"
-    let d = desktop(dir, mut service, wayland)?
+    let d = desktop(dir, std.sys.Net.local_port(listener)?, wayland)?
+    let issue: Option<std.sys.IoError> = .None
+    scope {
+        let server = fork { streak.fixture.serve(listener, "$dir/study.json", "$dir/requests.jsonl", stop)? }
+        defer {
+            stop.store(true, .Release)
+            if std.tasks.Task.join(move server) is .Err(e) { issue = .Some(e) }
+        }
+        journey(d, wayland)?
+    }
+    if issue is .Some(e) { fail e }
+}
+
+priv fn journey(d: Desktop, wayland: bool)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
+    let dir = d.dir.clone()
     let _ = render(d, "today", 830, 635, 37)?
     verify(std.sys.Fs.read_text("$dir/requests.jsonl")?.contains("is:due -is:suspended -is:buried -did:450"), "Missing deck exclusion in due query")?
     study(dir, 43)?
@@ -233,7 +245,7 @@ priv fn exercise()
 }
 
 test "Linux desktop renders the dashboard, widget and selected portrait" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         // A failed assertion exits without unwinding. Release live children first.
         exercise() catch {
             Failure { reason } => std.r#test.fail_msg(reason)

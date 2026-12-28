@@ -1,0 +1,61 @@
+appId: com.ankistreak.anime
+---
+# Run on a disposable emulator with an unconfigured 1.14.3 installation.
+# Keep the application's data and the pinned widget for the replacement APK.
+- launchApp
+- extendedWaitUntil:
+    visible: "Skip|Not now|Settings|Continue"
+    timeout: 30000
+- runFlow:
+    when:
+      visible: Skip
+    commands:
+      - tapOn: Skip
+- runFlow:
+    when:
+      visible: Not now
+    commands:
+      - tapOn: Not now
+- extendedWaitUntil:
+    visible: "Cards today|Continue"
+    timeout: 30000
+- repeat:
+    times: 4
+    while:
+      visible: Continue
+    commands:
+      - tapOn: Continue
+- assertVisible: Settings
+- tapOn: Settings
+- tapOn: "Daily quests, .*"
+- tapOn: Reviews 30
+- tapOn: New cards 15
+- tapOn: Save goals
+- assertVisible: "Daily quests, 30 reviews · 15 new"
+- tapOn: "Appearance.*"
+- tapOn: Dark
+- assertVisible: "Appearance, Dark"
+- tapOn: "Review queue, .*"
+- tapOn: Excluded
+- assertVisible:
+    text: Excluded
+    checked: false
+- pressKey: Back
+- tapOn: Widget
+- tapOn: Compact
+- tapOn: Layout
+- tapOn: Study Pulse
+- tapOn: Back
+- tapOn: Character
+- tapOn: Emilia
+- tapOn: Back
+- assertVisible: Emilia
+- assertVisible: Study Pulse
+- takeScreenshot: blood-upgrade-before
+- scrollUntilVisible:
+    element: Add home-screen widget
+- tapOn: Add home-screen widget
+- tapOn: "(?i)add to home screen"
+- pressKey: Home
+- waitForAnimationToEnd
+- takeScreenshot: blood-upgrade-launcher-before

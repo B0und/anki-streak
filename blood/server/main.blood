@@ -1,0 +1,122 @@
+/// One native process owns the application state. Only the authenticated
+/// transport can send events on stdin. Each answer names a pending HTTP call.
+namespace streak.server
+
+struct Service {
+    friends: Friends = Friends {}
+    gateway: Gateway = Gateway {}
+    relay: Relay
+    client_id: str
+}
+
+fn housekeeping(mut relay: Relay, r: Request, mut out: Vec<Answer>, now: i64) {
+    for i in 0..relay.devices.len() {
+        let d = relay.devices[i]
+        let revoke = r.kind == "revoke" && !r.grant.is_empty() && (d.grant == r.grant || d.approval == r.grant)
+        let expired = !r.login.is_empty() && r.account.is_empty() && r.login == d.login
+        let signout = r.kind == "disconnect" && !r.account.is_empty() && d.account == r.account
+        if revoke || signout || expired {
+            disconnect(mut relay.devices[i], mut out)
+        } else {
+            expire(mut relay.devices[i], mut out, now)
+        }
+    }
+    relay.devices.retain({ d => !d.closed })
+}
+
+fn cancel(mut d: Device, peer: u64, mut out: Vec<Answer>) {
+    if peer == 0 { return }
+    if d.poll == peer { finish_poll(mut d, mut out, 204) }
+    if peer == d.transfer.put || peer == d.transfer.get { end_transfer(mut d.transfer, mut out) }
+    d.job.callers.retain({ id => id != peer })
+}
+
+fn control(mut relay: Relay, r: Request, mut out: Vec<Answer>, now: i64)
+    needs { std.sys.Random } fails { std.sys.IoError }
+{
+    if r.kind == "tick" || r.kind == "disconnect" || r.kind == "revoke" { return reply_to(mut out, r.id, 204) }
+    if r.kind == "consent" { return out.push(consent(r)) }
+    if r.kind == "tool" { return tool(mut relay, r, mut out, now)? }
+    let code = if r.kind == "pair" { digest(std.text.ascii_upper_str(r.body.trim())) } else { "" }
+    for i in 0..relay.devices.len() {
+        if r.kind == "cancel" { cancel(mut relay.devices[i], r.peer, mut out); continue }
+        if r.kind == "complete" && r.peer != 0 && relay.devices[i].transfer.put == r.peer
+            && relay.devices[i].transfer.get != 0 {
+            relay.devices[i].job.streamed = true
+            end_transfer(mut relay.devices[i].transfer, mut out, true)
+            return
+        }
+        if r.kind == "paired" && !r.session.is_empty() && relay.devices[i].id == r.session {
+            if relay.devices[i].modern && relay.devices[i].grant.is_empty() && relay.devices[i].approval.is_empty() {
+                relay.devices[i].paired = true
+                deliver(mut relay.devices[i], mut out)?
+            }
+            return reply_to(mut out, r.id, 204)
+        }
+        if r.kind == "pair" && relay.devices[i].pair_until > now && relay.devices[i].pairing == code {
+            relay.devices[i].pairing = ""
+            let session = quote(relay.devices[i].id)
+            let account = quote(relay.devices[i].account)
+            return reply_to(mut out, r.id, 200, "{\"accountId\":$account,\"sessionId\":$session}")
+        }
+        if r.kind == "transfer" {
+            let t = relay.devices[i].transfer
+            if !t.asset.is_empty() && (r.path == "/v1/transfer/${t.upload}" || r.path == "/v1/transfer/${t.download}") {
+                return claim(mut relay.devices[i].transfer, r, mut out, now)
+            }
+        }
+    }
+    reply_to(mut out, r.id, 404)
+}
+
+fn handle(mut service: Service, r: Request, mut out: Vec<Answer>, now: i64)
+    needs { sql.Db, std.sys.Random } fails { std.sys.IoError, sql.Error }
+{
+    housekeeping(mut service.relay, r, mut out, now)
+    if r.kind == "mcp" { return mcp_request(mut service.gateway, mut service.relay, r, mut out, now)? }
+    if r.kind == "cancel" { mcp_cancel(mut service.gateway, r.peer) }
+    if r.kind != "http" { return control(mut service.relay, r, mut out, now)? }
+    if r.body.len() > 32768 { return reply_to(mut out, r.id, 413) }
+    if r.path.starts_with("/v1/agent/") { return phone(mut service.relay, r, mut out, now)? }
+    let response = friends(mut service.friends, r, now, service.client_id)?
+    out.push(move response)
+}
+
+fn send(data: Vec<Answer>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if data.is_empty() { return }
+    std.sys.Stdio.write_out("${std.json.encode(data)}\n")?
+}
+
+fn process(mut service: Service, line: [u8]) needs { sql.Db, std.sys.Random, std.sys.Stdio, std.sys.Clock }
+    fails { std.sys.IoError } {
+    let .Ok(request) = try std.json.decode_bytes<Request>(line) else { fail std.sys.io(.Invalid, "transport frame") }
+    let out: Vec<Answer> = []
+    let now = std.sys.Clock.wall().ns / 1_000_000
+    handle(mut service, request, mut out, now) catch {
+        _ => {
+            std.sys.Stdio.eprintln("Backend operation failed")
+            reply_to(mut out, request.id, 500)
+        }
+    }
+    mcp_finish(mut service.gateway, mut out)
+    send(out)?
+}
+
+fn run(mut service: Service) needs { sql.Db, std.sys.Random, std.sys.Stdio, std.sys.Clock }
+    fails { std.sys.IoError, sql.Error }
+{
+    init_friends()?
+    send([Answer { id: 0, action: "ready", body: requirements() }])?
+    let input = streak.pipe.Input {}
+    while input.next()? { process(mut service, input.line.view_of())? }
+}
+
+pub fn main() needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Env }
+    fails { std.sys.IoError, sql.Error }
+{
+    let path = std.sys.Env.var_non_empty("LEADERBOARD_DB") ?? "ankistreak.db"
+    let origin = std.sys.Env.var_non_empty("LEADERBOARD_URL") ?? "http://127.0.0.1:3000"
+    let client = std.sys.Env.var_non_empty("GOOGLE_CLIENT_ID") ?? ""
+    let service = Service { client_id: client, relay: Relay { origin } }
+    provide { sql.sqlite.Open(path, .{}) } { run(mut service)? }
+}

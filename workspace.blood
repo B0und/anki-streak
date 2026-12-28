@@ -1,7 +1,8 @@
 Workspace {
-    members: ["blood/core", "blood/assets", "blood/cli", "blood/shared", "blood/app", "blood/android", "blood/web", "blood/linux", "tools/widget"]
+    members: ["blood/core", "blood/assets", "blood/cli", "blood/shared", "blood/app", "blood/android", "blood/web", "blood/linux", "tools/widget", "blood/server", "blood/fixture", "blood/journeys", "blood/pipe", "blood/verification"]
     toolchain: "0.0.26"
     grants: [
+        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }
         Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }

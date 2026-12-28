@@ -1,0 +1,73 @@
+namespace streak.journeys
+
+@derive(std.Show)
+struct Failure { reason: str }
+
+fn verify(ok: bool, reason: str) fails { Failure } {
+    if !ok { fail Failure { reason: reason.clone() } }
+}
+
+struct Fixture { origin: str }
+
+fn Fixture.call(s: Fixture, method: http.Method, path: str, expected: u16, token: str = "", data: str = "", phone: str = "")
+    -> http.ClientResponse needs { http.Client } fails { Failure }
+{
+    // Transport errors can hold the entire exchange. Only report the route and status.
+    let route = if path.starts_with("/v1/friends/") && method is .Delete { "/v1/friends/:id" } else { path.clone() }
+    let response = try {
+        let req = http.ClientRequest.new(method, "${s.origin}$path").with_timeout(http.ClientTimeout { total_ms: 10_000 })
+        if !token.is_empty() { req = req.with_bearer(token)? }
+        if !data.is_empty() { req = req.with_json_body(data) }
+        if !phone.is_empty() { req = req.with_header("x-agent-session", phone)? }
+        http.Client.execute(req)?
+    } catch { _ => fail Failure { reason: "HTTP transport failed for $route" } }
+    verify(response.status == expected, "$route expected $expected, got ${response.status}")?
+    if path == "/v1/leaderboard" && expected == 200 {
+        verify(response.header("cache-control") == .Some("no-store"), "Leaderboard response allows caching")?
+    }
+    move response
+}
+
+fn read<T: std.Json>(r: http.ClientResponse) -> T fails { Failure } {
+    r.json<T>() catch { _ => fail Failure { reason: "Unexpected response schema" } }
+}
+
+priv fn open(mut child: std.sys.ReadPipeChild) -> Fixture needs { std.sys.Process, std.sys.Clock } fails { Failure } {
+    let line = std.bytes.Bytes.new()
+    let deadline = std.sys.Clock.now() + 15_000_000_000
+    let address = ""
+    while address.len() < 64 && !address.ends_with("\n") {
+        let remaining = deadline.saturating_sub(std.sys.Clock.now())
+        if remaining == 0 || (child.read_within(mut line, remaining) ?? 0) == 0 { break }
+        address = line.to_str() ?? ""
+    }
+    let suffix = std.text.strip_prefix(address.trim(), "http://127.0.0.1:") ?? ""
+    let port = std.num.parse_u16(suffix) ?? 0
+    verify(address.ends_with("\n") && port > 0, "Loopback fixture did not start")?
+    Fixture { origin: "http://127.0.0.1:$port" }
+}
+
+test "Friends over HTTP with Better Auth, account isolation and Agent reconnect" {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, http.DnsLookup,
+        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
+    } {
+        let cmd = std.sys.RawCommand.new([std.text.into_bytes("bun"), std.text.into_bytes("server/e2e/backend.ts")])
+        let child = std.sys.spawn_stdout_raw(cmd, std.sys.SpawnOptions {
+            stdin: .Null, stdout: .Inherit, stderr: .Null, own_group: true, reset_sigpipe: true
+        })?
+        let fixture = open(mut child) catch { error => {
+            child.abort()
+            fail error
+        } }
+        let result = try friends(fixture, std.sys.Clock.wall().ns / 1_000_000)
+        let closed = try fixture.call(.Post, "/__e2e/close", 204)
+        let tail = std.bytes.Bytes.new()
+        if !(closed is .Ok) || (child.read_within(mut tail, 5_000_000_000) ?? 1) != 0 {
+            child.abort()
+            fail Failure { reason: "Loopback fixture did not stop" }
+        }
+        verify(child.close()? is .Code(0), "Loopback fixture failed at shutdown")?
+        if result is .Err(error) { fail error }
+    }
+}

@@ -1,0 +1,10 @@
+Package {
+    name: "streak_verification"
+    version: "0.1.0"
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+        Dep { name: "streak_core", source: .Path { path: "../core" } }
+    ]
+    test_caps: [.Fs]
+    caps: []
+}

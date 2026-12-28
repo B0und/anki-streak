@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 root=$(pwd -P)
 serial=${ANDROID_SERIAL:-}
 fail() { echo "$*" >&2; exit 1; }
-for tool in adb maestro bun curl flock setpriv; do
+for tool in adb maestro curl flock setpriv; do
   command -v "$tool" >/dev/null || fail "Missing $tool on PATH"
 done
 
@@ -101,7 +101,9 @@ start_fixture() {
     curl --noproxy '*' -fsS --max-time 3 -X POST "http://127.0.0.1:$port/__e2e/reset/friends"
     return
   fi
-  setpriv --pdeathsig TERM bun server/e2e/serve.ts 9>&- &
+  command -v bun >/dev/null || fail "The local Better Auth fixture requires Bun"
+  server/build.sh --maestro
+  setpriv --pdeathsig TERM bun server/e2e/backend.ts --maestro 9>&- &
   pid=$!
   for _ in {1..75}; do
     kill -0 "$pid" 2>/dev/null || break
@@ -118,6 +120,7 @@ start_fixture() {
 declare -A versions=()
 for flow in "$@"; do
   case ${flow##*/} in
+    blood-upgrade-before.yaml|blood-upgrade-after.yaml) app=com.ankistreak.anime ;;
     blood-credential.yaml|blood-images.yaml|blood-friends.yaml) app=com.ankistreak.blood.e2e ;;
     *) app=com.ankistreak.blood ;;
   esac

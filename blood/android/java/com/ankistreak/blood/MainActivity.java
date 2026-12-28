@@ -34,7 +34,7 @@ public final class MainActivity extends Activity {
         surface = new BloodView(this, BloodView.Blending.SRGB);
         surface.setId(R.id.blood);
         surface.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            public void onViewAttachedToWindow(View view) { host.attach(); deliverLink(); }
+            public void onViewAttachedToWindow(View view) { host.attach(); deliverLink(getIntent()); }
             public void onViewDetachedFromWindow(View view) { host.detach(); }
         });
         setContentView(surface);
@@ -42,12 +42,11 @@ public final class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        setIntent(intent);
-        if (surface.isAttachedToWindow()) deliverLink();
+        if (surface.isAttachedToWindow()) deliverLink(intent);
+        else setIntent(intent);
     }
 
-    private void deliverLink() {
-        Intent intent = getIntent();
+    private void deliverLink(Intent intent) {
         if (!Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) return;
         String link = intent.getDataString();
         intent.setData(null);

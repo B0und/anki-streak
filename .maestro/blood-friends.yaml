@@ -122,11 +122,20 @@ appId: com.ankistreak.blood.e2e
 - tapOn: Cancel
 - assertVisible: "No friends yet[.]"
 - assertNotVisible: "Add Alice as a friend[?]"
-- tapOn: Invite a friend
-- tapOn: "Invite code or link|Invite link or code"
-- inputText: ${output.inviteCode}
-- tapOn: Check code
-- assertVisible: "Add Alice as a friend[?]"
+- openLink: "ankistreak:///anki-streak/invite/${output.inviteCode}"
+- runFlow:
+    when:
+      visible: "Anki Streak · Blood [(]test[)]"
+    commands:
+      - tapOn: "Anki Streak · Blood [(]test[)]"
+- runFlow:
+    when:
+      visible: "(?i)Just once"
+    commands:
+      - tapOn: "(?i)Just once"
+- extendedWaitUntil:
+    visible: "Add Alice as a friend[?]"
+    timeout: 15000
 
 # The server commits Bob’s acceptance, but its first response is lost.
 - runScript:

@@ -215,7 +215,7 @@ fn desktop_home(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, phase: f32
         if !(s.status is .Ready || s.status is .Reading) { label(mut v, "cached", status_label(s), p.muted, 14.0) }
     } else {
         if s.fallback is .Some(last) {
-            label(mut v, "last", tr(s, "Last known streak · $last", "Последняя серия · $last"), p.text, 16.0, true)
+            label(mut v, "last", "${last_streak_title(s)} · $last", p.text, 16.0, true)
         }
         label(mut v, "status", if s.status is .Reading { status_label(s) } else { guide(s) }, p.muted, 14.0)
     }
@@ -239,7 +239,7 @@ fn phone_hero(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, phase: f32) 
                     laurels(mut v, content, p.accent)
                     label(mut v, "count", text, p.text, size, true, .Center, .Fill, .Fill)
                 }
-                let caption = if s.activity.is_none() { tr(s, "Last known streak", "Последняя серия") }
+                let caption = if s.activity.is_none() { last_streak_title(s) }
                     else { tr(s, "Day streak", "${days_ru(n)} подряд") }
                 label(mut v, "caption", caption, p.accent, 16.0, true, .Center)
                 if s.prefs.milestone == "streakTarget" && (s.prefs.animate == "on" || s.prefs.notifications == "on")

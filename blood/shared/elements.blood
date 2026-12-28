@@ -59,6 +59,12 @@ fn days_ru(n: i64) -> str { ru_form(n, "день", "дня", "дней") }
 
 fn cards_ru(n: i64) -> str { ru_form(n, "карта", "карты", "карт") }
 
+fn day_count(s: Model, n: i64) -> str {
+    tr(s, if n == 1 { "1 day" } else { "$n days" }, "$n ${days_ru(n)}")
+}
+
+fn last_streak_title(s: Model) -> str { tr(s, "Last known streak", "Последняя серия") }
+
 fn streak_label(s: Model, count: i64) -> str {
     tr(s, "$count-day streak", "$count ${days_ru(count)} подряд")
 }

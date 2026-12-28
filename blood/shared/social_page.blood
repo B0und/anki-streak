@@ -130,7 +130,7 @@ fn ranking_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
                     label(mut v, "name", title, p.text, 16.0, true)
                     if !(row.section is .Missing) {
                         let n = row.streak
-                        let text = tr(s, if n == 1 { "1 day" } else { "$n days" }, "$n ${days_ru(n)}")
+                        let text = day_count(s, n)
                         label(mut v, "score", text, if row.rank > 0 { p.accent } else { p.muted }, 15.0, true, .Right, .Hug)
                     }
                 }

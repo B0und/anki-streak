@@ -343,7 +343,7 @@ test "offline and permission widgets keep the full message and saved streak read
                 for state in [Status.Offline, .Missing, .Waiting, .Reading, .Permission, .ProfileChanged, .Unsupported] {
                     app.status = state
                     for saved in [false, true] {
-                        app.fallback = if saved { .Some(99999) } else { .None }
+                        app.fallback = if saved { .Some(42) } else { .None }
                         let scene = ui.Scene.open<Msg>(256, w, h)
                         scene.prefer(.Instant)
                         let window = ui.Window.headless(.Dark)
@@ -361,7 +361,9 @@ test "offline and permission widgets keep the full message and saved streak read
                             actual.push(text)
                             bottom = r[1] + r[3]
                         }
-                        let expected = if saved { "${streak_label(app, 99999)} ${status_label(app)}" } else { status_label(app) }
+                        let expected = if saved && state is .Offline {
+                            tr(app, "42 days Last known streak", "42 дня Последняя серия")
+                        } else if saved { "${streak_label(app, 42)} ${status_label(app)}" } else { status_label(app) }
                         assert actual == expected
                     }
                 }

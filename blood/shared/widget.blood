@@ -96,8 +96,8 @@ fn widget_goals(mut v: ui.View<Msg>, s: Model, a: WidgetStats, c: Character, w: 
             let done = std.num.min<i64>(target, if i == 0 { a.today } else { a.new_today })
             let name = if i == 0 { tr(s, "Cards", "Карт") } else { tr(s, "New", "Новых") }
             v.col_ix(i, ui.Box { gap: 5.0 * k }) { mut v =>
-                let title = "$name  $done/$target"
-                let font = fit(mut v, title, track, if narrow { 10.0 * k } else { 13.0 * k }, true)
+                let title = if narrow { "$name $done/$target" } else { "$name  $done/$target" }
+                let font = fit(mut v, title, track - k, if narrow { 10.0 * k } else { 13.0 * k }, true)
                 label(mut v, "goal", title, c.ink, font, true)
                 bar(mut v, "progress", done, target, c.ink, track, 4.0 * k)
             }
@@ -277,16 +277,17 @@ priv fn unavailable_card(mut v: ui.View<Msg>, s: Model, c: Character, width: f32
     let gap = if small { 0.0f32 } else { 8.0 * k }
     let space = std.num.min<f32>(195.0 * k, width - art - gap - inset * 2.0) - k
     let limit = if width < 180.0 * k { 10.0 * k } else { 11.0 * k }
+    let cached = s.status is .Offline && s.fallback.is_some()
+    let message = if cached { last_streak_title(s) } else { status_label(s) }
     let (first, last) = status_parts(s)
-    let message = status_label(s)
-    let split = !last.is_empty() && v.measure_text(message, typeface(limit, false)) > space
+    let split = !cached && !last.is_empty() && v.measure_text(message, typeface(limit, false)) > space
     let ink = if s.fallback.is_some() { WARM_GRAY } else { IVORY }
     let bg = surface(mut v, c.shade, 20.0 * k, alpha)
     v.row("unavailable", ui.Box { h: .Fill, style: bg, align: .Center, justify: .Center, gap, pad: ui.Insets.all(inset) }) { mut v =>
         if !small { portrait(mut v, s, c, s.flip && !s.widget_only, art, 48.0 * k) }
         v.col("status", ui.Box { w: .Hug, gap: 2.0 * k }) { mut v =>
             if s.fallback is .Some(n) {
-                let text = streak_label(s, n)
+                let text = if cached { day_count(s, n) } else { streak_label(s, n) }
                 let bold = !(s.platform is .Linux)
                 let size = fit(mut v, text, space, 14.0 * k, bold)
                 label(mut v, "streak", text, c.ink, size, bold, .Left, .Hug)

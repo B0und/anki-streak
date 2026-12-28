@@ -16,7 +16,7 @@ fn read_widgets(mut s: Model, event: std.json.Value) {
         let w = integer(items[i], "width", 0)
         let h = integer(items[i], "height", 0)
         let id = field(items[i], "id").as_u64() ?? 0
-        if w >= 80 && h >= 50 && w <= 4096 && h <= 4096 && id > 0 {
+        if w >= 80 && h >= 50 && w <= MAX_WIDGET_SIDE && h <= MAX_WIDGET_SIDE && id > 0 {
             s.widgets.push(WidgetBounds { id, width: w.to_f32(), height: h.to_f32() })
         }
     }

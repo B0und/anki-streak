@@ -228,7 +228,7 @@ fn launch(mut d: Desktop, action: str) -> bool
 
 fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.Request>,
     results: std.sync.Channel<ResultBody>, social: std.sync.Channel<Operation>, epoch: std.sync.Atomic<u64>, media: MediaQueue) -> u8
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, SampleFrame, ui.WindowHost, ui.WaylandHost }
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, SampleFrame, ui.WindowHost, ui.WaylandHost, WidgetLayer }
 {
     let headless = has_flag("--headless-render")
     let widget_only = headless && action == "widget"
@@ -295,7 +295,7 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
         }
         if !d.main.window.is_open() && !d.widget.surface.window.is_open() { break }
         let both = d.widget.surface.window.is_open() && d.main.window.is_open()
-        let wait = if d.widget.dragging() { 8u64 } else if d.pending > 0 || both { 32u64 } else { 200u64 }
+        let wait = if d.widget.dragging() || d.widget.presented == 0 { 8u64 } else if d.pending > 0 || both { 32u64 } else { 200u64 }
         if d.main.scene.next_deadline_ns() is .Some(deadline_ns) && !headless {
             wait = ui.Wakeup.wait_ms(.At { deadline_ns }, ui.WindowHost.now_ns(), wait)
         }
@@ -315,7 +315,7 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
         if d.widget.surface.window.is_open() {
             let delay = if d.main.window.is_open() { 0u64 } else { wait }
             d.model.widget_only = true
-            match d.widget.poll(delay, mut events[0..64], mut d.model, d.art) {
+            match d.widget.poll(delay, mut events[0..64], mut d.model) {
                 .None => {}
                 .Open => {
                     d.model.widget_only = false
@@ -323,6 +323,11 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
                     d.model.widget_only = true
                 }
                 .Place(p) => d.dispatch(.Place(p.x, p.y, p.w, p.h))
+                .Remap => {
+                    d.widget.close()
+                    d.model.widget_only = !d.main.window.is_open()
+                    continue
+                }
                 .Close => return 1
             }
             d.widget.draw(mut d.model, d.config)
@@ -354,7 +359,7 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
 
 pub fn main() -> u8 {
     provide {
-        ui.WindowHost, ui.WaylandHost, SampleFrame, std.sys.Host, std.tasks.PoolTasks,
+        ui.WindowHost, ui.WaylandHost, WidgetLayer, SampleFrame, std.sys.Host, std.tasks.PoolTasks,
         http.DnsLookup,
         http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
     } {

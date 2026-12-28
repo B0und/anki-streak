@@ -1,0 +1,85 @@
+namespace streak.app
+
+priv fn drag_path(width: i64, height: i64, x: i64, y: i64, dx: i64, dy: i64, tall: bool) -> Placement {
+    let origin = Placement { x: 360, y: 180, w: width, h: height }
+    let drag = press(x, y, origin)
+    let moved = Drag { dx, dy, ..drag }
+    moved.location(Placement { w: 1280, h: 800 }, tall)
+}
+
+test "moving keeps compact, tall and imported small widget dimensions" {
+    for (width, height, tall) in [(380i64, 165i64, false), (497, 436, true), (140, 70, false), (240, 150, true)] {
+        let p = drag_path(width, height, width / 2, height / 2, -120, 45, tall)
+        assert p == Placement { x: 240, y: 225, w: width, h: height }
+    }
+}
+
+test "all four corners keep the opposite corner fixed" {
+    for (x, y) in [(12i64, 12i64), (448, 12), (12, 248), (448, 248)] {
+        let p = drag_path(460, 260, x, y, -56, 32, true)
+        assert p.x == if x == 12 { 304 } else { 360 }
+        assert p.y == if y == 12 { 212 } else { 180 }
+        assert p.x + p.w == if x == 12 { 820 } else { 764 }
+        assert p.y + p.h == if y == 12 { 440 } else { 472 }
+    }
+}
+
+test "moving snaps to work area margins and resizing respects size limits" {
+    assert drag_path(460, 260, 200, 80, -330, -150, false) == Placement { x: 20, y: 20, w: 460, h: 260 }
+    assert drag_path(460, 260, 200, 80, 9999, 9999, false) == Placement { x: 800, y: 520, w: 460, h: 260 }
+    assert drag_path(460, 260, 4, 4, 9999, 9999, true) == Placement { x: 516, y: 260, w: 304, h: 180 }
+    assert drag_path(460, 260, 456, 256, -9999, -9999, false) == Placement { x: 360, y: 180, w: 304, h: 132 }
+    assert drag_path(460, 260, 4, 4, -9999, -9999, true) == Placement { x: 20, y: 20, w: 800, h: 420 }
+}
+
+test "motions on either side of a Wayland commit use their own coordinate origin" {
+    let old = Placement { x: 168, y: 244, w: 580, h: 332 }
+    let next = Placement { x: 124, y: 200, w: 624, h: 376 }
+    let bounds = Placement { w: 1024, h: 720 }
+    let drag = press(12, 12, old)
+    // Both events represent the same screen point at (124, 200).
+    let queued = drag.motion(next, old, 400, 399, -44, -44)
+    let fresh = drag.motion(next, old, 400, 401, 0, 0)
+    let expected = Placement { x: 112, y: 188, w: 636, h: 388 }
+    assert queued.location(bounds, true) == expected
+    assert fresh.location(bounds, true) == expected
+    assert drag.motion(next, old, 0, 399, -44, -44).location(bounds, true) == expected
+}
+
+test "a click tolerates jitter and a drag returning home stays a drag" {
+    let start = Placement { x: 100, y: 100, w: 460, h: 260 }
+    let down = press(120, 80, start)
+    assert !down.motion(start, start, 0, 1, 123, 77).active
+    let away = down.motion(start, start, 0, 2, 124, 80)
+    assert away.active && away.motion(start, start, 0, 3, 120, 80).active
+}
+
+test "generated drag previews keep their bounds and opposite corner after saving" {
+    verify.property(name: "widget placement", seed: 20261229, trials: 512) { mut t =>
+        let bounds = Placement { w: t.int_span(320, 7680), h: t.int_span(240, 4320) }
+        let tall = t.bool()
+        let w = t.int_span(140, std.num.min<i64>(bounds.w - 40, streak.MAX_WIDGET_SIDE))
+        let h = t.int_span(if tall { 150 } else { 70 }, std.num.min<i64>(bounds.h - 40, streak.MAX_WIDGET_SIDE))
+        let origin = Placement { x: t.int_span(20, bounds.w - 20 - w), y: t.int_span(20, bounds.h - 20 - h), w, h }
+        let moving = t.bool()
+        let x = if moving { w / 2 } else if t.bool() { 8 } else { w - 8 }
+        let y = if moving { h / 2 } else if t.bool() { 8 } else { h - 8 }
+        let down = press(x, y, origin)
+        let drag = down.motion(origin, origin, 1, 2, t.int_span(-7680, 7680), t.int_span(-4320, 4320))
+        let p = drag.location(bounds, tall)
+        t.show("width", p.w)
+        t.show("height", p.h)
+        if p.x < 20 || p.y < 20 || p.x + p.w > bounds.w - 20 || p.y + p.h > bounds.h - 20 { return false }
+        if moving {
+            if p.w != w || p.h != h { return false }
+        } else {
+            if (x == 8 && p.x + p.w != origin.x + w) || (x != 8 && p.x != origin.x) { return false }
+            if (y == 8 && p.y + p.h != origin.y + h) || (y != 8 && p.y != origin.y) { return false }
+        }
+        let model = streak.create(.Linux)
+        model.prefs.tall = tall
+        let cmds = ui.Cmds.new<streak.Msg>()
+        ui.App.on(mut model, .Place(p.x, p.y, p.w, p.h), mut cmds)
+        fit(model.prefs, bounds) == p
+    }
+}

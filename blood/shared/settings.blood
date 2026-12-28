@@ -56,7 +56,7 @@ fn legacy_dimension(pair: std.json.Value, index: u64, min: i64, fallback: i64) -
     let .Some(value) = pair.at_view(index) else { return fallback }
     let n = value.as_f64() ?? 0.0
     if n <= 0.0 { return fallback }
-    std.num.clamp<f64>(n, min.to_f64(), 4096.0).to_i64()
+    std.num.clamp<f64>(n, min.to_f64(), MAX_WIDGET_SIDE.to_f64()).to_i64()
 }
 
 /// Read partial settings from the previous Linux app and from this workspace's
@@ -122,10 +122,10 @@ fn read_prefs(mut p: Prefs, text: str, legacy: bool) {
     p.sharedProfile = string(v, "sharedProfile")
     p.left = std.num.clamp<i64>(integer(v, "left", -1), -1, 100_000)
     p.top = std.num.clamp<i64>(integer(v, "top", 20), 0, 100_000)
-    p.compactWidth = std.num.clamp<i64>(integer(v, "compactWidth", p.compactWidth), 140, 4096)
-    p.compactHeight = std.num.clamp<i64>(integer(v, "compactHeight", p.compactHeight), 70, 4096)
-    p.tallWidth = std.num.clamp<i64>(integer(v, "tallWidth", p.tallWidth), 140, 4096)
-    p.tallHeight = std.num.clamp<i64>(integer(v, "tallHeight", p.tallHeight), 150, 4096)
+    p.compactWidth = std.num.clamp<i64>(integer(v, "compactWidth", p.compactWidth), 140, MAX_WIDGET_SIDE)
+    p.compactHeight = std.num.clamp<i64>(integer(v, "compactHeight", p.compactHeight), 70, MAX_WIDGET_SIDE)
+    p.tallWidth = std.num.clamp<i64>(integer(v, "tallWidth", p.tallWidth), 140, MAX_WIDGET_SIDE)
+    p.tallHeight = std.num.clamp<i64>(integer(v, "tallHeight", p.tallHeight), 150, MAX_WIDGET_SIDE)
 }
 
 fn load_prefs(legacy: str, settings: str) -> Prefs {
@@ -188,11 +188,11 @@ fn place_widget(mut s: Model, x: i64, y: i64, width: i64, height: i64) {
     s.prefs.left = std.num.clamp<i64>(x, -1, 100_000)
     s.prefs.top = std.num.clamp<i64>(y, 0, 100_000)
     if s.prefs.tall {
-        s.prefs.tallWidth = std.num.clamp<i64>(width, 140, 4096)
-        s.prefs.tallHeight = std.num.clamp<i64>(height, 150, 4096)
+        s.prefs.tallWidth = std.num.clamp<i64>(width, 140, MAX_WIDGET_SIDE)
+        s.prefs.tallHeight = std.num.clamp<i64>(height, 150, MAX_WIDGET_SIDE)
     } else {
-        s.prefs.compactWidth = std.num.clamp<i64>(width, 140, 4096)
-        s.prefs.compactHeight = std.num.clamp<i64>(height, 70, 4096)
+        s.prefs.compactWidth = std.num.clamp<i64>(width, 140, MAX_WIDGET_SIDE)
+        s.prefs.compactHeight = std.num.clamp<i64>(height, 70, MAX_WIDGET_SIDE)
     }
     save(mut s)
 }

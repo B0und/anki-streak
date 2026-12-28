@@ -7,7 +7,7 @@ description: Verify widget publication and launcher parity when changing AnkiDro
 
 When the app submits a widget snapshot, its artwork must reflect the review data, theme, and language current at that handoff. A slow render must never put old stats or the wrong character back on the launcher.
 
-Run `blood test blood/shared blood/verification --frozen`. For widget layout changes, build with `blood/linux/build.sh` and run `blood test blood/linux --frozen`. The shared tests measure English and Russian lines on both platforms. Desktop captures use the registered fonts and check the pixels below the caption baseline. An accessibility label alone cannot detect clipped glyphs.
+Run `blood test blood/shared blood/verification --frozen`. For widget layout changes, build with `blood/linux/build.sh` and run `blood test blood/app blood/linux --frozen --timeout 120`. The shared tests measure English and Russian lines on both platforms. Desktop captures use the registered fonts and check the pixels below the caption baseline. An accessibility label alone cannot detect clipped glyphs.
 
 On the disposable Android emulator, run the [AnkiDroid](../../../.maestro/blood-review.yaml) and [launcher](../../../.maestro/blood-review-result.yaml) Maestro journeys. Verify the launcher before opening the app, since opening it can trigger a refresh. If the Included deck is empty, the [review fixture](../../../.maestro/blood-add-review.yaml) adds another card. Set `MAESTRO_REVIEWED` to the count before answering it.
 
@@ -16,6 +16,10 @@ On the disposable Android emulator, run the [AnkiDroid](../../../.maestro/blood-
 The [Blood model](../../../blood/verification/widget_tests.blood) checks the inputs at the instant Android receives a widget. A review, failed read, size change, timezone change, language switch, manual edit or approved Agent patch can arrive while a publication waits on the serial worker. The proof covers 623,635 states. Its companion test deliberately sends the queued snapshot after a failed read and requires a three-step counterexample. Both run with the normal Blood test command.
 
 Replay failing model traces through the installed app where possible. Maestro verifies visible results after a review, permission recovery and preference changes. It cannot force a particular order of overlapping reads and native submissions. Compare the preview and launcher independently.
+
+## Verify desktop movement
+
+Set `ANKI_STREAK_TEST_WAYLAND=1` for the desktop tests to exercise pinning and background refresh. The [KWin test](../../../blood/linux/kwin_tests.blood) runs automatically when KWin is installed. It starts a private Wayland display and D-Bus session, moves the widget and resizes all four corners. It compares the visible bounds while dragging and after release with the saved position and checks that one surface stays mapped. It needs `kwin_wayland`, `spectacle`, `dbus-run-session`, `wayland-scanner`, Plasma Wayland protocols and a C compiler.
 
 ## Verify launcher parity
 

@@ -57,6 +57,8 @@ pub struct Prefs {
     pub access: str = "ready"
 }
 
+pub const MAX_WIDGET_SIDE: i64 = 4096
+
 pub fn widget_size(p: Prefs) -> (i64, i64) {
     if p.tall { (p.tallWidth, p.tallHeight) } else { (p.compactWidth, p.compactHeight) }
 }

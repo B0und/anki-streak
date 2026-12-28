@@ -1,6 +1,6 @@
 namespace streak.linux
 
-priv const BINARY: str = "target/blood/linux/desktop/bin/anki-streak-blood"
+const BINARY: str = "target/blood/linux/desktop/bin/anki-streak-blood"
 priv const NS: u64 = 1_000_000_000
 priv const LEGACY: str = r#"{"pinned":true,"reviewTarget":"42","excluded":["450"],"language":"en","appearance":"light","character":"miku"}"#
 
@@ -70,13 +70,13 @@ priv fn application(d: Desktop, args: Vec<str>, seconds: u64) -> std.sys.Command
 }
 
 @derive(std.Show)
-priv struct Failure { reason: str }
+struct Failure { reason: str }
 
-priv fn verify(ok: bool, reason: str) fails { Failure } {
+fn verify(ok: bool, reason: str) fails { Failure } {
     if !ok { fail Failure { reason: reason.clone() } }
 }
 
-priv fn run(cmd: std.sys.Command) needs { std.sys.Process } fails { std.sys.IoError, Failure } {
+fn run(cmd: std.sys.Command) needs { std.sys.Process } fails { std.sys.IoError, Failure } {
     let result = std.sys.Process.run_status(cmd)?
     verify(result.status is .Code(0) && !result.stderr.contains("Anki Streak cannot load"),
         "Desktop exited ${result.status}: ${result.stderr}")?

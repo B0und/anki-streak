@@ -67,19 +67,25 @@ fn cards_today(s: Model, n: i64) -> str {
     tr(s, if n == 1 { "card today" } else { "cards today" }, "${cards_ru(n)} сегодня")
 }
 
-fn status_label(s: Model) -> str {
+// Compact widgets can break a message at the phrase boundary. The app
+// and accessibility description use the same words in one sentence.
+fn status_parts(s: Model) -> (str, str) {
+    let ru = russian(s)
     match s.status {
-        .Ready => tr(s, "Up to date", "Обновлено")
-        .Reading => tr(s, "Refreshing…", "Обновление…")
-        .Permission => tr(s, "Allow access to AnkiDroid", "Разрешите доступ к AnkiDroid")
-        .Missing => tr(s, "Install AnkiDroid to start", "Установите AnkiDroid")
-        .Unsupported => tr(s, "Update AnkiDroid to connect", "Обновите AnkiDroid")
-        .ProfileChanged => tr(s, "Anki profile changed", "Профиль Anki изменился")
-        .Waiting => tr(s, "Connect to Anki", "Подключить Anki")
+        .Ready => (tr(s, "Up to date", "Обновлено"), "")
+        .Reading => (tr(s, "Refreshing…", "Обновление…"), "")
+        .Permission => if ru { ("Разрешите доступ", "к AnkiDroid") } else { ("Allow access", "to AnkiDroid") }
+        .Missing => if ru { ("Установите", "AnkiDroid") } else { ("Install AnkiDroid", "to start") }
+        .Unsupported => if ru { ("Обновите", "AnkiDroid") } else { ("Update AnkiDroid", "to connect") }
+        .ProfileChanged => if ru { ("Профиль Anki", "изменился") } else { ("Anki profile", "changed") }
+        .Waiting => if ru { ("Подключить", "Anki") } else { ("Connect", "to Anki") }
         .Offline => if s.activity.is_some() {
-            tr(s, "Showing saved progress", "Сохранённые данные")
-        } else {
-            tr(s, "Reviews unavailable", "Нет данных о занятиях")
-        }
+            (tr(s, "Showing saved progress", "Сохранённые данные"), "")
+        } else if ru { ("Нет данных", "о занятиях") } else { ("Reviews", "unavailable") }
     }
+}
+
+fn status_label(s: Model) -> str {
+    let (a, b) = status_parts(s)
+    if b.is_empty() { a } else { "$a $b" }
 }

@@ -263,6 +263,21 @@ test "Study Pulse splits the compact background and Daily Progress keeps a singl
     }
 }
 
+priv fn check_widget_line(run: ui.engine.TextRun, bytes: Vec<u8>, w: f32, h: f32, cap_only: bool = false) -> str
+    needs { std.r#test.Asserts } {
+    let at = run.byte_off.to_u64()
+    let text = std.text.from_utf8_slice(bytes[at..(at + run.byte_len.to_u64())]) ?? ""
+    let rect = std.simd.f32x4.to_array(run.rect)
+    let font = ui.Font { size_pt: run.size_milli.to_f32() / 64.0, face: run.face, explicit_face: true }
+    let line = ui.OutlineText {}.line(font, bytes, run.byte_off, run.byte_len)
+    let height = if cap_only { line.cap } else { line.h }
+    if rect[0] < -0.1 || rect[1] < -0.1 || rect[0] + rect[2] > w + 0.1 || rect[1] + rect[3] > h + 0.1
+        || rect[2] + 0.1 < line.w || rect[3] + 0.1 < height {
+        std.r#test.fail_msg("'$text' on ${w}x$h needs ${line.w}×$height at ${rect[0]},${rect[1]} in ${rect[2]}×${rect[3]}")
+    }
+    text
+}
+
 test "English and Russian widget text fits every layout at compact and tall sizes" {
     for platform in NATIVE_PLATFORMS {
         let app = create(platform)
@@ -287,17 +302,7 @@ test "English and Russian widget text fits every layout at compact and tall size
                     let count = if layout == "studyPulse" { 8u64 } else if layout == "current" && tall { 10u64 }
                         else if layout == "focus" { 2u64 } else if layout == "dailyQuests" { if tall { 4u64 } else { 2u64 } } else { 3u64 }
                     assert runs.len() == count
-                    for i in 0..runs.len() {
-                        let r = std.simd.f32x4.to_array(runs[i].rect)
-                        let size = runs[i].size_milli.to_f32() / 64.0
-                        let font = ui.Font { size_pt: size, face: runs[i].face, explicit_face: true }
-                        let line = ui.OutlineText {}.line(font, bytes, runs[i].byte_off, runs[i].byte_len)
-                        let min_h = if i == 0 { line.cap } else { line.h }
-                        if r[0] < -0.01 || r[1] < -0.01 || r[0] + r[2] > w + 0.1 || r[1] + r[3] > h + 0.1
-                            || r[2] + 0.1 < line.w || r[3] + 0.1 < min_h {
-                            std.r#test.fail_msg("$locale $layout ${w}x$h run $i at ${r[0]},${r[1]} needs ${line.w}×$min_h in ${r[2]}×${r[3]}")
-                        }
-                    }
+                    for i in 0..runs.len() { let _ = check_widget_line(runs[i], bytes, w, h, i == 0) }
                 }
             }
         }
@@ -322,6 +327,44 @@ test "Study Pulse uses the available height for the face on a narrow launcher ce
                 assert art[3] >= 56.0 && art[1] >= 3.0
                 assert std.f32.abs(art[2] - art[3] * ratio) < 0.1
                 assert std.f32.abs(art[1] + art[3] - 70.0) < 0.1
+            }
+        }
+    }
+}
+
+test "offline and permission widgets keep the full message and saved streak readable" {
+    for platform in NATIVE_PLATFORMS {
+        let app = create(platform)
+        app.widget_only = true
+        for (w, h) in [(80.0f32, 50.0f32), (140.0f32, 68.0f32), (140.0f32, 70.0f32), (180.0f32, 84.0f32), (380.0f32, 165.0f32)] {
+            if w < 140.0 && platform is .Linux { continue }
+            for locale in ["en", "ru"] {
+                app.prefs.language = locale.clone()
+                for state in [Status.Offline, .Missing, .Waiting, .Reading, .Permission, .ProfileChanged, .Unsupported] {
+                    app.status = state
+                    for saved in [false, true] {
+                        app.fallback = if saved { .Some(99999) } else { .None }
+                        let scene = ui.Scene.open<Msg>(256, w, h)
+                        scene.prefer(.Instant)
+                        let window = ui.Window.headless(.Dark)
+                        let _ = scene.step(app, mut window, ui.OutlineText {})
+                        let fb = window.core.fb
+                        let bytes = if fb.text.len() > 0 { fb.text } else { scene.slab.v.decl.bytes }
+                        let actual = ""
+                        let bottom = 0.0f32
+                        for run in fb.runs {
+                            let text = check_widget_line(run, bytes, w, h)
+                            let r = std.simd.f32x4.to_array(run.rect)
+                            assert r[1] >= bottom - 0.1
+                            if !saved || !actual.is_empty() { assert run.size_milli <= 11 * 64 }
+                            if !actual.is_empty() { actual.push(" ") }
+                            actual.push(text)
+                            bottom = r[1] + r[3]
+                        }
+                        let expected = if saved { "${streak_label(app, 99999)} ${status_label(app)}" } else { status_label(app) }
+                        assert actual == expected
+                    }
+                }
             }
         }
     }

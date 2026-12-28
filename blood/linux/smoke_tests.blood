@@ -98,9 +98,9 @@ priv fn has_contrast(frame: image.Image) -> bool {
     false
 }
 
-priv fn render(d: Desktop, name: str, width: u32, height: u32, today: i64, flag: str = "") -> image.Image
+priv fn capture(d: Desktop, name: str, width: u32, height: u32, flag: str) -> image.Image
     needs { std.sys.Fs, std.sys.Process }
-    fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
+    fails { std.sys.IoError, image.Error, Failure } {
     let path = "${d.dir}/$name.png"
     let args: Vec<str> = ["--headless-render", path.clone(), "--frames", "4"]
     if !flag.is_empty() { args.push(flag.clone()) }
@@ -108,7 +108,13 @@ priv fn render(d: Desktop, name: str, width: u32, height: u32, today: i64, flag:
     let frame = image.decode(std.sys.Fs.read(path)?, image.Caps.default())?
     verify(frame.w == 2 * width && frame.h == 2 * height, "$name rendered at ${frame.w} × ${frame.h}")?
     verify(has_contrast(frame), "$name is blank")?
+    frame
+}
 
+priv fn render(d: Desktop, name: str, width: u32, height: u32, today: i64, flag: str = "") -> image.Image
+    needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
+    let frame = capture(d, name, width, height, flag)?
     let settings = saved(d)?
     let snapshot = std.json.decode<Study>(settings.snapshot)?
     verify(std.sys.Fs.read_text("${d.dir}/.config/AnkiStreak/desktop.json")? == LEGACY, "Changed legacy preferences")?
@@ -229,6 +235,32 @@ priv fn narrow_layouts(d: Desktop) needs { std.sys.Fs, std.sys.Process }
     }
 }
 
+// A failed AnkiConnect response should leave two compact lines beside the
+// portrait. Count the separated rows of ink at 2x, including a saved streak.
+priv fn offline_caption(d: Desktop) needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, image.Error, Failure } {
+    std.sys.Fs.write_atomic("${d.dir}/study.json", std.bytes.of_str("{}"))?
+    for saved in [false, true] {
+        let snapshot = if saved { r#"{"streak":42}"# } else { "" }
+        let prefs = r#"{"language":"ru","character":"emilia","compactWidth":140,"compactHeight":70,"snapshot":"#
+        prefs.push("${std.json.encode(snapshot)}}")
+        std.sys.Fs.write_atomic(d.prefs, std.bytes.of_str(prefs))?
+        let frame = capture(d, "offline-$saved", 140, 70, "--widget")?
+        let lines = 0u64
+        let previous = false
+        for y in 0..140u64 {
+            let ink = false
+            for x in 136..270u64 {
+                if frame.pixels[(y * 280 + x) * 4] >= 110 { ink = true; break }
+            }
+            if ink && !previous { lines += 1 }
+            previous = ink
+        }
+        let expected = if saved { 3u64 } else { 2u64 }
+        verify(lines == expected, "Russian offline widget has $lines lines, expected $expected")?
+    }
+}
+
 priv fn append_wal(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open("$dir/Profile/collection.anki2-wal", .Append)?
     defer std.sys.Fs.close_quiet(move fd)
@@ -326,6 +358,7 @@ priv fn journey(d: Desktop, wayland: bool)
     std.sys.Stdio.write_out("Miku matches $matched of 12100 Android reference pixels.\n")?
     verify(matched * 100 >= 99 * 12100, "Miku portrait match below 99%")?
 
+    offline_caption(d)?
     narrow_layouts(d)?
     daily_captions(d)?
     compact_caption(d)?

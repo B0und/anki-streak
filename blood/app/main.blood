@@ -23,6 +23,7 @@ fn Surface.frame(mut surface: Surface, model: streak.Model) needs { ui.WindowHos
 // is complete. Check the original single line on headless widget captures.
 fn Surface.widget_fits(surface: Surface) -> bool needs { ui.WindowHost, std.sys.Stdio } {
     let host = ui.engine.HostText { handle: surface.window.host_handle() }
+    let bounds = surface.scene.vp()
     let fb = surface.window.core.fb
     let bytes = if fb.text.len() > 0 { fb.text } else { surface.scene.slab.v.decl.bytes }
     for i in 0..fb.runs.len() {
@@ -31,11 +32,13 @@ fn Surface.widget_fits(surface: Surface) -> bool needs { ui.WindowHost, std.sys.
         let line = host.line(font, bytes, run.byte_off, run.byte_len)
         let rect = std.simd.f32x4.to_array(run.rect)
         // The large count uses cap height. Labels need ascenders and descenders.
-        let height = if i == 0 { line.cap } else { line.h }
-        if line.w > rect[2] + 0.5 || height > rect[3] + 0.5 {
+        let count = i == 0 && run.face == ui.FACE_USER + 1u8
+        let height = if count { line.cap } else { line.h }
+        if line.w > rect[2] + 0.5 || height > rect[3] + 0.5 || rect[0] < -0.5 || rect[1] < -0.5
+            || rect[0] + rect[2] > bounds.w + 0.5 || rect[1] + rect[3] > bounds.h + 0.5 {
             let at = run.byte_off.to_u64()
             let text = std.text.from_utf8_slice(bytes[at..(at + run.byte_len.to_u64())]) ?? ""
-            std.sys.Stdio.eprintln("Clipped widget text '$text' needs ${line.w}×$height in ${rect[2]}×${rect[3]}")
+            std.sys.Stdio.eprintln("Clipped widget text '$text' needs ${line.w}×$height in ${rect[2]}×${rect[3]} at ${rect[0]},${rect[1]} on ${bounds.w}×${bounds.h}")
             return false
         }
     }

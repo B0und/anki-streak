@@ -51,6 +51,14 @@ fn goal_setting(v: std.json.Value, key: str, fallback: i64) -> i64 {
 
 fn enabled(on: bool) -> str { if on { "on" } else { "off" } }
 
+// GTK wrote a pair of numbers for each size. Zero meant the default dimension.
+fn legacy_dimension(pair: std.json.Value, index: u64, min: i64, fallback: i64) -> i64 {
+    let .Some(value) = pair.at_view(index) else { return fallback }
+    let n = value.as_f64() ?? 0.0
+    if n <= 0.0 { return fallback }
+    std.num.clamp<f64>(n, min.to_f64(), 4096.0).to_i64()
+}
+
 /// Read partial settings from the previous Linux app and from this workspace's
 /// original flat preferences. Never inherit a request to pin a second widget.
 fn read_prefs(mut p: Prefs, text: str, legacy: bool) {
@@ -97,7 +105,15 @@ fn read_prefs(mut p: Prefs, text: str, legacy: bool) {
     p.automatic = flag(v, "automatic", p.automatic)
     p.tall = flag(v, "tall", p.tall)
     p.positionLocked = flag(v, "positionLocked", p.positionLocked)
-    if legacy { return }
+    if legacy {
+        let compact = field(v, "compactSize")
+        let tall_size = field(v, "tallSize")
+        p.compactWidth = legacy_dimension(compact, 0, 140, p.compactWidth)
+        p.compactHeight = legacy_dimension(compact, 1, 70, p.compactHeight)
+        p.tallWidth = legacy_dimension(tall_size, 0, 140, p.tallWidth)
+        p.tallHeight = legacy_dimension(tall_size, 1, 150, p.tallHeight)
+        return
+    }
     p.access = string(v, "access", p.access)
     p.connect = flag(v, "connect", false)
     p.pinned = flag(v, "pinned", false)
@@ -106,10 +122,10 @@ fn read_prefs(mut p: Prefs, text: str, legacy: bool) {
     p.sharedProfile = string(v, "sharedProfile")
     p.left = std.num.clamp<i64>(integer(v, "left", -1), -1, 100_000)
     p.top = std.num.clamp<i64>(integer(v, "top", 20), 0, 100_000)
-    p.compactWidth = std.num.clamp<i64>(integer(v, "compactWidth", 380), 140, 4096)
-    p.compactHeight = std.num.clamp<i64>(integer(v, "compactHeight", 165), 70, 4096)
-    p.tallWidth = std.num.clamp<i64>(integer(v, "tallWidth", 380), 140, 4096)
-    p.tallHeight = std.num.clamp<i64>(integer(v, "tallHeight", 225), 150, 4096)
+    p.compactWidth = std.num.clamp<i64>(integer(v, "compactWidth", p.compactWidth), 140, 4096)
+    p.compactHeight = std.num.clamp<i64>(integer(v, "compactHeight", p.compactHeight), 70, 4096)
+    p.tallWidth = std.num.clamp<i64>(integer(v, "tallWidth", p.tallWidth), 140, 4096)
+    p.tallHeight = std.num.clamp<i64>(integer(v, "tallHeight", p.tallHeight), 150, 4096)
 }
 
 fn load_prefs(legacy: str, settings: str) -> Prefs {

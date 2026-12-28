@@ -22,7 +22,11 @@ env:
 - takeScreenshot: blood-first-review
 - tapOn: Progress
 - extendedWaitUntil:
-    visible: "${TODAY} / 20"
+    visible:
+      text: "${Number(TODAY) >= 20 ? 'Done' : TODAY + ' / 20'}"
+      rightOf: Review cards
     timeout: 15000
-- assertVisible: "${TODAY} / 5"
+- assertVisible:
+    text: "${Number(TODAY) >= 5 ? 'Done' : TODAY + ' / 5'}"
+    rightOf: Learn new cards
 - takeScreenshot: blood-first-progress

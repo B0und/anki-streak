@@ -142,24 +142,67 @@ priv fn miku_match(picker: image.Image) -> u64 needs { std.sys.Fs } fails { std.
     matches
 }
 
+// Accessibility text stays intact when the renderer cuts off the bottom of a
+// glyph. Measure the baseline and descenders in the actual 2x Linux image.
+priv fn check_descenders(frame: image.Image, lang: str) fails { Failure } {
+    let rows = [0u64; 48]
+    let last = 0u64
+    for x in 12..220u64 {
+        let bottom = 0u64
+        for y in 0..rows.len() {
+            let at = ((y + 130) * frame.w.to_u64() + x) * 4
+            let red = frame.pixels[at]
+            // Caption is gray. Exclude the large white count above it.
+            if red >= 110 && red <= 195 && frame.pixels[at + 2] < red - 8u8 { bottom = y }
+        }
+        if bottom > 0 {
+            rows[bottom] += 1
+            last = std.num.max<u64>(last, bottom)
+        }
+    }
+    let baseline = 0u64
+    for y in 1..rows.len() {
+        if rows[y] > rows[baseline] { baseline = y }
+    }
+    verify(rows[baseline] >= 10 && last >= baseline + 3, "Clipped $lang caption, descender depth ${last - baseline}px")?
+}
+
+priv fn daily_captions(d: Desktop) needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
+    study(d.dir, 0)?
+    for lang in ["ru", "en"] {
+        let prefs = "{\"language\":\"$lang\",\"character\":\"emilia\",\"tall\":true,\"tallWidth\":264,\"tallHeight\":166}"
+        std.sys.Fs.write_atomic(d.prefs, std.bytes.of_str(prefs))?
+        let frame = render(d, "daily-$lang", 264, 166, 0, "--widget")?
+        check_descenders(frame, lang)?
+    }
+}
+
 // OutlineText in the shared scene tests cannot predict pixel rounding in FreeType.
-// At 2x scale the smallest desktop widget has a 78-pixel summary above the rule.
+// At 2x scale the smallest desktop widget has 82 pixels above the footer.
 priv fn compact_caption(d: Desktop) needs { std.sys.Fs, std.sys.Process }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
     let prefs = r#"{"compactLayout":"studyPulse","compactWidth":140,"compactHeight":70,"character":"emilia","language":"ru"}"#
     std.sys.Fs.write_atomic(d.prefs, std.bytes.of_str(prefs))?
     study(d.dir, 2)?
     let frame = render(d, "pulse", 140, 70, 2, "--widget")?
+    // Check both sides of the seam away from the portrait and text.
+    for (row, color) in [(81u64, [52u8, 48, 55]), (82u64, [43u8, 40, 46])] {
+        let start = (row * frame.w.to_u64() + 95) * 4
+        for c in 0..3u64 {
+            verify(frame.pixels[start + c] == color[c], "Study Pulse background at row $row")?
+        }
+    }
     let right = 0u64
     let baseline = 0u64
-    let top = 78u64
+    let top = 82u64
     let bottom = 0u64
-    for y in 0..78u64 {
-        for x in 80..frame.w.to_u64() {
+    for y in 0..82u64 {
+        for x in 92..frame.w.to_u64() {
             let red = frame.pixels[(y * frame.w.to_u64() + x) * 4]
             if red >= 220 { baseline = y }
             // Skip the portrait and leading 2 to isolate the caption.
-            if x >= 120 && red >= 120 {
+            if x >= 134 && red >= 120 {
                 right = std.num.max<u64>(right, x)
                 top = std.num.min<u64>(top, y)
                 bottom = y
@@ -168,6 +211,22 @@ priv fn compact_caption(d: Desktop) needs { std.sys.Fs, std.sys.Process }
     }
     verify(right >= 230 && bottom <= top + 20, "Wrapped or missing Study Pulse caption")?
     verify(baseline > 0 && bottom + 6 >= baseline && bottom <= baseline + 6, "Study Pulse baseline mismatch")?
+}
+
+// Use the native renderer's full string measurements as well as the shared
+// scene tests. These cases used to wrap weekdays or ellipsize the review count.
+priv fn narrow_layouts(d: Desktop) needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
+    study(d.dir, 99999)?
+    for locale in ["en", "ru"] {
+        for layout in ["current", "first", "focus", "dailyQuests", "studyPulse"] {
+            let tall = layout != "studyPulse"
+            let settings = "{\"language\":\"$locale\",\"tall\":$tall,\"tallLayout\":\"$layout\",\"compactLayout\":\"$layout\","
+            settings.push(r#""tallWidth":140,"tallHeight":150,"compactWidth":140,"compactHeight":70}"#)
+            std.sys.Fs.write_atomic(d.prefs, std.bytes.of_str(settings))?
+            let _ = render(d, "$layout-$locale", 140, if tall { 150 } else { 70 }, 99999, "--widget")?
+        }
+    }
 }
 
 priv fn append_wal(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -267,6 +326,8 @@ priv fn journey(d: Desktop, wayland: bool)
     std.sys.Stdio.write_out("Miku matches $matched of 12100 Android reference pixels.\n")?
     verify(matched * 100 >= 99 * 12100, "Miku portrait match below 99%")?
 
+    narrow_layouts(d)?
+    daily_captions(d)?
     compact_caption(d)?
     if wayland {
         launch(d, false)?

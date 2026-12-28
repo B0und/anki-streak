@@ -213,3 +213,116 @@ test "Study Pulse keeps a prominent count and the localized caption on one line"
         }
     }
 }
+
+test "desktop widget sizes migrate independently without pinning a duplicate" {
+    let source = r#"{"pinned":true,"tall":true,"tallSize":[527,333],"compactSize":[0.0,0.0]}"#
+    let large = load_prefs(source, "")
+    assert !large.pinned && large.tall && large.tallWidth == 527 && large.tallHeight == 333
+    assert large.compactWidth == 380 && large.compactHeight == 165
+    let small = load_prefs(r#"{"compactSize":[401.0,178],"tallSize":[-1,999999]}"#, "")
+    assert small.compactWidth == 401 && small.compactHeight == 178
+    assert small.tallWidth == 380 && small.tallHeight == 4096
+    let saved = load_prefs(source, r#"{"tallWidth":460,"tallHeight":285}"#)
+    assert saved.tallWidth == 460 && saved.tallHeight == 285
+}
+
+test "Study Pulse splits the compact background and Daily Progress keeps a single surface" {
+    for platform in NATIVE_PLATFORMS {
+        let app = create(platform)
+        app.widget_only = true
+        app.preview_face = .Some(true)
+        app.prefs.compactLayout = "studyPulse"
+        app.prefs.tallLayout = "current"
+        for character in CHARACTERS {
+            app.prefs.character = character.key.clone()
+            for tall in [false, true] {
+                app.prefs.tall = tall
+                app.prefs.transparency = 50
+                let height = if tall { 225.0f32 } else { 104.0f32 }
+                let scene = ui.Scene.open<Msg>(256, 360.0, height)
+                scene.prefer(.Instant)
+                let window = ui.Window.headless(.Dark)
+                let _ = scene.step(app, mut window, ui.OutlineText {})
+                let fb = window.core.fb
+                let top = std.simd.f32x4.to_array(fb.quads[0].rect)
+                let upper = std.simd.f16x4.to_array(fb.quads[0].fill)
+                assert upper[3].to_f32() == 0.5
+                if tall {
+                    assert top[3] == height
+                    assert fb.runs[0].face != fb.runs[1].face
+                    assert fb.runs[2].face == if platform is .Linux { fb.runs[1].face } else { fb.runs[0].face }
+                } else {
+                    let bottom = std.simd.f32x4.to_array(fb.quads[1].rect)
+                    let lower = std.simd.f16x4.to_array(fb.quads[1].fill)
+                    assert top[3] == bottom[1] && bottom[1] + bottom[3] == height
+                    assert lower[3].to_f32() == 0.5
+                    for i in 0..3u64 { assert upper[i].to_f32() > lower[i].to_f32() }
+                }
+            }
+        }
+    }
+}
+
+test "English and Russian widget text fits every layout at compact and tall sizes" {
+    for platform in NATIVE_PLATFORMS {
+        let app = create(platform)
+        app.widget_only = true
+        app.preview_face = .Some(true)
+        for (w, h) in [(140.0f32, 70.0f32), (360.0f32, 104.0f32), (380.0f32, 165.0f32),
+            (140.0f32, 150.0f32), (264.0f32, 166.0f32), (390.0f32, 230.0f32), (527.0f32, 333.0f32)] {
+            let tall = tall_size(w, h)
+            app.prefs.tall = tall
+            for layout in LAYOUTS {
+                if !valid_layout(layout, tall) { continue }
+                if tall { app.prefs.tallLayout = layout.clone() } else { app.prefs.compactLayout = layout.clone() }
+                for locale in ["en", "ru"] {
+                    app.prefs.language = locale.clone()
+                    let scene = ui.Scene.open<Msg>(256, w, h)
+                    scene.prefer(.Instant)
+                    let window = ui.Window.headless(.Dark)
+                    let _ = scene.step(app, mut window, ui.OutlineText {})
+                    let fb = window.core.fb
+                    let runs = fb.runs
+                    let bytes = if fb.text.len() > 0 { fb.text } else { scene.slab.v.decl.bytes }
+                    let count = if layout == "studyPulse" { 8u64 } else if layout == "current" && tall { 10u64 }
+                        else if layout == "focus" { 2u64 } else if layout == "dailyQuests" { if tall { 4u64 } else { 2u64 } } else { 3u64 }
+                    assert runs.len() == count
+                    for i in 0..runs.len() {
+                        let r = std.simd.f32x4.to_array(runs[i].rect)
+                        let size = runs[i].size_milli.to_f32() / 64.0
+                        let font = ui.Font { size_pt: size, face: runs[i].face, explicit_face: true }
+                        let line = ui.OutlineText {}.line(font, bytes, runs[i].byte_off, runs[i].byte_len)
+                        let min_h = if i == 0 { line.cap } else { line.h }
+                        if r[0] < -0.01 || r[1] < -0.01 || r[0] + r[2] > w + 0.1 || r[1] + r[3] > h + 0.1
+                            || r[2] + 0.1 < line.w || r[3] + 0.1 < min_h {
+                            std.r#test.fail_msg("$locale $layout ${w}x$h run $i at ${r[0]},${r[1]} needs ${line.w}×$min_h in ${r[2]}×${r[3]}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "Study Pulse uses the available height for the face on a narrow launcher cell" {
+    for platform in NATIVE_PLATFORMS {
+        let app = create(platform)
+        app.widget_only = true
+        app.prefs.compactLayout = "studyPulse"
+        for character in CHARACTERS {
+            app.prefs.character = character.key.clone()
+            for happy in [false, true] {
+                app.preview_face = .Some(happy)
+                let scene = ui.Scene.open<Msg>(256, 140.0, 70.0)
+                scene.prefer(.Instant)
+                let window = ui.Window.headless(.Dark)
+                let _ = scene.step(app, mut window, ui.OutlineText {})
+                let art = std.simd.f32x4.to_array(window.core.fb.images[0].rect)
+                let ratio = if happy { character.happy_ratio } else { character.waiting_ratio }
+                assert art[3] >= 56.0 && art[1] >= 3.0
+                assert std.f32.abs(art[2] - art[3] * ratio) < 0.1
+                assert std.f32.abs(art[1] + art[3] - 70.0) < 0.1
+            }
+        }
+    }
+}

@@ -19,6 +19,29 @@ fn Surface.frame(mut surface: Surface, model: streak.Model) needs { ui.WindowHos
     surface.active = active
 }
 
+// The native renderer can ellipsize text even when the accessibility label
+// is complete. Check the original single line on headless widget captures.
+fn Surface.widget_fits(surface: Surface) -> bool needs { ui.WindowHost, std.sys.Stdio } {
+    let host = ui.engine.HostText { handle: surface.window.host_handle() }
+    let fb = surface.window.core.fb
+    let bytes = if fb.text.len() > 0 { fb.text } else { surface.scene.slab.v.decl.bytes }
+    for i in 0..fb.runs.len() {
+        let run = fb.runs[i]
+        let font = ui.Font { size_pt: run.size_milli.to_f32() / 64.0, face: run.face, explicit_face: true }
+        let line = host.line(font, bytes, run.byte_off, run.byte_len)
+        let rect = std.simd.f32x4.to_array(run.rect)
+        // The large count uses cap height. Labels need ascenders and descenders.
+        let height = if i == 0 { line.cap } else { line.h }
+        if line.w > rect[2] + 0.5 || height > rect[3] + 0.5 {
+            let at = run.byte_off.to_u64()
+            let text = std.text.from_utf8_slice(bytes[at..(at + run.byte_len.to_u64())]) ?? ""
+            std.sys.Stdio.eprintln("Clipped widget text '$text' needs ${line.w}×$height in ${rect[2]}×${rect[3]}")
+            return false
+        }
+    }
+    true
+}
+
 struct Desktop {
     model: streak.Model = streak.create(.Linux)
     main: Surface = Surface { scene: ui.Scene.open_in<streak.Msg>(1, 512, WIDTH, HEIGHT) }
@@ -283,6 +306,7 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
                 d.main.bind(mut d.model, d.config)
                 if widget_only { let _ = SampleFrame.transparent(d.main.window.host_handle()) }
                 d.main.frame(d.model)
+                if widget_only && !d.main.widget_fits() { return 1 }
             }
         }
         if d.widget.surface.window.is_open() {

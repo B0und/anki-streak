@@ -72,8 +72,12 @@ env:
 - assertVisible: "30 reviews · 8 new"
 - launchApp
 - tapOn: Progress
-- assertVisible: "${TODAY} / 30"
-- assertVisible: "${TODAY} / 8"
+- assertVisible:
+    text: "${Number(TODAY) >= 30 ? 'Done' : TODAY + ' / 30'}"
+    rightOf: Review cards
+- assertVisible:
+    text: "${Number(TODAY) >= 8 ? 'Done' : TODAY + ' / 8'}"
+    rightOf: Learn new cards
 - takeScreenshot: blood-progress
 - runFlow:
     when:

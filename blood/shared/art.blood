@@ -29,6 +29,8 @@ struct Character {
     card: u32
     ink: u32
     shade: u32
+    pulse_surface: u32
+    pulse_footer: u32
 }
 
 const CHARACTERS: [Character; 9] = [
@@ -49,6 +51,7 @@ const CHARACTERS: [Character; 9] = [
             heat: [0x2B3936, 0x27574E, 0x2B7769, 0x3DA392, 0x7FDECB]
         }
         card: 0x252B29, ink: 0xB8EFE3, shade: 0x1B2220
+        pulse_surface: 0x2B3432, pulse_footer: 0x242B2A
     },
     Character {
         key: "2b", name: "2B", source: "NieR:Automata", first: 2
@@ -67,6 +70,7 @@ const CHARACTERS: [Character; 9] = [
             heat: [0x39352E, 0x574C37, 0x776647, 0xA38C62, 0xDDC69C]
         }
         card: 0x2B2926, ink: 0xEFE0C5, shade: 0x22201C
+        pulse_surface: 0x34312D, pulse_footer: 0x2B2926
     },
     Character {
         key: "emilia", name: "Emilia", source: "Re:Zero", first: 4
@@ -85,6 +89,7 @@ const CHARACTERS: [Character; 9] = [
             heat: [0x38333E, 0x564565, 0x755C8A, 0xA17FBD, 0xDBB9F9]
         }
         card: 0x2B282D, ink: 0xEDD8FF, shade: 0x211F24
+        pulse_surface: 0x343037, pulse_footer: 0x2B282E
     },
     Character {
         key: "rudeus", name: "Rudeus", source: "Mushoku Tensei", first: 6
@@ -103,6 +108,7 @@ const CHARACTERS: [Character; 9] = [
             heat: [0x3B352A, 0x5D4A29, 0x7F6331, 0xAF8945, 0xE9C381]
         }
         card: 0x2C2924, ink: 0xF7DEB6, shade: 0x231F1A
+        pulse_surface: 0x35312A, pulse_footer: 0x2C2924
     },
     Character {
         key: "roxy", name: "Roxy", source: "Mushoku Tensei", first: 8
@@ -121,6 +127,7 @@ const CHARACTERS: [Character; 9] = [
             heat: [0x333540, 0x454B6B, 0x5C6494, 0x7F8ACB, 0xB8C5FF]
         }
         card: 0x28292E, ink: 0xD7E0FF, shade: 0x1E2025
+        pulse_surface: 0x303139, pulse_footer: 0x28292F
     },
     Character {
         key: "sylphiette", name: "Sylphiette", source: "Mushoku Tensei", first: 10
@@ -139,6 +146,7 @@ const CHARACTERS: [Character; 9] = [
             heat: [0x33372C, 0x465331, 0x5E703E, 0x829A56, 0xBBD591]
         }
         card: 0x282A25, ink: 0xD8E9BF, shade: 0x1F211B
+        pulse_surface: 0x30332C, pulse_footer: 0x282B25
     },
     Character {
         key: "eris", name: "Eris", source: "Mushoku Tensei", first: 12
@@ -157,6 +165,7 @@ const CHARACTERS: [Character; 9] = [
             heat: [0x3F3230, 0x68423C, 0x8F574F, 0xC4786D, 0xFFB2A6]
         }
         card: 0x2E2827, ink: 0xFFD5CD, shade: 0x251E1D
+        pulse_surface: 0x382F2E, pulse_footer: 0x2F2827
     },
     Character {
         key: "ruijerd", name: "Ruijerd", source: "Mushoku Tensei", first: 14
@@ -175,6 +184,7 @@ const CHARACTERS: [Character; 9] = [
             heat: [0x2D3932, 0x315744, 0x3C7659, 0x54A27C, 0x90DDB5]
         }
         card: 0x262B28, ink: 0xC0EFD5, shade: 0x1C221E
+        pulse_surface: 0x2C342F, pulse_footer: 0x252B28
     },
     Character {
         key: "astolfo", name: "Astolfo", source: "Fate/Apocrypha", first: 16
@@ -193,6 +203,7 @@ const CHARACTERS: [Character; 9] = [
             heat: [0x3E3137, 0x654150, 0x8A556D, 0xBE7696, 0xFAB0CF]
         }
         card: 0x2D282A, ink: 0xFFD2E6, shade: 0x241E20
+        pulse_surface: 0x382F32, pulse_footer: 0x2E282A
     }
 ]
 

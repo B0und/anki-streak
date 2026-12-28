@@ -7,7 +7,7 @@ description: Verify widget publication and launcher parity when changing AnkiDro
 
 When the app submits a widget snapshot, its artwork must reflect the review data, theme, and language current at that handoff. A slow render must never put old stats or the wrong character back on the launcher.
 
-Run `blood test blood/shared blood/verification --frozen`. For widget layout changes, build with `blood/linux/build.sh` and run `blood test blood/linux --frozen` to check the rendered text with real font metrics.
+Run `blood test blood/shared blood/verification --frozen`. For widget layout changes, build with `blood/linux/build.sh` and run `blood test blood/linux --frozen`. The shared tests measure English and Russian lines on both platforms. Desktop captures use the registered fonts and check the pixels below the caption baseline. An accessibility label alone cannot detect clipped glyphs.
 
 On the disposable Android emulator, run the [AnkiDroid](../../../.maestro/blood-review.yaml) and [launcher](../../../.maestro/blood-review-result.yaml) Maestro journeys. Verify the launcher before opening the app, since opening it can trigger a refresh. If the Included deck is empty, the [review fixture](../../../.maestro/blood-add-review.yaml) adds another card. Set `MAESTRO_REVIEWED` to the count before answering it.
 
@@ -24,5 +24,5 @@ For changes based on a screenshot, record the reference measurements before edit
 1. Pin one Compact and one Tall widget. At 0% transparency, reopen the Widget screen to reset the face to today's mood. Capture each size on the launcher and in the app.
 2. Compare the widget crops at the same scale. Confirm the stats, palette, and spacing match for each size. Check the full head and visible headroom for every character in both Waiting and Happy.
 3. Resize a pinned widget and reopen the app. Compare the new bounds and layout. With different pinned dimensions in the same size class, use the dimension selector to check each.
-4. Select **Study Pulse** under Compact and switch to Tall in the same picker. Confirm that both choices persist independently and the captions sit outside the artwork. Change transparency and return to the launcher. Compare the layouts and opacity. Check that the Study Pulse count and caption stay on one baseline above the divider in English and Russian.
+4. Select **Study Pulse** under Compact and switch to Tall in the same picker. Confirm that both choices persist independently and the captions sit outside the artwork. Change transparency and return to the launcher. Compare the layouts and opacity. Check that Study Pulse has a lighter top and a darker footer with the same opacity. Its count and caption share one baseline in English and Russian. Daily Progress keeps a single background behind the summary and the week.
 5. Cold-open the Widget screen and record through the first preview render. The Add button and appearance controls must keep their positions. Repeat while refreshing the preview data. Flip the face twice and confirm that returning to the screen restores today's mood.

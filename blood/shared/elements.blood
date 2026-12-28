@@ -41,8 +41,9 @@ fn bar(mut v: ui.View<Msg>, key: str, value: i64, target: i64, color: u32, w: f3
     v.describe_range(done.to_f32(), 0.0, target.to_f32())
 }
 
-fn weekday(s: Model, day: u64) -> str {
-    let english = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+fn weekday(s: Model, day: u64, short: bool) -> str {
+    let english = if short { ["mo", "tu", "we", "th", "fr", "sa", "su"] }
+        else { ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] }
     let russian_names = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
     tr(s, english[day], russian_names[day])
 }

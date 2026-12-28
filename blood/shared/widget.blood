@@ -48,17 +48,19 @@ fn widget_size_for(mut v: ui.View<Msg>, s: Model, text: str, width: f32, size: f
     std.num.max<f32>(6.0, size * width / advance)
 }
 
-fn metric(mut v: ui.View<Msg>, s: Model, key: str, text: str, ink: u32, size: f32, bold: bool, inset: f32, h: f32) {
+fn metric_left(text: str, size: f32, inset: f32) -> f32 {
     let first = text.byte(0)
     let bearing = if std.text.is_ascii_digit(first) { DIGIT_BEARING[(first - 48u8).to_u64()] }
         else if text.starts_with("к") { 0.077f32 } else if text.starts_with("д") { 0.022f32 } else { 0.045f32 }
-    let left = std.num.max<f32>(0.0, inset - size * bearing)
+    std.num.max<f32>(0.0, inset - size * bearing)
+}
+
+fn metric(mut v: ui.View<Msg>, s: Model, key: str, text: str, ink: u32, size: f32, bold: bool, inset: f32, h: ui.Sizing = .Hug) {
+    let left = metric_left(text, size, inset)
     let style = v.style(ui.Style { color: .Some(rgb(ink)), font: widget_font(s, size, bold) })
-    // Roboto’s lowercase Cyrillic card captions have no ascenders. Center
-    // their x-height 0.22 em higher so the visible gap matches “cards today”.
-    let bottom = if text.starts_with("карт") { 0.44 * size } else { 0.0f32 }
-    v.row(key, ui.Box { h: .Fixed(h), pad: ui.Insets { left, bottom } }) { mut v =>
-        v.text_box("ink", text, .Fill, .Fill, style)
+    // Keep the host's whole line for text, including the descenders of р, д and y.
+    v.row(key, ui.Box { h, pad: ui.Insets { left } }) { mut v =>
+        v.text_box("ink", text, .Fill, h, style)
     }
 }
 
@@ -66,7 +68,7 @@ fn widget_week(mut v: ui.View<Msg>, s: Model, a: WidgetStats, c: Character, inse
     let line = surface(mut v, c.ink, 0.0, 0.2)
     v.rect("divider", ui.Box { style: line, h: .Fixed(k) })
     let row = a.row
-    let pitch = if narrow { 5.0 * k } else { 6.0 * k }
+    let pitch = if narrow { 2.5 * k } else { 6.0 * k }
     v.row("week", ui.Box { h: .Fill, gap: pitch, align: .Center, pad: ui.Insets.xy(inset, 0.0) }) { mut v =>
         for day in 0..7u64 {
             let today = day == row
@@ -77,7 +79,7 @@ fn widget_week(mut v: ui.View<Msg>, s: Model, a: WidgetStats, c: Character, inse
                     v.style(ui.Style { border: .Some(rgb(c.ink)), border_w: k })
                 } else { surface(mut v, c.ink, 0.0, opacity) }
                 v.rect("day", ui.Box { style, h: .Fixed(5.0 * k) })
-                label(mut v, "name", weekday(s, day), if today { IVORY } else { WARM_GRAY },
+                label(mut v, "name", weekday(s, day, narrow), if today { IVORY } else { WARM_GRAY },
                     if narrow { 9.0 * k } else { 11.0 * k }, today, .Center)
             }
         }
@@ -105,7 +107,7 @@ fn widget_goals(mut v: ui.View<Msg>, s: Model, a: WidgetStats, c: Character, w: 
 
 // The count and caption share a baseline even on short launcher cells.
 // Keep room for the localized caption before fitting a many-digit count.
-priv fn pulse_summary(mut v: ui.View<Msg>, s: Model, a: WidgetStats, width: f32, height: f32, k: f32) {
+priv fn pulse_summary(mut v: ui.View<Msg>, s: Model, a: WidgetStats, rail: f32, width: f32, height: f32, k: f32) {
     let count = "${a.today}"
     let caption = cards_today(s, a.today)
     let gap = std.num.min<f32>(7.0 * k, width * 0.045)
@@ -120,7 +122,8 @@ priv fn pulse_summary(mut v: ui.View<Msg>, s: Model, a: WidgetStats, width: f32,
     if v.measure_text(caption, widget_font(s, small, false)) > remaining { small -= 0.5 * k }
     let hero = v.style(ui.Style { color: .Some(rgb(IVORY)), font: large })
     let label = v.style(ui.Style { color: .Some(rgb(WARM_GRAY)), font: widget_font(s, small, false) })
-    v.row("today", ui.Box { h: .Hug, gap, align: .Baseline }) { mut v =>
+    let pad = ui.Insets { left: metric_left(count, size, rail) }
+    v.row("today", ui.Box { h: .Hug, gap, align: .Baseline, pad }) { mut v =>
         v.text("count", count, hero)
         v.text_box("caption", caption, .Fill, .Hug, label)
     }
@@ -129,40 +132,47 @@ priv fn pulse_summary(mut v: ui.View<Msg>, s: Model, a: WidgetStats, width: f32,
 fn pulse_card(mut v: ui.View<Msg>, s: Model, a: WidgetStats, c: Character, happy: bool,
     w: f32, h: f32, alpha: f32, k: f32) {
     let inset = if w < 240.0 * k { 8.0 * k } else { 12.0 * k }
-    let rail = std.num.min<f32>(w * 0.285, h * 1.15)
+    let rail = std.num.min<f32>(h * 1.15, std.num.clamp<f32>(h * 0.75, w * 0.285, w * 0.35))
     let available = w - rail - inset
-    let footer = std.f32.round(h * 0.43 / k) * k
+    let footer = std.f32.round(h * 0.42 / k) * k
     let column = available / 3.0
-    let pad = ui.Insets { left: rail, right: inset }
-    let bg = surface(mut v, c.card, 0.0, alpha)
-    let line = surface(mut v, c.ink, 0.0, 0.2 * alpha)
-    v.col("pulse", ui.Box { h: .Fill, style: bg }) { mut v =>
-        v.col("summary", ui.Box { h: .Fill, pad, justify: .Center }) { mut v =>
-            pulse_summary(mut v, s, a, available, h - footer - k, k)
+    // Each column reserves its gutter before the label so that the visible
+    // left edges of the label and number agree, including a leading 1.
+    let compact = column < 42.0 * k
+    let gutter = if compact { 2.0 * k } else { 3.0 * k }
+    let columns = if compact { [column * 0.85, column, column * 1.15] } else { [column; 3] }
+    let pad = ui.Insets { left: rail - gutter, right: inset + gutter }
+    let upper = surface(mut v, c.pulse_surface, 0.0, alpha)
+    let lower = surface(mut v, c.pulse_footer, 0.0, alpha)
+    v.col("pulse", ui.Box.fill()) { mut v =>
+        v.col("summary", ui.Box { h: .Fill, pad: ui.Insets { right: inset }, style: upper, justify: .Center }) { mut v =>
+            pulse_summary(mut v, s, a, rail, available, h - footer, k)
         }
-        v.rect("divider", ui.Box { h: .Fixed(k), style: line })
-        v.row("averages", ui.Box { h: .Fixed(footer), pad, align: .Center }) { mut v =>
-            let reviews = if column < 42.0 * k { "avg. rev." } else { "avg. reviews" }
-            let names = [tr(s, "streak", "серия"), tr(s, reviews, "ср. карт"), tr(s, "avg. new", "ср. новых")]
+        v.row("averages", ui.Box { h: .Fixed(footer), pad, style: lower, align: .Center }) { mut v =>
+            let reviews = if compact { "avg revs" } else { "avg. reviews" }
+            let learned = if compact { "avg new" } else { "avg. new" }
+            let names = [tr(s, "streak", "серия"), tr(s, reviews, "ср. карт"), tr(s, learned, "ср. новых")]
             let size = std.num.min<f32>(11.0 * k, footer * 0.26)
-            for name in names {
-                size = widget_size_for(mut v, s, name, column - 3.0 * k, size, false)
+            for i in 0..3u64 {
+                size = widget_size_for(mut v, s, names[i], columns[i] - gutter - 0.5 * k, size, false)
             }
-            let hint = v.style(ui.Style { color: .Some(rgb(WARM_GRAY)), font: widget_font(s, size, false) })
             let values = [a.streak, a.daily_reviewed, a.daily_learned]
             for i in 0..3u64 {
-                v.col_ix(i, ui.Box {}) { mut v =>
+                v.col_ix(i, ui.Box { w: .Fixed(columns[i]) }) { mut v =>
                     let number = "${values[i]}"
-                    let font = widget_size_for(mut v, s, number, column - 3.0 * k, std.num.min<f32>(18.0 * k, footer * 0.40), true)
-                    let value = v.style(ui.Style { color: .Some(rgb(c.ink)), font: widget_font(s, font, true) })
-                    v.text("label", names[i], hint)
-                    v.text("metric", number, value)
+                    let font = widget_size_for(mut v, s, number, columns[i] - gutter, std.num.min<f32>(18.0 * k, footer * 0.40), true)
+                    metric(mut v, s, "label", names[i], WARM_GRAY, size, false, gutter)
+                    metric(mut v, s, "metric", number, c.ink, font, true, gutter)
                 }
             }
         }
     }
-    v.col("art", ui.Box { h: .Fill, w: .Fixed(rail), align: .Center, justify: .End }) { mut v =>
-        portrait(mut v, s, c, happy, rail - inset, h - inset)
+    let art_width = rail - inset * 0.5
+    let art_height = std.num.min<f32>(h - inset, art_width * 1.32)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("art", ui.Box { h: .Fill, w: .Fixed(art_width), align: .Center, justify: .End, style: clip }) { mut v =>
+        let ratio = if happy { c.happy_ratio } else { c.waiting_ratio }
+        portrait(mut v, s, c, happy, art_height * ratio, art_height)
     }
 }
 
@@ -182,7 +192,8 @@ priv fn study_card(mut v: ui.View<Msg>, s: Model, a: WidgetStats, c: Character,
         else if tall && quests { if narrow { 44.0 * k } else { 52.0 * k } } else { 0.0 }
     let height = h - footer
     let short = height < 100.0 * k
-    let stacked = tall && height >= std.num.max<f32>(230.0 * k, w * 0.82)
+    let stack_height = if narrow && !week && !quests { 145.0 * k } else { 230.0 * k }
+    let stacked = tall && height >= std.num.max<f32>(stack_height, w * 0.82)
     let text_height = if stacked { height * 0.42 } else { height }
     let end = if week { inset } else { 6.0 * k }
     let art_width = if stacked { w * 0.88 } else if week { (w - inset * 2.0 - 8.0 * k) * 0.52 }
@@ -202,10 +213,11 @@ priv fn study_card(mut v: ui.View<Msg>, s: Model, a: WidgetStats, c: Character,
     let limit = if focus { std.num.min<f32>(cap * 1.28, text_height * 0.62) } else { std.num.min<f32>(cap, text_height * 0.45) }
     let size = widget_size_for(mut v, s, value, width, limit, true)
     let small = widget_size_for(mut v, s, caption, width, if short || narrow { 11.0 * k } else { 15.0 * unit }, false)
+    let detail_bold = first || !(s.platform is .Linux)
     let detail = widget_size_for(mut v, s, secondary, width,
-        if short { 12.0 * k } else if narrow { 14.0 * k } else { 18.0 * unit }, true)
+        if short { 12.0 * k } else if narrow { 14.0 * k } else { 18.0 * unit }, detail_bold)
     let head = size * if week { 0.82f32 } else { 0.87f32 }
-    let body = small * 1.06
+    let body = small * 1.2
     let foot = if focus { 0.0f32 } else if quests { 5.0 * k } else { detail * 1.2 }
     let desired_gap = if focus { 0.0f32 } else if week { 30.0f32 * unit } else if short || quests { 8.0f32 * unit } else { 14.4f32 * unit }
     let gap = std.num.clamp<f32>(text_height - head - body - foot - 6.0 * k, 0.0, desired_gap)
@@ -219,8 +231,8 @@ priv fn study_card(mut v: ui.View<Msg>, s: Model, a: WidgetStats, c: Character,
             }
             v.col("summary", ui.Box { w: .Fixed(width + inset), h: .Fixed(text_height),
                 pad: ui.Insets { top } }) { mut v =>
-                metric(mut v, s, "value", value, IVORY, size, true, inset, head)
-                metric(mut v, s, "caption", caption, WARM_GRAY, small, false, inset, body)
+                metric(mut v, s, "value", value, IVORY, size, true, inset, .Fixed(head))
+                metric(mut v, s, "caption", caption, WARM_GRAY, small, false, inset)
                 v.spacer("gap", .Fill, .Fixed(gap))
                 if quests {
                     v.row("quests", ui.Box { gap: 4.0 * k, max_w: 108.0 * k + inset, pad: ui.Insets { left: inset } }) { mut v =>
@@ -230,11 +242,14 @@ priv fn study_card(mut v: ui.View<Msg>, s: Model, a: WidgetStats, c: Character,
                         }
                     }
                 } else if !focus {
-                    metric(mut v, s, "secondary", secondary, c.ink, detail, true, inset, foot)
+                    metric(mut v, s, "secondary", secondary, c.ink, detail, detail_bold, inset)
                 }
             }
         }
-        if week { widget_week(mut v, s, a, c, inset, narrow, k) }
+        if week {
+            let week_scale = if s.platform is .Linux && !narrow { unit } else { k }
+            widget_week(mut v, s, a, c, inset, narrow, week_scale)
+        }
         if quests && tall { widget_goals(mut v, s, a, c, w, inset, narrow, k) }
     }
 }

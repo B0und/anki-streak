@@ -19,6 +19,8 @@ Replay failing model traces through the installed app where possible. Maestro ve
 
 ## Verify desktop movement
 
+The [placement property](../../../blood/app/widget_tests.blood) compares 512 generated drag previews with their saved bounds, including on ultrawide displays. A resize must hold the opposite corner fixed.
+
 Set `ANKI_STREAK_TEST_WAYLAND=1` for the desktop tests to exercise pinning and background refresh. The [KWin test](../../../blood/linux/kwin_tests.blood) runs automatically when KWin is installed. It starts a private Wayland display and D-Bus session, moves the widget and resizes all four corners. It compares the visible bounds while dragging and after release with the saved position and checks that one surface stays mapped. It needs `kwin_wayland`, `spectacle`, `dbus-run-session`, `wayland-scanner`, Plasma Wayland protocols and a C compiler.
 
 ## Verify launcher parity

@@ -13,7 +13,7 @@ Run from the workspace root with Bash and Blood 0.0.26. No account, emulator or 
 blood test --frozen blood/shared/{access,navigation,refresh_state}_tests.blood blood/verification/{policy,streak,widget}_tests.blood blood/server/lifecycle_tests.blood
 ```
 
-Expect 21 tests with zero failures, refusals or skips. Add `-k` with a test name fragment to isolate a failure. Use `BLOOD_NO_VERDICT_CACHE=1` for a fresh run.
+Expect 22 tests with zero failures, refusals or skips. Add `-k` with a test name fragment to isolate a failure. Use `BLOOD_NO_VERDICT_CACHE=1` for a fresh run.
 
 ## Coverage under `blood/`
 
@@ -23,7 +23,7 @@ Expect 21 tests with zero failures, refusals or skips. Add `-k` with a test name
 | `verification/widget_tests.blood` | The existing finite model checks freshness at handoff to `Widgets.update` across 623,635 states. Follow [verify-widget-refresh](../verify-widget-refresh/SKILL.md) for launcher parity. |
 | `shared/navigation_tests.blood` | Walk registered Go and Medal actions from `shell.blood` and its pages with a signed-in profile, one award and the streak milestone. All 19 pages must survive `navigation.blood` session restoration and reach Home within four Back actions. |
 | `verification/policy_tests.blood` | Check `core/lib.blood` refresh and restore for six offsets, eight clock changes and 480 milestone cases. |
-| `shared/refresh_state_tests.blood` | Drive `events.blood` receive and notification replies through `refresh.blood` retry and snapshot installation. Cover 192 stale-reply orders plus posting and retry cases. |
+| `shared/refresh_state_tests.blood` | Drive `events.blood` receive and notification replies through `refresh.blood` retry and snapshot installation. Cover 192 stale-reply orders, notification retries and widget restoration immediately before and at expiry. |
 | `shared/access_tests.blood` | Exercise invite, report and account expiry in `friends.blood` with `agent.blood` closure at six stages. |
 | `server/lifecycle_tests.blood` | Exercise `friends_store.blood` redemption and removal in SQLite across all 625 four-action histories and `main.blood` housekeeping in 24 cases. |
 
@@ -37,6 +37,6 @@ The goal editor test drives `model.blood` and `navigation.blood` for 4–12 acti
 
 ## When behavior changes
 
-Last synchronized with production at `ba48341bdf90c282e780abd25781e4762e225717`. Compare `git diff ba48341 -- blood` with the mappings above. Replay the failing events in order and check the emitted requests and saved values against the user-visible contract. For example, save 42 reviews, edit the new-card goal, undo and submit. The review goal must stay undone.
+Last synchronized with production at `cf21352db222c8a4df34d77f78a833fe68016436`. Compare `git diff cf21352 -- blood` with the mappings above. Replay the failing events in order and check the emitted requests and saved values against the user-visible contract. For example, save 42 reviews, edit the new-card goal, undo and submit. The review goal must stay undone.
 
 Report a real failure with its steps. For an intended change, update the contract, fixtures and bounds together. In an ignored `target/` source copy, remove the late-reply guard in `shared/events.blood`, confirm the stale-reply test fails, restore it and rerun. Advance the sync commit only after confirming the tests describe the new code.

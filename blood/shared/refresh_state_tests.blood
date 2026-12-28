@@ -157,3 +157,36 @@ test "posted milestones survive reload and only failed Android deliveries retry"
         assert notifications(fresh) == (if posted { 0 } else { 1 })
     }
 }
+
+test "widget expiry drops today's count and identifies the last known streak" {
+    for platform in [Platform.Android, .Linux] {
+        let app = create(platform)
+        app.clock.at = MORNING
+        app_step(mut app, .Refresh)
+        finish_read(mut app)
+        let .Some(snapshot) = app.activity else { return std.r#test.fail_msg("missing completed read") }
+        let state = WidgetState { settings: std.json.encode(app.prefs), clock: app.clock.clone(), dark: true, ru: false }
+        state.clock.at = snapshot.expires_at - 1
+        let live = restore_widget(platform, state)
+        assert live.activity is .Some(a) && a.today == 2 && a.streak == 1
+        state.clock.at += 1
+        for ru in [false, true] {
+            state.ru = ru
+            let stale = restore_widget(platform, state)
+            assert stale.activity.is_none() && stale.fallback == .Some(1) && stale.status is .Offline
+            let scene = ui.Scene.open<Msg>(256, 140.0, 70.0)
+            let window = ui.Window.headless(.Dark)
+            let _ = scene.step(stale, mut window, ui.OutlineText {})
+            let fb = window.core.fb
+            let bytes = if fb.text.len() > 0 { fb.text } else { scene.slab.v.decl.bytes }
+            let lines: Vec<str> = []
+            for run in fb.runs {
+                let start = run.byte_off.to_u64()
+                lines.push(std.text.from_utf8_slice(bytes[start..(start + run.byte_len.to_u64())]) ?? "")
+            }
+            assert lines.len() == 2
+            assert lines[0] == if ru { "1 день" } else { "1 day" }
+            assert lines[1] == if ru { "Последняя серия" } else { "Last known streak" }
+        }
+    }
+}

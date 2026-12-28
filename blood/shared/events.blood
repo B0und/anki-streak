@@ -30,28 +30,40 @@ fn android_refresh(mut s: Model, trigger: str) {
     if cause is .Anki || s.read.phase is .Idle { refresh(mut s, false, cause) }
 }
 
-fn notification_reply(mut s: Model, data: std.json.Value) {
+fn clear_pending_notification(mut s: Model) {
     s.notification_id = 0
+    s.notification_day = ""
+}
+
+fn notification_reply(mut s: Model, data: std.json.Value) {
     if string(data, "error").is_empty() && string(data, "body") == "posted" {
         s.prefs.lastNotificationDay = s.notification_day.clone()
         save(mut s)
     }
-    s.notification_day = ""
+    clear_pending_notification(mut s)
+}
+
+fn expire_activity(mut s: Model) {
+    let .Some(data) = s.activity else { return }
+    if streak.core.current_snapshot_ok(data, s.clock.study(), .Some(s.prefs.excluded.clone())) { return }
+    s.activity = .None
+    s.score = .None
+    if s.read.phase is .Idle {
+        s.status = .Offline
+        // Expiry can arrive on a non-study reply. Keep the next tick due
+        // until a new read records a valid (nonnegative) attempt time.
+        s.last_attempt = -1
+    }
 }
 
 fn tick(mut s: Model) {
-    if !(s.read.phase is .Idle) { return }
-    let expired = false
-    if s.activity is .Some(data) {
-        expired = !streak.core.current_snapshot_ok(data, s.clock.study(), .Some(s.prefs.excluded.clone()))
-    }
-    if expired { restore_activity(mut s) }
-    if !s.prefs.automatic { return }
-    if s.changed_at is .Some(at) {
-        if s.clock.at - at >= COLLECTION_SETTLE { refresh(mut s, false) }
+    if !(s.read.phase is .Idle) || !s.prefs.automatic { return }
+    let urgent = s.last_attempt < 0 || s.clock.at < s.last_attempt
+    if !urgent && s.changed_at is .Some(at) {
+        if s.clock.at < at || s.clock.at - at >= COLLECTION_SETTLE { refresh(mut s, false) }
         return
     }
-    if expired || s.clock.at < s.last_attempt || s.clock.at - s.last_attempt >= REFRESH_INTERVAL {
+    if urgent || s.clock.at - s.last_attempt >= REFRESH_INTERVAL {
         let cause = if s.platform is .Android { RefreshCause.Widget } else { RefreshCause.App }
         refresh(mut s, false, cause)
     }
@@ -69,7 +81,10 @@ fn receive(mut s: Model, raw: str) {
     let id = field(data, "id").as_u64() ?? 0
     if event == "reply" && (id == 0 || (id != s.read.id && id != s.friends.id
         && id != s.friends.report_id && id != s.agent.id && id != s.notification_id)) { return }
-    if clock_from(data) is .Some(now) { s.clock = now }
+    if clock_from(data) is .Some(now) {
+        s.clock = now
+        expire_activity(mut s)
+    }
     s.dark = flag(data, "dark", s.dark)
     s.ru = flag(data, "ru", s.ru)
     s.access = string(data, "access", s.access)

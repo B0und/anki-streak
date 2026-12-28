@@ -189,15 +189,13 @@ struct Notice {
     text: str
 }
 
-fn notify(raw: str) needs { std.sys.Process, std.sys.Stdio } {
-    let note = std.json.decode<Notice>(raw) catch { std.json.Bad { .. } => return }
+fn notify(raw: str) -> bool needs { std.sys.Process } {
+    let note = std.json.decode<Notice>(raw) catch { std.json.Bad { .. } => return false }
     let cmd = std.sys.command("notify-send")
     cmd.timeout_ns = 3_000_000_000
     cmd.args = ["--app-name=Anki Streak", "--", note.title, note.text]
-    let _ = std.sys.Process.run(cmd) catch { _ => {
-        std.sys.Stdio.eprintln("Anki Streak could not send a desktop notification")
-        return
-    } }
+    let sent = try std.sys.Process.run_status(cmd)
+    sent is .Ok(output) && output.status is .Code(0)
 }
 
 fn launch_external(program: str, move args: Vec<str>) -> bool needs { std.sys.Process } {

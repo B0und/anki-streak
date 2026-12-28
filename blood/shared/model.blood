@@ -180,6 +180,7 @@ pub struct WidgetState {
     pub clock: Clock
     pub dark: bool
     pub ru: bool
+    pub access: str = "ready"
 }
 
 pub fn restore_widget(platform: Platform, state: WidgetState) -> Model {
@@ -190,7 +191,8 @@ pub fn restore_widget(platform: Platform, state: WidgetState) -> Model {
     m.dark = state.dark
     m.prefs = load_prefs("", state.settings)
     sync_portraits(mut m)
-    m.access = m.prefs.access.clone()
+    // A live denial takes effect immediately. Only a successful read clears a saved failure.
+    m.access = if platform is .Android && state.access != "ready" { state.access.clone() } else { m.prefs.access.clone() }
     restore_activity(mut m)
     move m
 }

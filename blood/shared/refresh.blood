@@ -111,6 +111,7 @@ fn fail_read(mut s: Model, error: str) {
     let changed = error == "profile" || (!s.read.profile.is_empty() && s.read.profile != s.prefs.profile)
     s.read = Read {}
     if changed {
+        clear_pending_notification(mut s)
         s.activity = .None
         s.fallback = .None
         s.score = .None
@@ -200,6 +201,7 @@ fn read_decks(mut s: Model, body: str) -> Result<(), str> {
     if s.read.profile != s.prefs.profile {
         s.read.force = true
         if !s.prefs.profile.is_empty() {
+            clear_pending_notification(mut s)
             s.prefs.sharedProfile = ""
             s.friends.reported = -1
             s.prefs.lastNotificationDay = ""
@@ -258,7 +260,7 @@ fn install_snapshot(mut s: Model, snapshot: streak.core.Snapshot, reward: Option
             let title = std.json.encode(tr(s, "Milestone reached!", "Цель достигнута!"))
             let detail = std.json.encode(tr(s, "Keep up the great reviews!", "Так держать!"))
             let body = "{\"title\":$title,\"text\":$detail}"
-            if s.platform is .Android {
+            if !(s.platform is .Web) {
                 s.notification_day = r.day.clone()
                 s.notification_id = request(mut s, "notify", body)
             } else {

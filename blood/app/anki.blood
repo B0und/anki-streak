@@ -64,12 +64,13 @@ fn anki_post(url: str, action: streak.Request) -> ResultBody needs { http.Client
 // One FIFO serializes the HTTP calls and desktop services. Only the UI thread
 // touches the app, its surfaces and the on-disk preference snapshot.
 fn worker(url: str, jobs: std.sync.Channel<streak.Request>, results: std.sync.Channel<ResultBody>)
-    needs { http.Client, std.sys.Process, std.sys.Stdio }
+    needs { http.Client, std.sys.Process }
 {
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed {} => return }
         if job.op == "notify" {
-            notify(job.body)
+            let body = if notify(job.body) { "posted" } else { "blocked" }
+            let _ = results.try_send(ResultBody { id: job.id, body })
         } else if job.op == "open" {
             let error = if open_anki() { "" } else { "unavailable" }
             let _ = results.try_send(ResultBody { id: job.id, op: "open", error })

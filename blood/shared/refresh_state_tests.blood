@@ -35,7 +35,7 @@ priv fn advance_read(mut s: Model) {
 }
 
 priv fn finish_read(mut s: Model) needs { std.r#test.Asserts } {
-    for _ in 0..10 {
+    for _ in 0..12 {
         if s.read.phase is .Idle { break }
         advance_read(mut s)
     }
@@ -104,6 +104,78 @@ test "an in-flight clock change gets one fresh read and a second change fails cl
     }
 }
 
+test "rollover retires live numbers without replacing the active read" {
+    for platform in [Platform.Android, .Linux] {
+        for event in ["tick", "resume", "reply"] {
+            let s = create(platform)
+            s.clock.at = MORNING - 1
+            app_step(mut s, .Refresh)
+            finish_read(mut s)
+            app_step(mut s, .Refresh)
+            let id = s.read.id
+            let _ = take_requests(mut s)
+            app_step(mut s, .Host("{\"event\":\"reply\",\"id\":${id - 1},\"clock\":{\"at\":$MORNING}}"))
+            assert s.activity.is_some() && s.score.is_some() && s.clock.at == MORNING - 1
+            let body = std.json.encode(provider_reply(s))
+            app_step(mut s, .Host("{\"event\":\"$event\",\"id\":$id,\"body\":$body,\"clock\":{\"at\":$MORNING}}"))
+            assert s.activity.is_none() && s.score.is_none() && s.fallback == .Some(1)
+            assert s.status is .Reading && !s.read.retry
+            if event == "reply" {
+                assert s.read.id > id && s.requests.len() == 1 && !(s.read.phase is .Decks)
+            } else {
+                assert s.read.id == id && s.requests.is_empty()
+            }
+            for _ in 0..10 { if s.read.retry { break }; advance_read(mut s) }
+            assert s.read.retry && s.read.phase is .Decks
+            finish_read(mut s)
+        }
+    }
+}
+
+test "idle resume and automatic tick retire expired activity before the first reply" {
+    for platform in [Platform.Android, .Linux] {
+        for event in ["resume", "tick"] {
+            let s = create(platform)
+            s.clock.at = MORNING - 1
+            app_step(mut s, .Refresh)
+            finish_read(mut s)
+            let _ = take_requests(mut s)
+            app_step(mut s, .Host("{\"event\":\"$event\",\"clock\":{\"at\":$MORNING}}"))
+            assert s.activity.is_none() && s.score.is_none() && s.fallback == .Some(1)
+            assert s.status is .Reading && s.read.phase is .Decks && s.requests.len() == 1
+            finish_read(mut s)
+        }
+    }
+}
+
+test "a notification reply at rollover leaves an automatic refresh due on the next tick" {
+    let s = create(.Linux)
+    s.clock.at = MORNING - 1
+    s.prefs.notifications = "on"
+    app_step(mut s, .Refresh)
+    finish_read(mut s)
+    let id = s.notification_id
+    assert id != 0
+    app_step(mut s, .Host("{\"event\":\"reply\",\"id\":$id,\"body\":\"posted\",\"clock\":{\"at\":$MORNING}}"))
+    assert s.activity.is_none() && s.score.is_none() && s.fallback == .Some(1)
+    app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":$MORNING}}"))
+    assert s.read.phase is .Decks
+}
+
+test "a pending collection change cannot delay refresh after clock rollback" {
+    let s = create(.Linux)
+    s.clock.at = MORNING
+    app_step(mut s, .Refresh)
+    finish_read(mut s)
+    let _ = take_requests(mut s)
+    app_step(mut s, .Host("{\"event\":\"changed\",\"clock\":{\"at\":${MORNING + 1000}}}"))
+    app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":${MORNING + 1001}}}"))
+    assert s.requests.is_empty() && s.activity.is_some()
+    app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":$MORNING}}"))
+    assert s.changed_at.is_none() && s.read.phase is .Decks && s.requests.len() == 1
+    finish_read(mut s)
+}
+
 priv fn notifications(s: Model) -> u64 {
     let count = 0u64
     for r in s.requests { if r.op == "notify" { count += 1 } }
@@ -155,6 +227,101 @@ test "posted milestones survive reload and only failed Android deliveries retry"
         app_step(mut fresh, .Host("{\"event\":\"start\",\"clock\":{\"at\":$MORNING},\"settings\":${std.json.encode(settings)},\"background\":true,\"trigger\":\"reviewed\"}"))
         finish_read(mut fresh)
         assert notifications(fresh) == (if posted { 0 } else { 1 })
+    }
+}
+
+test "Linux milestones wait for delivery and retry only after failure" {
+    for outcome in ["posted", "blocked"] {
+        let s = create(.Linux)
+        s.clock.at = MORNING
+        s.prefs.notifications = "on"
+        app_step(mut s, .Refresh)
+        finish_read(mut s)
+        let id = s.notification_id
+        assert id != 0 && notifications(s) == 1 && s.prefs.lastNotificationDay.is_empty()
+        for r in s.requests { if r.op == "notify" { assert r.id == id } }
+        app_step(mut s, .Refresh)
+        finish_read(mut s)
+        assert s.notification_id == id && notifications(s) == 1
+        host_response(mut s, id, outcome)
+        host_response(mut s, id, "posted")
+        let posted = outcome == "posted"
+        assert s.notification_id == 0 && s.prefs.lastNotificationDay == (if posted { "2024-3-1" } else { "" })
+        app_step(mut s, .Refresh)
+        finish_read(mut s)
+        assert notifications(s) == (if posted { 1 } else { 2 })
+    }
+}
+
+test "a late Linux notification cannot mark another profile as notified" {
+    for profile in ["Other", ""] {
+        let s = create(.Linux)
+        s.clock.at = MORNING
+        s.prefs.notifications = "on"
+        app_step(mut s, .Refresh)
+        finish_read(mut s)
+        let old = s.notification_id
+        assert old != 0
+        app_step(mut s, .Refresh)
+        let decks = s.read.id
+        host_response(mut s, decks, multi_reply([std.json.encode(profile), "{\"Main\":7}"]))
+        assert s.notification_id == 0 && s.notification_day.is_empty()
+        if profile.is_empty() {
+            assert s.status is .ProfileChanged
+        } else {
+            for _ in 0..10 { if s.read.phase is .Confirm { break }; advance_read(mut s) }
+            let confirm_id = s.read.id
+            host_response(mut s, confirm_id, multi_reply([std.json.encode(profile)]))
+            finish_read(mut s)
+            assert s.prefs.profile == profile && s.notification_id > old
+        }
+        let pending = s.notification_id
+        host_response(mut s, old, "posted")
+        assert s.notification_id == pending && s.prefs.lastNotificationDay.is_empty()
+    }
+}
+
+test "Android redraw checks current provider access even with automatic refresh off" {
+    let app = create(.Android)
+    app.clock.at = MORNING
+    app.prefs.automatic = false
+    app_step(mut app, .Refresh)
+    finish_read(mut app)
+    let settings = std.json.encode(std.json.encode(app.prefs))
+    let clock = std.json.encode(app.clock)
+    let legacy = "{\"settings\":$settings,\"clock\":$clock,\"dark\":false,\"ru\":false}"
+    let .Ok(saved) = try std.json.decode<WidgetState>(legacy) else { return std.r#test.fail_msg("invalid legacy widget payload") }
+    assert restore_widget(.Linux, saved).activity.is_some()
+    for access in ["ready", "permission", "missing"] {
+        let payload = "{\"settings\":$settings,\"clock\":$clock,\"dark\":false,\"ru\":false,\"access\":\"$access\"}"
+        let .Ok(state) = try std.json.decode<WidgetState>(payload) else { return std.r#test.fail_msg("invalid widget payload") }
+        let widget = restore_widget(.Android, state)
+        assert !widget.prefs.automatic && widget.requests.is_empty()
+        if access == "ready" {
+            assert widget.status is .Ready && widget.activity.is_some() && widget.score.is_some()
+        } else {
+            assert widget.status == access_status(access) && widget.activity.is_none() && widget.score.is_none()
+            assert widget.fallback.is_none()
+        }
+        let linux = restore_widget(.Linux, state)
+        assert linux.status is .Ready && linux.activity.is_some() && linux.score.is_some()
+    }
+}
+
+test "a ready Android provider cannot clear a saved read failure on redraw" {
+    let app = create(.Android)
+    app.clock.at = MORNING
+    app_step(mut app, .Refresh)
+    finish_read(mut app)
+    for access in ["unavailable", "unsupported", "permission", "missing"] {
+        app.prefs.access = access.clone()
+        let state = WidgetState { settings: std.json.encode(app.prefs), clock: app.clock.clone(), dark: false, ru: false, access: "ready" }
+        let widget = restore_widget(.Android, state)
+        assert widget.status == access_status(access) && widget.activity.is_none() && widget.score.is_none()
+        assert widget.fallback == (if access == "unavailable" { .Some(1) } else { .None })
+        state.access = "permission"
+        let denied = restore_widget(.Android, state)
+        assert denied.status is .Permission && denied.fallback.is_none() && denied.activity.is_none()
     }
 }
 

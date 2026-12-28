@@ -196,7 +196,8 @@ fn Desktop.drain(mut d: Desktop, jobs: std.sync.Channel<streak.Request>, social:
             } else if r.op == "share" || r.op == "copy" {
                 if !d.main.window.clipboard_write(r.body) { d.send(Event { event: "actionError", op: r.op.clone() }) }
             } else if r.op == "notify" {
-                let _ = jobs.try_send(r.clone())
+                if jobs.try_send(r.clone()).is_ok() { d.pending += 1 }
+                else { d.reply(ResultBody { id: r.id, body: "blocked" }) }
             } else if r.id != 0 {
                 d.reply(ResultBody { id: r.id, error: "unsupported" })
             }

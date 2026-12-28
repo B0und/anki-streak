@@ -103,18 +103,23 @@ test "undo during another edit cannot resurrect a saved value in an untouched fi
 
 test "generated goal saves, discards, undos and notice timeouts agree with durable preferences" (seed: u64, mut t: std.Tape) {
     let s = create(if t.bool() { Platform.Android } else { .Linux })
+    // Draw the whole trace before checking it so a fix can replay past the
+    // original failure without asking the reduced tape for another draw.
+    let trace: Vec<(u64, u64, i64)> = []
+    for _ in 0..t.uint_span(4, 12) {
+        let event = t.pick(7)
+        if event < 4 { trace.push((event, t.pick(3), t.int_span(1, 9999))) }
+        else { trace.push((event, 0, 0)) }
+    }
     s.prefs.milestone = "streakTarget"
     let committed = targets(s.prefs)
     let previous: Option<Goals> = .None
     let durable = std.json.encode(s.prefs)
     let id = 0u64
-    for _ in 0..t.uint_span(4, 12) {
+    for (event, field, n) in trace {
         let saves = false
-        let event = t.pick(7)
         if event < 4 {
-            let field = t.pick(3)
             open_editor(mut s, field)
-            let n = t.int_span(1, 9999)
             let text = if event == 3 { "0" } else { "$n" }
             app_step(mut s, .GoalText(field, text.clone()))
             let changed = goal_value(committed, field) != text

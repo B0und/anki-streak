@@ -1,0 +1,42 @@
+---
+name: verify-app-state
+description: Check Blood changes to refresh, study days, milestones, navigation, goal undo, Friends invitations, account expiry, Agent sessions or widget handoff.
+---
+
+# Verify app state
+
+A delayed response must respect the current request, study day, edit and login. A stale response can undo a user’s choice, post twice or sign out a new account.
+
+Run from the workspace root with Bash and Blood 0.0.26. No account, emulator or server is needed.
+
+```bash
+blood test --frozen blood/shared/{access,navigation,refresh_state}_tests.blood blood/verification/{policy,streak,widget}_tests.blood blood/server/lifecycle_tests.blood
+```
+
+Expect 21 tests with zero failures, refusals or skips. Add `-k` with a test name fragment to isolate a failure. Use `BLOOD_NO_VERDICT_CACHE=1` for a fresh run.
+
+## Coverage under `blood/`
+
+| Test file | Contract and scope |
+|---|---|
+| `verification/streak_tests.blood` | `core/lib.blood` refresh, snapshot encoding, restore and progress refine an initially empty seven-day model. Only a proof passes. Review, refresh and rollover cover 91 abstract states, 244 edges, 254 persisted binary histories and 634 concrete edges. |
+| `verification/widget_tests.blood` | The existing finite model checks freshness at handoff to `Widgets.update` across 623,635 states. Follow [verify-widget-refresh](../verify-widget-refresh/SKILL.md) for launcher parity. |
+| `shared/navigation_tests.blood` | Walk registered Go and Medal actions from `shell.blood` and its pages with a signed-in profile, one award and the streak milestone. All 19 pages must survive `navigation.blood` session restoration and reach Home within four Back actions. |
+| `verification/policy_tests.blood` | Check `core/lib.blood` refresh and restore for six offsets, eight clock changes and 480 milestone cases. |
+| `shared/refresh_state_tests.blood` | Drive `events.blood` receive and notification replies through `refresh.blood` retry and snapshot installation. Cover 192 stale-reply orders plus posting and retry cases. |
+| `shared/access_tests.blood` | Exercise invite, report and account expiry in `friends.blood` with `agent.blood` closure at six stages. |
+| `server/lifecycle_tests.blood` | Exercise `friends_store.blood` redemption and removal in SQLite across all 625 four-action histories and `main.blood` housekeeping in 24 cases. |
+
+These bounds exclude hit testing, real provider timing and external authentication.
+
+## Replay generated samples
+
+`policy_tests.blood` generates 256 histories and 256 preference changes. Add the quoted `bt1_` token as the matching `verify.property` call’s `replay` argument to replay a reduced case.
+
+The goal editor test drives `model.blood` and `navigation.blood` for 4–12 actions per seed, eight seeds by default. Copy its full quoted `--replay` command. Run `blood test --frozen blood/shared/navigation_tests.blood --seeds 64` separately since this flag skips unseeded tests.
+
+## When behavior changes
+
+Last synchronized with production at `ba48341bdf90c282e780abd25781e4762e225717`. Compare `git diff ba48341 -- blood` with the mappings above. Replay the failing events in order and check the emitted requests and saved values against the user-visible contract. For example, save 42 reviews, edit the new-card goal, undo and submit. The review goal must stay undone.
+
+Report a real failure with its steps. For an intended change, update the contract, fixtures and bounds together. In an ignored `target/` source copy, remove the late-reply guard in `shared/events.blood`, confirm the stale-reply test fails, restore it and rerun. Advance the sync commit only after confirming the tests describe the new code.

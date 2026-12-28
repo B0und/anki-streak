@@ -1,0 +1,86 @@
+namespace streak.server
+
+// A single invitation can create exactly one lasting edge. Even after
+// removal, neither a retry nor another recipient may redeem it again.
+test "invitation ownership survives every four-step accept, remove and expiry order" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        sql.exec_script("CREATE TABLE user(id TEXT PRIMARY KEY NOT NULL); INSERT INTO user VALUES ('a'), ('b'), ('c');")?
+        init_friends()?
+        for id in ["a", "b", "c"] { put_profile(id, id, false, .None)? }
+        let code = "abcdefghijklmnopqrstuv"
+        // Base five enumerates Accept(b/c), Remove(b/c), Expire, with repetition.
+        for trace in 0..625u64 {
+            sql.exec_script("DELETE FROM friendship; DELETE FROM friend_invite;")?
+            assert store_invite("a", code, 0)?
+            let owner = ""
+            let linked = false
+            let now = 86_399_999i64
+            let choices = trace
+            for _ in 0..4 {
+                let action = choices % 5
+                choices /= 5
+                let who = if action % 2 == 0 { "b" } else { "c" }
+                if action == 4 { now = 86_400_000 }
+                else if action >= 2 {
+                    remove_friend(who, "a")?
+                    if owner == who { linked = false }
+                } else {
+                    let allowed = now < 86_400_000 && (owner.is_empty() || (owner == who && linked))
+                    let status = accept_invite(who, code, now)?
+                    if status != (if allowed { 200 } else { 404 }) { std.r#test.fail_msg("invite trace $trace returned $status for $who") }
+                    if allowed { owner = who.clone(); linked = true }
+                }
+                let actual = sql"SELECT secondId FROM friendship WHERE firstId = 'a'".scalar_opt<str>()?
+                assert actual == (if linked { .Some(owner.clone()) } else { .None })
+                for reader in ["b", "c"] {
+                    let peek = find_invite(reader, code, now).query_opt<FriendInvite>()?
+                    let visible = now < 86_400_000 && (owner.is_empty() || (owner == reader && linked))
+                    assert peek.is_some() == visible
+                    if peek is .Some(invite) { assert invite.accepted == linked && invite.issuer == "a" }
+                }
+            }
+        }
+    }
+}
+
+priv fn online(id: str, request: u64) -> Device {
+    Device {
+        id: id.clone(), account: id.clone(), login: "login-$id", grant: "grant-$id"
+        name: "test", modern: true, images: false, pairing: "", pair_until: 0
+        active: 100, seen: 100, poll: request, until: 30_100
+    }
+}
+
+test "an expired login, revoked grant or sign-out drains only the matching relay session once" {
+    for close in [
+        Request { id: 0, login: "login-a" },
+        Request { id: 0, kind: "disconnect", account: "a" },
+        Request { id: 0, kind: "revoke", grant: "grant-a" }
+    ] {
+        for outstanding in [Operation.None, .Update, .Probe, .Approval] {
+            for first in [false, true] {
+                let a = online("a", 1)
+                let b = online("b", 2)
+                if !(outstanding is .None) {
+                    a.poll = 0
+                    a.job = Job { kind: outstanding, deadline: 1000, delivered: true, callers: [1] }
+                    if outstanding is .Approval {
+                        a.approval = std.mem.replace(mut a.grant, "")
+                        a.job.callers.clear()
+                    }
+                }
+                let relay = Relay { origin: "", devices: if first { [a, b] } else { [b, a] } }
+                let out: Vec<Answer> = []
+                housekeeping(mut relay, close, mut out, 200)
+                housekeeping(mut relay, close, mut out, 201)
+                assert relay.devices.len() == 1 && relay.devices[0].id == "b" && relay.devices[0].poll == 2
+                if outstanding is .Approval { assert out.is_empty() }
+                else {
+                    assert out.len() == 1 && out[0].id == 1
+                    if outstanding is .None { assert out[0].status == 410 }
+                    else { assert out[0].body == (if outstanding is .Probe { UNAVAILABLE } else { UNKNOWN }) }
+                }
+            }
+        }
+    }
+}

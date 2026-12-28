@@ -1,0 +1,159 @@
+namespace streak
+
+priv const MORNING: i64 = 1_709_265_600_000 // 2024-03-01, 04:00 UTC
+
+priv fn multi_reply(results: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    for value in results { parts.push("{\"error\":null,\"result\":$value}") }
+    "{\"error\":null,\"result\":[${std.text.join(parts, ",")}]}"
+}
+
+// Script the providers at the wire boundary. A complete read has four batches
+// of history, with profile and revision confirmation on AnkiConnect.
+priv fn provider_reply(s: Model) -> str {
+    let android = s.platform is .Android
+    match s.read.phase {
+        .Idle => ""
+        .Decks => if android { r#"[{"id":"7","name":"Main"}]"# } else { multi_reply(["\"Main\"", "{\"Main\":7}"]) }
+        .Media => multi_reply(["\"/media\""])
+        .Revision | .VerifyRevision => "v1"
+        .Counts => if !s.read.active.is_empty() {
+            if android { "[2,1,3,[],[]]" } else { multi_reply(["[1,2]", "[1]", "[1,2,3]", "[]", "[]"]) }
+        } else if android { "[2,1,3,0]" } else { multi_reply(["[1,2]", "[1]", "[1,2,3]", "[]"]) }
+        .History => {
+            let n = s.read.queries.len()
+            if android { std.json.encode(Vec.filled<i64>(n, 0)) } else { multi_reply(Vec.filled<str>(n, "[]")) }
+        }
+        .Confirm => multi_reply(["\"Main\""])
+    }
+}
+
+priv fn advance_read(mut s: Model) {
+    let id = s.read.id
+    let body = provider_reply(s)
+    host_response(mut s, id, body)
+}
+
+priv fn finish_read(mut s: Model) needs { std.r#test.Asserts } {
+    for _ in 0..10 {
+        if s.read.phase is .Idle { break }
+        advance_read(mut s)
+    }
+    assert s.read.phase is .Idle && s.status is .Ready && s.activity is .Some(data) && data.today == 2
+}
+
+test "superseded replies at every read phase cannot alter the active or completed refresh" {
+    let cuts = 0u64
+    for platform in [Platform.Android, .Linux] {
+        let prefix = create(platform)
+        prefix.clock.at = MORNING
+        prefix.prefs.excluded = ["7"]
+        app_step(mut prefix, .Refresh)
+        for _ in 0..10 {
+            if prefix.read.phase is .Idle { break }
+            let old = prefix.read.id
+            let good = std.json.encode(provider_reply(prefix))
+            for replace in [Msg.Refresh, .Set(.Milestone(1)), .IncludeAll] {
+                for outcome in ["\"body\":$good", "\"error\":\"permission\""] {
+                    for late in [false, true] {
+                        let s = prefix.clone()
+                        app_step(mut s, replace.clone())
+                        assert s.read.id > old && s.read.phase is .Decks
+                        if late { finish_read(mut s) }
+                        let active = s.read.id
+                        let saved = std.json.encode(s.prefs)
+                        let _ = take_requests(mut s)
+                        app_step(mut s, .Host("{\"event\":\"reply\",\"id\":$old,$outcome,\"clock\":{\"at\":1},\"ru\":true,\"dark\":true,\"access\":\"permission\"}"))
+                        assert s.clock.at == MORNING && !s.ru && !s.dark && s.access == "ready"
+                        assert s.read.id == active && s.requests.is_empty() && std.json.encode(s.prefs) == saved
+                        if !late { finish_read(mut s) }
+                        assert s.status is .Ready && s.activity is .Some(a) && a.today == 2 && a.queue_cleared == (replace is .IncludeAll)
+                        cuts += 1
+                    }
+                }
+            }
+            advance_read(mut prefix)
+        }
+        assert prefix.status is .Ready
+    }
+    assert cuts == 192
+}
+
+test "an in-flight clock change gets one fresh read and a second change fails closed" {
+    for platform in [Platform.Android, .Linux] {
+        for twice in [false, true] {
+            let s = create(platform)
+            s.clock.at = MORNING - 1
+            app_step(mut s, .Refresh)
+            advance_read(mut s)
+            app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":$MORNING}}"))
+            for _ in 0..10 {
+                if s.read.retry || s.read.phase is .Idle { break }
+                advance_read(mut s)
+            }
+            assert s.read.retry && s.read.phase is .Decks && s.read.force && s.activity.is_none()
+            if twice {
+                app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":$MORNING,\"zone\":\"New\"}}"))
+                for _ in 0..10 { if s.read.phase is .Idle { break }; advance_read(mut s) }
+                assert s.read.phase is .Idle && s.status is .Offline && s.activity.is_none() && s.prefs.snapshot.is_empty()
+            } else {
+                finish_read(mut s)
+                assert s.activity is .Some(a) && a.reward_day == "2024-3-1"
+            }
+        }
+    }
+}
+
+priv fn notifications(s: Model) -> u64 {
+    let count = 0u64
+    for r in s.requests { if r.op == "notify" { count += 1 } }
+    count
+}
+
+test "only eligible reads notify and the latest notification switch wins" {
+    for cause in [RefreshCause.App, .Anki, .Widget, .Reconnect] {
+        for automatic in [false, true] {
+            for at_start in [false, true] {
+                for at_end in [false, true] {
+                    let s = create(.Android)
+                    s.clock.at = MORNING
+                    s.prefs.notifications = enabled(at_start)
+                    refresh(mut s, false, cause)
+                    if !automatic { app_step(mut s, .Set(.Automatic)) }
+                    if at_start != at_end { app_step(mut s, .Set(.Notifications)) }
+                    finish_read(mut s)
+                    let posts = cause is .Anki && automatic && at_end
+                    assert notifications(s) == (if posts { 1 } else { 0 })
+                    assert (s.notification_id != 0) == posts && s.prefs.lastNotificationDay.is_empty()
+                }
+            }
+        }
+    }
+}
+
+test "posted milestones survive reload and only failed Android deliveries retry" {
+    for outcome in ["posted", "blocked", ""] {
+        let s = create(.Android)
+        s.clock.at = MORNING
+        s.prefs.notifications = "on"
+        app_step(mut s, .Host(r#"{"event":"reviewed"}"#))
+        app_step(mut s, .Refresh)
+        finish_read(mut s)
+        let id = s.notification_id
+        assert id != 0 && notifications(s) == 1
+        app_step(mut s, .Host(r#"{"event":"reviewed"}"#))
+        finish_read(mut s)
+        assert s.notification_id == id && notifications(s) == 1 && s.prefs.lastNotificationDay.is_empty()
+        host_response(mut s, id, outcome)
+        host_response(mut s, id, "posted")
+        let posted = outcome == "posted"
+        assert s.notification_id == 0 && s.prefs.lastNotificationDay == (if posted { "2024-3-1" } else { "" })
+        let settings = ""
+        for request in take_requests(mut s) { if request.op == "save" { settings = request.body.clone() } }
+        assert !settings.is_empty()
+        let fresh = create(.Android)
+        app_step(mut fresh, .Host("{\"event\":\"start\",\"clock\":{\"at\":$MORNING},\"settings\":${std.json.encode(settings)},\"background\":true,\"trigger\":\"reviewed\"}"))
+        finish_read(mut fresh)
+        assert notifications(fresh) == (if posted { 0 } else { 1 })
+    }
+}

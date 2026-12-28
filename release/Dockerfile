@@ -24,8 +24,10 @@ FROM base
 WORKDIR /app
 COPY --chmod=0644 package.json bun.lock ./
 RUN bun install --production --frozen-lockfile --ignore-scripts && install -d -o bun -g bun /data
-COPY --chmod=0644 server/transport.ts server/agentOAuth.ts server/native.ts server/
+# COPY --chmod also applies to a newly created destination directory.
+COPY server/transport.ts server/agentOAuth.ts server/native.ts server/
 COPY --from=compiler --chmod=0755 /tmp/streak-server /app/streak-server
 USER bun
+RUN test -r server/transport.ts && test -r server/agentOAuth.ts && test -r server/native.ts && test -x /app/streak-server
 ENV HOST=0.0.0.0 PORT=3000 LEADERBOARD_DB=/data/leaderboard.db STREAK_SERVER_BINARY=/app/streak-server
 CMD ["bun", "server/transport.ts"]

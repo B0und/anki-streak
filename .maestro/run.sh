@@ -130,7 +130,7 @@ for flow in "$@"; do
   path=$(realpath -- "$flow")
   options=()
   case "$path" in
-    "$root"/.maestro/blood-credential.yaml) app=com.ankistreak.blood.e2e ;;
+    "$root"/.maestro/blood-credential.yaml|"$root"/.maestro/blood-images.yaml) app=com.ankistreak.blood.e2e ;;
     "$root"/.maestro/blood-*.yaml) app=com.ankistreak.blood ;;
     *) app=com.ankistreak.anime ;;
   esac
@@ -143,11 +143,11 @@ for flow in "$@"; do
   fi
   version=${versions[$app]}
   case "$path" in
-    "$root"/.maestro/friends/*|"$root"/.maestro/upgrades/*|"$root"/.maestro/blood-credential.yaml)
+    "$root"/.maestro/friends/*|"$root"/.maestro/upgrades/*|"$root"/.maestro/blood-credential.yaml|"$root"/.maestro/blood-images.yaml)
       [[ $version == *-e2e ]] || fail 'Install the isolated -e2e APK before running fixture flows.' ;;
   esac
   case "$path" in
-    "$root"/.maestro/friends/*|"$root"/.maestro/blood-credential.yaml) start_fixture 8787 friends ;;
+    "$root"/.maestro/friends/*|"$root"/.maestro/blood-credential.yaml|"$root"/.maestro/blood-images.yaml) start_fixture 8787 friends ;;
     "$root"/.maestro/upgrades/ota-*)
       case ${path##*/} in
         ota-success.yaml|ota-automatic.yaml|ota-bundled.yaml|ota-rollback.yaml) mode=good ;;

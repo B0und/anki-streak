@@ -29,7 +29,7 @@ const locked = (name: string) => {
   return join(packages, hash);
 };
 
-run("blood", "pkg", "fetch", "--frozen", ...offline);
+run("blood", "pkg", "fetch", ...offline);
 const ui = locked("ui"), host = locked("ui.android");
 const staged = join(here, "sdk");
 rmSync(staged, { recursive: true, force: true });

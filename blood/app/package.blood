@@ -2,6 +2,12 @@ Package {
     name: "streak_app"
     version: "0.1.0"
     entry: "streak.app.main"
+    ffi: .Some { value: Ffi {
+        symbols: ["streak_begin_transparent_frame"]
+        linux: Link {
+            c_sources: ["transparent.c"]
+        }
+    } }
     deps: [
         Dep { name: "streak_shared", source: .Path { path: "../shared" } }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

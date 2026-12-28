@@ -144,7 +144,7 @@ fn desktop_cta(mut v: ui.View<Msg>, s: Model, p: Colors) {
 
 fn desktop_hero(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, phase: f32) {
     let h = std.num.clamp<f32>((width + 40.0) * 0.27, 176.0, 230.0)
-    let c = CHARACTERS[character_index(s.prefs.character)]
+    let c = selected_character(s)
     let happy = if s.activity is .Some(a) { a.today > 0 } else { false }
     let style = v.style(ui.Style { bg: .Some(rgb(p.hero)), radius: 16.0, clip_children: true })
     let arc = v.style(ui.Style { border: .Some(rgb(p.accent, 0.05)), border_w: 38.0, radius: 200.0 })
@@ -222,7 +222,7 @@ fn desktop_home(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, phase: f32
 }
 
 fn phone_hero(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, phase: f32) {
-    let c = CHARACTERS[character_index(s.prefs.character)]
+    let c = selected_character(s)
     let art_width = width * 0.48
     let content = width - art_width
     let style = v.style(ui.Style { bg: .Some(rgb(p.hero)), radius: 16.0, clip_children: true })

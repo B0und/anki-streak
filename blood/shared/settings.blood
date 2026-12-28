@@ -60,7 +60,8 @@ fn read_prefs(mut p: Prefs, text: str, legacy: bool) {
     p.language = one_of(string(v, "language"), ["system", "en", "ru"], p.language)
     p.appearance = one_of(string(v, "appearance"), ["system", "light", "dark"], p.appearance)
     let theme = string(v, "character", string(v, "theme", p.character))
-    p.character = CHARACTERS[character_index(theme)].key.clone()
+    if !legacy { read_characters(mut p, v) }
+    p.character = if known_character(p, theme) { theme.clone() } else { CHARACTERS[0].key.clone() }
     let compact = string(v, "compactLayout", string(v, "layout-compact"))
     let tall = string(v, "tallLayout", string(v, "layout-tall"))
     if valid_layout(compact, false) { p.compactLayout = compact }

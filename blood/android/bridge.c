@@ -1,5 +1,4 @@
 #ifdef __ANDROID__
-#include <android/asset_manager_jni.h>
 #include <android/log.h>
 #include <jni.h>
 #include <stdint.h>
@@ -10,11 +9,13 @@
 extern jobject blood_android_open_context(void);
 extern int32_t blood_android_register_view(uint64_t);
 extern uint64_t blood_ui_image(uint64_t, uint64_t, const uint8_t *, uint64_t, uint64_t, uint64_t);
-extern bool streak_widget(uint64_t, float, float, const uint8_t *, size_t);
+extern uint64_t blood_ui_image_release(uint64_t, uint64_t);
+extern uint64_t streak_decode(const uint8_t *, size_t);
+extern bool streak_widget(uint64_t, float, float, const uint8_t *, size_t, bool);
 extern bool streak_background(uint64_t, const uint8_t *, size_t);
 
 static JavaVM *vm;
-static jmethodID post, icons, assets, execute, clip, rect, image, text;
+static jmethodID post, icons, texture, execute, clip, rect, image, text;
 
 static JNIEnv *current_env(void) {
     JNIEnv *env = NULL;
@@ -27,6 +28,21 @@ static jbyteArray bytes(JNIEnv *env, const uint8_t *src, size_t len) {
     jbyteArray data = (*env)->NewByteArray(env, (jsize)len);
     if (data && len) (*env)->SetByteArrayRegion(env, data, 0, (jsize)len, (const jbyte *)src);
     return data;
+}
+
+uint64_t streak_bytes(const uint8_t *src, uint64_t len) {
+    return (uintptr_t)bytes(current_env(), src, len);
+}
+
+static jbyteArray decode(JNIEnv *env, jclass type, jbyteArray data) {
+    if (!data) return NULL;
+    jsize len = (*env)->GetArrayLength(env, data);
+    if (!len) return NULL;
+    jbyte *src = (*env)->GetByteArrayElements(env, data, NULL);
+    if (!src) return NULL;
+    uint64_t result = streak_decode((const uint8_t *)src, len);
+    (*env)->ReleaseByteArrayElements(env, data, src, JNI_ABORT);
+    return blood_last_trap_code() ? NULL : (jbyteArray)(uintptr_t)result;
 }
 
 // BloodView lends its Context only during open(). Each Activity owns one JNI
@@ -55,31 +71,33 @@ void streak_icons(uint64_t activity, bool dark) {
     (*env)->CallVoidMethod(env, (jobject)(uintptr_t)activity, icons, (jboolean)dark);
 }
 
-uint32_t streak_upload(uint64_t activity, uint64_t handle, const uint8_t *name, uint64_t len) {
-    char path[128];
-    if (!activity || !name || !len || len >= sizeof(path)) return 0;
-    memcpy(path, name, len);
-    path[len] = 0;
+uint32_t streak_upload(uint64_t activity, uint64_t handle, uint32_t slot, bool full,
+                       const uint8_t *name, uint64_t len) {
     JNIEnv *env = current_env();
-    jobject ref = (*env)->CallObjectMethod(env, (jobject)(uintptr_t)activity, assets);
-    if (!ref) return 0;
-    AAssetManager *manager = AAssetManager_fromJava(env, ref);
-    AAsset *asset = manager ? AAssetManager_open(manager, path, AASSET_MODE_BUFFER) : NULL;
+    jbyteArray path = bytes(env, name, len);
+    if (!path) return 0;
+    jbyteArray data = (*env)->CallObjectMethod(env, (jobject)(uintptr_t)activity, texture, path, (jboolean)full);
+    (*env)->DeleteLocalRef(env, path);
+    if ((*env)->ExceptionCheck(env) || !data) return 0;
+    jsize size = (*env)->GetArrayLength(env, data);
+    jbyte *src = (*env)->GetByteArrayElements(env, data, NULL);
     uint32_t id = 0;
-    if (asset) {
-        const uint8_t *data = AAsset_getBuffer(asset);
-        off64_t size = AAsset_getLength64(asset);
-        if (data && size > 8) {
+    if (src) {
+        if (size > 8) {
             uint32_t w, h;
-            memcpy(&w, data, 4);
-            memcpy(&h, data + 4, 4);
-            if (w <= 4096 && h <= 4096 && size - 8 == 4 * w * h)
-                id = (uint32_t)blood_ui_image(handle, 0, data + 8, size - 8, w, h);
+            memcpy(&w, src, 4);
+            memcpy(&h, src + 4, 4);
+            if (w > 0 && h > 0 && w <= 512 && h <= 512 && (uint32_t)size - 8 == 4 * w * h)
+                id = (uint32_t)blood_ui_image(handle, slot, (uint8_t *)src + 8, size - 8, w, h);
         }
-        AAsset_close(asset);
+        (*env)->ReleaseByteArrayElements(env, data, src, JNI_ABORT);
     }
-    (*env)->DeleteLocalRef(env, ref);
+    (*env)->DeleteLocalRef(env, data);
     return id;
+}
+
+void streak_release(uint64_t handle, uint32_t slot) {
+    (void)blood_ui_image_release(handle, slot);
 }
 
 // A callback target lives only for the synchronous JNI call that created it.
@@ -144,13 +162,13 @@ void streak_text(uint64_t target, float x, float y, float w, float h, float size
     (*env)->DeleteLocalRef(env, data);
 }
 
-static jboolean run(JNIEnv *env, jobject self, jbyteArray data, jfloat w, jfloat h) {
+static jboolean run(JNIEnv *env, jobject self, jbyteArray data, jfloat w, jfloat h, jboolean sample) {
     if (!data) return JNI_FALSE;
     Callback cb = {env, self, NULL};
     jsize len = (*env)->GetArrayLength(env, data);
     jbyte *src = (*env)->GetByteArrayElements(env, data, NULL);
     if (!src) return JNI_FALSE;
-    bool ok = w > 0 ? streak_widget((uintptr_t)&cb, w, h, (uint8_t *)src, len)
+    bool ok = w > 0 ? streak_widget((uintptr_t)&cb, w, h, (uint8_t *)src, len, sample == JNI_TRUE)
                     : streak_background((uintptr_t)&cb, (uint8_t *)src, len);
     (*env)->ReleaseByteArrayElements(env, data, src, JNI_ABORT);
     if (blood_last_trap_code()) {
@@ -161,7 +179,7 @@ static jboolean run(JNIEnv *env, jobject self, jbyteArray data, jfloat w, jfloat
 }
 
 static jboolean background(JNIEnv *env, jobject self, jbyteArray data) {
-    return run(env, self, data, 0, 0);
+    return run(env, self, data, 0, 0, JNI_FALSE);
 }
 
 int32_t streak_register(uint64_t java_vm) {
@@ -172,10 +190,11 @@ int32_t streak_register(uint64_t java_vm) {
     jclass activity = (*env)->FindClass(env, "com/ankistreak/blood/MainActivity");
     jclass host = (*env)->FindClass(env, "com/ankistreak/blood/Platform");
     jclass bitmap = (*env)->FindClass(env, "com/ankistreak/blood/Snapshot");
-    if (!activity || !host || !bitmap) return JNI_ERR;
+    jclass portraits = (*env)->FindClass(env, "com/ankistreak/blood/Portraits");
+    if (!activity || !host || !bitmap || !portraits) return JNI_ERR;
     post = (*env)->GetMethodID(env, activity, "post", "([B)V");
     icons = (*env)->GetMethodID(env, activity, "icons", "(Z)V");
-    assets = (*env)->GetMethodID(env, activity, "getAssets", "()Landroid/content/res/AssetManager;");
+    texture = (*env)->GetMethodID(env, activity, "texture", "([BZ)[B");
     execute = (*env)->GetMethodID(env, host, "execute", "([B)[B");
     clip = (*env)->GetMethodID(env, bitmap, "clip", "(FFFFF)V");
     rect = (*env)->GetMethodID(env, bitmap, "rect", "(FFFFFIFI)V");
@@ -183,8 +202,10 @@ int32_t streak_register(uint64_t java_vm) {
     text = (*env)->GetMethodID(env, bitmap, "text", "(FFFFFIII[B)V");
     if ((*env)->ExceptionCheck(env)) return JNI_ERR;
     const JNINativeMethod task = {"background", "([B)Z", background};
-    const JNINativeMethod paint = {"paint", "([BFF)Z", run};
-    if ((*env)->RegisterNatives(env, host, &task, 1) != JNI_OK ||
+    const JNINativeMethod paint = {"paint", "([BFFZ)Z", run};
+    const JNINativeMethod portrait = {"decodePortrait", "([B)[B", decode};
+    if ((*env)->RegisterNatives(env, portraits, &portrait, 1) != JNI_OK ||
+        (*env)->RegisterNatives(env, host, &task, 1) != JNI_OK ||
         (*env)->RegisterNatives(env, bitmap, &paint, 1) != JNI_OK) return JNI_ERR;
     return version;
 }

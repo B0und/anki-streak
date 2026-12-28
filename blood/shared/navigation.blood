@@ -57,6 +57,7 @@ fn enter(mut s: Model, to: Page) {
     if to is .Friends && s.parent is .Friends { s.parent = .Settings }
     if to is .Interval { s.parent = .Celebrations }
     if to is .Celebrations { s.parent = .Settings }
+    if to is .Characters { s.portrait_page = 0 }
     s.page = to
     s.discard = .None
     s.selected_day = .None

@@ -128,7 +128,7 @@ public class Widgets extends AppWidgetProvider {
     private static RemoteViews card(Context context, SizeF size, byte[] model, int budget) {
         int width = Math.round(size.getWidth()), height = Math.round(size.getHeight());
         Snapshot frame = new Snapshot(context, width, height, budget);
-        if (!frame.paint(model, width, height)) throw new IllegalStateException("Widget drawing failed");
+        if (!frame.paint(model, width, height, false)) throw new IllegalStateException("Widget drawing failed");
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget);
         views.setImageViewBitmap(R.id.card, frame.bitmap);
         if (frame.description.length() > 0) views.setContentDescription(R.id.card, frame.description.toString());

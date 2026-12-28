@@ -1,0 +1,39 @@
+/// Both hosts pass encoded uploads to the same bounded decoder. An image is
+/// stored as little-endian width and height followed by straight RGBA pixels.
+namespace streak
+
+pub const PORTRAIT_BYTES: u64 = 2 * 1024 * 1024
+pub const PORTRAIT_EDGE: u64 = 384
+
+pub struct Portrait {
+    pub width: u64
+    pub height: u64
+    pub data: Vec<u8>
+}
+
+pub fn decode_portrait(src: [u8]) -> Option<Portrait> {
+    if src.is_empty() || src.len() > PORTRAIT_BYTES { return .None }
+    let caps = image.Caps { max_pixels: 2048 * 2048 }
+    let .Some(header) = image.probe(src, caps) else { return .None }
+    if !(header.format is .Png || header.format is .Jpeg || header.format is .Webp)
+        || header.w < 64 || header.h < 64 || header.w > 2048 || header.h > 2048 { return .None }
+    let .Ok(source) = try image.decode(src, caps) else { return .None }
+    if source.w != header.w || source.h != header.h { return .None }
+    let w = source.w.to_u64()
+    let h = source.h.to_u64()
+    let edge = std.num.max(PORTRAIT_EDGE, std.num.max(w, h))
+    let width = (w * PORTRAIT_EDGE + edge / 2) / edge
+    let height = (h * PORTRAIT_EDGE + edge / 2) / edge
+    let frame = std.bytes.Bytes.new()
+    frame.reserve(8 + width * height * 4)
+    frame.push_u32_le(width.to_u32())
+    frame.push_u32_le(height.to_u32())
+    let data = std.bytes.Bytes.into_vec(move frame)
+    if w == width && h == height {
+        data.append_copy(source.pixels)
+    } else {
+        let .Ok(reduced) = try image.resize(source, width.to_u32(), height.to_u32()) else { return .None }
+        data.append_copy(reduced.pixels)
+    }
+    .Some(Portrait { width, height, data: move data })
+}

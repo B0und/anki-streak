@@ -12,10 +12,13 @@ pub enum AgentMsg { Connect, Decide(u64, bool), End, CopyCode, CopyUrl }
 enum AgentPhase { Off, Connecting, Waiting, Approval, Granting, Active, Ending, Ended }
 
 @derive(Copy, Eq)
-enum AgentCall { Idle, Connect, Next, Save, Result }
+enum AgentCall { Idle, Connect, Next, Save, Media, Result }
 
 @derive(Copy, Eq)
-enum AgentNotice { None, Conflict, Lost, Denied, Expired, Inactive, Read, Applied, Failed }
+enum AgentProtocol { Current, LegacyImages, Legacy }
+
+@derive(Copy, Eq)
+enum AgentNotice { None, Conflict, Lost, Denied, Expired, Inactive, Read, Applied, Failed, Staged, Created, Previewed }
 
 struct Agent {
     origin: str = "https://192.145.45.73"
@@ -23,7 +26,11 @@ struct Agent {
     recent: AgentNotice = .None
     id: u64 = 0
     call: AgentCall = .Idle
-    legacy: bool = false
+    protocol: AgentProtocol = .Current
+    images: bool = false
+    uploads: u64 = 0
+    staged: Vec<Staged> = []
+    transfer: Transfer = .Idle
     session: str = ""
     code: str = ""
     code_until: i64 = 0
@@ -69,6 +76,7 @@ fn safe_label(name: str) -> bool {
 fn agent_close(mut s: Model, reason: AgentNotice) {
     // A connect already sent can still allocate a session. Consume that one
     // response to release it, without ever showing its code or polling it.
+    if s.agent.images { emit(mut s, "dropMedia") }
     let old = std.mem.replace(mut s.agent, Agent {})
     s.agent.origin = old.origin
     s.agent.recent = reason
@@ -88,16 +96,16 @@ fn end_agent(mut s: Model) {
     if !(s.agent.phase is .Off || s.agent.phase is .Ended) { agent_close(mut s, .None) }
 }
 
-fn agent_connect(mut s: Model, legacy: bool) {
+fn agent_connect(mut s: Model, protocol: AgentProtocol) {
     let device = match s.platform { .Web => "web", .Linux => "linux", .Android => "android" }
-    let version = if legacy { 1i64 } else { 2i64 }
-    // The relay advertises get/update_widget_settings unless the device
-    // explicitly requests image transfers. Version 2 also reports pairing.
-    let body = "{\"version\":$version,\"device\":\"$device\"}"
+    let version = if protocol is .Current { 2i64 } else { 1i64 }
+    let images = s.image_support && !(protocol is .Legacy)
+    let extra = if images { ",\"images\":true" } else { "" }
+    let body = "{\"version\":$version,\"device\":\"$device\"$extra}"
     let id = api(mut s, HttpRequest { method: "POST", path: "/v1/agent/connect", body })
     s.agent = Agent {
         origin: s.agent.origin.clone(), phase: .Connecting, activity: s.clock.at
-        id, call: .Connect, legacy
+        id, call: .Connect, protocol, images
     }
 }
 
@@ -138,7 +146,7 @@ fn agent_action(mut s: Model, action: AgentMsg) {
     if !s.friends.account || !s.friends.social { return }
     agent_tick(mut s)
     match action {
-        .Connect => if s.agent.phase is .Off || s.agent.phase is .Ended { agent_connect(mut s, false) }
+        .Connect => if s.agent.phase is .Off || s.agent.phase is .Ended { agent_connect(mut s, .Current) }
         .End => end_agent(mut s)
         .CopyCode => if s.agent.phase is .Waiting && !s.agent.code.is_empty() {
             let code = s.agent.code.clone()
@@ -191,7 +199,7 @@ fn agent_patch(p: Prefs, patch: std.json.Value) -> Option<AgentAppearance> {
     let supplied = false
     if (try patch.get("theme")) is .Ok(theme) {
         let .Some(value) = theme.as_str() else { return .None }
-        if CHARACTERS[character_index(value)].key != value { return .None }
+        if !known_character(p, value) { return .None }
         next.theme = value
         supplied = true
     }
@@ -267,11 +275,15 @@ fn agent_command(mut s: Model, body: str, ticket: u64) {
             s.agent.recent = .Read
             let names: Vec<str> = []
             for ch in CHARACTERS { names.push(ch.key.clone()) }
+            for item in s.prefs.custom { names.push(item.id.clone()) }
             let theme = std.json.encode(s.prefs.character)
             let result = "{\"status\":\"ok\",\"theme\":$theme,\"transparency\":${s.prefs.transparency},\"characters\":${std.json.encode(names)}}"
             agent_result(mut s, result)
         }
         "update" => agent_write(mut s, field(data, "patch"))
+        "stage" => agent_transfer(mut s, kind, data)
+        "preview" => agent_transfer(mut s, kind, data)
+        "create" => agent_transfer(mut s, kind, data)
         _ => agent_close(mut s, .Lost)
     }
 }
@@ -286,12 +298,15 @@ fn agent_reply(mut s: Model, data: std.json.Value) {
     let error = string(data, "error")
     let ok = error.is_empty() && status >= 200 && status < 300
     if call is .Save { return agent_saved(mut s, ok) }
+    if call is .Media { return finish_transfer(mut s, ok, string(data, "body")) }
     if status == 401 {
+        if s.agent.images { emit(mut s, "dropMedia") }
         s.agent = Agent { origin: s.agent.origin.clone(), phase: .Ended }
         return expire_account(mut s)
     }
-    if call is .Connect && s.agent.phase is .Connecting && !s.agent.legacy && status == 400 {
-        return agent_connect(mut s, true)
+    if call is .Connect && s.agent.phase is .Connecting && status == 400 {
+        if s.agent.protocol is .Current && s.agent.images { return agent_connect(mut s, .LegacyImages) }
+        if !(s.agent.protocol is .Legacy) { return agent_connect(mut s, .Legacy) }
     }
     if !ok {
         let reason: AgentNotice = if status == 409 && call is .Connect { .Conflict }
@@ -340,6 +355,9 @@ fn agent_note(s: Model) -> str {
         .Inactive => tr(s, "No activity for 15 minutes.", "Нет активности 15 минут.")
         .Read => tr(s, "Widget settings read.", "Агент прочитал настройки виджета.")
         .Applied => tr(s, "Widget updated.", "Виджет обновлён.")
+        .Staged => tr(s, "Portrait received.", "Портрет получен.")
+        .Created => tr(s, "Character saved. The widget is unchanged.", "Персонаж сохранён. Виджет без изменений.")
+        .Previewed => tr(s, "Sample preview sent.", "Пример виджета отправлен.")
         .Failed => tr(s, "Couldn’t apply the change.", "Не удалось применить изменения.")
         .None => ""
     }
@@ -405,6 +423,10 @@ fn agent_content(mut v: ui.View<Msg>, s: Model, p: Colors) {
         if a.phase is .Approval {
             label(mut v, "permission", tr(s, "This client can read and change your widget character and transparency.",
                 "Клиент сможет читать и менять персонажа и прозрачность виджета."), p.text)
+            if a.images {
+                label(mut v, "portraits", tr(s, "It can also add portraits and request previews with sample numbers.",
+                    "Также он сможет добавлять портреты и запрашивать примеры с вымышленными данными."), p.text)
+            }
             label(mut v, "warning", tr(s, "Approve only if you started this request. Denying ends the session.",
                 "Подтверждайте только свои запросы. Отказ завершит сеанс."), p.muted, 14.0)
             v.row("decision-${a.ticket}", ui.Box { gap: 10.0 }) { mut v =>
@@ -445,7 +467,10 @@ fn agent_content(mut v: ui.View<Msg>, s: Model, p: Colors) {
     }
     v.col("access", box) { mut v =>
         heading(mut v, "title", tr(s, "Access in this session", "Доступ в этом сеансе"), p)
-        agent_scope(mut v, p, "scope", .Palette, tr(s, "Built-in widget characters", "Встроенные персонажи виджета"))
+        agent_scope(mut v, p, "scope", .Palette, tr(s, "Widget characters", "Персонажи виджета"))
+        if a.images || (s.image_support && (a.phase is .Off || a.phase is .Ended)) {
+            agent_scope(mut v, p, "portraits", .Smile, tr(s, "Add portraits and preview widgets", "Добавление портретов и просмотр виджетов"))
+        }
         agent_scope(mut v, p, "background", .Widget, tr(s, "Background transparency", "Прозрачность фона"))
         agent_scope(mut v, p, "privacy", .Lock, tr(s, "Study history, friends and account settings stay private.",
             "История занятий, друзья и настройки аккаунта остаются закрытыми."), true)

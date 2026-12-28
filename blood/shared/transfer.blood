@@ -1,0 +1,168 @@
+/// Session-scoped portrait staging. File paths and one-time URLs never enter
+/// preferences. Creation adds a library entry, activation is a separate edit.
+namespace streak
+
+struct Staged {
+    asset: str
+    width: i64
+    height: i64
+    consumed: bool = false
+}
+
+enum Transfer {
+    Idle
+    Stage(str)
+    Preview
+    Create(CustomCharacter, u64, u64)
+    Saving(str, str)
+}
+
+@derive(std.Json)
+struct Download {
+    kind: str = "stage"
+    sessionId: str
+    deadline: i64
+    asset: str
+    downloadToken: str
+}
+
+@derive(std.Json)
+struct Promote {
+    kind: str = "create"
+    sessionId: str
+    deadline: i64
+    waiting: str
+    happy: str
+}
+
+@derive(std.Json)
+struct Upload {
+    kind: str = "preview"
+    sessionId: str
+    deadline: i64
+    width: u64 = PREVIEW_WIDTH
+    height: u64 = PREVIEW_HEIGHT
+    theme: str
+    transparency: i64
+    happy: bool
+    custom: Vec<CustomCharacter> = []
+    uploadToken: str
+}
+
+fn media_failure(mut s: Model) {
+    s.agent.transfer = .Idle
+    s.agent.recent = .Failed
+    agent_result(mut s, "{\"status\":\"failed\",\"message\":\"Device could not process the image.\"}")
+}
+
+fn staged_index(a: Agent, key: str) -> Option<u64> {
+    for i in 0..a.staged.len() {
+        if a.staged[i].asset == key { return .Some(i) }
+    }
+    .None
+}
+
+fn prepare_transfer(mut s: Model, kind: str, data: std.json.Value) -> Option<str> {
+    let a = s.agent
+    if !a.images || !(a.phase is .Active) || s.background || s.clock.at >= a.deadline { return .None }
+    let sessionId = a.session.clone()
+    let deadline = a.deadline
+    match kind {
+        "stage" => {
+            let asset = string(data, "asset")
+            let token = string(data, "downloadToken")
+            if a.uploads >= 4 || asset.len() != 32 || !url_token(asset) || staged_index(a, asset).is_some()
+                || token.len() != 43 || !url_token(token) { return .None }
+            s.agent.uploads += 1
+            s.agent.transfer = .Stage(asset.clone())
+            .Some(std.json.encode(Download { sessionId, deadline, asset, downloadToken: token }))
+        }
+        "create" => {
+            let name = string(data, "name")
+            let palette = string(data, "palette")
+            let waiting = string(data, "waiting")
+            let happy = if (try data.get("happy")) is .Ok(v) { v.as_str() ?? "" } else { waiting.clone() }
+            if !custom_name(name) || !builtin(palette) { return .None }
+            let .Some(i) = staged_index(a, waiting) else { return .None }
+            let .Some(j) = staged_index(a, happy) else { return .None }
+            if a.staged[i].consumed || a.staged[j].consumed { return .None }
+            let item = CustomCharacter {
+                id: "", name, palette
+                waitingWidth: a.staged[i].width, waitingHeight: a.staged[i].height
+                happyWidth: a.staged[j].width, happyHeight: a.staged[j].height
+            }
+            s.agent.transfer = .Create(move item, i, j)
+            .Some(std.json.encode(Promote { sessionId, deadline, waiting, happy }))
+        }
+        "preview" => {
+            let theme = string(data, "theme")
+            let transparency = integer(data, "transparency", -1)
+            let token = string(data, "uploadToken")
+            let .Some(happy) = field(data, "happy").as_bool() else { return .None }
+            if !known_character(s.prefs, theme) || transparency < 0 || transparency > 100
+                || token.len() != 43 || !url_token(token) { return .None }
+            let custom: Vec<CustomCharacter> = []
+            for item in s.prefs.custom {
+                if item.id == theme { custom.push(item.clone()) }
+            }
+            s.agent.transfer = .Preview
+            .Some(std.json.encode(Upload { sessionId, deadline, theme, transparency, happy, custom, uploadToken: token }))
+        }
+        _ => .None
+    }
+}
+
+fn agent_transfer(mut s: Model, kind: str, data: std.json.Value) {
+    let .Some(body) = prepare_transfer(mut s, kind, data) else { return media_failure(mut s) }
+    s.agent.activity = s.clock.at
+    let id = request(mut s, "media", body)
+    s.agent.id = id
+    s.agent.call = .Media
+}
+
+fn finish_transfer(mut s: Model, ok: bool, body: str) {
+    let operation = std.mem.replace(mut s.agent.transfer, .Idle)
+    if operation is .Saving(id, previous) {
+        if !ok {
+            let n = s.prefs.custom.len()
+            if n > 0 && s.prefs.custom[n - 1].id == id {
+                if s.prefs.character == id { s.prefs.character = previous.clone() }
+                s.prefs.custom.truncate(n - 1)
+                sync_portraits(mut s)
+            }
+            s.storage_error = true
+            return media_failure(mut s)
+        }
+        s.agent.recent = .Created
+        return agent_result(mut s, "{\"status\":\"applied\",\"theme\":${std.json.encode(id)}}")
+    }
+    if !ok || s.background || s.clock.at >= s.agent.deadline { return media_failure(mut s) }
+    if operation is .Preview {
+        s.agent.recent = .Previewed
+        return agent_result(mut s, "{\"status\":\"ok\"}")
+    }
+    let reply = std.json.Value.parse(body) catch { std.json.Bad { .. } => return media_failure(mut s) }
+    if operation is .Stage(asset) {
+        let width = integer(reply, "width", 0)
+        let height = integer(reply, "height", 0)
+        if !valid_size(width, height) { return media_failure(mut s) }
+        s.agent.staged.push(Staged { asset: asset.clone(), width, height })
+        s.agent.recent = .Staged
+        return agent_result(mut s, "{\"status\":\"ok\"}")
+    }
+    let .Create(info, i, j) = operation else { return media_failure(mut s) }
+    let id = string(reply, "id")
+    if !custom_id(id) || known_character(s.prefs, id) { return media_failure(mut s) }
+    s.agent.staged[i].consumed = true
+    s.agent.staged[j].consumed = true
+    let item = info.clone()
+    item.id = id.clone()
+    s.prefs.custom.push(move item)
+    sync_portraits(mut s)
+    s.portrait_page = 0
+    s.agent.transfer = .Saving(move id, s.prefs.character.clone())
+    let settings = std.json.encode(s.prefs)
+    let ticket = request(mut s, "save", settings)
+    s.agent.call = .Media
+    s.agent.id = ticket
+}

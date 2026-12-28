@@ -41,4 +41,6 @@ Preferences live in `$XDG_CONFIG_HOME/AnkiStreak/desktop-blood.json`, with `~/.c
 
 Install `gdbus` or `gsettings` for system color preferences and `notify-send` for desktop notifications. Account access uses system `curl` for HTTPS and `xdg-open` for the one-time [Google sign-in page](../../desktop/login.md) on loopback port 43829. An unlocked Secret Service wallet and `secret-tool` keep the session across launches. Without them the session stays in memory until the app exits.
 
+Agent can import PNG, JPEG and WebP portraits after you approve a session. Pending images stay in memory until you save the character or end the session. Saved pairs live under the profile’s `characters/` directory and survive sign-out. The preview uses a separate headless window and sample study counts. It never captures your dashboard.
+
 For a reproducible offscreen render, use an isolated configuration directory and run `anki-streak-blood --headless-render app.png --frames 4`. Add `--widget` for the selected card size. Blood’s offscreen renderer draws two pixels per logical point, so a 380 × 165 widget produces a 760 × 330 PNG. Rendering the card leaves the pin preference unchanged.

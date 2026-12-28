@@ -100,7 +100,7 @@ fn Widget.sync(mut w: Widget, prefs: streak.Prefs, art: str) -> bool
         std.sys.Stdio.eprintln("Anki Streak needs Wayland layer-shell to pin a desktop widget.")
         return false
     }
-    w.surface.images = load_art(mut w.surface.window, art)
+    w.surface.load_art(art)
     w.surface.scene = ui.Scene.open_in<streak.Msg>(2, 128, p.w.to_f32(), p.h.to_f32())
     w.placement = p
     true
@@ -173,11 +173,11 @@ fn Widget.begin_preview(mut w: Widget, art: str)
         return
     }
     w.surface.scene.invalidate()
-    w.preview.images = load_art(mut w.preview.window, art)
+    w.preview.load_art(art)
     w.preview.scene = ui.Scene.open_in<streak.Msg>(3, 128, w.viewport.w.to_f32(), w.viewport.h.to_f32())
 }
 
-fn Widget.draw(mut w: Widget, mut model: streak.Model) needs { ui.WindowHost } {
+fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str) needs { std.sys.Fs, ui.WindowHost } {
     model.widget_handles = (w.hover || w.dragging()) && !model.prefs.positionLocked
     if w.drag is .Some(d) && w.preview.window.is_open() {
         let blank = w.surface.scene.step_host_with(model, mut w.surface.window, { _s, mut v =>
@@ -187,7 +187,7 @@ fn Widget.draw(mut w: Widget, mut model: streak.Model) needs { ui.WindowHost } {
             let _ = w.surface.window.present(mut w.surface.scene, blank, false)
         }
         let p = location(w.placement, d, w.viewport, model.prefs.tall)
-        set_images(mut model, w.preview.images)
+        w.preview.bind(mut model, config)
         let kind = w.preview.scene.step_host_with(model, mut w.preview.window, { s, mut v =>
             let pad = ui.Insets { left: p.x.to_f32(), top: p.y.to_f32(), right: 0.0, bottom: 0.0 }
             v.col("placement", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
@@ -198,7 +198,7 @@ fn Widget.draw(mut w: Widget, mut model: streak.Model) needs { ui.WindowHost } {
             let _ = w.preview.window.present(mut w.preview.scene, kind, false)
         }
     } else {
-        set_images(mut model, w.surface.images)
+        w.surface.bind(mut model, config)
         w.surface.frame(model)
     }
     model.widget_handles = false

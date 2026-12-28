@@ -46,6 +46,7 @@ pub struct Prefs {
     pub lastNotificationDay: str = ""
     pub excluded: Vec<str> = []
     pub awards: Vec<str> = []
+    pub custom: Vec<CustomCharacter> = []
     pub profile: str = ""
     pub revision: str = ""
     pub snapshot: str = ""
@@ -100,6 +101,7 @@ pub enum Msg {
     Medal(u64)
     Flip
     ChooseWidget(u64)
+    PortraitPage(u64)
     DragAlpha(Option<i64>)
     Set(Preference)
     Exclude(str)
@@ -126,6 +128,8 @@ pub struct Model {
     dark: bool = false
     ru: bool = false
     images: Vec<ui.ImageId> = []
+    image_support: bool = false
+    preview_face: Option<bool> = .None
     requests: Vec<Request> = []
     serial: u64 = 0
     background: bool = false
@@ -155,6 +159,7 @@ pub struct Model {
     flip: bool = false
     widgets: Vec<WidgetBounds> = []
     selected_widget: u64 = 0
+    portrait_page: u64 = 0
     drag_alpha: Option<i64> = .None
     celebrated: bool = false
     award: str = ""
@@ -163,7 +168,7 @@ pub struct Model {
 
 pub fn create(platform: Platform) -> Model {
     let m = Model { platform }
-    for i in 0..ART_COUNT { m.images.push(ui.ImageId { raw: (i + 1).to_u32() }) }
+    sync_portraits(mut m)
     move m
 }
 
@@ -174,6 +179,7 @@ pub fn restore_widget(platform: Platform, settings: str, clock: Clock, ru: bool,
     m.ru = ru
     m.dark = dark
     m.prefs = load_prefs("", settings)
+    sync_portraits(mut m)
     m.access = m.prefs.access.clone()
     restore_activity(mut m)
     move m
@@ -243,6 +249,9 @@ impl ui.App<Msg> for Model {
             }
             .Flip => s.flip = !s.flip
             .ChooseWidget(id) => s.selected_widget = id
+            .PortraitPage(n) => if s.page is .Characters && n <= (art_count(s) / 2 - 1) / CHARACTERS_PER_PAGE {
+                s.portrait_page = n
+            }
             .DragAlpha(value) => s.drag_alpha = value
             .Set(value) => apply_preference(mut s, value)
             .Exclude(id) => toggle_deck(mut s, id)

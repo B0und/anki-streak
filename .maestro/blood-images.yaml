@@ -1,0 +1,143 @@
+appId: com.ankistreak.blood.e2e
+---
+# Only the isolated e2e APK understands this launch argument. Its requests
+# hit the real local Better Auth, OAuth, MCP, relay and transfer services.
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: health
+- assertTrue: ${output.fixtureOk}
+- launchApp:
+    clearState: true
+    arguments:
+      bloodJourney: images
+- extendedWaitUntil:
+    visible: Cards today
+    timeout: 30000
+- tapOn: Settings
+- scrollUntilVisible:
+    element: Agent mode
+    direction: DOWN
+- tapOn: Agent mode
+- tapOn: Sign in with Google
+- extendedWaitUntil:
+    visible: Enable agent mode
+    timeout: 20000
+- tapOn: Enable agent mode
+- extendedWaitUntil:
+    visible: Waiting for your agent
+    timeout: 15000
+- copyTextFrom: "[0-9A-F]{16}"
+- runScript:
+    file: friends/agent.js
+    env:
+      ACTION: pair
+- assertTrue: ${output.agentStatus === 'paired'}
+- assertNotVisible: Copy code
+- runScript:
+    file: friends/agent.js
+    env:
+      ACTION: status
+- assertTrue: ${output.agentStatus === 'awaiting_approval'}
+- assertVisible: Maestro MCP
+- assertVisible: "It can also add portraits and request previews with sample numbers."
+- tapOn: Approve
+- assertVisible: Session active
+- runScript:
+    file: friends/agent.js
+    env:
+      ACTION: edit
+- assertTrue: ${output.agentStatus === 'applied'}
+- tapOn: Widget
+- assertVisible: Emilia
+- assertVisible: "50%"
+# The harness rejects an invalid portrait, uploads both WebP moods, creates
+# a library entry, validates two distinct PNG previews, then activates it.
+- runScript:
+    file: friends/agent.js
+    env:
+      ACTION: portrait
+- assertTrue: ${output.agentStatus === 'applied'}
+- assertVisible: Maestro portrait
+- takeScreenshot: blood-images-active
+- runScript:
+    file: friends/agent.js
+    env:
+      ACTION: unfinished
+- assertTrue: ${output.agentStatus === 'upload'}
+- pressKey: Home
+- runScript:
+    file: friends/agent.js
+    env:
+      ACTION: disconnected
+- assertTrue: ${output.agentStatus === 'unavailable'}
+- launchApp
+- extendedWaitUntil:
+    visible: Cards today
+    timeout: 30000
+- takeScreenshot: blood-images-home
+- tapOn: Widget
+- assertVisible: Maestro portrait
+- assertVisible: "50%"
+- tapOn: Flip preview mood
+- takeScreenshot: blood-images-other-mood
+- tapOn: Flip preview mood
+- tapOn: Character
+- assertVisible: Maestro portrait
+- takeScreenshot: blood-images-library
+- tapOn: Miku
+- tapOn: Back
+- assertVisible: Miku
+# A cold opener that did not preload an active custom texture must still
+# display its thumbnail on the first frame of the library.
+- launchApp
+- tapOn: Widget
+- assertVisible: Miku
+- tapOn: Character
+- assertVisible: Maestro portrait
+- takeScreenshot: blood-images-cold-library
+- tapOn: Maestro portrait
+- tapOn: Back
+- assertVisible: Maestro portrait
+- tapOn: Tall
+- assertVisible: Maestro portrait
+- takeScreenshot: blood-images-restored
+# Reuse an existing fixture widget. The launcher can place it on the next
+# page and choose different bounds. Match the isolated APK's own ImageView.
+- pressKey: Home
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      notVisible:
+        id: "com.ankistreak.blood.e2e:id/card"
+    commands:
+      - swipe:
+          direction: LEFT
+- runFlow:
+    when:
+      notVisible:
+        id: "com.ankistreak.blood.e2e:id/card"
+    commands:
+      - launchApp
+      - tapOn: Widget
+      - tapOn: Tall
+      - tapOn: Add widget
+      - assertVisible: "(?i)Add to home screen"
+      - takeScreenshot: blood-images-pin
+      - tapOn: "(?i)Add to home screen"
+      - pressKey: Home
+      - waitForAnimationToEnd
+      - runFlow:
+          when:
+            notVisible:
+              id: "com.ankistreak.blood.e2e:id/card"
+          commands:
+            - swipe:
+                direction: LEFT
+- extendedWaitUntil:
+    visible:
+      id: "com.ankistreak.blood.e2e:id/card"
+      text: "[0-9]+ cards? today.*"
+    timeout: 15000
+- takeScreenshot: blood-images-launcher
+- pressKey: Home

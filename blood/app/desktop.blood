@@ -47,15 +47,17 @@ fn art_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     "../target/blood/art"
 }
 
-fn upload(mut window: ui.Window, path: str) -> ui.ImageId needs { std.sys.Fs, ui.WindowHost } {
+fn upload(mut window: ui.Window, path: str, previous: ui.ImageId, limit: u64) -> ui.ImageId needs { std.sys.Fs, ui.WindowHost } {
+    let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return ui.ImageId.none() }
+    if !(stat.kind is .File) || stat.len > 8 + limit * limit * 4 { return ui.ImageId.none() }
     let data = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return ui.ImageId.none() }
     if data.len() < 8 { return ui.ImageId.none() }
     let w = std.bytes.load_u32_le(data.view_of(), 0).to_u64()
     let h = std.bytes.load_u32_le(data.view_of(), 4).to_u64()
-    if w == 0 || h == 0 || w > 4096 || h > 4096 || data.len() != 8 + w * h * 4 {
+    if w == 0 || h == 0 || w > limit || h > limit || data.len() != 8 + w * h * 4 {
         return ui.ImageId.none()
     }
-    window.upload_image(data[8..data.len()], w, h)
+    window.replace_image(previous, data[8..data.len()], w, h)
 }
 
 fn register_face(mut window: ui.Window, dir: str, file: str, face: u8, weight: u8)
@@ -67,21 +69,77 @@ fn register_face(mut window: ui.Window, dir: str, file: str, face: u8, weight: u
     }
 }
 
-fn load_art(mut window: ui.Window, dir: str) -> Vec<ui.ImageId> needs { std.sys.Fs, ui.WindowHost, std.sys.Stdio } {
-    register_face(mut window, dir, "Roboto-Regular.ttf", ui.FACE_USER, 0)
-    register_face(mut window, dir, "Roboto-Bold.ttf", ui.FACE_USER + 1u8, 3)
-    let slots: Vec<ui.ImageId> = []
-    for i in 0..streak.ART_COUNT {
-        let file = std.path.join(dir, "${streak.asset(i)}.rgba")
-        let image = upload(mut window, file)
-        if image.is_none() { std.sys.Stdio.eprintln("Anki Streak cannot load $file") }
-        slots.push(image)
-    }
-    move slots
+struct Texture {
+    name: str = ""
+    image: ui.ImageId = ui.ImageId.none()
 }
 
-fn set_images(mut s: streak.Model, slots: Vec<ui.ImageId>) {
-    for i in 0..slots.len() { streak.set_image(mut s, i, slots[i]) }
+fn directory(path: str) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(path)) is .Ok(info) { return info.kind is .Dir }
+    false
+}
+
+fn custom_texture(mut window: ui.Window, config: str, name: str, previous: ui.ImageId)
+    -> ui.ImageId needs { std.sys.Fs, ui.WindowHost }
+{
+    let key = std.text.split_once(name, "/") catch { NotFound => return ui.ImageId.none() }
+    if !streak.custom_id(key.before) || (key.after != "waiting" && key.after != "happy") {
+        return ui.ImageId.none()
+    }
+    let base = std.path.join(config, "characters")
+    let dir = std.path.join(base, key.before)
+    if !directory(base) || !directory(dir) { return ui.ImageId.none() }
+    upload(mut window, std.path.join(dir, "${key.after}.rgba"), previous, streak.PORTRAIT_EDGE)
+}
+
+fn Surface.load_art(mut surface: Surface, dir: str) needs { std.sys.Fs, ui.WindowHost, std.sys.Stdio } {
+    register_face(mut surface.window, dir, "Roboto-Regular.ttf", ui.FACE_USER, 0)
+    register_face(mut surface.window, dir, "Roboto-Bold.ttf", ui.FACE_USER + 1u8, 3)
+    surface.images.clear()
+    for i in 0..streak.ART_COUNT {
+        let name = streak.asset(i)
+        let file = std.path.join(dir, "${name}.rgba")
+        let image = upload(mut surface.window, file, ui.ImageId.none(), 4096)
+        if image.is_none() { std.sys.Stdio.eprintln("Anki Streak cannot load $file") }
+        surface.images.push(Texture { name, image })
+    }
+}
+
+// Logical indexes may outnumber native texture slots. Each window keeps its own
+// handles and recycles only the textures the shared picker no longer needs.
+fn Surface.bind(mut surface: Surface, mut model: streak.Model, config: str) needs { std.sys.Fs, ui.WindowHost } {
+    let count = streak.art_count(model)
+    let spare: Vec<ui.ImageId> = []
+    let changed = surface.images.len() != count
+    for i in streak.ART_COUNT..surface.images.len() {
+        let current = surface.images[i]
+        if current.name.is_empty() { continue }
+        if i >= count || !streak.art_needed(model, i) || current.name != streak.art_name(model, i) {
+            if !current.image.is_none() { spare.push(current.image) }
+            surface.images[i] = Texture {}
+            changed = true
+        }
+    }
+    if surface.images.len() > count { surface.images.truncate(count) }
+    for i in surface.images.len()..count { surface.images.push(Texture {}) }
+    for i in streak.ART_COUNT..count {
+        if !surface.images[i].name.is_empty() || !streak.art_needed(model, i) { continue }
+        let name = streak.art_name(model, i)
+        let previous = spare.pop() ?? ui.ImageId.none()
+        let image = custom_texture(mut surface.window, config, name, previous)
+        if image.is_none() && !previous.is_none() { surface.window.release_image(previous) }
+        surface.images[i] = Texture { name, image }
+        changed = true
+    }
+    for image in spare { surface.window.release_image(image) }
+    set_images(mut model, surface.images)
+    // poll_inputs can already have drawn the new picker page with the old
+    // image map. Rebuild that frame before presenting the new textures.
+    if changed { surface.scene.invalidate() }
+}
+
+fn set_images(mut s: streak.Model, slots: Vec<Texture>) {
+    for i in 0..slots.len() { streak.set_image(mut s, i, slots[i].image) }
 }
 
 fn study_clock() -> streak.Clock needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {

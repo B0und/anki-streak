@@ -66,6 +66,7 @@ public final class MainActivity extends Activity {
 
     // Invoked by the BloodView render thread.
     void post(byte[] request) { host.post(request); }
+    byte[] texture(byte[] name, boolean full) { return Portraits.texture(this, name, full); }
     void icons(boolean dark) { runOnUiThread(() -> surface.setDarkStatusBarIcons(dark)); }
 
     void open(String op, String body, Bundle options) {

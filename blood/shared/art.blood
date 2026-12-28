@@ -231,7 +231,7 @@ fn character_index(key: str) -> u64 {
 }
 
 fn colors(s: Model) -> Colors {
-    let c = CHARACTERS[character_index(s.prefs.character)]
+    let c = selected_character(s)
     if s.prefs.appearance == "dark" || (s.prefs.appearance == "system" && s.dark) { c.dark } else { c.light }
 }
 

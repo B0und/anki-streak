@@ -29,6 +29,7 @@ struct Account {
 
 struct Operation {
     request: streak.Request
+    sample: str = ""
     generation: u64
 }
 
@@ -123,23 +124,48 @@ fn request(origin: str, token: str, id: u64, call: ApiCall, epoch: std.sync.Atom
     if call.auth { config.push("header = ${std.json.encode("Authorization: Bearer $token")}\n") }
     if !call.sessionId.is_empty() { config.push("header = \"x-agent-session: ${call.sessionId}\"\n") }
     if !call.body.is_empty() { config.push("data-raw = ${std.json.encode(call.body)}\n") }
-    let cmd = std.sys.command("curl")
     let timeout = if call.path == "/v1/agent/next" { 45u64 }
         else if call.path == "/v1/agent/session" && call.method == "DELETE" { 2u64 }
         else { 12u64 }
+    let reply = curl(origin, config, epoch, generation, timeout, 4_194_304)
+    defer reply.body.zeroize()
+    let body = std.bytes.to_str(reply.body.view_of()) ?? ""
+    ResultBody { id, status: reply.status, error: reply.error, body }
+}
+
+struct CurlResult {
+    status: u16 = 0
+    error: str = "unavailable"
+    body: Vec<u8> = []
+}
+
+// The final four bytes are curl's status trailer. Preserve arbitrary binary
+// data before it and keep both response and child lifetime bounded.
+fn curl(origin: str, config: str, epoch: std.sync.Atomic<u64>, generation: u64,
+    timeout: u64, limit: u64, deadline: i64 = 0) -> CurlResult needs { std.sys.Process, std.sys.Clock }
+{
+    if epoch.load(.Acquire) != generation { return CurlResult { error: "cancelled" } }
+    let cmd = std.sys.command("curl")
     let protocol = if std.text.starts_with(origin, "http://127.0.0.1:") { "=http" } else { "=https" }
     cmd.args = ["--disable", "--silent", "--globoff", "--noproxy", "127.0.0.1", "--proto", protocol, "--connect-timeout", "6",
-        "--max-time", "$timeout", "--max-filesize", "4194304", "--write-out", "\n%{http_code}", "--config", "-"]
+        "--max-time", "$timeout", "--max-filesize", "$limit", "--write-out", "\n%{http_code}", "--config", "-"]
     cmd.timeout_ns = (timeout + 2) * 1_000_000_000
-    let stop = std.sys.Clock.now() + cmd.timeout_ns
-    let pipe = std.sys.spawn_stdin(cmd) catch {
-        std.sys.IoError { .. } => return ResultBody { id, error: "unavailable" }
+    if deadline != 0 {
+        let left = deadline - std.sys.Clock.wall().ns / 1_000_000
+        if left <= 0 { return CurlResult { error: "expired" } }
+        cmd.timeout_ns = std.num.min(cmd.timeout_ns / 1_000_000, left.to_u64()) * 1_000_000
     }
+    let stop = std.sys.Clock.now() + cmd.timeout_ns
+    let pipe = std.sys.spawn_stdin(cmd) catch { std.sys.IoError { .. } => return CurlResult {} }
     let bytes = std.bytes.of_str(config)
     defer bytes.zeroize()
+    if epoch.load(.Acquire) != generation {
+        std.sys.PipeChild.abort(move pipe)
+        return CurlResult { error: "cancelled" }
+    }
     pipe.write_all(bytes.view_of()) catch { std.sys.IoError { .. } => {
         std.sys.PipeChild.abort(move pipe)
-        return ResultBody { id, error: "unavailable" }
+        return CurlResult {}
     } }
     pipe.close_stdin()
     let output = std.bytes.Bytes.new()
@@ -147,30 +173,31 @@ fn request(origin: str, token: str, id: u64, call: ApiCall, epoch: std.sync.Atom
     loop {
         if epoch.load(.Acquire) != generation {
             std.sys.PipeChild.abort(move pipe)
-            return ResultBody { id, error: "cancelled" }
+            return CurlResult { error: "cancelled" }
         }
-        if std.sys.Clock.now() >= stop {
+        let now = std.sys.Clock.now()
+        if now >= stop || output.len() > limit + 4 {
             std.sys.PipeChild.abort(move pipe)
-            return ResultBody { id, error: "unavailable" }
+            return CurlResult {}
         }
-        let count = pipe.read_within(mut output, 100_000_000) catch {
+        let wait = std.num.min(100_000_000u64, stop - now)
+        let count = pipe.read_within(mut output, wait) catch {
             std.sys.IoError { kind: .TimedOut, .. } => continue
             std.sys.IoError { .. } => {
                 std.sys.PipeChild.abort(move pipe)
-                return ResultBody { id, error: "unavailable" }
+                return CurlResult {}
             }
         }
         if count == 0 { break }
     }
-    let result = std.sys.PipeChild.close(move pipe) catch {
-        std.sys.IoError { .. } => return ResultBody { id, error: "unavailable" }
-    }
-    if !(result.status is .Code { code: 0 }) { return ResultBody { id, error: "unavailable" } }
-    let text = std.bytes.to_str(output.view_of()) ?? ""
-    defer std.text.zeroize(mut text)
-    let pair = std.text.rsplit_once(text, "\n") catch { NotFound => return ResultBody { id, error: "unavailable" } }
-    let status = std.num.parse_u16(pair.after) ?? 0
-    ResultBody { id, status, body: pair.before }
+    let result = std.sys.PipeChild.close(move pipe) catch { std.sys.IoError { .. } => return CurlResult {} }
+    if !(result.status is .Code { code: 0 }) || output.len() < 4 { return CurlResult {} }
+    let n = output.len() - 4
+    let all = output.view_of()
+    if all[n] != 10 { return CurlResult {} }
+    let suffix = std.bytes.to_str(all[n + 1..n + 4]) ?? ""
+    let status = std.num.parse_u16(suffix) ?? 0
+    CurlResult { status, error: "", body: std.slice.to_vec(all[0..n]) }
 }
 
 fn login(mut a: Account, r: streak.Request, epoch: std.sync.Atomic<u64>, generation: u64) -> ResultBody

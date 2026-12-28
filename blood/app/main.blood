@@ -6,7 +6,7 @@ const HEIGHT: f32 = 635.0
 struct Surface {
     window: ui.Window = ui.Window.headless(.Dark)
     scene: ui.Scene<streak.Msg>
-    images: Vec<ui.ImageId> = []
+    images: Vec<Texture> = []
     active: bool = false
 }
 
@@ -41,6 +41,7 @@ struct Event {
     legacy: str = ""
     account: bool = false
     social: bool = true
+    images: bool = false
     origin: str = ""
     background: bool = false
     ru: bool = false
@@ -76,8 +77,8 @@ fn Desktop.show(mut d: Desktop) -> bool needs { std.sys.Fs, std.sys.Stdio, ui.Wi
     if !d.main.window.is_open() { return false }
     let _ = d.main.window.set_title("Anki Streak")
     d.blurred = false
-    d.main.images = load_art(mut d.main.window, d.art)
-    set_images(mut d.model, d.main.images)
+    d.main.load_art(d.art)
+    d.main.bind(mut d.model, d.config)
     d.main.scene.input(mut d.model, .Resize { width, height })
     d.main.scene.invalidate()
     true
@@ -102,7 +103,8 @@ fn Desktop.poll(mut d: Desktop, wait: u64) -> bool needs { std.sys.Clock, std.sy
     true
 }
 
-fn Desktop.pause(mut d: Desktop, epoch: std.sync.Atomic<u64>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+fn Desktop.pause(mut d: Desktop, epoch: std.sync.Atomic<u64>, media: MediaQueue) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    media.cancel()
     // Cancel sign-in before asking the shared app to issue its final session close.
     let _ = epoch.fetch_add(1, .AcqRel)
     d.send(Event { event: "pause" })
@@ -122,8 +124,8 @@ fn Desktop.reply(mut d: Desktop, move result: ResultBody) needs { std.sys.Clock,
     d.send(Event { event: "reply", id: result.id, body: result.body, error: result.error, status: result.status })
 }
 
-fn Desktop.drain(mut d: Desktop, jobs: std.sync.Channel<streak.Request>, social: std.sync.Channel<Operation>, epoch: std.sync.Atomic<u64>)
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost }
+fn Desktop.drain(mut d: Desktop, jobs: std.sync.Channel<streak.Request>, social: std.sync.Channel<Operation>, epoch: std.sync.Atomic<u64>, media: MediaQueue)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, SampleFrame, ui.WindowHost }
 {
     loop {
         let requests = streak.take_requests(mut d.model)
@@ -146,8 +148,23 @@ fn Desktop.drain(mut d: Desktop, jobs: std.sync.Channel<streak.Request>, social:
                 d.collection.observe(r.body)
                 let revision = d.collection.revision.clone()
                 d.reply(ResultBody { id: r.id, body: revision })
+            } else if r.op == "dropMedia" {
+                media.cancel()
+            } else if r.op == "media" {
+                let generation = media.epoch.load(.Acquire)
+                let sample = capture_sample(d.art, d.config, r.body)
+                let job = Operation { request: r.clone(), sample: sample.clone(), generation }
+                if media.jobs.try_send(move job).is_ok() {
+                    d.pending += 1
+                } else {
+                    if !sample.is_empty() { std.sys.Fs.remove_tree(sample) ?? () }
+                    d.reply(ResultBody { id: r.id, error: "unavailable" })
+                }
             } else if r.op == "api" || r.op == "credential" || r.op == "clear" {
-                if r.op == "clear" { let _ = epoch.fetch_add(1, .AcqRel) }
+                if r.op == "clear" {
+                    media.cancel()
+                    let _ = epoch.fetch_add(1, .AcqRel)
+                }
                 let _ = social.try_send(Operation { request: r.clone(), generation: epoch.load(.Acquire) })
                 d.pending += 1
             } else if r.op == "share" || r.op == "copy" {
@@ -184,8 +201,8 @@ fn launch(mut d: Desktop, action: str) -> bool
 }
 
 fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.Request>,
-    results: std.sync.Channel<ResultBody>, social: std.sync.Channel<Operation>, epoch: std.sync.Atomic<u64>) -> u8
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost, ui.WaylandHost }
+    results: std.sync.Channel<ResultBody>, social: std.sync.Channel<Operation>, epoch: std.sync.Atomic<u64>, media: MediaQueue) -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, SampleFrame, ui.WindowHost, ui.WaylandHost }
 {
     let headless = has_flag("--headless-render")
     let widget_only = headless && action == "widget"
@@ -195,12 +212,13 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
     defer d.widget.close()
     defer {
         if !headless && d.main.window.is_open() {
-            d.pause(epoch)
-            d.drain(jobs, social, epoch)
+            d.pause(epoch, media)
+            d.drain(jobs, social, epoch, media)
         }
     }
     start.background = !headless && action != "show"
     start.social = !headless
+    start.images = !headless && std.sys.which("curl", .BinaryOnly).is_some()
     start.settings = std.sys.Fs.read_text(std.path.join(dir, "desktop-blood.json")) ?? ""
     start.legacy = std.sys.Fs.read_text(std.path.join(dir, "desktop.json")) ?? ""
     d.send(move start)
@@ -227,7 +245,7 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
             d.pending -= 1
             d.reply(move response)
         }
-        d.drain(jobs, social, epoch)
+        d.drain(jobs, social, epoch, media)
         // The native renderer consumes scripted frames without waiting for wall
         // time. Drain initial requests before its first offscreen frame.
         if headless && d.pending > 0 {
@@ -251,9 +269,11 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
             if !d.poll(wait) {
                 d.main.window.close()
                 d.main.scene.input(mut d.model, .Cancel)
-                if !headless { d.pause(epoch) }
+                if !headless { d.pause(epoch, media) }
                 d.model.widget_only = true
             } else {
+                d.main.bind(mut d.model, d.config)
+                if widget_only { let _ = SampleFrame.transparent(d.main.window.host_handle()) }
                 d.main.frame(d.model)
             }
         }
@@ -270,7 +290,7 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
                 .Place(p) => d.dispatch(.Place(p.x, p.y, p.w, p.h))
                 .Close => return 1
             }
-            d.widget.draw(mut d.model)
+            d.widget.draw(mut d.model, d.config)
             d.model.widget_only = !d.main.window.is_open()
             set_images(mut d.model, d.main.images)
         }
@@ -299,7 +319,7 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
 
 pub fn main() -> u8 {
     provide {
-        ui.WindowHost, ui.WaylandHost, std.sys.Host, std.tasks.PoolTasks,
+        ui.WindowHost, ui.WaylandHost, SampleFrame, std.sys.Host, std.tasks.PoolTasks,
         http.DnsLookup,
         http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
     } {
@@ -329,6 +349,8 @@ pub fn main() -> u8 {
         defer std.sync.Channel.release(move results)
         let social = std.sync.Channel.new<Operation>(0)
         defer std.sync.Channel.release(move social)
+        let media = MediaQueue { jobs: std.sync.Channel.new<Operation>(0), epoch: std.sync.Atomic.new(0u64) }
+        defer std.sync.Channel.release(move media.jobs)
         let polls = std.sync.Channel.new<Poll>(0)
         defer std.sync.Channel.release(move polls)
         let epoch = std.sync.Atomic.new(0u64)
@@ -343,14 +365,18 @@ pub fn main() -> u8 {
             let thread = fork { worker(url, jobs, results) }
             let api = fork { social_worker(memory_only, origin, ready, social, polls, results, epoch, poll_epoch) }
             let poll = fork { poll_worker(polls, results, poll_epoch) }
+            let images = fork { media_worker(media, results, origin, dir) }
             let start = Event { event: "start", account: ready.recv() ?? false, origin: origin.clone() }
-            let code = run(dir, action, move start, jobs, results, social, epoch)
+            let code = run(dir, action, move start, jobs, results, social, epoch, media)
+            media.cancel()
+            media.jobs.close()
             let _ = poll_epoch.fetch_add(1, .AcqRel)
             jobs.close()
             social.close()
             polls.close()
             std.tasks.Task.join_ok(move api)
             std.tasks.Task.join_ok(move poll)
+            std.tasks.Task.join_ok(move images)
             std.tasks.Task.join_ok(move thread)
             code
         }

@@ -8,7 +8,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
-import java.io.DataInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
@@ -20,11 +20,16 @@ final class Snapshot {
     private final Canvas canvas;
     private final Paint brush = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
 
+    private boolean missing;
+
     Snapshot(Context app, float width, float height, int budget) {
-        this.app = app;
         // Bound memory for large/resizable launchers. Preserve the logical dp viewport.
-        float density = app.getResources().getDisplayMetrics().density;
-        float scale = Math.min(density, (float)Math.sqrt(budget / (width * height)));
+        this(app, width, height, Math.min(app.getResources().getDisplayMetrics().density,
+            (float)Math.sqrt(budget / (width * height))));
+    }
+
+    private Snapshot(Context app, float width, float height, float scale) {
+        this.app = app;
         bitmap = Bitmap.createBitmap(Math.max(1, Math.round(width * scale)),
             Math.max(1, Math.round(height * scale)), Bitmap.Config.ARGB_8888);
         canvas = new Canvas(bitmap);
@@ -32,7 +37,20 @@ final class Snapshot {
         canvas.save();
     }
 
-    native boolean paint(byte[] model, float width, float height);
+    native boolean paint(byte[] model, float width, float height, boolean sample);
+
+    static byte[] preview(Context app, String request, int width, int height) throws IOException {
+        if (width <= 0 || height <= 0 || width > 1024 || height > 1024) throw new IOException();
+        Snapshot frame = new Snapshot(app, width, height, 2f);
+        try {
+            if (!frame.paint(request.getBytes(StandardCharsets.UTF_8), width, height, true) || frame.missing)
+                throw new IOException();
+            ByteArrayOutputStream png = new ByteArrayOutputStream();
+            if (!frame.bitmap.compress(Bitmap.CompressFormat.PNG, 100, png) ||
+                png.size() == 0 || png.size() > 1024 * 1024) throw new IOException();
+            return png.toByteArray();
+        } finally { frame.bitmap.recycle(); }
+    }
 
     void clip(float x, float y, float w, float h, float radius) {
         canvas.restore();
@@ -59,22 +77,17 @@ final class Snapshot {
         }
     }
 
-    void image(float x, float y, float w, float h, float alpha, byte[] name) throws IOException {
-        try (DataInputStream in = new DataInputStream(app.getAssets().open(new String(name, StandardCharsets.UTF_8)))) {
-            int width = Integer.reverseBytes(in.readInt());
-            int height = Integer.reverseBytes(in.readInt());
-            if (width <= 0 || height <= 0 || width > 4096 || height > 4096) throw new IOException("Image bounds");
-            byte[] data = new byte[width * height * 4];
-            in.readFully(data);
-            int[] colors = new int[width * height];
-            for (int i = 0, p = 0; i < colors.length; i++, p += 4) {
-                colors[i] = Color.argb(data[p+3] & 255, data[p] & 255, data[p+1] & 255, data[p+2] & 255);
-            }
-            Bitmap image = Bitmap.createBitmap(colors, width, height, Bitmap.Config.ARGB_8888);
+    void image(float x, float y, float w, float h, float alpha, byte[] name) {
+        Portraits.Image source = Portraits.read(app, name);
+        if (source == null) {
+            missing = true;
+            return;
+        }
+        Bitmap image = source.bitmap();
+        try {
             brush.setAlpha(Math.round(alpha * 255));
             canvas.drawBitmap(image, null, new RectF(x, y, x + w, y + h), brush);
-            image.recycle();
-        }
+        } finally { image.recycle(); }
     }
 
     void text(float x, float y, float w, float h, float size, int weight, int align, int color, byte[] data) {

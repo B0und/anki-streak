@@ -4,7 +4,9 @@ extern service Android {
     fn register(vm: u64) -> i32 = "streak_register"
     fn attach() -> u64 = "streak_attach"
     fn detach(activity: u64) = "streak_detach"
-    fn upload(activity: u64, handle: u64, name: [u8]) -> u32 = "streak_upload"
+    fn upload(activity: u64, handle: u64, slot: u32, full: bool, name: [u8]) -> u32 = "streak_upload"
+    fn release(handle: u64, slot: u32) = "streak_release"
+    fn bytes(data: [u8]) -> u64 = "streak_bytes"
     fn post(activity: u64, request: [u8]) = "streak_post"
     fn icons(activity: u64, dark: bool) = "streak_icons"
 }
@@ -14,15 +16,30 @@ pub fn load(vm: u64, _reserved: u64) -> i32 needs { Android } {
     Android.register(vm)
 }
 
+// Return a local jbyteArray reference while the JNI frame is still active.
+@export("streak_decode")
+pub fn decode(src: [u8]) -> u64 {
+    let .Some(image) = streak.decode_portrait(src) else { return 0 }
+    provide { Android } { Android.bytes(image.data.view_of()) }
+}
+
 @derive(std.Json)
 struct Saved {
     session: str
     field: u64
 }
 
+@derive(Copy)
+struct Texture {
+    raw: u32 = 0
+    full: bool = false
+    loaded: bool = false
+}
+
 struct Activity {
     activity: u64
-    uploaded: bool = false
+    textures: Vec<Texture> = []
+    check_images: bool = true
     dark_icons: Option<bool> = .None
     model: streak.Model
     surface: ui.android.Surface<streak.Msg>
@@ -147,6 +164,50 @@ priv fn route(mut s: Activity, ev: ui.engine.HostEvent, data: [u8]) {
     }
 }
 
+// The Android host owns a 16 MiB image store. Keep the selected pair at full
+// resolution and use thumbnails elsewhere. Retire hidden page entries first,
+// then shrink the previous selection before promoting the new one.
+priv fn sync_images(mut s: Activity, handle: u64) needs { Android } {
+    let count = streak.art_count(s.model)
+    let spare: Vec<u32> = []
+    let changed = s.textures.len() != count
+    if s.textures.len() < count {
+        s.textures.reserve(count - s.textures.len())
+        while s.textures.len() < count { s.textures.push(Texture {}) }
+    }
+    for i in 0..s.textures.len() {
+        if i >= count || !streak.art_needed(s.model, i) {
+            let raw = s.textures[i].raw
+            if raw != 0 {
+                changed = true
+                spare.push(raw)
+            }
+            s.textures[i] = Texture {}
+            if i < count { streak.set_image(mut s.model, i, ui.ImageId { raw: 0 }) }
+        }
+    }
+    if count < s.textures.len() { s.textures.truncate(count) }
+    for full in [false, true] {
+        for i in 0..count {
+            if !streak.art_needed(s.model, i) || streak.art_active(s.model, i) != full { continue }
+            let old = s.textures[i]
+            if old.loaded && old.full == full { continue }
+            changed = true
+            let slot = if old.raw != 0 { old.raw } else { spare.pop() catch { NotFound {} => 0u32 } }
+            let asset = "${streak.art_name(s.model, i)}.rgba"
+            let raw = Android.upload(s.activity, handle, slot, full, std.bytes.of_str(asset).view_of())
+            if raw == 0 && slot != 0 { Android.release(handle, slot) }
+            s.textures[i] = Texture { raw, full, loaded: true }
+            streak.set_image(mut s.model, i, ui.ImageId { raw })
+        }
+    }
+    for slot in spare { Android.release(handle, slot) }
+    // A click can already have populated the retained declaration with the old
+    // image IDs. Rebuild before this tick's surface step, even with no new input.
+    if changed { s.surface.inner.window.invalidate() }
+    s.check_images = false
+}
+
 @export("blood_android_event")
 pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, t_ns: u64, reduced: bool, data: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<Activity>(handle) else { return 0 }
@@ -159,16 +220,10 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, t_ns: u64, reduc
             Android.post(s.activity, std.bytes.of_str(std.json.encode(request)).view_of())
         }
     }
+    if kind != ui.engine.EV_TICK { s.check_images = true }
     if kind == ui.engine.EV_TICK {
         provide { Android } {
-            if !s.uploaded {
-                for i in 0..streak.ART_COUNT {
-                    let asset = "${streak.asset(i)}.rgba"
-                    let raw = Android.upload(s.activity, handle, std.bytes.of_str(asset).view_of())
-                    streak.set_image(mut s.model, i, ui.ImageId { raw })
-                }
-                s.uploaded = true
-            }
+            if s.check_images { sync_images(mut s, handle) }
             let dark = (streak.foreground(s.model) & 0x00ff00u32) < 0x008000u32
             if s.dark_icons != .Some(dark) {
                 Android.icons(s.activity, dark)

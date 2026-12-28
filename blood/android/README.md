@@ -52,22 +52,28 @@ bun run e2e .maestro/blood-notifications.yaml
 
 The flow grants notification permission on the AVD and enables the first-review alert. It checks the notification shade after an app refresh, after returning from AnkiDroid and after a second trip across an app relaunch. Only the first return should post an alert. The flow restores the app's notification switch. Use the reviewed baseline to repeat this journey on the same reward day.
 
-## Exercise Credential Manager locally
+## Exercise Credential Manager and character imports locally
 
-Use a disposable emulator with the AnkiDroid fixture above, Google Play services and no signed-in accounts. The test build installs as `com.ankistreak.blood.e2e` with its own preferences. Its network configuration and endpoint are compiled only into that variant. It can fetch the challenge from the [local Friends API](../../docs/maestro-friends.md) and open the real Credential Manager request. All token exchanges are blocked in this build. Maestro cancels the Google prompt and checks that the app remains signed out after relaunch.
+Use a disposable Android 16 emulator with the AnkiDroid fixture above, Google Play services and no signed-in accounts. Leave room for a tall widget on the first or second launcher page. The isolated `com.ankistreak.blood.e2e` build connects only to the [local Friends API](../../docs/maestro-friends.md). Each journey clears that test app’s data before starting.
 
 ```sh
 bun blood/android/build.ts --e2e --lint
 adb -s "$ANDROID_SERIAL" install -r target/blood/android/Anki-Streak-Blood-e2e.apk
-bun run e2e .maestro/blood-credential.yaml
+bun run e2e .maestro/blood-credential.yaml .maestro/blood-images.yaml
 ```
 
-Append the credential flow to the same `bun run e2e` invocation as the study flows when both APKs are installed. The runner starts the fixture on loopback port 8787, installs an ADB reverse route with `--no-rebind` and removes its own route and listener on exit. Captures and Maestro output go to `target/blood/android/journey/`.
+The credential journey opens the native Google prompt, cancels and verifies sign-out after relaunch. The test APK discards any real Google credential returned by the prompt.
+
+The image journey passes the test-only launch argument `bloodJourney=images` to select the local server’s disposable identity. It pairs the existing Maestro MCP client and approves the session through the Blood UI. The harness checks invalid input, uploads both WebP moods, creates a saved character and verifies distinct PNG previews before activating it. The journey then backgrounds the app during another upload, verifies cancellation, relaunches, switches characters and checks the launcher. It may add a widget belonging to the test APK.
+
+Append these flows to the study journeys when both APKs are installed. The runner starts the fixture on loopback port 8787, installs an ADB reverse route with `--no-rebind` and removes its own route and listener on exit. Captures and Maestro output go to `target/blood/android/journey/`.
 
 ## Platform boundary
 
 - `main.blood` connects `ui.android.Surface`, `BloodView` and `BloodEditor` to the shared `ui.App`. Android saved state retains the current page, edits and focused field across activity recreation.
 - `worker.blood` sends the same messages through the shared model during background refresh. The host serializes changes to private preferences and publication of launcher widgets.
-- `widget.blood` lays out the shared widget scene at each launcher size. Android draws the resulting frame to a bitmap for `RemoteViews`.
+- `widget.blood` lays out the shared widget scene at each launcher size. Android draws the resulting frame to a bitmap for `RemoteViews`. Agent previews use a separate Blood model with sample counts and two pixels per logical point.
+- Blood handles agent approval, transfer limits, character metadata and selection. Its shared `image` decoder validates and resizes uploads. Android temporarily stages the decoded pixels in memory. Creation commits both moods together under the app’s private no-backup directory. Transfers use one-time URLs without account or session headers.
+- The active character retains full resolution. Other visible entries use thumbnails up to 256 px and release unused textures as picker pages change, keeping the Android host within Blood’s 16 MiB image budget.
 - Android’s job scheduler handles periodic refresh. The optional accessibility service requests a refresh on AnkiDroid entry and exit. Reconnection refreshes the counts without posting a milestone notification. It cannot read window contents or perform gestures. Android can temporarily disconnect this service during Maestro sessions.
-- Google sign-in uses Credential Manager. Register the Android package and signing certificate with the Google OAuth project that supplies the server’s web client ID. The Android Keystore protects the service session. The standard APK uses the service’s HTTPS endpoint. The local sign-in journey does not authenticate a user.
+- Google sign-in uses Credential Manager. Register the Android package and signing certificate with the Google OAuth project that supplies the server’s web client ID. The Android Keystore protects the service session. The standard APK uses the service’s HTTPS endpoint. The loopback endpoint and fixture identity are compiled only into the test APK.

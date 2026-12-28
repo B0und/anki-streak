@@ -49,7 +49,7 @@ fn apply_preference(mut s: Model, pref: Preference) {
     match pref {
         .Language(i) => if i < 3 { s.prefs.language = LANGUAGES[i].clone() }
         .Appearance(i) => if i < 3 { s.prefs.appearance = APPEARANCES[i].clone() }
-        .Character(i) => if i < 9 { s.prefs.character = CHARACTERS[i].key.clone() }
+        .Character(i) => if i < art_count(s) / 2 { s.prefs.character = character_at(s, i).key.clone() }
         .Tall(tall) => s.prefs.tall = tall
         .Layout(i) => {
             if i >= 5 || !valid_layout(LAYOUTS[i], s.prefs.tall) { return }

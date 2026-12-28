@@ -73,6 +73,8 @@ final class Platform {
             if (event.equals("start") || event.equals("resume")) data.put("widgets", Widgets.sizes(app));
             if (event.equals("start")) data.put("settings", store.getString("state", ""))
                 .put("background", activity == null).put("social", activity != null).put("account", account.present());
+            if (event.equals("start") && activity != null)
+                data.put("images", true).put("origin", Endpoint.ORIGIN);
             return encode(data);
         } catch (JSONException invalid) { throw new IllegalStateException(invalid); }
     }
@@ -85,6 +87,7 @@ final class Platform {
     }
 
     void detach() {
+        account.media.foreground(false);
         serial.execute(() -> {
             account.cancel();
             if (active == this) active = null;
@@ -98,6 +101,8 @@ final class Platform {
     }
 
     void event(String name) {
+        if (name.equals("pause")) account.media.foreground(false);
+        else if (name.equals("resume")) account.media.foreground(true);
         serial.execute(() -> {
             if (active != this) return;
             activity.deliver(message(name));
@@ -161,7 +166,11 @@ final class Platform {
         try {
             JSONObject request = new JSONObject(new String(data, StandardCharsets.UTF_8));
             String op = request.getString("op");
-            if (op.equals("api") || op.equals("credential")) {
+            if (op.equals("dropMedia")) {
+                account.media.drop();
+                return;
+            }
+            if (op.equals("api") || op.equals("credential") || op.equals("media")) {
                 long id = request.getLong("id");
                 String body = request.getString("body");
                 Account.Reply callback = (status, dataOut, error) -> {
@@ -170,6 +179,7 @@ final class Platform {
                 serial.execute(() -> {
                     if (active != this) return;
                     if (op.equals("api")) account.request(body, callback);
+                    else if (op.equals("media")) account.media.request(body, callback);
                     else account.credential(activity, body, callback);
                 });
                 return;

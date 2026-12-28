@@ -18,6 +18,10 @@ for (const path of ["include/webgpu/wgpu.h", "include/webgpu/webgpu.h", "lib/lib
     throw new Error("Set WGPU_PREFIX to an unpacked wgpu-native v29 release. Missing " + path);
   }
 }
+const packages = Bun.spawnSync(["blood", "pkg", "fetch"], {
+  cwd: blood, stdout: "inherit", stderr: "inherit",
+});
+if (packages.exitCode !== 0) process.exit(packages.exitCode);
 await import("../art.ts");
 await Promise.all([lib, applications, icons, join(prefix, "bin")].map((dir) => mkdir(dir, { recursive: true })));
 // Blood 0.0.25 checks all native package headers against its allowed roots.

@@ -4,7 +4,7 @@ The Android app, Linux desktop app and widgets use one [Blood](https://github.co
 
 | Linux on Wayland | Android |
 | --- | --- |
-| [Today](verification/screenshots/linux-today.png) · [Widget](verification/screenshots/linux-widget.png) · [Progress](verification/screenshots/linux-progress.png) · [Settings](verification/screenshots/linux-settings.png) | [Home](verification/screenshots/android-home.png) · [Widget preview](verification/screenshots/android-widget.png) · [Launcher](verification/screenshots/android-launcher.png) · [Achievement](verification/screenshots/android-achievement.png) |
+| [Today](verification/screenshots/linux-today.png) · [Widget](verification/screenshots/linux-widget.png) · [Progress](verification/screenshots/linux-progress.png) · [Settings](verification/screenshots/linux-settings.png) · [Russian widget](verification/screenshots/linux-russian.png) | [Home](verification/screenshots/android-home.png) · [Widget preview](verification/screenshots/android-widget.png) · [Launcher](verification/screenshots/android-launcher.png) · [Russian launcher](verification/screenshots/android-russian.png) · [Achievement](verification/screenshots/android-achievement.png) |
 
 ## Run the app
 
@@ -34,7 +34,17 @@ For a closer look, compare the [ready](verification/screenshots/ready-headless.p
 
 A read carries an ID, its starting clock and the settings used for that read. A late reply cannot overwrite a newer request. A profile change invalidates the previous collection's cached data and sharing choice. Manual refresh rebuilds the history. On Android, a failed automatic AnkiDroid event can retain a valid snapshot. A failed manual or scheduled read keeps only the saved streak. Periodic jobs and service reconnection cannot spend the day's notification. Blood records a notification after Android confirms that it posted.
 
-Study tracking works without an account. Friends and leaderboards use the existing service and require Google sign-in. Sharing is opt-in for the current study profile. Use **Friends → Invite a friend** to create or open an invitation. Agent mode requires explicit approval for each connection and supports the built-in characters and background transparency. Custom character uploads and signed updater integration are outside the current build.
+Study tracking works without an account. Friends and leaderboards use the existing service and require Google sign-in. Sharing is opt-in for the current study profile. Use **Friends → Invite a friend** to create or open an invitation.
+
+### Agent mode
+
+Sign in, open **Agent mode**, start a session, and approve the named client. Each client needs approval before it can read or change the widget character and background transparency. Leaving the app ends the session.
+
+An approved client can upload up to four PNG, JPEG or WebP portraits per session. Each file must be at most 2 MiB with both dimensions from 64 to 2048 pixels. Creating a character saves a waiting portrait, an optional happy portrait and a built-in palette. The character appears in **Widget → Character**. Select it there or ask the client to apply it. Creation alone leaves the widget unchanged.
+
+[Blood’s image library](shared/portrait.blood) decodes and resizes uploads on both platforms. The [shared app](shared/transfer.blood) prepares agent previews with a fixed set of sample values. The client sees a 360 × 120 Daily Progress card with 12 cards and a five-day streak. The preview has no access to the user's study history, friends or account settings.
+
+## Platform scope
 
 Web development is paused. The earlier browser prototype remains in the workspace. Neither native app depends on it.
 
@@ -48,7 +58,7 @@ bun run check:widget-model
 mkdir -p target/blood
 (
   cd blood
-  blood pkg fetch --frozen
+  blood pkg fetch
   blood check core cli shared app android --frozen
   blood lint core cli shared app android --frozen
   blood build streak.cli.main --frozen -o ../target/blood/study_cli

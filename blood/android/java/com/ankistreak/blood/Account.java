@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /** Platform credential prompt, secure storage and fixed-origin transport.
  * Shared Blood owns the session state machine and all social operations. */
@@ -36,18 +37,23 @@ final class Account {
     private static long generation;
 
     interface Reply { void send(int status, String body, String error); }
+    final Media media;
     private final Session session;
     private long pollEpoch;
     private HttpURLConnection poll;
     private final AtomicReference<CancellationSignal> prompt = new AtomicReference<>();
 
-    Account(Context context) { session = new Session(context); }
+    Account(Context context) {
+        session = new Session(context);
+        media = new Media(context);
+    }
 
     boolean present() {
         synchronized (lock) { return session.present(); }
     }
 
     void cancel() {
+        media.drop();
         CancellationSignal signal = prompt.getAndSet(null);
         if (signal != null) signal.cancel();
         stopPolling();
@@ -80,6 +86,7 @@ final class Account {
             URI route = URI.create(path);
             if (!path.startsWith("/v1/") || !path.equals(route.getRawPath()) ||
                 !path.equals(route.normalize().getRawPath()) || route.getPath().equals(EXCHANGE) ||
+                route.getPath().startsWith("/v1/transfer/") ||
                 !route.getPath().matches("/v1/[a-zA-Z0-9_./-]+") || route.getPath().contains("..") ||
                 !header.matches("[a-zA-Z0-9_-]{0,128}") || !method.matches("GET|POST|PUT|DELETE") ||
                 (method.equals("GET") && !body.isEmpty())) {
@@ -94,6 +101,8 @@ final class Account {
                 return;
             }
             boolean waiting = path.equals(POLL) && method.equals("GET");
+            if (waiting) media.bind(header);
+            if (path.equals("/v1/agent/session") && method.equals("DELETE")) media.drop();
             long epoch;
             synchronized (this) {
                 if (waiting || (path.equals("/v1/agent/session") && method.equals("DELETE"))) stopPolling();
@@ -106,12 +115,35 @@ final class Account {
         } catch (Exception failure) { reply.send(0, "", "unavailable"); }
     }
 
+    record Login(MainActivity activity, GetCredentialRequest request, CancellationSignal signal) {
+        void prompt(Consumer<String> granted, Consumer<String> denied) {
+            CredentialManager.create(activity).getCredentialAsync(activity, request, signal, network,
+                new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
+                    public void onResult(GetCredentialResponse result) {
+                        try {
+                            granted.accept(GoogleIdTokenCredential.createFrom(result.getCredential().getData()).getIdToken());
+                        } catch (Exception failure) { denied.accept("unavailable"); }
+                    }
+
+                    public void onError(GetCredentialException error) {
+                        denied.accept(error instanceof GetCredentialCancellationException ? "cancelled" :
+                            error instanceof GetCredentialProviderConfigurationException ||
+                            error instanceof GetCredentialUnsupportedException ||
+                            error instanceof NoCredentialException ? "noProvider" : "unavailable");
+                    }
+                });
+        }
+    }
+
     void credential(MainActivity activity, String raw, Reply reply) {
         cancel();
         CancellationSignal signal = new CancellationSignal();
         prompt.set(signal);
         long current;
         synchronized (lock) { current = ++generation; }
+        Consumer<String> denied = error -> {
+            if (prompt.compareAndSet(signal, null)) reply.send(0, "", error);
+        };
         activity.runOnUiThread(() -> {
             if (signal.isCanceled() || activity.isFinishing() || activity.isDestroyed()) return;
             try {
@@ -120,45 +152,27 @@ final class Account {
                 GetSignInWithGoogleOption google = new GetSignInWithGoogleOption.Builder(challenge.getString("webClientId"))
                     .setNonce(nonce).build();
                 GetCredentialRequest request = new GetCredentialRequest.Builder().addCredentialOption(google).build();
-                CredentialManager.create(activity).getCredentialAsync(activity, request, signal, network,
-                    new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
-                        public void onResult(GetCredentialResponse result) {
-                            try {
-                                String id = GoogleIdTokenCredential.createFrom(result.getCredential().getData()).getIdToken();
-                                if (signal.isCanceled()) return;
-                                String payload = new JSONObject().put("nonce", nonce).put("token", id).toString();
-                                send(EXCHANGE, "POST", payload, "", null, -1, (status, body, error) -> {
-                                    if (status < 200 || status >= 300) {
-                                        if (prompt.compareAndSet(signal, null)) reply.send(status, "", error);
-                                        return;
-                                    }
-                                    try {
-                                        // Losing the Activity before taking this lock cancels
-                                        // the write. A subsequent attach must see a winning save.
-                                        synchronized (lock) {
-                                            if (!prompt.compareAndSet(signal, null) || current != generation) return;
-                                            session.save(new JSONObject(body).getString("token"));
-                                        }
-                                        reply.send(200, "", "");
-                                    } catch (Exception failure) { reply.send(0, "", "unavailable"); }
-                                });
-                            } catch (Exception failure) {
-                                if (prompt.compareAndSet(signal, null)) reply.send(0, "", "unavailable");
+                Endpoint.identify(new Login(activity, request, signal), id -> network.execute(() -> {
+                    if (signal.isCanceled()) return;
+                    try {
+                        String payload = new JSONObject().put("nonce", nonce).put("token", id).toString();
+                        send(EXCHANGE, "POST", payload, "", null, -1, (status, body, error) -> {
+                            if (status < 200 || status >= 300) {
+                                if (prompt.compareAndSet(signal, null)) reply.send(status, "", error);
+                                return;
                             }
-                        }
-
-                        public void onError(GetCredentialException error) {
-                            if (!prompt.compareAndSet(signal, null)) return;
-                            String reason = error instanceof GetCredentialCancellationException ? "cancelled" :
-                                error instanceof GetCredentialProviderConfigurationException ||
-                                error instanceof GetCredentialUnsupportedException ||
-                                error instanceof NoCredentialException ? "noProvider" : "unavailable";
-                            reply.send(0, "", reason);
-                        }
-                    });
-            } catch (Exception failure) {
-                if (prompt.compareAndSet(signal, null)) reply.send(0, "", "unavailable");
-            }
+                            try {
+                                // A new Activity must observe any save that won the race with detach.
+                                synchronized (lock) {
+                                    if (!prompt.compareAndSet(signal, null) || current != generation) return;
+                                    session.save(new JSONObject(body).getString("token"));
+                                }
+                                reply.send(200, "", "");
+                            } catch (Exception failure) { reply.send(0, "", "unavailable"); }
+                        });
+                    } catch (Exception failure) { denied.accept("unavailable"); }
+                }), denied);
+            } catch (Exception failure) { denied.accept("unavailable"); }
         });
     }
 

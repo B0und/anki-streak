@@ -5,6 +5,33 @@ namespace streak
 const IVORY: u32 = 0xfffdf8
 const WARM_GRAY: u32 = 0xbdb5ab
 
+@derive(Copy)
+struct WidgetStats {
+    today: i64
+    new_today: i64
+    streak: i64
+    daily_reviewed: i64
+    daily_learned: i64
+    row: u64 = 0
+    week: [bool; 7] = [false; 7]
+}
+
+fn widget_stats(s: Model) -> Option<WidgetStats> {
+    if s.preview_face.is_some() {
+        return .Some(WidgetStats { today: 12, new_today: 3, streak: 5, daily_reviewed: 12, daily_learned: 3 })
+    }
+    let .Some(a) = s.activity else { return .None }
+    let row = a.history.today_row.to_u64()
+    let summary = WidgetStats {
+        today: a.today, new_today: a.new_today, streak: a.streak
+        daily_reviewed: a.daily_reviewed, daily_learned: a.daily_learned, row
+    }
+    for i in 0..(row + 1) {
+        summary.week[i] = a.history.counts[a.history.counts.len() - 1 - row + i] > 0
+    }
+    .Some(summary)
+}
+
 // Roboto Bold side bearings in em units, for digits 0 through 9. Align ink
 // on one leading edge even when a narrow 1 replaces a round 0.
 const DIGIT_BEARING: [f32; 10] = [0.046, 0.082, 0.035, 0.031, 0.028, 0.051, 0.049, 0.029, 0.046, 0.042]
@@ -27,20 +54,23 @@ fn metric(mut v: ui.View<Msg>, s: Model, key: str, text: str, ink: u32, size: f3
         else if text.starts_with("к") { 0.077f32 } else if text.starts_with("д") { 0.022f32 } else { 0.045f32 }
     let left = std.num.max<f32>(0.0, inset - size * bearing)
     let style = v.style(ui.Style { color: .Some(rgb(ink)), font: widget_font(s, size, bold) })
-    v.row(key, ui.Box { h: .Fixed(h), pad: ui.Insets { left } }) { mut v =>
+    // Roboto’s lowercase Cyrillic card captions have no ascenders. Center
+    // their x-height 0.22 em higher so the visible gap matches “cards today”.
+    let bottom = if text.starts_with("карт") { 0.44 * size } else { 0.0f32 }
+    v.row(key, ui.Box { h: .Fixed(h), pad: ui.Insets { left, bottom } }) { mut v =>
         v.text_box("ink", text, .Fill, .Fill, style)
     }
 }
 
-fn widget_week(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, c: Character, inset: f32, narrow: bool, k: f32) {
+fn widget_week(mut v: ui.View<Msg>, s: Model, a: WidgetStats, c: Character, inset: f32, narrow: bool, k: f32) {
     let line = surface(mut v, c.ink, 0.0, 0.2)
     v.rect("divider", ui.Box { style: line, h: .Fixed(k) })
-    let row = a.history.today_row.to_u64()
+    let row = a.row
     let pitch = if narrow { 5.0 * k } else { 6.0 * k }
     v.row("week", ui.Box { h: .Fill, gap: pitch, align: .Center, pad: ui.Insets.xy(inset, 0.0) }) { mut v =>
         for day in 0..7u64 {
             let today = day == row
-            let reviewed = day <= row && a.history.counts[a.history.counts.len() - 1 - row + day] > 0
+            let reviewed = a.week[day]
             let opacity = if today || reviewed { 1.0f32 } else if day > row { 0.1f32 } else { 0.27f32 }
             v.col_ix(day, ui.Box { gap: 4.0 * k }) { mut v =>
                 let style = if today && !reviewed {
@@ -54,7 +84,7 @@ fn widget_week(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, c: Charac
     }
 }
 
-fn widget_goals(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, c: Character, w: f32, inset: f32, narrow: bool, k: f32) {
+fn widget_goals(mut v: ui.View<Msg>, s: Model, a: WidgetStats, c: Character, w: f32, inset: f32, narrow: bool, k: f32) {
     let line = surface(mut v, c.ink, 0.0, 0.2)
     v.rect("divider", ui.Box { style: line, h: .Fixed(k) })
     let track = (w - inset * 2.0 - 12.0 * k) / 2.0
@@ -73,7 +103,7 @@ fn widget_goals(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, c: Chara
     }
 }
 
-fn pulse_card(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, c: Character, happy: bool,
+fn pulse_card(mut v: ui.View<Msg>, s: Model, a: WidgetStats, c: Character, happy: bool,
     w: f32, h: f32, alpha: f32, k: f32) {
     let inset = if w < 240.0 * k { 8.0 * k } else { 12.0 * k }
     let rail = std.num.min<f32>(w * 0.285, h * 1.15)
@@ -111,7 +141,7 @@ fn pulse_card(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, c: Charact
     }
 }
 
-priv fn study_card(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, c: Character,
+priv fn study_card(mut v: ui.View<Msg>, s: Model, a: WidgetStats, c: Character,
     layout: str, happy: bool, tall: bool, w: f32, h: f32, alpha: f32, k: f32) {
     if layout == "studyPulse" {
         pulse_card(mut v, s, a, c, happy, w, h, alpha, k)
@@ -203,11 +233,11 @@ pub fn draw_widget(mut v: ui.View<Msg>, s: Model, width: f32, height: f32, scale
 fn widget_layout(mut v: ui.View<Msg>, s: Model, logical_w: f32, logical_h: f32, tall: bool, layout: str, alpha: f32, k: f32) {
     let width = logical_w * k
     let height = logical_h * k
-    let c = CHARACTERS[character_index(s.prefs.character)]
+    let c = selected_character(s)
     let frame = v.style(ui.Style { radius: if layout == "studyPulse" { 11.0 * k } else { 20.0 * k }, clip_children: true })
     v.stack("widget", ui.Box { w: .Fixed(width), h: .Fixed(height), style: frame }) { mut v =>
-        if s.activity is .Some(a) {
-            let happy = (a.today > 0) != (s.flip && !s.widget_only)
+        if widget_stats(s) is .Some(a) {
+            let happy = s.preview_face ?? ((a.today > 0) != (s.flip && !s.widget_only))
             study_card(mut v, s, a, c, layout, happy, tall, width, height, alpha, k)
         } else {
             let bg = surface(mut v, c.shade, 20.0 * k, alpha)

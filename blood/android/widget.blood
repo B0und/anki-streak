@@ -41,12 +41,17 @@ priv fn apply_clip(target: u64, clips: [ui.engine.ClipRect], raw: simd<f32, 4>, 
 }
 
 @export("streak_widget")
-pub fn paint(target: u64, width: f32, height: f32, payload: [u8]) -> bool {
-    let .Ok(init) = try std.json.decode_bytes<Widget>(payload) else { return false }
-    let app = streak.restore_widget(.Android, init.settings, init.clock, init.ru, init.dark)
+pub fn paint(target: u64, width: f32, height: f32, payload: [u8], sample: bool) -> bool {
+    let app = if sample {
+        let .Ok(body) = try std.text.from_utf8_slice(payload) else { return false }
+        streak.preview_model(.Android, body)
+    } else {
+        let .Ok(init) = try std.json.decode_bytes<Widget>(payload) else { return false }
+        streak.restore_widget(.Android, init.settings, init.clock, init.ru, init.dark)
+    }
     let scene = ui.Scene.open<streak.Msg>(256, width, height)
     scene.prefer(.Instant)
-    let window = ui.Window.headless(if init.dark { .Dark } else { .Light })
+    let window = ui.Window.headless(if app.dark { .Dark } else { .Light })
     let _ = scene.step(app, mut window, ui.OutlineText {})
     let fb = window.core.fb
     let bytes: [u8] = if fb.text.len() > 0 { fb.text.view_of() } else { scene.slab.v.decl.bytes.view_of() }
@@ -59,8 +64,8 @@ pub fn paint(target: u64, width: f32, height: f32, payload: [u8]) -> bool {
                 ink(q.fill), std.simd.f16x4.to_array(q.border)[0].to_f32(), ink(q.second_ink))
         }
         for item in fb.images {
-            if item.image == 0 || item.image.to_u64() > streak.ART_COUNT { continue }
-            let name = "${streak.asset(item.image.to_u64() - 1)}.rgba"
+            if item.image == 0 || item.image.to_u64() > streak.art_count(app) { continue }
+            let name = "${streak.art_name(app, item.image.to_u64() - 1)}.rgba"
             let clip = if (item.flags & ui.engine.IMAGE_CLIP_INDEX) != 0 { item.flags >> 16 } else { ui.engine.NO_CLIP }
             apply_clip(target, fb.clips.view_of(), item.clip, clip)
             let r = std.simd.f32x4.to_array(item.rect)

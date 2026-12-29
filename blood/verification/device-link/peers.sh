@@ -31,7 +31,7 @@ cp "$peers/desktop.blood.in" "$tmp/src/blood/app/peer_fixture.blood"
 sed -i '/^pub fn main()/,$d' "$tmp/src/blood/app/main.blood"
 sed -i '1i#define STREAK_LINK_LOOPBACK_TEST' "$tmp/src/blood/app/device_link.c"
 android="$tmp/src/blood/android"
-find "$android" -maxdepth 1 -name '*.blood' ! -name devices.blood ! -name package.blood \
+find "$android" -maxdepth 1 -name '*.blood' ! -name devices.blood ! -name studio.blood ! -name package.blood \
     ! -name jni.blood ! -name art.blood -delete
 cp "$peers/phone.blood.in" "$android/peer_fixture.blood"
 cp "$peers/portable.c" "$android/"
@@ -115,7 +115,7 @@ if [[ -n $captures ]]; then
     cp "$tmp/run-1/linux"/linux-*.png "$captures/"
     if [[ -n $design ]]; then
         cp "$tmp/run-2/linux"/linux-preview-*.png "$tmp/run-2/android"/preview-*.png "$captures/"
-        cp "$tmp/run-2/android/"trial.{ankistyle,packet} "$captures/"
+        cp "$tmp/run-2/android/"trial.{ankistyle,packet} "$tmp/run-2/linux/recipient/"linux-file-*.png "$captures/"
     fi
 fi
 echo 'PASS: desktop applied the return transfer after a fresh review.'

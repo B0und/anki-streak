@@ -91,6 +91,17 @@ pub fn trial_saved(p: Prefs, root: str, file: str) -> bool needs { std.sys.Fs } 
     p.library.saved.len() == 2 && device_setup(p) == device_setup(from_disk)
 }
 
+pub fn sample_after_import(s: Model) -> bool {
+    !s.storage_error && s.designer.example && s.designer.visuals.len() == 1 && usable_frame(s.designer.visuals[0])
+}
+
+pub fn reviewed_file(s: Model) -> u64 {
+    if s.studio.incoming is .Some(style) && style.ready(s) && studio_art_ready(s, design_frame(s)) {
+        return style.ticket
+    }
+    0
+}
+
 pub fn preview_complete(s: Model) -> bool {
     if s.device.incoming is .Some(style) { return style.ready(s) }
     false

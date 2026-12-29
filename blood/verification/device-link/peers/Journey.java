@@ -2,8 +2,20 @@ package com.ankistreak.blood;
 
 import java.io.IOException;
 import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.concurrent.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
+
+// JNI names match Studio.java. Android's system picker is exercised
+// separately on the emulator. No fixture entry points ship in the APK.
+final class Studio {
+    static native int limit();
+    static native boolean valid(byte[] file);
+    static native byte[] exportDesign(byte[] root, byte[] style);
+    static native long installDesign(byte[] root, byte[] file, byte[] digest);
+}
 
 final class Journey {
     static native long newModel();
@@ -62,6 +74,30 @@ final class Journey {
         try (var files = Files.list(dir)) { return files.findAny().isEmpty(); }
     }
 
+    private void verifyDocument(byte[] root) throws Exception {
+        byte[] file = Files.readAllBytes(scratch.resolve("trial.ankistyle"));
+        assert Studio.limit() == 16 * 1024 * 1024 && Studio.valid(file);
+        assert !Studio.valid(Arrays.copyOf(file, file.length - 1));
+        assert Arrays.equals(file, Studio.exportDesign(root, Files.readAllBytes(scratch.resolve("state.json"))));
+        Path friend = Files.createDirectory(scratch.resolve("file-host"));
+        byte[] destination = friend.toString().getBytes(UTF_8);
+        byte[] digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file)).getBytes(UTF_8);
+        assert Studio.installDesign(destination, file, new byte[0]) == 0;
+        for (boolean confirm : new boolean[]{false, true}) {
+            long receipt = Studio.installDesign(destination, file, digest);
+            assert receipt != 0;
+            DeviceSync.finish(receipt, confirm);
+            for (String folder : new String[]{"widget-assets", "characters"}) {
+                try (var entries = Files.list(friend.resolve(folder))) {
+                    assert entries.count() == (confirm ? (folder.equals("characters") ? 1 : 2) : 0);
+                }
+            }
+        }
+        byte[] settings = Files.readAllBytes(scratch.resolve("recipient/settings.json"));
+        assert Arrays.equals(file, Studio.exportDesign(destination, settings));
+        System.out.println("PASS: native file JNI validation, reviewed digest, rollback, retry and exact export.");
+    }
+
     private void run(int themes) throws Exception {
         byte[] art = System.getenv("ANKI_STREAK_ART_DIR").getBytes(UTF_8);
         byte[] root = scratch.toString().getBytes(UTF_8);
@@ -108,6 +144,7 @@ final class Journey {
                         for (var file : files) assert Files.mismatch(file, desktop.resolve(scratch.relativize(file))) == -1;
                     }
                     assert restart(state, root, art) : "Restart or file round-trip changed the preview";
+                    verifyDocument(root);
                     System.out.println("PASS: default and exact overrides, RGBA and atlas, reviewed twice, restart and AnkiStyle pixel parity.");
                 }
             }

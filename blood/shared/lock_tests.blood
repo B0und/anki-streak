@@ -25,7 +25,10 @@ test "a picker draft and an existing accessibility grant are not consent" {
     app_step(mut s, .Lock(.Pick("com.android.settings")))
     assert s.lock.draft.apps.is_empty()
     app_step(mut s, .Lock(.Pick("test.arcade")))
+    app_step(mut s, .Text("test.arcade"))
+    assert !session(s).contains("test.arcade")
     app_step(mut s, .Back)
+    assert s.lock.apps.is_empty() && s.editor.value.is_empty()
     app_step(mut s, .Lock(.Earn(true)))
     app_step(mut s, .Lock(.Save))
     app_step(mut s, .Lock(.Agree))
@@ -69,6 +72,51 @@ test "late picker results and non Android controls cannot select or enable apps"
         app_step(mut s, .Lock(.Agree))
         assert s.lock.draft.apps.is_empty() && s.requests.is_empty()
     }
+}
+
+test "reconnecting never enables a plan and an in-flight save cannot undo the user's opt-out" {
+    let s = create(.Android)
+    app_step(mut s, .Go(.Settings))
+    app_step(mut s, .Go(.AnkiLock))
+    app_step(mut s, .Host(r#"{"event":"lockService","available":true}"#))
+    assert s.lock.local.service && s.requests.is_empty() && active_plan(s.lock.local).is_none()
+    read_lock(mut s, std.json.encode(launch().local))
+    app_step(mut s, .Host(r#"{"event":"lockService","available":false}"#))
+    assert !s.lock.local.service && active_plan(s.lock.local).is_some()
+    app_step(mut s, .Lock(.Minutes(7)))
+    app_step(mut s, .Lock(.Save))
+    let save = s.lock.save_id
+    app_step(mut s, .Lock(.Disable))
+    let stop = s.lock.save_id
+    assert save != 0 && stop > save && s.requests.len() == 2
+    host_response(mut s, save, std.json.encode(launch().local))
+    assert s.lock.save_id == stop && !s.lock.local.service
+    host_response(mut s, stop, std.json.encode(LockLocal { plan: "", last: "", service: false }))
+    app_step(mut s, .Host(r#"{"event":"lockService","available":true}"#))
+    assert s.lock.local.service && s.lock.local.plan.is_empty() && s.lock.draft.apps.is_empty()
+}
+
+test "an empty or failed app list cannot enable Anki Lock and reload recovers without stale choices" {
+    let s = create(.Android)
+    app_step(mut s, .Go(.Settings))
+    app_step(mut s, .Go(.AnkiLock))
+    app_step(mut s, .Go(.LockApps))
+    let first = s.lock.apps_id
+    host_response(mut s, first, "bad data")
+    assert s.lock.failed && s.lock.apps.is_empty()
+    app_step(mut s, .Lock(.Reload))
+    let second = s.lock.apps_id
+    host_response(mut s, second, "[]")
+    assert !s.lock.failed && s.lock.apps.is_empty()
+    app_step(mut s, .Lock(.Reload))
+    let third = s.lock.apps_id
+    assert first < second && second < third
+    app_step(mut s, .Back)
+    host_response(mut s, third, r#"[{"id":"test.video","label":"Video"}]"#)
+    assert s.lock.apps.is_empty() && s.lock.apps_id == 0
+    app_step(mut s, .Go(.LockConsent))
+    app_step(mut s, .Lock(.Agree))
+    assert s.lock.save_id == 0 && active_plan(s.lock.local).is_none()
 }
 
 test "the real provider count and Android pause wire give a localized non trapping choice" {

@@ -72,8 +72,11 @@ pub fn lock_progress(plan: LockPlan, last: Option<Break>, today: i64, goal: i64,
         if spent_today(last, now) > 0 && now.at < until { return .Free(until) }
     }
     if !plan.earn { return .Pause(0, goal - today) }
-    let earned = std.num.max<i64>(0, today - spent_today(last, now))
-    .Pause(earned / plan.cards, std.num.min<i64>(plan.cards - earned % plan.cards, goal - today))
+    // Undoing reviews can take the live count below the cost of breaks
+    // already taken. Preserve that difference in the next-card hint.
+    let balance = today - spent_today(last, now)
+    let available = std.num.max<i64>(0, balance) / plan.cards
+    .Pause(available, std.num.min<i64>((available + 1) * plan.cards - balance, goal - today))
 }
 
 pub struct LockCheck {

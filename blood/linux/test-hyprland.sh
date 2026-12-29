@@ -213,7 +213,7 @@ corner 448 "$((342+height-8))" -48 32 "392 342 $((width+48)) $((height+32))"
 # the far desktop. Each click must reach the independent background client.
 pointer at "$((440+width/2))" "$((342+height/2))"
 drag 192 -104 12 "632 238 $width $height" held
-outside() { pointer at "$1" "$2"; pointer down; pointer up; }
+outside() { pointer pixel "$1" "$2"; pointer down; pointer up; }
 outside 448 350
 outside 631 300
 outside 700 237

@@ -52,11 +52,12 @@ struct Widget {
     placement: Placement = Placement {}
     previous: Placement = Placement {}
     presented: u64 = 1
+    waiting_for_buffer: bool = false
     viewport: Placement = Placement {}
     hover: bool = false
     grab: GrabOrigin = .Layer
     drag: Option<Drag> = .None
-    released: Option<(i64, i64)> = .None
+    last_pointer: Option<(i64, i64)> = .None
     resize_after: u64 = 0
     fixed_plane: bool = false
 }
@@ -64,9 +65,10 @@ struct Widget {
 fn Widget.close(mut w: Widget) needs { ui.WindowHost, WidgetLayer } {
     WidgetLayer.clear()
     w.presented = 1
+    w.waiting_for_buffer = false
     w.viewport = Placement {}
     w.drag = .None
-    w.released = .None
+    w.last_pointer = .None
     w.resize_after = 0
     w.fixed_plane = false
     w.hover = false
@@ -142,10 +144,13 @@ struct Drag {
 
 // Wayland sends surface-local coordinates. Input queued while waiting for a
 // resized frame belongs to the old origin until the compositor accepts it.
+fn motion_origin(current: Placement, previous: Placement, applied: u64, time: u64, grab: GrabOrigin) -> Placement {
+    if grab is .Layer && (applied == 0 || time < applied) { previous } else { current }
+}
+
 fn Drag.motion(d: Drag, current: Placement, previous: Placement, applied: u64,
     time: u64, x: i64, y: i64, grab: GrabOrigin = .Layer) -> Drag {
-    let at = if grab is .Press { d.press_plane } else if grab is .Hyprland { current }
-        else if applied == 0 || time < applied { previous } else { current }
+    let at = if grab is .Press { d.press_plane } else { motion_origin(current, previous, applied, time, grab) }
     if d.unlocated {
         // A newly bound Hyprland pointer can enter at (-1,-1). There is
         // no usable press point until its first real sample. Anchor there
@@ -249,9 +254,10 @@ fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str) needs { std.
     }
     // A pure move commits in place(). Order the acknowledgement directly
     // after that commit, before any (potentially blocking) redraw.
-    if moving && !resized {
-        WidgetLayer.mark()
+    if moving {
         w.presented = 0
+        w.waiting_for_buffer = resized
+        if !resized { WidgetLayer.mark() }
     }
     model.widget_handles = (w.hover || w.dragging()) && !model.prefs.positionLocked
     w.surface.bind(mut model, config)
@@ -260,18 +266,31 @@ fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str) needs { std.
         w.surface.scene.invalidate()
     }
     if changed && resize_preview { w.resize_after = ui.WindowHost.now_ns() + 33_333_333 }
-    if moving && resized {
-        WidgetLayer.mark()
-        w.presented = 0
+    // A timed-out acquisition has not committed the new origin. Retry
+    // drawing before placing the sync request in the compositor queue.
+    if w.waiting_for_buffer {
+        if w.surface.submitted {
+            WidgetLayer.mark()
+            w.waiting_for_buffer = false
+        } else { w.surface.scene.invalidate() }
     }
     model.widget_handles = false
+}
+
+// The last motion of an outward resize can be outside the old frame,
+// yet still over the handle once the requested bounds are applied.
+fn pointer_feedback(p: Placement, pointer: Option<(i64, i64)>, drag: Option<Drag>) -> (bool, bool) {
+    let .Some((x, y)) = pointer else { return (false, false) }
+    let inside = x >= p.x && y >= p.y && x < p.x + p.w && y < p.y + p.h
+    if drag is .Some(d) { return (inside, d.side_x != 0) }
+    (inside, inside && edge(x - p.x, p.w) != 0 && edge(y - p.y, p.h) != 0)
 }
 
 fn Widget.poll(mut w: Widget, wait: u64, mut events: [ui.engine.HostEvent], mut model: streak.Model) -> WidgetInput
     needs { ui.WindowHost, WidgetLayer }
 {
     let n = w.surface.window.poll_window(wait, mut events, mut w.surface.scene, ui.OutlineText {})
-    if w.presented == 0 { w.presented = WidgetLayer.applied() }
+    if w.presented == 0 && !w.waiting_for_buffer { w.presented = WidgetLayer.applied() }
     let batch = WidgetInput {}
     // An up and another down can arrive in the same poll. Pick the next
     // corner against the just-released bounds, even before the next frame.
@@ -281,7 +300,7 @@ fn Widget.poll(mut w: Widget, wait: u64, mut events: [ui.engine.HostEvent], mut 
         if event.kind == ui.EV_HIDDEN { batch.action = .Remap; break }
         if event.kind == ui.engine.EV_BLUR {
             w.drag = .None
-            w.released = .None
+            w.last_pointer = .None
         }
         if event.kind == ui.engine.EV_RESIZE || event.kind == ui.engine.EV_TICK {
             if w.fixed_plane && event.kind == ui.engine.EV_RESIZE &&
@@ -295,7 +314,7 @@ fn Widget.poll(mut w: Widget, wait: u64, mut events: [ui.engine.HostEvent], mut 
                 let _ = WidgetLayer.area(area.w.to_u32(), area.h.to_u32())
                 w.placement = Placement {}
                 w.drag = .None
-                w.released = .None
+                w.last_pointer = .None
                 continue
             }
             let _ = w.surface.window.route_event(event, mut w.surface.scene, mut model)
@@ -308,28 +327,34 @@ fn Widget.poll(mut w: Widget, wait: u64, mut events: [ui.engine.HostEvent], mut 
             y -= w.placement.y
         }
         if event.kind == ui.engine.EV_DOWN && placed.w > 0 && ui.engine.button_from_mods(event.mods) is .Left {
-            w.drag = .Some(batch.start(x, y, w.placement, w.released))
+            w.drag = .Some(batch.start(x, y, w.placement, w.last_pointer))
         }
         if event.kind == ui.engine.EV_MOVE {
-            w.released = .None
-            let inside = x >= 0 && y >= 0 && x < placed.w && y < placed.h
+            if w.drag is .Some(d) {
+                let moved = d.motion(w.placement, w.previous, w.presented, event.t_ns, x, y, w.grab)
+                w.last_pointer = .Some(moved.pointer())
+                w.drag = .Some(moved)
+            } else {
+                // A button event reuses the last local motion. Retain the
+                // point in screen space even if a layer moves before DOWN.
+                let at = motion_origin(w.placement, w.previous, w.presented, event.t_ns, w.grab)
+                w.last_pointer = if x < 0 && y < 0 { .None } else { .Some((x + at.x, y + at.y)) }
+            }
+        }
+        let up = event.kind == ui.engine.EV_UP && ui.engine.button_from_mods(event.mods) is .Left
+        if up && w.drag is .Some(d) {
+            batch.release(d, w.viewport, model.prefs)
+            w.drag = .None
+            w.last_pointer = if d.unlocated { .None } else { .Some(d.pointer()) }
+            w.surface.scene.invalidate()
+        }
+        if event.kind == ui.engine.EV_MOVE || up {
+            let (inside, corner) = pointer_feedback(batch.place ?? w.placement, w.last_pointer, w.drag)
             if inside != w.hover {
                 w.hover = inside
                 w.surface.scene.invalidate()
             }
-            let corner = press(x, y, placed).side_x != 0 && !model.prefs.positionLocked
-            let _ = w.surface.window.set_cursor(if corner { .ResizeEW } else { .Pointer })
-        }
-        if w.drag is .Some(d) {
-            if event.kind == ui.engine.EV_MOVE {
-                w.drag = .Some(d.motion(w.placement, w.previous, w.presented, event.t_ns, x, y, w.grab))
-            }
-            if event.kind == ui.engine.EV_UP && ui.engine.button_from_mods(event.mods) is .Left {
-                batch.release(d, w.viewport, model.prefs)
-                w.drag = .None
-                w.released = if d.unlocated { .None } else { .Some(d.pointer()) }
-                w.surface.scene.invalidate()
-            }
+            let _ = w.surface.window.set_cursor(if corner && !model.prefs.positionLocked { .ResizeEW } else { .Pointer })
         }
     }
     batch

@@ -103,9 +103,12 @@ static uint32_t now_ms(void) {
     return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
 }
 
-static void move_to(struct wl_display *d, struct zwlr_virtual_pointer_v1 *mouse, int x, int y) {
+static void move_to(struct wl_display *d, struct zwlr_virtual_pointer_v1 *mouse, int x, int y, int center) {
     if (x < 40 || y < 40 || x > WIDTH - 40 || y > HEIGHT - 40) exit(1);
-    zwlr_virtual_pointer_v1_motion_absolute(mouse, now_ms(), x, y, WIDTH, HEIGHT);
+    // At a pixel boundary, 872 / 1440 can round back to just below 872.
+    // Probe the center of the adjacent pixel while keeping integer grabs.
+    zwlr_virtual_pointer_v1_motion_absolute(mouse, now_ms(),
+        2 * x + center, 2 * y + center, 2 * WIDTH, 2 * HEIGHT);
     zwlr_virtual_pointer_v1_frame(mouse);
     if (wl_display_roundtrip(d) < 0) exit(1);
 }
@@ -135,9 +138,9 @@ int main(int argc, char **argv) {
     int x = 0, y = 0, dx, dy, gap;
     char op[16];
     while (scanf("%15s", op) == 1) {
-        if (!strcmp(op, "at")) {
+        if (!strcmp(op, "at") || !strcmp(op, "pixel")) {
             if (scanf("%d%d", &x, &y) != 2) return 1;
-            move_to(d, mouse, x, y);
+            move_to(d, mouse, x, y, !strcmp(op, "pixel"));
         } else if (!strcmp(op, "down")) {
             usleep(40000);
             button(mouse, WL_POINTER_BUTTON_STATE_PRESSED);
@@ -146,7 +149,7 @@ int main(int argc, char **argv) {
                 dx < -WIDTH || dx > WIDTH || dy < -HEIGHT || dy > HEIGHT) return 1;
             usleep(80000);
             for (int i = 1; i <= 4; ++i) {
-                move_to(d, mouse, x + i * dx / 4, y + i * dy / 4);
+                move_to(d, mouse, x + i * dx / 4, y + i * dy / 4, 0);
                 if (i < 4) usleep(8500 + 1000 * gap);
             }
             x += dx;

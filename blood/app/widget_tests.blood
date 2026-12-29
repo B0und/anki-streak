@@ -165,3 +165,49 @@ test "a new grab across polls uses the old coordinate space until KWin acknowled
     assert again.motion(moved, p, 8, 7, 38, 38).location(area, false) == expected
     assert again.motion(moved, p, 8, 9, -2, -2).location(area, false) == expected
 }
+
+test "one pixel of motion between grabs preserves the new corner and center" {
+    let area = Placement { w: 1024, h: 720 }
+    let old = Placement { x: 360, y: 100, w: 460, h: 260 }
+    for (x, y) in [(8i64, 8i64), (230, 130)] {
+        let first = press(x, y, old).motion(old, old, 1, 2, x + 40, y + 40)
+        let p = first.location(area, false)
+        // The extra motion is relative to the old layer until the server
+        // acknowledges the new origin. DOWN can be dispatched later.
+        for (applied, event, offset) in [(0u64, 3u64, 41i64), (4, 3, 41), (4, 5, 1)] {
+            let at = motion_origin(p, old, applied, event, .Layer)
+            let point = (at.x + x + offset, at.y + y + offset)
+            let again = press(x + offset, y + offset, p, .Some(point))
+            let back = again.motion(p, old, 4, 6, x - 9, y - 9)
+            let result = back.location(area, false)
+            assert result.x == 390 && result.y == 130
+            assert result.w == p.w + (if x == 8 { 10 } else { 0 })
+            assert result.h == p.h + (if x == 8 { 10 } else { 0 })
+            let last = back.pointer()
+            let (over, corner) = pointer_feedback(result, .Some(last), .None)
+            assert over && corner == (x == 8)
+            let (_, resizing) = pointer_feedback(p, .Some(last), .Some(back))
+            assert resizing == (x == 8)
+        }
+    }
+}
+
+test "resize feedback follows the new bounds on every outward corner drag" {
+    let area = Placement { w: 1024, h: 720 }
+    let old = Placement { x: 360, y: 100, w: 460, h: 260 }
+    for x in [8i64, 452] {
+        for y in [8i64, 252] {
+            let dx = if x == 8 { -40i64 } else { 40 }
+            let dy = if y == 8 { -40i64 } else { 40 }
+            let drag = press(x, y, old).motion(old, old, 1, 2, x + dx, y + dy)
+            let p = drag.location(area, false)
+            let cursor = drag.pointer()
+            let (over, active) = pointer_feedback(old, .Some(cursor), .Some(drag))
+            assert !over && active
+            let (inside, corner) = pointer_feedback(p, .Some(cursor), .None)
+            assert inside && corner
+            let (away, resize) = pointer_feedback(p, .None, .None)
+            assert !away && !resize
+        }
+    }
+}

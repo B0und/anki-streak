@@ -18,7 +18,7 @@ static void removed(void *data, struct wl_registry *registry, uint32_t id) {}
 int main(int argc, char **argv) {
     const char *dir = getenv("XDG_RUNTIME_DIR");
     const char prefix[] = "/tmp/.streak-kwin.blood-tmp-";
-    if ((argc != 5 && argc != 6) || !dir || strncmp(dir, prefix, sizeof(prefix)-1) || getenv("WAYLAND_SOCKET")) return 1;
+    if ((argc < 5 || argc > 7) || !dir || strncmp(dir, prefix, sizeof(prefix)-1) || getenv("WAYLAND_SOCKET")) return 1;
     struct wl_display *d = wl_display_connect("streak-test");
     if (!d) return 1;
     static const struct wl_registry_listener registry = {bind_input, removed};
@@ -27,14 +27,16 @@ int main(int argc, char **argv) {
     if (wl_display_roundtrip(d) < 0 || !input) return 1;
     org_kde_kwin_fake_input_authenticate(input, "Anki Streak test", "Drag the widget on a private virtual output");
     int x = atoi(argv[1]), y = atoi(argv[2]), dx = atoi(argv[3]), dy = atoi(argv[4]);
-    int repeat = argc == 6;
+    int repeat = argc == 7;
+    int nudge = repeat && !strcmp(argv[5], "--nudge");
+    int timeout = argc == 6 && !strcmp(argv[5], "--timeout");
     // A replacement fake pointer can enter with the previous device's
     // last local position. Move explicitly before starting a new gesture.
-    if (repeat) {
+    if (repeat || timeout) {
         org_kde_kwin_fake_input_pointer_motion_absolute(input, wl_fixed_from_int(x + 1), wl_fixed_from_int(y + 1));
         if (wl_display_roundtrip(d) < 0) return 1;
     }
-    for (int i = 0; i <= (repeat ? 0 : 32); ++i) {
+    for (int i = 0; i <= (repeat || timeout ? 0 : 32); ++i) {
         org_kde_kwin_fake_input_pointer_motion_absolute(input, wl_fixed_from_int(x + dx*i/32), wl_fixed_from_int(y + dy*i/32));
         if (wl_display_roundtrip(d) < 0) return 1;
         if (!i) {
@@ -46,18 +48,30 @@ int main(int argc, char **argv) {
         usleep(3000);
     }
     if (repeat) {
-        // Release over the new top-left corner, then grab it again with
-        // no intervening motion. The resize can still be in the GPU queue.
-        int gap = atoi(argv[5]);
+        // A motion between release and the next press may have been
+        // delivered before the layer reached its new position.
+        int gap = atoi(argv[6]);
         if (gap < 0 || gap > 100) return 1;
         org_kde_kwin_fake_input_pointer_motion_absolute(input, wl_fixed_from_int(x + dx), wl_fixed_from_int(y + dy));
         org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+        if (nudge)
+            org_kde_kwin_fake_input_pointer_motion_absolute(input, wl_fixed_from_int(x + dx + 1), wl_fixed_from_int(y + dy + 1));
         if (gap) {
             if (wl_display_roundtrip(d) < 0) return 1;
             usleep(1000 * gap);
         }
         org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
-        org_kde_kwin_fake_input_pointer_motion_absolute(input, wl_fixed_from_int(x + dx - 10), wl_fixed_from_int(y + dy - 10));
+        org_kde_kwin_fake_input_pointer_motion_absolute(input, wl_fixed_from_int(x + dx + nudge - 10), wl_fixed_from_int(y + dy + nudge - 10));
+        if (wl_display_roundtrip(d) < 0) return 1;
+    }
+    if (timeout) {
+        usleep(60000);
+        FILE *arm = fopen("skip-frame", "wx");
+        if (!arm || fclose(arm)) return 1;
+        org_kde_kwin_fake_input_pointer_motion_absolute(input, wl_fixed_from_int(x + dx), wl_fixed_from_int(y + dy));
+        if (wl_display_roundtrip(d) < 0) return 1;
+        usleep(120000);
+        org_kde_kwin_fake_input_pointer_motion_absolute(input, wl_fixed_from_int(x + dx + 10), wl_fixed_from_int(y + dy + 10));
         if (wl_display_roundtrip(d) < 0) return 1;
     }
     // Hold the button while the test captures the in-flight surface.
@@ -66,6 +80,10 @@ int main(int argc, char **argv) {
     if (getchar() == EOF) return 1;
     org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
     if (wl_display_roundtrip(d) < 0) return 1;
+    // Keep the virtual pointer over the widget for the second capture.
+    puts("released");
+    fflush(stdout);
+    if (getchar() == EOF) return 1;
     org_kde_kwin_fake_input_destroy(input);
     wl_registry_destroy(globals);
     wl_display_disconnect(d);

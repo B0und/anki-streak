@@ -105,7 +105,7 @@ fn sign_in(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         }
         if agent {
             press(mut v, p, "friends", tr(s, "Open Friends", "Открыть «Друзья»"), .Go(.Friends), .Quiet, .Some(.Friends))
-        } else if leaders && !friends_in_toolbar(mut v, s, p, frame_for(s, v.width(), v.height())) {
+        } else if leaders && frame_for(s, v.width(), v.height()).rail > 0.0 {
             press(mut v, p, "invites", tr(s, "Friends and invitations", "Друзья и приглашения"), .Go(.Friends), .Quiet, .Some(.Mail))
         }
     }

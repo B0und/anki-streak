@@ -39,7 +39,10 @@ const { values } = parseArgs({
   },
 })
 // These controls were introduced after the comparison revision.
-if (!values.baseline && !values.compare) screens.push("friends-manage", "friends-account", "widget-inspect", "widget-inspect-tall", "friends-refresh", "friends-clearing")
+if (!values.baseline && !values.compare) {
+  screens.push("friends-manage", "friends-account", "friends-settings", "friends-refresh", "friends-clearing",
+    "widget-inspect", "widget-inspect-tall")
+}
 if (values.help) {
   console.log(`bun tools/gallery.ts [--baseline] [--out NAME] [--pages NAME,NAME | all]
   [--sizes 830,390,1440,320 | WIDTHxHEIGHT] [--language en | ru]

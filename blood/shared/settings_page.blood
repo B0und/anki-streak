@@ -32,7 +32,9 @@ priv fn connection_summary(s: Model) -> str {
 }
 
 priv fn setting_link(mut v: ui.View<Msg>, s: Model, p: Theme, dest: Page, glyph: Icon, tone: u32, summary: str, divider: bool) {
-    let title = page_title(s, dest)
+    let title = if dest is .Friends && frame_for(s, v.width(), v.height()).rail <= 0.0 {
+        tr(s, "Friends account", "Аккаунт в «Друзьях»")
+    } else { page_title(s, dest) }
     let id = page_id(dest)
     let style = row_style(mut v, p)
     v.row_ix(id, ui.Box { style, min_h: p.hit, gap: 12.0, align: .Center, pad: ui.Insets.xy(p.inset, 12.0) }) { mut v =>
@@ -269,6 +271,14 @@ fn sync_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             }
         }
         v.col("preferences", box) { mut v =>
+            if p.touch && (s.status is .Missing || s.status is .Unsupported || s.status is .Permission) {
+                // Keep the user's choice editable without implying an active
+                // connection or asking for an unrelated service permission.
+                heading(mut v, "paused", tr(s, "Refresh unavailable", "Обновление недоступно"), p)
+                let later = tr(s, "Auto-refresh when connected", "Обновлять в фоне, когда будет доступ")
+                toggle(mut v, p, "automatic", later, s.prefs.automatic, .Set(.Automatic))
+                return
+            }
             let automatic = if inner < 172.0 * p.scale { tr(s, "Automatic refresh", "Обновлять в фоне") }
                 else { tr(s, "Automatic refresh", "Автообновление") }
             toggle(mut v, p, "automatic", automatic, s.prefs.automatic, .Set(.Automatic))
@@ -285,6 +295,9 @@ fn sync_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                     "Оставьте Anki с включённым AnkiConnect открытым, чтобы обновлять статистику."), .Body, p.muted)
             }
         }
+    }
+    if s.platform is .Linux && s.activity.is_none() && !(s.status is .Reading) {
+        anki_connect_help(mut v, s, p, width)
     }
 }
 

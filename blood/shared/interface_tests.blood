@@ -90,8 +90,8 @@ test "failed Wayland pin reports why and rolls back once, retry clears the issue
     }
 }
 
-test "invitation and profile routes retain the originating mobile tab through recreation" {
-    for origin in [Page.Settings, .Leaders] {
+test "invitation and profile routes keep Friends selected and return to their source after recreation" {
+    for origin in [Page.Settings, .Home] {
         for code in [true, false] {
             let s = create(.Android)
             s.friends.social = true
@@ -102,15 +102,15 @@ test "invitation and profile routes retain the originating mobile tab through re
             host_response(mut s, get, r#"{"asOf":1000,"me":{"name":"Alice","sharing":false,"report":null},"friends":[]}"#)
             if code { app_step(mut s, .Social(.UseCode)) } else { app_step(mut s, .Go(.Profile)) }
             assert s.page == if code { Page.Invite } else { Page.Profile }
-            assert current_tab(s, false) == origin && current_tab(s, true) is .Friends
+            assert current_tab(s, false) is .Friends && current_tab(s, true) is .Friends
             let restored = create(.Android)
             restored.friends.social = true
             restored.friends.account = true
             restore_session(mut restored, session(s))
-            assert restored.page == s.page && current_tab(restored, false) == origin
+            assert restored.page == s.page && current_tab(restored, false) is .Friends
             assert restored.friends.receiving == code
             app_step(mut restored, .Back)
-            assert restored.page is .Friends && current_tab(restored, false) == origin
+            assert restored.page is .Friends && current_tab(restored, false) is .Friends
             app_step(mut restored, .Back)
             assert restored.page == origin
         }
@@ -133,6 +133,129 @@ fn semantic_node(scene: ui.Scene<Msg>, title: str, role: ui.engine.Role) -> ui.I
 
 fn spoken_action(scene: ui.Scene<Msg>, title: str) -> ui.Id {
     semantic_node(scene, title, .Button)
+}
+
+test "phone Friends opens Ranking and Back stays within Friends before returning home" {
+    for ru in [true, false] {
+        let s = create(.Android)
+        s.friends.social = true
+        s.ru = ru
+        let scene = ui.Scene.open<Msg>(1024, 320.0, 680.0)
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let friends = spoken_action(scene, page_title(s, .Friends))
+        assert !friends.is_none() && spoken_action(scene, page_title(s, .Leaders)).is_none()
+        scene.input(mut s, .Activate { id: friends })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.page is .Friends && current_tab(s, false) is .Friends
+        let board = spoken_action(scene, page_title(s, .Leaders))
+        assert scene.rect_of(board) is .Some(r) && r.h >= 48.0 && r.y + r.h <= 100.0
+        scene.input(mut s, .Activate { id: board })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.page is .Leaders && current_tab(s, false) is .Friends && current_tab(s, true) is .Leaders
+        let back = spoken_action(scene, tr(s, "Back", "Назад"))
+        assert !back.is_none()
+        scene.input(mut s, .Activate { id: back })
+        assert s.page is .Friends && current_tab(s, false) is .Friends
+        app_step(mut s, .Back)
+        assert s.page is .Home
+    }
+}
+
+test "day details dismiss on an outside tap without exposing a page-sized button" {
+    for platform in [Platform.Android, .Linux] {
+        let s = reviewed(platform)
+        let phone = platform is .Android
+        let width = if phone { 390.0f32 } else { 830.0f32 }
+        let height = if phone { 844.0f32 } else { 635.0f32 }
+        let scene = ui.Scene.open<Msg>(1024, width, height)
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Day(1))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let nodes: Vec<ui.engine.A11yNode> = []
+        let removed: Vec<u64> = []
+        let bytes: Vec<u8> = []
+        let _ = scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
+        for node in nodes {
+            if node.role != ui.engine.Role.Button.raw() { continue }
+            if scene.rect_of(ui.Id { bits: node.id }) is .Some(box) {
+                assert box.w < width || box.h < height
+            }
+        }
+        assert !spoken_action(scene, "Done").is_none()
+        scene.input(mut s, .Key { key: .Tab })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert scene.a11y.node(scene.focused()).is_some()
+        let title = semantic_node(scene, if phone { "Anki Streak" } else { "Today" }, .Heading)
+        let .Some(box) = scene.rect_of(title) else { return std.r#test.fail_msg("Missing Home heading") }
+        let x = box.x + 12.0
+        let y = box.y + box.h * 0.5
+        let down = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), mods: 0, t_ns: 0 }
+        let up = ui.engine.HostEvent { kind: ui.engine.EV_UP, ..down }
+        let .Some(nav) = scene.rect_of(spoken_action(scene, "Settings")) else { return std.r#test.fail_msg("Missing navigation") }
+        let control = ui.engine.HostEvent { a: ((nav.x + nav.w * 0.5) * 16.0).to_i32(), b: ((nav.y + nav.h * 0.5) * 16.0).to_i32(), ..down }
+        day_pointer(mut scene, mut s, control)
+        day_pointer(mut scene, mut s, ui.engine.HostEvent { kind: ui.engine.EV_UP, ..control })
+        assert s.selected_day == .Some(1) && s.outside_press.is_none()
+        for event in [ui.engine.EV_MOVE, ui.engine.EV_SCROLL, ui.engine.EV_BLUR, ui.engine.EV_RESIZE] {
+            day_pointer(mut scene, mut s, down)
+            day_pointer(mut scene, mut s, ui.engine.HostEvent { kind: event, a: down.a + 500, ..down })
+            day_pointer(mut scene, mut s, up)
+            assert s.selected_day == .Some(1)
+        }
+        day_pointer(mut scene, mut s, down)
+        day_pointer(mut scene, mut s, up)
+        assert s.selected_day.is_none() && s.page is .Home
+    }
+}
+
+test "every keyboard stop in the phone overview has an accessible name" {
+    let s = reviewed(.Android, 36, 17, 8)
+    let scene = ui.Scene.open<Msg>(1024, 390.0, 844.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    let first = ui.Id.none()
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    for i in 0..32u64 {
+        scene.input(mut s, .Key { key: .Tab })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let id = scene.focused()
+        let nodes: Vec<ui.engine.A11yNode> = []
+        let removed: Vec<u64> = []
+        let bytes: Vec<u8> = []
+        let _ = scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
+        let named = false
+        for node in nodes { if node.id == id.bits && node.label_len > 0 { named = true } }
+        if !named { return std.r#test.fail_msg("Unlabelled Tab stop $i") }
+        if i == 0 { first = id } else if id == first {
+            assert i >= 5
+            return
+        }
+    }
+    std.r#test.fail_msg("Tab did not cycle back to the first phone control")
+}
+
+test "small Ranking uses one column for scores and keeps the full accessible units and names" {
+    let s = create(.Android)
+    s.friends.social = true
+    s.friends.account = true
+    s.ru = true
+    app_step(mut s, .Go(.Friends))
+    app_step(mut s, .Go(.Leaders))
+    let get = s.friends.id
+    host_response(mut s, get, r#"{"asOf":1000,"me":{"name":"Alice","sharing":false,"report":null},"friends":[{"id":"p1","name":"Анастасия Константинопольская Вишневская","report":{"streak":42,"observedAt":1000}},{"id":"p2","name":"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCD","report":{"streak":7,"observedAt":1000}}]}"#)
+    let scene = ui.Scene.open<Msg>(1024, 320.0, 680.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let a = semantic_node(scene, "42 дня", .Label)
+    let b = semantic_node(scene, "7 дней", .Label)
+    let .Some(first) = scene.rect_of(a) else { return std.r#test.fail_msg("No first score with units") }
+    let .Some(second) = scene.rect_of(b) else { return std.r#test.fail_msg("No next score with units") }
+    assert first.x == second.x && first.w == second.w && first.x > 220.0
+    assert !semantic_node(scene, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCD", .Label).is_none()
 }
 
 test "Friends exposes named management actions on request, and back cancels without sending" {

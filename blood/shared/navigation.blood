@@ -10,7 +10,7 @@ fn page_id(page: Page) -> u64 {
     0
 }
 
-fn top_level(page: Page) -> bool { (page_id(page) < 5 && !(page is .Friends)) || page is .Leaders }
+fn top_level(page: Page) -> bool { page_id(page) < 5 || page is .Leaders }
 
 fn page_title(s: Model, page: Page) -> str {
     match page {
@@ -63,21 +63,24 @@ fn editor_size(mut s: Model, goal: bool) {
 }
 
 fn enter(mut s: Model, to: Page) {
-    if !top_level(to) && (top_level(s.page) || s.page is .Friends) { s.parent = s.page }
+    if !top_level(to) && top_level(s.page) { s.parent = s.page }
     // The wide Settings inspector switches sections in place. Only the
     // interval editor is a child of Celebrations.
     if s.page is .Interval && !(to is .Interval) { s.parent = .Settings }
     if to is .Friends {
-        if !(s.page is .Profile || s.page is .Invite) {
-            s.friends_from_ranking = s.page is .Leaders
+        if !(s.page is .Profile || s.page is .Invite || s.page is .Leaders) {
+            s.friends_from_settings = s.page is .Settings
         }
-        if s.parent is .Friends {
-            s.parent = if s.friends_from_ranking { .Leaders } else { .Settings }
-        }
+        s.parent = if s.friends_from_settings { .Settings } else { .Home }
     }
-    if to is .Interval { s.parent = .Celebrations }
+    if to is .Leaders {
+        if !(s.page is .Friends) { s.friends_from_settings = false }
+        s.parent = if s.page is .Friends || s.platform is .Android { .Friends } else { .Home }
+    }
+    if to is .Interval { s.parent = if s.page is .Progress { .Progress } else { .Celebrations } }
     if to is .Celebrations { s.parent = .Settings }
     if to is .Characters { s.portrait_page = 0 }
+    if to is .Layouts { s.layout_on_open = opening_layouts(s) }
     if !(to is .Friends || to is .Profile) { s.friends.pending = "" }
     let inspecting = (to is .Inspect && s.page is .Widget) || (s.page is .Inspect && to is .Widget)
     if to is .Inspect { s.inspection = Inspection {} }
@@ -123,7 +126,7 @@ fn back(mut s: Model) {
     else if !(s.friends.tools is .None) { s.friends.tools = .None }
     else if s.discard.is_some() { s.discard = .None; s.friends.pending = "" }
     else if s.selected_day.is_some() { s.selected_day = .None }
-    else if !top_level(s.page) {
+    else if !top_level(s.page) || s.page is .Friends || s.page is .Leaders {
         let parent = s.parent
         navigate(mut s, parent)
     }
@@ -256,7 +259,7 @@ struct Session {
     selected: i64
     discard: i64
     profile: Option<ProfileDraft> = .None
-    friends_from_ranking: bool = false
+    friends_from_settings: bool = false
     receiving: bool = false
 }
 
@@ -269,7 +272,7 @@ pub fn session(s: Model) -> str {
     std.json.encode(Session {
         page: page_id(s.page), parent: page_id(s.parent), goal: s.editing, draft: s.draft.clone()
         text: s.editor.value.clone(), anchor: s.editor.selection.anchor, caret: s.editor.selection.caret, medal: s.medal, selected, discard, profile
-        friends_from_ranking: s.friends_from_ranking, receiving: s.page is .Invite && s.friends.receiving
+        friends_from_settings: s.friends_from_settings, receiving: s.page is .Invite && s.friends.receiving
     })
 }
 
@@ -278,7 +281,9 @@ pub fn restore_session(mut s: Model, json: str) {
     if r.page >= PAGES.len() || (r.parent >= 5 && r.parent != 10 && r.parent != page_id(.Celebrations)) || r.goal > 2 { return }
     enter(mut s, PAGES[r.page])
     s.parent = PAGES[r.parent]
-    s.friends_from_ranking = r.friends_from_ranking || (s.page is .Friends && s.parent is .Leaders)
+    s.friends_from_settings = r.friends_from_settings || (s.page is .Friends && s.parent is .Settings)
+    if s.page is .Friends { s.parent = if s.friends_from_settings { .Settings } else { .Home } }
+    if s.page is .Leaders && s.platform is .Android { s.parent = .Friends }
     if s.page is .Invite { s.friends.receiving = r.receiving }
     if s.page is .Profile {
         if !s.friends.account { return enter(mut s, .Friends) }

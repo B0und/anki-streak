@@ -196,6 +196,7 @@ fn social_action(mut s: Model, action: SocialMsg) {
         }
         .Preview => if s.page is .Invite {
             let code = streak.core.invite_code(s.editor.value)
+            s.friends.receiving = true
             lookup_invite(mut s, code, false)
         }
         .Accept => if s.page is .Invite && !s.friends.preview.is_empty() {
@@ -231,7 +232,11 @@ fn service_error(s: Model, op: FriendsOp, status: i64, error: str) -> str {
     if op is .Clear { return tr(s, "Couldn’t remove the saved sign-in.", "Не удалось удалить данные входа.") }
     if op is .SignOut { return tr(s, "Couldn’t sign out. Retry or forget this device.", "Выход не выполнен. Повторите или удалите данные входа.") }
     if op is .Delete { return tr(s, "Account deletion wasn’t confirmed.", "Удаление аккаунта не подтверждено.") }
-    if (status == 404 || status == 409) && (op is .Preview || op is .Accept || op is .Recover) {
+    if status == 409 && (op is .Create || op is .Accept) {
+        return tr(s, "Your profile is missing. Go back to Friends and create a profile.",
+            "Профиля нет. Вернитесь в раздел «Друзья» и создайте профиль.")
+    }
+    if status == 404 && (op is .Preview || op is .Accept || op is .Recover) {
         return tr(s, "This invite is invalid or has expired. Ask your friend for a new link.",
             "Приглашение недействительно или истекло. Попросите друга прислать новую ссылку.")
     }
@@ -280,7 +285,7 @@ fn accept_board(mut s: Model, op: FriendsOp, move board: Board) {
     if (op is .Update && s.page is .Profile) || (!(op is .Board) && s.page is .Invite) {
         // Already have the current board. No extra GET required on return.
         s.page = .Friends
-        s.parent = if s.friends_from_ranking { .Leaders } else { .Settings }
+        s.parent = if s.friends_from_settings { .Settings } else { .Home }
         set_field(mut s, "")
         s.friends.preview = ""
         s.friends.code = ""
@@ -303,7 +308,12 @@ fn social_reply(mut s: Model, data: std.json.Value) {
             let code = s.friends.code.clone()
             return lookup_invite(mut s, code, true)
         }
-        if (status == 404 || status == 409) && (op is .Accept || op is .Recover || op is .Preview) {
+        if status == 409 && op is .Accept && s.page is .Invite {
+            // A missing profile does not invalidate the unredeemed code.
+            s.friends.pending = s.friends.code.clone()
+            s.friends.preview = ""
+            s.friends.receiving = true
+        } else if status == 404 && (op is .Accept || op is .Recover || op is .Preview) {
             s.friends.preview = ""
             s.friends.code = ""
             if s.page is .Invite { s.friends.receiving = true }

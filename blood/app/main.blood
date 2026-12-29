@@ -123,6 +123,7 @@ fn Desktop.poll(mut d: Desktop, wait: u64) -> bool needs { std.sys.Clock, std.sy
     }
     for e in events {
         if e.kind == 0 { break }
+        streak.day_pointer(mut d.main.scene, mut d.model, e)
         if e.kind == ui.engine.EV_BLUR { d.blurred = true }
         if e.kind == ui.engine.EV_FOCUS && d.blurred {
             d.blurred = false

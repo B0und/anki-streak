@@ -114,31 +114,55 @@ priv fn setup_text(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, wide: bo
     }
 }
 
+fn anki_connect_help(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let box = panel(mut v, p)
+    let inner = width - p.inset * 2.0
+    let code = ANKICONNECT_CODE
+    let action = tr(s, "Copy code", "Скопировать код")
+    let code_w = v.measure_text(code, type_style(p, .Title))
+    let copy_w = press_width(mut v, p, action, .Some(.Copy))
+    let inline = inner >= code_w + 12.0 + copy_w
+    v.col("anki-connect-help", box) { mut v =>
+        let title = if s.prefs.profile.is_empty() { tr(s, "Install AnkiConnect", "Установите AnkiConnect") }
+            else { tr(s, "If AnkiConnect is missing", "Если нет AnkiConnect") }
+        heading(mut v, "title", title, p)
+        let instructions = tr(s, "In Anki, open Tools → Add-ons → Get Add-ons. Enter this code, restart Anki, then refresh here.",
+            "В Anki откройте «Инструменты» → «Дополнения» и выберите загрузку дополнений. Введите код, перезапустите Anki и обновите данные здесь.")
+        copy(mut v, p, "steps", instructions, .Body, p.muted)
+        adaptive(mut v, "addon", inline, ui.Box { gap: 12.0, align: if inline { .Center } else { .Start } }) { mut v =>
+            copy(mut v, p, "code", code, .Title, p.text, .Left, .Hug)
+            press(mut v, p, "copy", action, .CopyAddon, .Secondary, .Some(.Copy))
+        }
+    }
+}
+
 priv fn setup_hint(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let settings = tr(s, "Connection settings", "Настройки подключения")
+    if s.platform is .Linux {
+        v.col("help", ui.Box { gap: 8.0 }) { mut v =>
+            anki_connect_help(mut v, s, p, width)
+            press(mut v, p, "settings", settings, .Go(.Sync), .Quiet, .Some(.Settings))
+        }
+        return
+    }
     let android = s.platform is .Android
-    let private = android || s.platform is .Web
     let retry = android && s.status is .Offline
     let title = if retry { tr(s, "Check access", "Проверьте доступ") }
-        else if private { tr(s, "About access", "О доступе к данным") }
-        else { tr(s, "Set up AnkiConnect", "Настройте AnkiConnect") }
+        else { tr(s, "About access", "О доступе к данным") }
     let info = if retry {
         tr(s, "In Android settings, check that Anki Streak has permission to read AnkiDroid data.",
             "В настройках Android проверьте, есть ли у Anki Streak доступ к данным AnkiDroid.")
     } else if android {
         tr(s, "Anki Streak reads study counts without editing your cards. You can track your streak without signing in.",
             "Anki Streak читает статистику и не меняет карты. Следить за серией можно без входа в аккаунт.")
-    } else if s.platform is .Web {
+    } else {
         tr(s, "This connection reads study counts from Anki on this computer.",
             "Данные о занятиях загружаются из Anki на этом компьютере.")
-    } else {
-        tr(s, "In Anki, open Tools → Add-ons and enable AnkiConnect. Restart Anki and keep it open while you refresh.",
-            "В Anki откройте «Инструменты» → «Дополнения» и включите AnkiConnect. Перезапустите Anki и оставьте его открытым на время обновления.")
     }
-    let settings = tr(s, "Connection settings", "Настройки подключения")
     let side = width > 560.0 * p.scale
     adaptive(mut v, "help", side, ui.Box { gap: p.gap, align: if side { .Center } else { .Start } }) { mut v =>
         v.row("note", ui.Box { gap: 12.0, pad: ui.Insets { left: p.inset, right: p.inset } }) { mut v =>
-            icon(mut v, "icon", if private { .Lock } else { .Info }, p.accent, 20.0)
+            icon(mut v, "icon", .Lock, p.accent, 20.0)
             v.decorative()
             v.col("text", ui.Box { gap: 4.0, max_w: 520.0 }) { mut v =>
                 copy(mut v, p, "title", title, .Label, p.text)
@@ -151,11 +175,11 @@ priv fn setup_hint(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
 
 fn connect_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let wide = width >= 600.0 * p.scale
-    let inset = if wide { 32.0f32 } else { p.inset }
+    let inset = if wide && v.height() >= 700.0 { 32.0f32 } else { p.inset }
     let span = width - inset * 2.0
     let recovering = s.status is .Offline && (s.platform is .Android || !s.prefs.profile.is_empty())
     let compact = recovering || p.scale >= 1.5 || v.height() < 620.0
-    let edge = if wide { std.num.min<f32>(span * 0.41, 304.0) }
+    let edge = if wide { std.num.min<f32>(span * 0.41, if v.height() < 700.0 { 212.0 } else { 304.0 }) }
         else if compact { std.num.clamp<f32>(span * 0.43, 96.0, 144.0) }
         else { std.num.clamp<f32>(span * 0.62, 120.0, 216.0) }
     let body = if wide { span - edge - p.gap } else { span }

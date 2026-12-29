@@ -122,7 +122,7 @@ priv fn preview_caption(s: Model, layout: str, bounds: WidgetBounds) -> str {
     if layout == "studyPulse" && bounds.width >= 220.0 {
         let reviews = a.daily_reviewed
         let fresh = a.daily_learned
-        let count = if reviews == 1 { "1 review" } else { "$reviews reviews" }
+        let count = if reviews == 1 { "1 card" } else { "$reviews cards" }
         let adjective = ru_form(fresh, "новая", "новых", "новых")
         let average = tr(s, "Daily average · $count · $fresh new",
             "В среднем · $reviews ${cards_ru(reviews)} · $fresh $adjective")
@@ -217,17 +217,22 @@ priv fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, heigh
         }
     }
     let face = if live != s.flip { Icon.Smile } else { Icon.Frown }
-    let label = tr(s, "Flip preview mood", "Сменить настроение")
+    let label = tr(s, "Flip preview mood", "Сменить настроение только в превью")
     let inspect = tr(s, "Inspect", "Увеличить")
     let open = tr(s, "Inspect widget", "Увеличить виджет")
     let room = width - press_width(mut v, p, inspect, .Some(.Expand)) - 8.0
-    let fit = press_width(mut v, p, label, .Some(face)) <= room
-    let flip = if fit { label.clone() } else { tr(s, "Flip mood", "Настроение") }
-    let glyph: Option<Icon> = if press_width(mut v, p, flip, .Some(face)) <= room { .Some(face) } else { .None }
-    let inline = press_width(mut v, p, flip, glyph) <= room
-    adaptive(mut v, "preview-options", inline, ui.Box { gap: 8.0, justify: .SpaceBetween }) { mut v =>
+    // The mood is temporary. Keep that context even when a label wraps.
+    let short = tr(s, "Flip preview mood", "Настроение в превью")
+    let inline = press_width(mut v, p, tr(s, "Flip preview", "Настроение")) <= room
+    let available = if inline { room } else { width }
+    let flip = if press_width(mut v, p, label) <= available { label.clone() }
+        else if press_width(mut v, p, short) <= available { short }
+        else { tr(s, "Flip preview\nmood", "Настроение\nв превью") }
+    let glyph: Option<Icon> = if press_width(mut v, p, flip, .Some(face)) <= available { .Some(face) } else { .None }
+    adaptive(mut v, "preview-options", inline, ui.Box { gap: 8.0, justify: .SpaceBetween, align: if inline { .Center } else { .Start } }) { mut v =>
         press(mut v, p, "inspect", inspect, .Go(.Inspect), .Secondary, .Some(.Expand), .Hug, true, open)
-        press(mut v, p, "flip", flip, .Flip, .Quiet, glyph, .Hug, true, label)
+        let slot = if inline && press_width(mut v, p, flip) > room { ui.Sizing.Fill } else { ui.Sizing.Hug }
+        press(mut v, p, "flip", flip, .Flip, .Quiet, glyph, slot, true, label)
     }
     if s.activity.is_none() || !(s.status is .Ready || s.status is .Reading) {
         source_status(mut v, s, p)
@@ -353,7 +358,7 @@ priv fn widget_link(mut v: ui.View<Msg>, s: Model, p: Theme, character: bool) {
 }
 
 priv fn desktop_options(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
-    let box = panel(mut v, p, p.inset, 12.0)
+    let box = panel(mut v, p, p.inset, if s.prefs.pinned && v.height() <= 680.0 { 8.0 } else { 12.0 })
     v.col("desktop", box) { mut v =>
         let pin = tr(s, "Show on desktop", "Показать на рабочем столе")
         let hide = tr(s, "Hide", "Скрыть")
@@ -391,13 +396,13 @@ priv fn desktop_options(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         }
         rule(mut v, p, "line")
         let locked = s.prefs.positionLocked
-        toggle(mut v, p, "lock", tr(s, "Lock position", "Закрепить положение"), locked, .Set(.Lock))
+        toggle(mut v, p, "lock", tr(s, "Lock size and position", "Закрепить размер и положение"), locked, .Set(.Lock))
         if locked {
-            copy(mut v, p, "locked", tr(s, "Position and size are locked. Unlock to change either one.",
-                "Положение и размер закреплены. Снимите блокировку, чтобы изменить их."), .Note, p.muted)
+            copy(mut v, p, "locked", tr(s, "Unlock to reset the size or position.",
+                "Для сброса размера или положения снимите блокировку."), .Note, p.muted)
         } else {
-            copy(mut v, p, "move", tr(s, "Drag to move or resize from a corner. Lock to prevent both.",
-                "Перетащите виджет или потяните за угол. Блокировка запретит менять положение и размер."), .Note, p.muted)
+            copy(mut v, p, "move", tr(s, "Drag the widget to move it. Drag a corner to resize it.",
+                "Перетащите виджет в нужное место. Потяните за угол, чтобы изменить размер."), .Note, p.muted)
         }
         let size = tr(s, "Reset size", "Сбросить размер")
         let position = tr(s, "Reset position", "Сбросить позицию")
@@ -475,8 +480,12 @@ priv fn inspection_controls(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32)
 }
 
 priv fn pan_button(mut v: ui.View<Msg>, p: Theme, key: str, name: str, glyph: Icon, move msg: Msg, enabled: bool) {
-    let style = row_style(mut v, p, enabled, p.control)
-    let ink = if enabled { p.accent } else { blend(p.muted, p.background, 0.4) }
+    let style = if enabled { row_style(mut v, p, true, p.control) } else {
+        v.style(ui.Style {
+            bg: .Some(rgb(p.soft)), border: .Some(rgb(p.line)), border_w: 1.0, radius: p.control
+        })
+    }
+    let ink = if enabled { p.accent } else { blend(p.muted, p.background, 0.24) }
     v.row(key, ui.Box { style, w: .Fixed(p.hit), h: .Fixed(p.hit), align: .Center, justify: .Center }) { mut v =>
         icon(mut v, "arrow", glyph, ink, 20.0)
         v.decorative()
@@ -486,8 +495,8 @@ priv fn pan_button(mut v: ui.View<Msg>, p: Theme, key: str, name: str, glyph: Ic
     if enabled { v.describe_click_label(name) } else { v.describe(ui.DISABLED, "") }
 }
 
-// Physical controls cover the same range as dragging. An overview shows
-// which part of the full artwork is visible, including two-axis panning.
+// Keep all four directions together for two-axis panning. A long
+// horizontal track only appears when it represents the full motion.
 priv fn inspection_pan(mut v: ui.View<Msg>, s: Model, p: Theme, view: Inspection, width: f32, w: f32, h: f32, dx: f32, dy: f32) {
     let horizontal = dx > 0.5
     let vertical = dy > 0.5
@@ -495,37 +504,32 @@ priv fn inspection_pan(mut v: ui.View<Msg>, s: Model, p: Theme, view: Inspection
     let down = if vertical { (h - dy) * 0.8 / dy } else { 0.0f32 }
     let count = if horizontal && vertical { 4.0f32 } else { 2.0f32 }
     let room = width - count * (p.hit + 8.0)
-    v.row("pan", ui.Box { gap: if room > 32.0 { 8.0 } else { 4.0 }, align: .Center, justify: .Center }) { mut v =>
+    let hint = if p.touch { tr(s, "Drag to pan", "Двигайте пальцем") }
+        else { tr(s, "Drag the preview or use the arrows", "Двигайте превью мышью или стрелками") }
+    let show = v.measure_text(hint, type_style(p, .Note)) <= room
+    v.row("pan", ui.Box { gap: if room > 0.0 { 8.0 } else { 4.0 }, align: .Center, justify: .Center }) { mut v =>
+        if vertical && show { copy(mut v, p, "hint", hint, .Note, p.muted) }
         if horizontal {
             pan_button(mut v, p, "left", tr(s, "Pan left", "Сдвинуть влево"), .Prev, move_view(view, view.x - across, view.y), view.x > 0.0)
+            if !vertical {
+                let track = std.num.min(240.0, room)
+                let thumb = std.num.max(8.0, track * (w - dx) / w)
+                let style = surface(mut v, blend(p.background, p.accent, 0.15), 2.0)
+                let marker = surface(mut v, p.accent, 2.0)
+                let pad = ui.Insets { left: (track - thumb) * view.x }
+                v.col("guide", ui.Box { gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+                    if show { copy(mut v, p, "hint", hint, .Note, p.muted, .Center) }
+                    v.col("track", ui.Box { w: .Fixed(track), h: .Fixed(4.0), style, pad }) { mut v =>
+                        v.rect("view", ui.Box { w: .Fixed(thumb), h: .Fixed(4.0), style: marker })
+                    }
+                    v.decorative()
+                }
+            }
+            pan_button(mut v, p, "right", tr(s, "Pan right", "Сдвинуть вправо"), .Next, move_view(view, view.x + across, view.y), view.x < 1.0)
         }
         if vertical {
             pan_button(mut v, p, "up", tr(s, "Pan up", "Сдвинуть вверх"), .Up, move_view(view, view.x, view.y - down), view.y > 0.0)
-        }
-        if room > 32.0 {
-            let hint = if p.touch { tr(s, "Drag to pan", "Двигайте пальцем") }
-                else { tr(s, "Drag or use the arrow keys", "Перетаскивайте мышью или используйте стрелки") }
-            let show = v.measure_text(hint, type_style(p, .Note)) <= room && !vertical
-            let map_w = if show { std.num.min(240.0, room) } else { std.num.min(88.0, room) }
-            let map_h = if show { 4.0f32 } else { std.num.clamp<f32>(map_w * h / w, 20.0, 36.0) }
-            let child_w = std.num.max(8.0, map_w * (w - dx) / w)
-            let child_h = std.num.max(4.0, map_h * (h - dy) / h)
-            let style = surface(mut v, blend(p.background, p.accent, 0.15), if show { 2.0 } else { 4.0 })
-            let marker = surface(mut v, p.accent, 2.0)
-            let pad = ui.Insets { left: (map_w - child_w) * view.x, top: (map_h - child_h) * view.y }
-            v.col("guide", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                if show { copy(mut v, p, "hint", hint, .Note, p.muted, .Center) }
-                v.col("area", ui.Box { w: .Fixed(map_w), h: .Fixed(map_h), style, pad }) { mut v =>
-                    v.rect("view", ui.Box { w: .Fixed(child_w), h: .Fixed(child_h), style: marker })
-                }
-                v.decorative()
-            }
-        }
-        if vertical {
             pan_button(mut v, p, "down", tr(s, "Pan down", "Сдвинуть вниз"), .Down, move_view(view, view.x, view.y + down), view.y < 1.0)
-        }
-        if horizontal {
-            pan_button(mut v, p, "right", tr(s, "Pan right", "Сдвинуть вправо"), .Next, move_view(view, view.x + across, view.y), view.x < 1.0)
         }
     }
 }
@@ -534,7 +538,9 @@ priv fn inspection_stage(mut v: ui.View<Msg>, s: Model, p: Theme, bounds: Widget
     let inner_w = width - 24.0
     // A compact 118 dp launcher cell fits at 2× even in a short landscape
     // window when the art runs all the way to the viewport's top and bottom.
-    let inset_y = if height <= 236.0 { 0.0f32 } else if height <= 260.0 { 4.0f32 } else { 12.0f32 }
+    let inset = if height <= 236.0 { 0.0f32 } else if height <= 260.0 { 4.0f32 } else { 12.0f32 }
+    let spare = height - bounds.height * s.inspection.zoom.to_f32()
+    let inset_y = if spare < 0.0 { inset } else { std.num.min(inset, spare * 0.5) }
     let inner_h = height - inset_y * 2.0
     let fit = std.num.min(inner_w / bounds.width, inner_h / bounds.height)
     let view = s.inspection
@@ -612,7 +618,7 @@ fn widget_inspector(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let controls = if side { 288.0f32 } else { std.num.min(width, 360.0 * p.scale) }
     let paper = if side { width - p.gap - controls } else { width }
     let space = frame.height - frame.header - if frame.tabs { 68.0f32 } else { 0.0f32 }
-    let room = if side { space - 64.0 } else { space - 232.0 }
+    let room = if side { space - 64.0 } else if !p.touch && width >= controls + 264.0 * p.scale { space - 204.0 } else { space - 232.0 }
     let height = std.num.clamp<f32>(std.num.min(room, bounds.height * 2.0 + 40.0), 180.0, 520.0)
     let name = for i in 0..LAYOUTS.len() {
         if selected == LAYOUTS[i] { break layout_name(s, i) }
@@ -726,6 +732,18 @@ priv fn layout_detail(s: Model, i: u64) -> str {
     }
 }
 
+// Start on the chosen designs in both size classes. Keep that order
+// through the visit so a selection never moves a tile under the pointer.
+fn opening_layouts(s: Model) -> (u64, u64) {
+    let compact = 0u64
+    let tall = 0u64
+    for i in 0..LAYOUTS.len() {
+        if LAYOUTS[i] == s.prefs.compactLayout { compact = i }
+        if LAYOUTS[i] == s.prefs.tallLayout && valid_layout(LAYOUTS[i], true) { tall = i }
+    }
+    (compact, tall)
+}
+
 fn layout_picker(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let bounds = selected_bounds(s, candidates(s))
     let selected = if s.prefs.tall { s.prefs.tallLayout } else { s.prefs.compactLayout }
@@ -735,11 +753,14 @@ fn layout_picker(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let inner = (width + gap) / columns.to_f32() - gap - 24.0
     let scale = std.num.min<f32>(inner / bounds.width, 224.0 / bounds.height)
     let count = if s.prefs.tall { 4u64 } else { 5u64 }
+    let (compact, tall) = s.layout_on_open
+    let first = if s.prefs.tall { tall } else { compact }
     let tracks = gallery_tracks(columns)
     let tabs = std.num.min<f32>(width, 360.0 * p.scale)
     v.col("class", ui.Box { max_w: tabs }) { mut v => size_tabs(mut v, s, p, tabs) }
     v.grid("layouts", ui.Box { gap }, tracks) { mut v =>
-        for i in 0..count {
+        for slot in 0..count {
+            let i = if slot == 0 { first } else if slot <= first { slot - 1 } else { slot }
             let name = layout_name(s, i)
             let active = LAYOUTS[i] == selected
             let tile = picker_box(mut v, p, active)

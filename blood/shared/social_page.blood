@@ -30,9 +30,12 @@ fn profile_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         }
         let title = if creating { tr(s, "Create profile", "Создать профиль") } else { tr(s, "Save profile", "Сохранить профиль") }
         let cancel = tr(s, "Cancel", "Отмена")
-        let row = press_width(mut v, p, title) + press_width(mut v, p, cancel) + p.inset * 2.0 + 8.0 <= width
+        let room = width - p.inset * 2.0 - press_width(mut v, p, cancel) - 8.0
+        let caption = if press_width(mut v, p, title) <= room { title }
+            else if creating { tr(s, "Create", "Создать") } else { tr(s, "Save", "Сохранить") }
+        let row = press_width(mut v, p, caption) <= room
         adaptive(mut v, "actions", row, ui.Box { gap: 8.0 }) { mut v =>
-            press(mut v, p, "save", title, .Social(.Save), .Primary, .None, .Hug, idle)
+            press(mut v, p, "save", caption, .Social(.Save), .Primary, .None, .Hug, idle, title)
             press(mut v, p, "cancel", cancel, .Back, .Quiet, .None, .Hug, idle)
         }
     }
@@ -82,8 +85,13 @@ priv fn send_invite(mut v: ui.View<Msg>, s: Model, p: Theme, wide: bool, width: 
     v.col("send", ui.Box { style, pad: ui.Insets.all(p.inset), gap: 12.0 }) { mut v =>
         if wide { spot(mut v, s, p, .Invitation, 104.0) }
         heading(mut v, "title", tr(s, "Invite link", "Ссылка для друга"), p)
-        copy(mut v, p, "hint", tr(s, "Each link works once and expires in 24 hours.",
-            "Ссылка действует 24 часа. Ей можно воспользоваться один раз."), .Body, p.muted)
+        let hint = if fresh {
+            tr(s, "Each link works once and expires in 24 hours.", "Ссылка действует 24 часа. Ей можно воспользоваться один раз.")
+        } else {
+            tr(s, "Each link works once for 24 hours. Creating a new one won’t cancel earlier links.",
+                "Ссылка работает один раз в течение 24 часов. Новая ссылка не отменяет предыдущие.")
+        }
+        copy(mut v, p, "hint", hint, .Body, p.muted)
         if !fresh {
             let android = s.platform is .Android
             let share = if android { tr(s, "Share invite link", "Поделиться ссылкой") }
@@ -92,8 +100,11 @@ priv fn send_invite(mut v: ui.View<Msg>, s: Model, p: Theme, wide: bool, width: 
             let row = v.measure_text(s.friends.created, type_style(p, .Label)) + 8.0 +
                 press_width(mut v, p, code, .Some(.Copy)) <= width - p.inset * 2.0
             adaptive(mut v, "generated", row, ui.Box { align: if row { .Center } else { .Start }, gap: 4.0 }) { mut v =>
-                copy(mut v, p, "code", s.friends.created, .Label, p.text)
-                v.describe_live_polite()
+                v.col("value", ui.Box { gap: 4.0 }) { mut v =>
+                    copy(mut v, p, "label", tr(s, "Invite code", "Код приглашения"), .Note, p.muted)
+                    copy(mut v, p, "code", s.friends.created, .Label, p.text)
+                    v.describe_live_polite()
+                }
                 press(mut v, p, "copy", code, .Social(.CopyCode), .Secondary, .Some(.Copy), .Hug, ready)
             }
             press(mut v, p, "share", share, .Social(.Share), .Primary, .Some(if android { .External } else { .Copy }), .Hug, ready)

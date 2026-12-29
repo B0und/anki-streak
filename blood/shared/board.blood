@@ -24,6 +24,21 @@ priv fn name_width(mut v: ui.View<Msg>, p: Theme, name: str, role: TypeRole = .L
     std.f32.ceil(longest) + 2.0
 }
 
+// Balance a single long identifier over its natural number of lines.
+// The original string, including all Unicode graphemes, stays intact.
+priv fn person_label(mut v: ui.View<Msg>, p: Theme, name: str, room: f32) {
+    let sizing = ui.Sizing.Fill
+    if room > 0.0 && !name.contains(" ") {
+        let advance = name_width(mut v, p, name)
+        if advance > room {
+            let lines = std.f32.ceil(advance / room)
+            let ideal = std.f32.ceil(advance / lines + type_size(p, .Label) * 0.8)
+            sizing = .Fixed(std.num.min(room, ideal))
+        }
+    }
+    copy(mut v, p, "name", name, .Label, p.text, .Left, sizing)
+}
+
 priv fn profile_summary(mut v: ui.View<Msg>, s: Model, p: Theme, me: Profile, width: f32, now: i64) {
     let shared = me.sharing && !s.prefs.profile.is_empty() && s.prefs.sharedProfile == s.prefs.profile
     let status = if shared { tr(s, "Sharing the streak for ${s.prefs.profile}", "Передаётся серия для ${s.prefs.profile}") }
@@ -89,7 +104,8 @@ priv fn friend_row(mut v: ui.View<Msg>, s: Model, p: Theme, member: Member, inde
         v.row("identity", ui.Box { gap: 12.0, align: .Center }) { mut v =>
             if photo { monogram(mut v, p, member.name, false) }
             v.col("summary", ui.Box { gap: 4.0 }) { mut v =>
-                copy(mut v, p, "name", member.name, .Label, p.text)
+                let room = if photo { inner - 48.0 } else if inline { inner - action } else { inner }
+                person_label(mut v, p, member.name, room)
                 let detail = if member.report is .Some(r) {
                     let days = day_count(s, r.streak)
                     if now - r.observedAt >= STALE_SCORE_MS { tr(s, "$days · Older result", "$days · Старые данные") }
@@ -162,22 +178,51 @@ fn friends_page(mut v: ui.View<Msg>, s: Model, p: Theme, board: Board, width: f3
     if !split { account_actions(mut v, s, p, width) }
 }
 
-priv fn score_row(mut v: ui.View<Msg>, s: Model, p: Theme, score: Ranking, index: u64, width: f32) {
+@derive(Copy)
+struct RankingColumns {
+    position: f32
+    result: f32
+    name: f32
+    inset: f32
+    gap: f32
+    brief: bool
+}
+
+priv fn ranking_columns(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) -> RankingColumns {
+    let brief = width < 350.0 * p.scale
+    let gap = if brief { 8.0f32 } else { 12.0f32 }
+    let inset = if brief { 12.0f32 } else { p.inset }
+    let position = if brief { 20.0f32 } else { 32.0f32 }
+    let days = tr(s, "Days", "Дней")
+    let result = v.measure_text(days, type_style(p, .Note))
+    for row in s.friends.rankings {
+        let rank = if row.rank > 0 { "${row.rank}" } else { "—" }
+        position = std.num.max(position, std.f32.ceil(v.measure_text(rank, type_style(p, .Title))))
+        let value = if brief { "${row.streak}" } else { day_count(s, row.streak) }
+        result = std.num.max(result, v.measure_text(value, type_style(p, .Label)))
+    }
+    result = std.f32.ceil(result) + 2.0
+    let name = width - 2.0 * (inset + gap) - position - result
+    RankingColumns { position, result, name, inset, gap, brief }
+}
+
+priv fn score_row(mut v: ui.View<Msg>, s: Model, p: Theme, score: Ranking, index: u64, cols: RankingColumns) {
     let bg = surface(mut v, if score.me { p.subtle } else { p.surface })
     let ink = if score.rank > 0 { p.accent } else { p.muted }
     let rank = if score.rank > 0 { "${score.rank}" } else { "—" }
     let name = if score.me { tr(s, "You", "Вы") } else { score.name.clone() }
     let days = day_count(s, score.streak)
-    let position = std.num.max<f32>(32.0, v.measure_text(rank, type_style(p, .Title)))
-    let room = width - p.inset * 2.0 - position - 12.0
-    let need = std.num.max<f32>(72.0 * p.scale, name_width(mut v, p, name))
-    let row = v.measure_text(days, type_style(p, .Label)) + need + 12.0 <= room
-    v.row_ix(index, ui.Box { style: bg, align: .Center, min_h: 60.0, gap: 12.0, pad: ui.Insets.xy(p.inset, 12.0) }) { mut v =>
-        copy(mut v, p, "rank", rank, .Title, ink, .Center, .Fixed(position))
-        adaptive(mut v, "result", row, ui.Box { gap: if row { 12.0 } else { 4.0 } }) { mut v =>
-            copy(mut v, p, "name", name, .Label, p.text)
+    let row = cols.name >= 64.0 * p.scale || score.section is .Missing
+    v.row_ix(index, ui.Box { style: bg, align: .Center, min_h: 60.0, gap: cols.gap, pad: ui.Insets.xy(cols.inset, 12.0) }) { mut v =>
+        copy(mut v, p, "rank", rank, .Title, ink, .Center, .Fixed(cols.position))
+        adaptive(mut v, "result", row, ui.Box { align: if row { .Center } else { .Start }, gap: if row { cols.gap } else { 4.0 } }) { mut v =>
+            v.col("person", ui.Box {}) { mut v =>
+                person_label(mut v, p, name, if row { cols.name } else { cols.name + cols.result + cols.gap })
+            }
             if !(score.section is .Missing) {
-                copy(mut v, p, "score", days, .Label, ink, .Right, if row { .Hug } else { .Fill })
+                let value = if cols.brief && row { "${score.streak}" } else { days }
+                copy(mut v, p, "score", value, .Label, ink, .Right, if row { .Fixed(cols.result) } else { .Fill })
+                if cols.brief && row { v.describe_label(days) }
             }
         }
     }
@@ -203,13 +248,23 @@ fn ranking_page(mut v: ui.View<Msg>, s: Model, p: Theme, board: Board, width: f3
             if side { spot(mut v, s, p, .Trophy, 136.0) }
             heading(mut v, "title", tr(s, "Friends’ streaks", "Серии друзей"), p)
             copy(mut v, p, "caption", desc, .Note, p.muted)
-            if !friends_in_toolbar(mut v, s, p, frame_for(s, v.width(), v.height())) {
+            if frame_for(s, v.width(), v.height()).rail > 0.0 {
                 press(mut v, p, "friends", add, .Go(.Friends), .Primary, .Some(.Friends))
             }
         }
         let table = group_box(mut v, p)
         let span = if side { width - p.gap - aside } else { width }
+        let cols = ranking_columns(mut v, s, p, span)
         v.col("scores", table) { mut v =>
+            if cols.brief && cols.name >= 64.0 * p.scale {
+                v.row("headers", ui.Box { pad: ui.Insets.xy(cols.inset, 8.0), gap: cols.gap }) { mut v =>
+                    copy(mut v, p, "rank", "#", .Note, p.muted, .Center, .Fixed(cols.position))
+                    v.describe_label(tr(s, "Place", "Место"))
+                    copy(mut v, p, "person", tr(s, "Name", "Имя"), .Note, p.muted)
+                    copy(mut v, p, "days", tr(s, "Days", "Дней"), .Note, p.muted, .Right, .Fixed(cols.result))
+                }
+                rule(mut v, p, "after-headings", cols.inset)
+            }
             let previous = Section.Current
             for i in 0..s.friends.rankings.len() {
                 let score = s.friends.rankings[i]
@@ -223,7 +278,7 @@ fn ranking_page(mut v: ui.View<Msg>, s: Model, p: Theme, board: Board, width: f3
                     }
                     previous = score.section
                 } else if i > 0 { rule(mut v, p, "rule-$i", p.inset) }
-                score_row(mut v, s, p, score, i, span)
+                score_row(mut v, s, p, score, i, cols)
             }
         }
     }

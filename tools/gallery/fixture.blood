@@ -253,7 +253,9 @@ pub fn gallery_fixture(mut scene: ui.Scene<Msg>, mut s: Model, name: str, start:
         return true
     }
     if name == "home" || name == "empty" || name == "morning" || name == "complete" || name == "award-notice" { return true }
-    if s.platform is .Android { ui.dispatch(mut scene, mut s, .Go(.Settings)) }
+    if s.platform is .Android && (name.starts_with("agent") || name == "friends-settings") {
+        ui.dispatch(mut scene, mut s, .Go(.Settings))
+    }
     if name.starts_with("agent") { return gallery_agent(mut scene, mut s, name) }
     if name.starts_with("friends") || name.starts_with("leaders") || name.starts_with("auth") || name.starts_with("invite")
         || name.starts_with("profile") || name == "new-profile" || name == "remove" || name == "delete" {

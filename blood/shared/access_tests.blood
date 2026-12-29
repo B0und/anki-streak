@@ -85,7 +85,7 @@ test "copying an invite code sends the code alone and an expired preview can be 
         assert s.friends.preview == "Bob"
         app_step(mut s, .Social(.Accept))
         let accept = s.friends.id
-        host_response(mut s, accept, "", 409)
+        host_response(mut s, accept, "", 404)
         assert s.friends.preview.is_empty() && s.friends.code.is_empty() && s.friends.receiving
         assert s.friends.failure.contains("new link")
         app_step(mut s, .Social(.Accept))
@@ -131,6 +131,29 @@ test "only the issuer of the current invite can be shown and explicitly accepted
             }
         }
     }
+}
+
+test "a missing profile keeps an unused invitation for the profile setup path" {
+    let s = signed_in(.Android)
+    app_step(mut s, .Social(.UseCode))
+    app_step(mut s, .Text(CODE))
+    app_step(mut s, .Submit)
+    let lookup = s.friends.id
+    host_response(mut s, lookup, BOB)
+    app_step(mut s, .Social(.Accept))
+    let accept = s.friends.id
+    host_response(mut s, accept, "", 409)
+    assert s.friends.pending == CODE && s.friends.failure.contains("profile")
+    app_step(mut s, .Back)
+    let refresh = s.friends.id
+    host_response(mut s, refresh, r#"{"asOf":1000,"me":null,"friends":[]}"#)
+    assert s.friends.pending == CODE && s.page is .Friends && s.friends.op is .Idle
+    app_step(mut s, .Go(.Profile))
+    app_step(mut s, .Text("Alice"))
+    app_step(mut s, .Submit)
+    let save = s.friends.id
+    host_response(mut s, save, ALICE)
+    assert s.page is .Invite && s.friends.op is .Preview && s.friends.code == CODE
 }
 
 test "a second invite arriving during lookup reaches its own preview" {

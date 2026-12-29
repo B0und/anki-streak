@@ -4,7 +4,7 @@ fn goal_summary(s: Model, values: Goals) -> str {
     let reviews = values.reviews
     let fresh = values.new_cards
     let count = if reviews == "1" { "1 review" } else { "$reviews reviews" }
-    tr(s, "$count · $fresh new", "Повторения $reviews · Новые $fresh")
+    tr(s, "$count · $fresh new", "Всего $reviews · Новые $fresh")
 }
 
 priv fn goal_input(mut v: ui.View<Msg>, s: Model, p: Theme, id: u64, valid: bool) {
@@ -41,7 +41,10 @@ priv fn goal_input(mut v: ui.View<Msg>, s: Model, p: Theme, id: u64, valid: bool
 
 priv fn goal_card(mut v: ui.View<Msg>, s: Model, p: Theme, id: u64, width: f32, short: bool) {
     let box = panel(mut v, p, p.inset, if p.touch { 8.0 } else { 12.0 })
-    if short { box.pad = ui.Insets { left: p.inset, right: p.inset, top: 12.0, bottom: 8.0 } }
+    if short {
+        box.pad = ui.Insets { left: p.inset, right: p.inset, top: 12.0, bottom: 8.0 }
+        if id != 2 { box.gap = 4.0 }
+    }
     let valid = streak.core.valid_goal(goal_value(s.draft, id))
     let name = if id == 2 { tr(s, "Streak interval in days", "Интервал серии в днях") } else { goal_name(s, id) }
     let glyph: Icon = if id == 2 { .Fire } else if id == 0 { .Book } else { .Layers }
@@ -143,11 +146,10 @@ priv fn discard_goals(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     }
 }
 
-priv fn goal_actions(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, enabled: bool, reset_above: bool) {
+priv fn goal_actions(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, enabled: bool, reset: str, reset_above: bool) {
     let save = if s.page is .Interval { tr(s, "Save interval", "Сохранить интервал") }
         else { tr(s, "Save goals", "Сохранить цели") }
     let cancel = tr(s, "Cancel", "Отмена")
-    let reset = tr(s, "Defaults", "По умолчанию")
     let pair = press_width(mut v, p, cancel) + press_width(mut v, p, save) + 8.0
     let together = reset_above || pair + 8.0 + press_width(mut v, p, reset) <= width
     adaptive(mut v, "actions", together, ui.Box { gap: 8.0 }) { mut v =>
@@ -172,11 +174,11 @@ fn goal_editor(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         && streak.core.valid_goal(s.draft.streak).is_some()
     let wide = width >= 2.0 * (248.0 * p.scale + 2.0 * p.inset) + p.gap
     let span = if wide { (width - p.gap) * 0.5 } else { width }
-    // On short phones put Defaults alongside the live summary to keep the
+    // On short phones put Defaults alongside the counting guide to keep the
     // main actions above navigation without reducing any 48 dp touch target.
     let short = p.touch && v.height() <= if wide { 480.0 } else { 736.0 }
     let gap = if short { if wide { 12.0f32 } else { 8.0f32 } } else { p.gap }
-    let reset = tr(s, "Defaults", "По умолчанию")
+    let reset = tr(s, "Defaults", "Сбросить")
     let reset_above = short && !wide && s.page is .Goals && press_width(mut v, p, reset) + 128.0 * p.scale + 8.0 <= width
     v.col("form", ui.Box { gap }) { mut v =>
         if s.page is .Interval {
@@ -185,11 +187,9 @@ fn goal_editor(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                 interval_example(mut v, s, p, span)
             }
         } else {
-            let summary = if valid && (dirty || p.touch) { goal_summary(s, s.draft) } else {
-                tr(s, "Set daily targets for reviews and new cards.", "Задайте цели на день.")
-            }
             v.row("summary", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                copy(mut v, p, "hint", summary, .Body, p.muted)
+                if short || !valid { copy(mut v, p, "hint", card_counting(s), .Note, p.muted) }
+                else { copy(mut v, p, "hint", goal_summary(s, s.draft), .Body, p.muted) }
                 if reset_above { press(mut v, p, "reset", reset, .Defaults, .Quiet) }
             }
             adaptive(mut v, "targets", wide, ui.Box { gap: if wide { p.gap } else { gap } }) { mut v =>
@@ -197,6 +197,7 @@ fn goal_editor(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                 goal_card(mut v, s, p, 1, span, short)
             }
         }
-        goal_actions(mut v, s, p, width, dirty && valid, reset_above)
+        if s.page is .Goals && !short && valid { copy(mut v, p, "counting", card_counting(s), .Note, p.muted) }
+        goal_actions(mut v, s, p, width, dirty && valid, reset, reset_above)
     }
 }

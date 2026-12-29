@@ -29,6 +29,7 @@ appId: com.ankistreak.blood.e2e
       ACTION: identity
       SUBJECT: alice
 - assertTrue: ${output.identityOk}
+- tapOn: Friends
 - tapOn: Ranking
 - assertVisible: Sign in with Google
 - runScript:
@@ -196,6 +197,7 @@ appId: com.ankistreak.blood.e2e
 - extendedWaitUntil:
     visible: Cards today
     timeout: 30000
+- tapOn: Friends
 - tapOn: Ranking
 - assertVisible: You
 - assertNotVisible: Bob
@@ -252,6 +254,7 @@ appId: com.ankistreak.blood.e2e
 - extendedWaitUntil:
     visible: Cards today
     timeout: 30000
+- tapOn: Friends
 - tapOn: Ranking
 - assertVisible: Sign in with Google
 

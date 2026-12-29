@@ -55,12 +55,9 @@ fn page_icon(page: Page) -> Icon {
 }
 
 fn current_tab(s: Model, desktop: bool) -> Page {
-    if s.page is .Interval { return .Settings }
+    if s.page is .Interval { return if s.parent is .Progress { .Progress } else { .Settings } }
     if s.page is .Layouts || s.page is .Characters || s.page is .Inspect { return .Widget }
-    if s.page is .Profile || s.page is .Invite || s.page is .Friends {
-        if desktop { return .Friends }
-        return if s.friends_from_ranking { .Leaders } else { .Settings }
-    }
+    if s.page is .Profile || s.page is .Invite || (s.page is .Leaders && !desktop) { return .Friends }
     if s.page is .Agent { return if desktop { .Agent } else { .Settings } }
     if top_level(s.page) { s.page } else { s.parent }
 }
@@ -177,7 +174,7 @@ fn sidebar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
 
 fn bottom_tabs(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let bg = surface(mut v, p.surface)
-    let pages: [Page; 5] = [.Home, .Widget, .Progress, .Leaders, .Settings]
+    let pages: [Page; 5] = [.Home, .Widget, .Progress, .Friends, .Settings]
     // Keep every label as long as all five fit. At increased text sizes
     // reserve the extra space for the selected destination and keep the
     // other four icons at least one touch target wide.
@@ -269,8 +266,9 @@ fn fresh_check(s: Model) -> str {
 }
 
 priv fn toolbar_back(s: Model, side: bool) -> bool {
-    let detail = !(top_level(s.page) || (side && (s.page is .Agent || s.page is .Friends)))
-    detail || !(s.friends.confirm is .None) || s.discard.is_some()
+    let social = !side && (s.page is .Leaders || (s.page is .Friends && s.friends_from_settings))
+    let detail = !(top_level(s.page) || (side && s.page is .Agent))
+    social || detail || !(s.friends.confirm is .None) || s.discard.is_some()
 }
 
 priv fn check_time(mut v: ui.View<Msg>, s: Model, p: Theme, room: f32) {
@@ -298,10 +296,17 @@ priv fn check_time(mut v: ui.View<Msg>, s: Model, p: Theme, room: f32) {
     }
 }
 
-fn friends_in_toolbar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) -> bool {
-    if f.rail > 0.0 || !(s.page is .Leaders) || !s.friends.social { return false }
-    let need = v.measure_text(page_title(s, .Leaders), type_style(p, .Page)) + 8.0 + p.hit
-    f.width >= need + if s.friends.account { p.hit + 8.0 } else { 0.0 }
+priv fn ranking_link(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame, header: bool) {
+    if f.rail > 0.0 || !(s.page is .Friends) || !s.friends.social || !(s.friends.confirm is .None) { return }
+    let back = toolbar_back(s, false)
+    let role = if back { TypeRole.Headline } else { TypeRole.Page }
+    let label = page_title(s, .Leaders)
+    let space = f.width - v.measure_text(page_title(s, .Friends), type_style(p, role)) - 8.0
+    let room = space - if back { p.hit + 8.0 } else { 0.0 } - if s.friends.account { p.hit + 8.0 } else { 0.0 }
+    // At large font sizes let the complete action move into the scroll area.
+    if header != (room >= press_width(mut v, p, label)) { return }
+    let glyph: Option<Icon> = if !header || room >= press_width(mut v, p, label, .Some(.Board)) { .Some(.Board) } else { .None }
+    press(mut v, p, "ranking", label, .Go(.Leaders), .Secondary, glyph)
 }
 
 fn toolbar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
@@ -326,16 +331,7 @@ fn toolbar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
         if s.friends.confirm is .None && !(s.page is .Agent && s.agent.phase is .Approval) {
             v.request_a11y_focus(s.pane)
         }
-        if friends_in_toolbar(mut v, s, p, f) {
-            let label = page_title(s, .Friends)
-            let room = f.width - v.measure_text(title, type_style(p, role)) - 8.0 - if refresh { p.hit + 8.0 } else { 0.0 }
-            if room >= press_width(mut v, p, label) {
-                let glyph: Option<Icon> = if room >= press_width(mut v, p, label, .Some(.Friends)) { .Some(.Friends) } else { .None }
-                press(mut v, p, "friends", label, .Go(.Friends), .Secondary, glyph)
-            } else {
-                icon_button(mut v, p, "friends", label, .Friends, .Go(.Friends))
-            }
-        }
+        ranking_link(mut v, s, p, f, true)
         if refresh {
             let name = tr(s, "Refresh", "Обновить")
             if social {
@@ -389,6 +385,7 @@ fn notices(mut v: ui.View<Msg>, s: Model, p: Theme) {
 
 fn page_content(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
     let width = f.width
+    ranking_link(mut v, s, p, f, false)
     match s.page {
         .Home => home(mut v, s, p, width, f.rail > 0.0)
         .Progress => progress_page(mut v, s, p, width)
@@ -423,6 +420,35 @@ fn shortcuts(mut v: ui.View<Msg>, s: Model) {
     }
 }
 
+@derive(Copy)
+struct DayPress { x: f32, y: f32 }
+
+/// Observe taps in empty space without creating a full-window control.
+/// Blood owns presses on actual controls, wheel gestures and focus order.
+pub fn day_pointer(mut scene: ui.Scene<Msg>, mut s: Model, e: ui.engine.HostEvent) {
+    let .Some(ago) = s.selected_day else { return }
+    if !(s.page is .Home) { return }
+    if e.kind == ui.engine.EV_SCROLL || e.kind == ui.engine.EV_BLUR || e.kind == ui.engine.EV_RESIZE {
+        s.outside_press = .None
+        return
+    }
+    if e.kind != ui.engine.EV_DOWN && e.kind != ui.engine.EV_UP && e.kind != ui.engine.EV_MOVE { return }
+    let x = e.a.to_f32() / 16.0
+    let y = e.b.to_f32() / 16.0
+    let primary = ui.engine.button_from_mods(e.mods) is .Left
+    if e.kind == ui.engine.EV_DOWN {
+        s.outside_press = if primary && scene.pick(.Control, x, y).is_none() { .Some(DayPress { x, y }) } else { .None }
+    } else if s.outside_press is .Some(at) {
+        let dx = x - at.x
+        let dy = y - at.y
+        let dragged = dx * dx + dy * dy > 64.0
+        if dragged || e.kind == ui.engine.EV_UP { s.outside_press = .None }
+        if !dragged && e.kind == ui.engine.EV_UP && primary && scene.pick(.Control, x, y).is_none() {
+            ui.dispatch(mut scene, mut s, .Day(ago))
+        }
+    }
+}
+
 fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
     let f = frame_for(s, w, h)
     let p = theme_for(s, app_dark(s), f.width)
@@ -438,10 +464,6 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
     v.row("root", ui.Box { h: .Fill, style: bg, pad: s.insets }) { mut v =>
         v.describe_locale(if russian(s) { "ru" } else { "en" })
         shortcuts(mut v, s)
-        if s.page is .Home && s.selected_day is .Some(ago) {
-            v.on_click(.Day(ago))
-            v.describe_click_label(tr(s, "Close day details", "Закрыть сведения за день"))
-        }
         if f.rail > 0.0 { sidebar(mut v, s, p, f) }
         // All pages start at the same left edge. Shorter forms have a
         // narrower measure and the back action uses the gutter if it fits.
@@ -459,7 +481,7 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
                     session_strip(mut v, s, p, f)
                 }
                 let agent = s.page is .Agent && s.agent.phase is .Approval
-                let incoming = s.page is .Invite && (!s.friends.preview.is_empty() || !s.friends.failure.is_empty())
+                let incoming = s.page is .Invite && s.friends.receiving
                 let scroll_id = "page-${page_id(s.page)}-${s.discard.is_some()}-${s.friends.confirm is .None}-$agent-$incoming"
                 v.scroll(scroll_id, ui.Box { h: .Fill, style: clip }) { mut v =>
                     v.col("content", ui.Box { gap: p.gap, pad: ui.Insets { left: f.pad, right: f.pad, bottom: 28.0 } }) { mut v =>

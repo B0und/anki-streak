@@ -88,6 +88,8 @@ pub enum Preference {
 @derive(Copy, Eq)
 pub enum PinFailure { Layer, WorkArea, Launcher }
 
+const ANKICONNECT_CODE: str = "2055492159"
+
 pub enum Msg {
     Host(str)
     Agent(AgentMsg)
@@ -102,6 +104,7 @@ pub enum Msg {
     PinFailed(PinFailure)
     Study
     Install
+    CopyAddon
     Accessibility
     Text(str)
     Go(Page)
@@ -151,7 +154,8 @@ pub struct Model {
     agent: Agent = Agent {}
     page: Page = .Home
     parent: Page = .Settings
-    friends_from_ranking: bool = false
+    friends_from_settings: bool = false
+    layout_on_open: (u64, u64)
     draft: Goals = Goals {}
     editing: u64 = 0
     discard: Option<Page> = .None
@@ -172,6 +176,7 @@ pub struct Model {
     score: Option<streak.core.Achievements> = .None
     fallback: Option<i64> = .None
     selected_day: Option<u64> = .None
+    outside_press: Option<DayPress> = .None
     flip: bool = false
     widgets: Vec<WidgetBounds> = []
     selected_widget: u64 = 0
@@ -184,7 +189,7 @@ pub struct Model {
 }
 
 pub fn create(platform: Platform) -> Model {
-    let m = Model { platform }
+    let m = Model { platform, layout_on_open: (0, 0) }
     sync_portraits(mut m)
     move m
 }
@@ -234,6 +239,7 @@ impl ui.App<Msg> for Model {
     fn on(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         let had_reward = s.celebrated || !s.award.is_empty()
         let page = s.page
+        let day = s.selected_day
         let confirming = s.friends.confirm
         let approval = s.agent.phase is .Approval
         let notice = s.notice.is_empty()
@@ -255,6 +261,9 @@ impl ui.App<Msg> for Model {
                 connect(mut s)
             }
             .Study => study(mut s)
+            .CopyAddon => if s.platform is .Linux && (s.page is .Home || s.page is .Sync || s.page is .Decks) {
+                emit(mut s, "copy", ANKICONNECT_CODE)
+            }
             .Install => {
                 if s.platform is .Android && (s.status is .Missing || s.status is .Unsupported) {
                     emit(mut s, "open", "install")
@@ -367,6 +376,7 @@ impl ui.App<Msg> for Model {
             cmds.focus(ui.Id.none())
         }
         if previous_scale != s.font_scale { editor_size(mut s, s.page is .Goals || s.page is .Interval) }
+        if s.page != page || s.selected_day != day { s.outside_press = .None }
         if !had_reward && (s.celebrated || !s.award.is_empty()) { timeout(mut s, mut cmds) }
         if notice && !s.notice.is_empty() && s.undo.is_none() { timeout(mut s, mut cmds) }
         let p = theme_for(s, app_dark(s), 0.0)

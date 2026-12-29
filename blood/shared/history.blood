@@ -143,8 +143,7 @@ priv fn history_cell(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sna
     for level in scale.levels { if n > level { bucket += 1 } }
     let chosen = s.selected_day == .Some(ago)
     let fill = scale.palette[bucket]
-    // Paint the gutter inside each cell so adjacent hit areas meet and a
-    // finger near an edge cannot fall into an unresponsive gap.
+    // Keep the visual gutter inside the square so desktop pointer targets meet.
     let border = if chosen { rgb(p.text) } else if ago == 0 { rgb(p.warm) } else { rgb(p.surface) }
     let style = v.style(ui.Style {
         bg: .Some(rgb(fill)), radius: std.num.min<f32>(6.0, grid.day_w * 0.26)
@@ -153,17 +152,16 @@ priv fn history_cell(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sna
         hover_bg: .Some(rgb(blend(fill, p.accent, 0.32))), pressed_bg: .Some(rgb(p.accent))
     })
     v.rect("day-$ago", ui.Box { style, w: .Fixed(grid.day_w), h: .Fixed(grid.day_h) })
+    if p.touch { return }
     v.on_click(.Day(ago))
-    if !p.touch {
-        let name = match ago {
-            0 => tr(s, "Today", "Сегодня")
-            1 => tr(s, "Yesterday", "Вчера")
-            _ => date_label(s, a.clock, ago)
-        }
-        v.describe_label("$name, ${review_label(s, n)}")
-        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        v.describe_traversal(ago.to_i32() + 1)
+    let name = match ago {
+        0 => tr(s, "Today", "Сегодня")
+        1 => tr(s, "Yesterday", "Вчера")
+        _ => date_label(s, a.clock, ago)
     }
+    v.describe_label("$name, ${review_label(s, n)}")
+    v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    v.describe_traversal(ago.to_i32() + 1)
     v.on_input_masked(ui.InputMask.of(.Key)) { move event =>
         match event.kind {
             .Key { key, .. } => grid.navigate(ago, key, event.mods)
@@ -176,9 +174,8 @@ priv fn months(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot,
     let pitch = grid.day_w
     let span = streak.core.HISTORY_WEEKS.to_f32() * pitch - grid.gap
     let current = streak.core.day_at(a.clock, 0).1
-    let recent = v.measure_text(month_name(s, current), type_style(p, .Caption)) + 4.0
+    let recent = v.measure_text(month_name(s, current), type_style(p, .Note)) + 4.0
     v.row("months", ui.Box { pad: ui.Insets { left: grid.aisle + grid.gap * 0.5 } }) { mut v =>
-        if p.touch { v.decorative() }
         let start = 0.0f32
         let month = streak.core.day_at(a.clock, grid.today).1
         for i in 1..=streak.core.HISTORY_WEEKS {
@@ -190,8 +187,8 @@ priv fn months(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot,
                 else { i.to_f32() * pitch }
             let w = std.num.max<f32>(0.0, end - start)
             let text = month_name(s, month)
-            if v.measure_text(text, type_style(p, .Caption)) + 4.0 <= w {
-                copy(mut v, p, "name-$i", text, .Caption, p.muted, .Left, .Fixed(w))
+            if v.measure_text(text, type_style(p, .Note)) + 4.0 <= w {
+                copy(mut v, p, "name-$i", text, .Note, p.muted, .Left, .Fixed(w))
             } else {
                 v.spacer("skip-$i", .Fixed(w), .Fixed(1.0))
             }
@@ -201,22 +198,14 @@ priv fn months(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot,
     }
 }
 
-priv fn calendar_grid(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, grid: Calendar, scale: ActivityScale) {
+priv fn calendar_plot(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, grid: Calendar, scale: ActivityScale) {
     months(mut v, s, p, a, grid)
     v.col("grid", ui.Box {}) { mut v =>
-        if p.touch {
-            let span = "${date_label(s, a.clock, grid.today)} – ${date_label(s, a.clock, 0)}"
-            let total = grid.today + 1
-            v.describe_image(tr(s, "Studied on ${scale.studied} of $total days, $span", "Занятия в ${scale.studied} из $total дней, $span"))
-        }
         for y in 0..7u64 {
             v.row_ix(y, ui.Box { h: .Fixed(grid.day_h), align: .Center }) { mut v =>
-                // TalkBack gets the chart overview and the full-size day browser.
-                // Direct touch and keyboard focus still work on the painted cells.
-                if p.touch { v.decorative() }
                 let day = weekday_name(s, y, false)
                 if y % 2 == 0 {
-                    copy(mut v, p, "day", day, .Caption, p.muted, .Left, .Fixed(grid.aisle))
+                    copy(mut v, p, "day", day, .Note, p.muted, .Left, .Fixed(grid.aisle))
                 } else {
                     v.spacer("axis", .Fixed(grid.aisle), .Fixed(1.0))
                 }
@@ -229,16 +218,51 @@ priv fn calendar_grid(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sn
     }
 }
 
+priv fn calendar_grid(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, grid: Calendar, scale: ActivityScale) {
+    if !p.touch { return calendar_plot(mut v, s, p, a, grid, scale) }
+    let span = "${date_label(s, a.clock, grid.today)} – ${date_label(s, a.clock, 0)}"
+    let total = grid.today + 1
+    v.col("overview", ui.Box {}) { mut v =>
+        v.describe_image(tr(s, "Studied on ${scale.studied} of $total days, $span", "Занятия в ${scale.studied} из $total дней, $span"))
+        // A tap anywhere in the preview is a shortcut for the same Browse
+        // days action. Only the large controls change dates on Android.
+        if s.selected_day.is_none() {
+            v.on_click(.Day(0))
+            v.describe_click_label(tr(s, "Browse days", "По дням"))
+        }
+        v.col("plot", ui.Box { gap: 8.0 }) { mut v =>
+            v.decorative()
+            calendar_plot(mut v, s, p, a, grid, scale)
+        }
+    }
+}
+
 priv fn heat_legend(mut v: ui.View<Msg>, s: Model, p: Theme, palette: [u32; 5]) {
     v.row("legend", ui.Box { align: .Center, gap: 4.0, w: .Hug }) { mut v =>
         if p.touch { v.decorative() }
-        copy(mut v, p, "less", tr(s, "Less", "Меньше"), .Caption, p.muted, .Left, .Hug)
+        copy(mut v, p, "less", tr(s, "Less", "Меньше"), .Note, p.muted, .Left, .Hug)
         for i in 0..5u64 {
             let style = surface(mut v, palette[i], 2.5)
             v.rect("step-$i", ui.Box { style, w: .Fixed(10.0), h: .Fixed(10.0) })
             v.decorative()
         }
-        copy(mut v, p, "more", tr(s, "More", "Больше"), .Caption, p.muted, .Left, .Hug)
+        copy(mut v, p, "more", tr(s, "More", "Больше"), .Note, p.muted, .Left, .Hug)
+    }
+}
+
+priv fn day_key(mut v: ui.View<Msg>, p: Theme, key: str, name: str, ink: u32, jump: bool) {
+    let style = if jump { row_style(mut v, p, false, p.control) } else { ui.StyleId.none() }
+    let swatch = v.style(ui.Style { border: .Some(rgb(ink)), border_w: 2.0, radius: 4.0 })
+    v.row(key, ui.Box { style, min_h: if jump { p.hit } else { 0.0 }, align: .Center, gap: 4.0, w: .Hug }) { mut v =>
+        v.rect("outline", ui.Box { style: swatch, w: .Fixed(14.0), h: .Fixed(14.0) })
+        v.decorative()
+        copy(mut v, p, "name", name, if jump { .Action } else { .Note }, if jump { p.accent } else { p.text }, .Left, .Hug)
+        if jump { v.decorative() }
+    }
+    if jump {
+        v.on_click(.Day(0))
+        v.describe_label(name)
+        v.describe_click_label(name)
     }
 }
 
@@ -339,7 +363,7 @@ priv fn chart_footer(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sna
     scale: ActivityScale, width: f32, pinned: bool) {
     let hovered = v.hovered()
     let over: Option<u64> = .None
-    if !hovered.is_none() && s.selected_day.is_none() {
+    if !p.touch && !hovered.is_none() && s.selected_day.is_none() {
         for ago in 0..=grid.today {
             if grid.day_id(ago) == hovered { over = .Some(ago); break }
         }
@@ -347,12 +371,19 @@ priv fn chart_footer(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sna
     let inspect = s.selected_day.is_some()
     let label = if inspect { tr(s, "Done", "Готово") } else { tr(s, "Browse days", "По дням") }
     let aside = press_width(mut v, p, label)
-    if !pinned && p.touch && s.selected_day is .Some(ago) {
+    if s.selected_day is .Some(ago) {
         let today = tr(s, "Today", "Сегодня")
-        let side = aside + 8.0 + press_width(mut v, p, today) <= width
+        let selected = tr(s, "Selected", "Выбрано")
+        let jump = ago > 0 && !pinned && p.touch
+        let selected_w = if ago > 0 { v.measure_text(selected, type_style(p, .Note)) + 30.0 } else { 0.0f32 }
+        let key_w = v.measure_text(today, type_style(p, if jump { .Action } else { .Note })) + 18.0 + selected_w
+        let side = pinned || key_w + 8.0 + aside <= width
         adaptive(mut v, "navigation", side, ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
-            press(mut v, p, "today", today, .Day(0), .Quiet, .None, .Hug, ago > 0)
-            press(mut v, p, "explore", label, .Day(ago), .Secondary)
+            adaptive(mut v, "key", key_w <= width, ui.Box { gap: 12.0, align: .Center, w: .Hug }) { mut v =>
+                day_key(mut v, p, "today", today, if ago > 0 { p.warm } else { p.text }, jump)
+                if ago > 0 { day_key(mut v, p, "selected", selected, p.text, false) }
+            }
+            if !pinned { press(mut v, p, "explore", label, .Day(ago), .Secondary) }
         }
         return
     }
@@ -366,9 +397,7 @@ priv fn chart_footer(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sna
             heat_legend(mut v, s, p, scale.palette)
             if spread { v.space() }
         }
-        if !pinned {
-            press(mut v, p, "explore", label, .Day(s.selected_day ?? 0), .Secondary)
-        }
+        press(mut v, p, "explore", label, .Day(0), .Secondary)
     }
 }
 
@@ -378,11 +407,11 @@ fn history(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, wid
     let inner = width - p.inset * 2.0
     let today = last_day(a)
     let gap = if inner >= 400.0 { 4.0f32 } else { 3.0f32 }
-    let aisle = std.f32.ceil(v.measure_text("Wed", type_style(p, .Caption))) + 4.0
+    let aisle = std.f32.ceil(v.measure_text("Wed", type_style(p, .Note))) + 4.0
     let step = (inner - aisle) / streak.core.HISTORY_WEEKS.to_f32()
     let day_w = std.num.max<f32>(2.0, std.f32.floor(step * 64.0) / 64.0)
     let short = if beside { 23.0f32 } else { 17.0f32 }
-    let day_h = std.num.max(std.num.clamp<f32>(day_w, short, 30.0), type_size(p, .Caption) * 1.2 + gap)
+    let day_h = std.num.max(std.num.clamp<f32>(day_w, short, 30.0), type_size(p, .Note) * 1.24)
     let panel_box = panel(mut v, p, p.inset, if dense { 4.0 } else { 8.0 })
     let pad = if dense || (p.touch && !beside) { ui.Insets.xy(p.inset, 8.0) } else { panel_box.pad }
     let box = ui.Box { pad, ..panel_box }

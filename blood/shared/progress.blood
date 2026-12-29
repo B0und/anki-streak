@@ -2,7 +2,7 @@ namespace streak
 
 fn quest_name(s: Model, index: u64) -> str {
     match index {
-        0 => tr(s, "First review of the day", "Первое повторение за день")
+        0 => tr(s, "First review of the day", "Первая карта за день")
         1 => tr(s, "Review cards", "Повторить карты")
         2 => tr(s, "Learn new cards", "Выучить новые карты")
         _ => tr(s, "Clear Anki’s queue", "Разобрать очередь Anki")
@@ -43,12 +43,29 @@ priv fn quest_detail(s: Model, a: streak.core.Snapshot, index: u64, n: i64, targ
     "$n / $target"
 }
 
+priv fn study_counts(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, width: f32) {
+    let cards = a.today
+    let fresh = a.new_today
+    if cards == 0 || fresh > cards {
+        let explanation = tr(s, "New cards count toward both goals.", "Новые карты идут в зачёт обеих целей.")
+        return copy(mut v, p, "cards", explanation, .Note, p.muted)
+    }
+    let adjective = ru_form(fresh, "новая", "новых", "новых")
+    let total = tr(s, "$cards ${cards_today(s, cards)}", "$cards ${cards_ru(cards)} за день")
+    let subset = tr(s, "including $fresh new", "из них $fresh $adjective")
+    let full = "$total, $subset"
+    let wrap = v.measure_text(full, type_style(p, .Note)) > width
+    copy(mut v, p, "cards", if wrap { "$total,\n$subset" } else { full }, .Note, p.muted)
+    if wrap { v.describe_label(full) }
+}
+
 priv fn quest_list(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, score: streak.core.Achievements, width: f32) {
     let count = score.completed
-    let box = panel(mut v, p, p.inset, 12.0)
+    let box = panel(mut v, p, p.inset, 8.0)
     let inner = width - p.inset * 2.0
     v.col("quests", box) { mut v =>
         progress_title(mut v, s, p, inner, true, tr(s, "$count of 4 done", "Выполнено $count из 4"))
+        study_counts(mut v, s, p, a, inner)
         let targets = [1i64, s.prefs.reviewTarget, s.prefs.newTarget, 1i64]
         let counts = [a.today, a.today, a.new_today, if a.queue_cleared { 1i64 } else { 0i64 }]
         let glyphs: [Icon; 4] = [.Book, .Decks, .Layers, .Goal]
@@ -125,6 +142,7 @@ priv fn streak_record(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let .Some(a) = s.activity else { return }
     let style = v.style(ui.Style {
         radius: p.radius, bg: .Some(rgb(p.surface)),
+        border: .Some(ui.Color.clear()), border_w: 1.5, hover_border: .Some(rgb(p.warm)), pressed_border: .Some(rgb(p.text))
         gradient: .Some(ui.Gradient { from: rgb(blend(p.surface, p.warm, 0.08)), to: rgb(blend(p.surface, p.warm, 0.16)) })
     })
     let span = width - p.inset * 2.0
@@ -153,8 +171,27 @@ priv fn streak_record(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             else { tr(s, "Streak goal", "Цель серии") }
         let value = tr(s, "$progress of ${day_count(s, interval)}", "$progress из ${day_count(s, interval)}")
         bar(mut v, "target", progress, interval, p.warm, span, 6.0)
-        copy(mut v, p, "milestone", "$goal · $value", .Note, p.text)
+        let edit = tr(s, "Edit", "Изменить")
+        let available = span - 32.0 - v.measure_text(edit, type_style(p, .Action))
+        let full = "$goal · $value"
+        let summary = if progress == a.streak && score.remaining > 0 && v.measure_text(full, type_style(p, .Note)) > available {
+            tr(s, "Goal · $value", "Цель · $value")
+        } else { full }
+        let across = available >= v.measure_text(summary, type_style(p, .Note))
+        adaptive(mut v, "target-info", across, ui.Box { gap: 8.0, align: if across { .Center } else { .Start } }) { mut v =>
+            copy(mut v, p, "milestone", summary, .Note, p.text)
+            if summary != full { v.describe_label(full) }
+            v.row("edit", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                v.decorative()
+                icon(mut v, "pencil", .Edit, p.warm, 16.0)
+                copy(mut v, p, "title", edit, .Action, p.warm, .Left, .Hug)
+            }
+        }
     }
+    let name = tr(s, "Edit streak interval", "Изменить интервал серии")
+    v.on_click(.Go(.Interval))
+    v.describe_label(name)
+    v.describe_click_label(name)
 }
 
 priv fn awards(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, stretch: bool) {

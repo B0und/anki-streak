@@ -3,6 +3,13 @@ namespace streak
 @derive(Copy)
 enum StudyLayout { Stacked, Columns, Compact }
 
+/// Both providers count card IDs. The first rating of a new card
+/// contributes to today's reviewed total and to the new-card goal.
+fn card_counting(s: Model) -> str {
+    tr(s, "Each card counts once. New cards count toward both goals.",
+        "Каждая карта учитывается один раз. Новые карты идут в зачёт обеих целей.")
+}
+
 fn study_label(s: Model) -> str {
     if s.platform is .Web {
         if !s.prefs.connect { return tr(s, "Connect to Anki", "Подключить Anki") }
@@ -75,7 +82,7 @@ priv fn study_cue(s: Model, a: streak.core.Snapshot) -> str {
     if a.queue_cleared { return complete_text(s) }
     if a.due_reviews > 0 {
         let n = a.due_reviews
-        return tr(s, "$n due in Anki", "В Anki ещё $n ${cards_ru(n)}")
+        return tr(s, "$n left in Anki", "В Anki ещё $n ${cards_ru(n)}")
     }
     if a.today == 0 {
         return tr(s, "Review a card today.", "Повторите карту.")
@@ -83,17 +90,37 @@ priv fn study_cue(s: Model, a: streak.core.Snapshot) -> str {
     tr(s, "No reviews due", "Нет карт к повторению")
 }
 
-priv fn streak_heading(mut v: ui.View<Msg>, p: Theme, title: str, width: f32, phase: f32) {
+fn streak_status(s: Model, a: streak.core.Snapshot) -> str {
+    if !(s.status is .Ready) || a.streak == 0 { return "" }
+    if streak.core.day_at(a.clock, 0) != streak.core.day_at(s.clock.study(), 0) { return "" }
+    if a.today == 0 { return tr(s, "1 review to keep it", "1 карта для серии") }
+    tr(s, "Streak secured", if a.streak == 1 { "Серия начата" } else { "Серия продлена" })
+}
+
+priv fn streak_heading(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, title: str, width: f32, phase: f32) {
     let role: TypeRole = if width >= 484.0 * p.scale { .Display }
         else if width >= 316.0 * p.scale { .Number }
         else if width >= 244.0 * p.scale { .Page }
         else { .Headline }
     let mark = type_size(p, role) + 4.0
-    v.row("streak", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-        if width >= mark + 8.0 + v.measure_text(title, type_style(p, role)) || width >= 192.0 * p.scale {
-            streak_flame(mut v, p, mark, phase)
+    let status = streak_status(s, a)
+    let heading_w = mark + 8.0 + v.measure_text(title, type_style(p, role))
+    let extra = if a.today > 0 { 20.0f32 } else { 0.0f32 }
+    let inline = !status.is_empty() && width >= heading_w + 12.0 + extra + v.measure_text(status, type_style(p, .Note))
+    adaptive(mut v, "streak", inline, ui.Box { align: if inline { .Center } else { .Start }, gap: if inline { 12.0 } else { 4.0 } }) { mut v =>
+        v.row("title", ui.Box { align: .Center, gap: 8.0, w: if inline { .Hug } else { .Fill } }) { mut v =>
+            if width >= heading_w || width >= 192.0 * p.scale { streak_flame(mut v, p, mark, phase) }
+            heading(mut v, "length", title, p, role)
         }
-        heading(mut v, "length", title, p, role)
+        if !status.is_empty() {
+            v.row("status", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+                if a.today > 0 {
+                    icon(mut v, "secured", .Check, p.good, 16.0)
+                    v.decorative()
+                }
+                copy(mut v, p, "label", status, .Note, p.text)
+            }
+        }
     }
 }
 
@@ -157,8 +184,8 @@ priv fn study_summary(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sn
     v.col("study-card", ui.Box { style }) { mut v =>
         if flow || across {
             let pad = ui.Insets { left: inset, top: inset, right: inset, bottom: if no_art { inset } else { 0.0 } }
-            v.col("headline", ui.Box { gap: 12.0, pad }) { mut v =>
-                streak_heading(mut v, p, headline, inner, phase)
+            v.col("headline", ui.Box { gap: 8.0, pad }) { mut v =>
+                streak_heading(mut v, s, p, a, headline, inner, phase)
                 if flow {
                     countdown(mut v, s, p, inner)
                     if !footer_cue { queue_summary(mut v, s, p, a) }
@@ -167,10 +194,10 @@ priv fn study_summary(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sn
         }
         v.row("story", ui.Box { align: .End, justify: .Center }) { mut v =>
             if !flow {
-                let edge = if dense { 12.0f32 } else { inset }
-                v.col("intro", ui.Box { gap: if dense { 8.0 } else { 12.0 }, min_h: height, justify: .Center,
+                let edge = if dense || width < 800.0 { 12.0f32 } else { inset }
+                v.col("intro", ui.Box { gap: if width < 800.0 || dense { 8.0 } else { 12.0 }, min_h: height, justify: .Center,
                     pad: ui.Insets { left: inset, top: edge, bottom: edge } }) { mut v =>
-                    if !across { streak_heading(mut v, p, headline, left, phase) }
+                    if !across { streak_heading(mut v, s, p, a, headline, left, phase) }
                     countdown(mut v, s, p, left)
                     if !footer_cue && !pair { queue_summary(mut v, s, p, a) }
                     if pair {
@@ -207,23 +234,48 @@ fn personal_goal(s: Model, count: i64, target: i64) -> str {
     tr(s, "$remaining to goal", "До цели $remaining")
 }
 
-priv fn daily_metric(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, learned: bool, width: f32) {
-    let compact = width < 144.0 * p.scale
-    let name = if learned {
-        if compact { tr(s, "New today", "Новые") } else { tr(s, "New cards today", "Новые карты") }
-    } else { tr(s, "Cards today", if compact { "За сегодня" } else { "Карты за сегодня" }) }
+@derive(Copy)
+enum GoalFit { Full, Compact, Below }
+
+priv fn full_goal(s: Model, count: i64, target: i64) -> str {
+    if count >= target { return personal_goal(s, count, target) }
+    let left = target - count
+    tr(s, "$left to reach goal", "До цели ещё $left")
+}
+
+/// Both columns share a line break and wording, even if only one count
+/// grows another digit.
+priv fn goal_fit(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, width: f32) -> GoalFit {
+    let fit = GoalFit.Full
+    for (count, target) in [(a.today, s.prefs.reviewTarget), (a.new_today, s.prefs.newTarget)] {
+        let figures = v.measure_text("$count", type_style(p, .Number)) + v.measure_text("/ $target", type_style(p, .Body))
+        let space = width - figures - 12.0
+        if space < v.measure_text(personal_goal(s, count, target), type_style(p, .Note)) { return .Below }
+        if space < v.measure_text(full_goal(s, count, target), type_style(p, .Note)) { fit = .Compact }
+    }
+    fit
+}
+
+priv fn daily_metric(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, learned: bool, width: f32, fit: GoalFit) {
+    let full = if !learned { tr(s, "Cards today", "Карты за сегодня") }
+        else if a.new_today > a.today { tr(s, "New cards", "Новые карты") }
+        else { tr(s, "Including new cards", "Из них новые") }
+    let name = if a.new_today > a.today || v.measure_text(full, type_style(p, .Label)) <= width { full }
+        else if learned { tr(s, "Incl. new cards", "Новые карты") }
+        else { tr(s, "Cards today", "Все карты") }
     let count = if learned { a.new_today } else { a.today }
     let target = if learned { s.prefs.newTarget } else { s.prefs.reviewTarget }
     let average = if learned { a.daily_learned } else { a.daily_reviewed }
     let fill = if count >= target { p.good } else if learned { p.info } else { p.accent }
     let value = "$count"
     let goal = "/ $target"
-    let note = personal_goal(s, count, target)
     let ink = if count >= target { p.good } else { p.text }
     let figures = v.measure_text(value, type_style(p, .Number)) + v.measure_text(goal, type_style(p, .Body)) + 4.0
-    let inline = figures + 8.0 + v.measure_text(note, type_style(p, .Note)) <= width
+    let note = if fit is .Full { full_goal(s, count, target) } else { personal_goal(s, count, target) }
+    let inline = !(fit is .Below)
     v.col(if learned { "learned" } else { "reviewed" }, ui.Box { gap: 4.0 }) { mut v =>
         copy(mut v, p, "name", name, .Label, p.text)
+        if name != full { v.describe_label(full) }
         if figures <= width {
             v.row("count", ui.Box { gap: 4.0, align: .Baseline }) { mut v =>
                 copy(mut v, p, "value", value, .Number, p.text, .Left, .Hug)
@@ -235,9 +287,9 @@ priv fn daily_metric(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sna
         }
         bar(mut v, "target", count, target, fill, width, 6.0)
         if !inline { copy(mut v, p, "remaining", note, .Note, ink) }
-        let detailed = tr(s, "30-day avg. $average", "Среднее за 30 дней — $average")
-        let daily = tr(s, "Avg. $average / day", "В среднем $average в день")
-        let brief = tr(s, "Avg. $average", "В среднем $average")
+        let detailed = tr(s, "30-day average $average", "Среднее за 30 дней — $average")
+        let daily = tr(s, "30-day avg. $average", "Сред. за 30 дн. $average")
+        let brief = tr(s, "30d avg. $average", "За 30 дн. $average")
         let avg = if v.measure_text(detailed, type_style(p, .Note)) <= width { detailed }
             else if v.measure_text(daily, type_style(p, .Note)) <= width { daily }
             else { brief }
@@ -275,6 +327,7 @@ priv fn daily_goals(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snap
     let inner = width - p.inset * 2.0
     let paired = !beside && inner >= 228.0 * p.scale
     let span = if paired { (inner - p.gap) / 2.0 } else { inner }
+    let fit = goal_fit(mut v, s, p, a, span)
     let panel_box = panel(mut v, p, p.inset, if beside { 8.0 } else { 4.0 })
     let h = if beside { ui.Sizing.Fill } else { ui.Sizing.Hug }
     let pad = if dense { ui.Insets.xy(p.inset, 8.0) } else if beside { panel_box.pad }
@@ -282,9 +335,9 @@ priv fn daily_goals(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snap
     v.col("goals", ui.Box { w: .Fixed(width), h, pad, ..panel_box }) { mut v =>
         goal_heading(mut v, s, p, inner)
         adaptive(mut v, "metrics", paired, ui.Box { h, gap: if beside { 8.0 } else { p.gap }, justify: .SpaceAround }) { mut v =>
-            daily_metric(mut v, s, p, a, false, span)
+            daily_metric(mut v, s, p, a, false, span, fit)
             if beside { rule(mut v, p, "divider") }
-            daily_metric(mut v, s, p, a, true, span)
+            daily_metric(mut v, s, p, a, true, span, fit)
         }
     }
 }

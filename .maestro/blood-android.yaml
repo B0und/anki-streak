@@ -63,12 +63,18 @@ env:
 - inputText: "8"
 - assertVisible: "30 reviews · 8 new"
 - takeScreenshot: blood-goal-edit
-- runFlow:
-    when:
-      notVisible: Save goals
-    commands:
-      - hideKeyboard
-- tapOn: Save goals
+# Scroll above the keyboard and outside the native New cards editor.
+- swipe:
+    start: 50%, 44%
+    end: 50%, 18%
+    duration: 450
+- tapOn:
+    text: Save goals
+    retryTapIfNoChange: false
+# The draft summary is also visible in the editor. Only Settings has Celebrations.
+- extendedWaitUntil:
+    visible: Celebrations
+    timeout: 6000
 - assertVisible: "30 reviews · 8 new"
 - launchApp
 - tapOn: Progress

@@ -21,18 +21,27 @@ appId: com.ankistreak.blood
       - eraseText: 4
       - inputText: "8"
       - assertVisible: "30 reviews · 8 new"
-      - runFlow:
-          when:
-            notVisible: Save goals
-          commands:
-            - hideKeyboard
-      - tapOn: Save goals
+      # Start above the native editor so the scroll leaves the IME open.
+      - swipe:
+          start: 50%, 44%
+          end: 50%, 18%
+          duration: 450
+      - tapOn:
+          text: Save goals
+          retryTapIfNoChange: false
+      - extendedWaitUntil:
+          visible: Celebrations
+          timeout: 6000
+      - assertVisible: "30 reviews · 8 new"
       - tapOn: Celebrations
       - extendedWaitUntil:
           visible: "Streak milestone · 7"
           timeout: 6000
       - assertNotVisible: "Study goals"
       - tapOn: Back
+      - launchApp
+      - tapOn: Settings
+      - assertVisible: "30 reviews · 8 new"
       - tapOn: Study goals
       - tapOn: Defaults
       - tapOn: Save goals

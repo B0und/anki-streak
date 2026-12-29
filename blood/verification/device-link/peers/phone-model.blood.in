@@ -95,7 +95,8 @@ pub fn sample_after_import(s: Model) -> bool {
     !s.storage_error && s.designer.example && s.designer.visuals.len() == 1 && usable_frame(s.designer.visuals[0])
 }
 
-pub fn reviewed_file(s: Model) -> u64 {
+pub fn reviewed_file(s: Model, retry: bool) -> u64 {
+    if s.storage_error != retry { return 0 }
     if s.studio.incoming is .Some(style) && style.ready(s) && studio_art_ready(s, design_frame(s)) {
         return style.ticket
     }

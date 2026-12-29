@@ -33,8 +33,9 @@ fn trial_file(root: str) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, s
         if open.len() != 1 || open[0].op != "studio" { return 22 }
         let .Some(raw) = read_design_file(source) else { return 23 }
         d.reply(ResultBody { id: open[0].id, body: "document", status: 200, document: move raw })
-        if !capture_peer(mut d, "file-review") { return 24 }
-        let ticket = streak.reviewed_file(d.model)
+        // Keep the clean review separate from retrying a failed write.
+        if !capture_peer(mut d, if i == 0 { "file-review" } else { "file-retry" }) { return 24 }
+        let ticket = streak.reviewed_file(d.model, i == 1)
         if ticket == 0 || !d.model.prefs.library.saved.is_empty() { return 25 }
         d.dispatch(.Studio(.Apply(ticket)))
         let save = streak.take_requests(mut d.model)
@@ -43,6 +44,7 @@ fn trial_file(root: str) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, s
         if ok != (i == 1) || d.document_id != 0 || !d.document.is_empty() { return 27 }
         d.reply(ResultBody { id: save[0].id, status: if ok { 200 } else { 500 } })
         if i == 0 {
+            if !capture_peer(mut d, "file-failed") { return 36 }
             if !d.model.prefs.library.saved.is_empty() || !d.model.prefs.custom.is_empty() { return 28 }
             let .Ok(entries) = try std.sys.Fs.list("$dir/widget-assets") else { return 29 }
             if !entries.is_empty() || (std.sys.Fs.exists("$dir/characters") ?? true) { return 30 }

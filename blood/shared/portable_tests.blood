@@ -427,3 +427,38 @@ test "both original poses travel for selected and named character layers as well
         }
     }
 }
+
+test "generated portrait requirements match the placement resolver across responsive gaps and overrides" (seed: u64, mut tape: std.Tape) {
+    // All sizes outside a 6 x 5 window are covered. Vary that window from
+    // the smallest cell to the far corner of the launcher's legal space.
+    let x = match seed % 3 { 0 => 80u64, 1 => 4091u64, _ => 800 + tape.pick(3292) }
+    let y = match (seed / 3) % 3 { 0 => 50u64, 1 => 4092u64, _ => 50 + tape.pick(4043) }
+    let tiles: Vec<streak.core.WidgetLayer> = []
+    if x > 80 { tiles.push(streak.core.WidgetLayer { id: "l", kind: "rect", maxWidth: x - 1 }) }
+    if x < 4091 { tiles.push(streak.core.WidgetLayer { id: "r", kind: "rect", minWidth: x + 6 }) }
+    if y > 50 { tiles.push(streak.core.WidgetLayer { id: "t", kind: "rect", maxHeight: y - 1 }) }
+    if y < 4092 { tiles.push(streak.core.WidgetLayer { id: "b", kind: "rect", minHeight: y + 5 }) }
+    for i in 0..tape.pick(16) {
+        let w = x + tape.pick(6)
+        let h = y + tape.pick(5)
+        tiles.push(streak.core.WidgetLayer {
+            id: "cell$i", kind: "rect", opacity: if tape.pick(4) == 0 { 0 } else { 100 }
+            minWidth: w, maxWidth: w + tape.pick(x + 6 - w)
+            minHeight: h, maxHeight: h + tape.pick(y + 5 - h)
+        })
+    }
+    let p = palette_layout(tiles)
+    let fill = palette_layout([streak.core.WidgetLayer { id: "fill", kind: "rect" }])
+    p.library.saved.push(fill.library.saved[0].clone())
+    let chance = tape.pick(9)
+    let required = false
+    for w in x..(x + 6) {
+        for h in y..(y + 5) {
+            if tape.pick(8) < chance { assert p.library.assign(w, h, fill.library.fallback, false) }
+            if built_in_design(design_source(p, WidgetBounds { width: w, height: h })) { required = true }
+        }
+    }
+    let style = active_style(p)
+    assert style.custom.is_empty() == !required
+    assert style.character == if required { LAYER_POSE } else { "roxy" }
+}

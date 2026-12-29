@@ -133,6 +133,7 @@ fn render_frame(art: str, config: str, mut model: streak.Model, path: str, width
     defer surface.window.close()
     surface.load_art(art)
     surface.bind(mut model, config)
+    if !streak.poster_ready(model) { return false }
     for i in 0..surface.images.len() {
         if streak.art_active(model, i) && surface.images[i].image.is_none() { return false }
     }

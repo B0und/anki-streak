@@ -40,9 +40,14 @@ pub fn WidgetCache.fits(cache: WidgetCache) -> bool {
 }
 
 fn visible_scenes(s: Model, placed: Option<WidgetBounds>) -> Vec<WidgetScene> {
+    if s.print is .Some(p) { return print_scenes(s, p) }
     if placed is .Some(b) { return [publication_scene(s, b)] }
     if s.page is .Studio && s.studio.incoming is .Some(pending) { return pending_scene(s, pending, true) }
     if s.page is .Devices && s.device.incoming is .Some(pending) { return pending_scene(s, pending, false) }
+    if s.page is .Studio {
+        let p = design_frame(s)
+        return print_scenes(isolated_print(s.platform, p), p)
+    }
     let scenes: Vec<WidgetScene> = []
     let b = target_bounds(s)
     if s.page is .Widget && !s.designer.choosing {

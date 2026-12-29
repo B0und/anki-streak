@@ -149,12 +149,12 @@ priv fn unavailable_scene(s: Model, b: WidgetBounds, opacity: u64) -> WidgetScen
 }
 
 @derive(Copy)
-struct WidgetDisplay { preview: bool = false, sample: bool = false }
+struct WidgetDisplay { preview: bool = false, sample: bool = false, figures: Option<WidgetStats> = .None }
 
 fn scene_for(s: Model, b: WidgetBounds, d: streak.core.WidgetDesign, display: WidgetDisplay) -> WidgetScene {
     let opacity = (100 - if display.preview { transparency(s) } else { s.prefs.transparency }).to_u64()
     let example = display.sample || s.preview_face.is_some()
-    let live = widget_stats(s)
+    let live = if display.figures.is_some() { display.figures } else { widget_stats(s) }
     if !example && live.is_none() {
         for layer in d.layers {
             if !streak.core.layer_visible(layer, b.width, b.height) { continue }
@@ -167,7 +167,7 @@ fn scene_for(s: Model, b: WidgetBounds, d: streak.core.WidgetDesign, display: Wi
     let happy = s.preview_face ?? ((a.today > 0) != (display.preview && s.flip))
     let reviews = if example { 20i64 } else { s.prefs.reviewTarget }
     let new_cards = if example { 5i64 } else { s.prefs.newTarget }
-    let done = if example { 2i64 } else if s.score is .Some(score) { score.completed } else { 0i64 }
+    let done = if example { 2i64 } else { a.completed }
     let c = selected_character(s)
     let scene = WidgetScene { bounds: b, width: d.width, height: d.height, radius: d.radius }
     for layer in d.layers {

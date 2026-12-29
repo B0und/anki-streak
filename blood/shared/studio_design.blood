@@ -3,7 +3,7 @@ namespace streak
 // Built-in designs can ride in plain text alongside a post. The short form
 // elides the four zero dimensions. Checks and IDs still use the file codec.
 fn remix_code(p: Print) -> str {
-    if !builtin(p.character) { return "" }
+    if !builtin(p.character) || !p.library.fallback.is_empty() || !p.library.sizes.is_empty() { return "" }
     let d = Design { palette: p.character.clone(), compact: p.compact.clone(), tall: p.large.clone(), transparency: p.transparency }
     let .Some(raw) = encode_design(d) else { return "" }
     let text = std.text.from_utf8(raw) ?? ""
@@ -43,7 +43,11 @@ pub fn studio_pixels(s: Model, index: u64) -> Vec<u8> {
 }
 
 fn design_frame(s: Model) -> Print {
-    let .Some(d) = s.studio.incoming else { return studio_frame(s) }
+    let .Some(d) = s.studio.incoming else {
+        let p = studio_frame(s)
+        if s.studio.page is .Designs { p.picture = .Sizes }
+        return move p
+    }
     let p = Print {
         character: d.prefs.character.clone(), compact: d.prefs.compactLayout.clone(), large: d.prefs.tallLayout.clone()
         transparency: d.prefs.transparency, ru: russian(s)
@@ -66,6 +70,7 @@ fn studio_art_ready(s: Model, p: Print) -> bool {
 
 fn studio_preview(s: Model, p: Print) -> Model {
     let m = isolated_print(s.platform, p)
+    m.designer.visuals = s.designer.visuals.clone()
     let src = preview_start(s, p)
     let dest = selected_character(m).first
     for i in 0..2u64 { set_image(mut m, dest + i, s.images[src + i]) }
@@ -74,16 +79,13 @@ fn studio_preview(s: Model, p: Print) -> Model {
 
 @derive(Eq)
 struct SharedStyle {
-    character: str
-    compact: str
-    large: str
-    transparency: i64
-    tall: bool
+    style: str
+    bounds: WidgetBounds
+    ru: bool
 }
 
-fn shared_style(p: Prefs) -> SharedStyle {
-    SharedStyle { character: p.character.clone(), compact: p.compactLayout.clone(), large: p.tallLayout.clone(),
-        transparency: p.transparency, tall: p.tall }
+fn shared_style(s: Model) -> SharedStyle {
+    SharedStyle { style: std.json.encode(export_style(s.prefs)), bounds: target_bounds(s), ru: russian(s) }
 }
 
 @derive(std.Json)

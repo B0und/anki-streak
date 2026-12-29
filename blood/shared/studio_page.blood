@@ -26,7 +26,8 @@ priv fn studio_tabs(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
 
 priv fn image_preview(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print, w: f32, wide: bool) {
     let (a, b) = print_logical(frame)
-    let (x, y) = print_size(frame)
+    let (px, py) = print_size(frame)
+    let (x, y) = if frame.picture is .Widget { print_bounds(frame, 0).pixels() } else { (2 * px, 2 * py) }
     let note = if frame.picture is .Challenge { tr(s, "Invitation", "Приглашение") }
         else if frame.personal { tr(s, "Your stats", "Ваши данные") } else { tr(s, "Sample stats", "Пример данных") }
     let backdrop = if frame.picture is .Widget && frame.transparency > 40 { 0x343b42 } else { p.surface }
@@ -40,7 +41,7 @@ priv fn image_preview(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print, w:
     }
     v.row("meta", ui.Box { gap: 4.0, align: .Center }) { mut v =>
         label(mut v, "source", note, if frame.personal { p.accent } else { p.muted }, 14.0, true)
-        label(mut v, "size", "PNG  ${2 * x} × ${2 * y}", p.muted, 13.0, false, .Right, .Hug)
+        label(mut v, "size", "PNG  $x × $y", p.muted, 13.0, false, .Right, .Hug)
     }
     if frame.portrait.is_some() {
         label(mut v, "artwork", tr(s, "Your artwork is visible in the picture.", "На картинке виден ваш рисунок."), p.muted, 14.0)
@@ -70,17 +71,20 @@ priv fn design_preview(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print, w
             }
         }
         v.col("small", ui.Box { align: .Center }) { mut v =>
-            print_widget(mut v, model, frame, false, print_stats(frame.figures, true), 344.0, 142.0, scale)
+            print_widget(mut v, model, frame, 0, 344.0 * scale, 142.0 * scale)
         }
         v.col("large", ui.Box { align: .Center }) { mut v =>
-            print_widget(mut v, model, frame, true, print_stats(frame.figures), 344.0, 212.0, scale)
+            print_widget(mut v, model, frame, 1, 344.0 * scale, 212.0 * scale)
         }
     }
     let title = art_label(s, frame)
     let alpha = tr(s, "${frame.transparency}% transparent", "Прозрачность ${frame.transparency}%")
     let font = fit(mut v, "$title · $alpha", width, 15.0, true)
     label(mut v, "details", "$title · $alpha", p.text, font, true, .Center)
-    let layouts = "${shared_layout(s, frame.compact)} / ${shared_layout(s, frame.large)}"
+    let layouts = print_names(s, frame)
+    if !frame.library.sizes.is_empty() || !frame.library.fallback.is_empty() {
+        label(mut v, "summary", layout_summary(s, frame.library), p.muted, 14.0, false, .Center)
+    }
     label(mut v, "layouts", layouts, p.muted, 14.0, false, .Center)
 }
 
@@ -166,7 +170,7 @@ priv fn review_actions(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print, w
     if !alt {
         v.col("extras", ui.Box {}) { mut v =>
             toggle(mut v, p, "link", tr(s, "Include download link", "Ссылка на приложение"), s.studio.include_link, .Studio(.Link))
-            if builtin(frame.character) {
+            if !remix_code(frame).is_empty() {
                 toggle(mut v, p, "code", tr(s, "Include design code", "Код оформления"), s.studio.remix, .Studio(.Remix))
             }
         }
@@ -195,7 +199,7 @@ priv fn design_actions(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print) {
     let art = frame.portrait.is_some() || active_library(s.prefs.library).is_some()
     if s.studio.page is .Import {
         heading(mut v, "heading", tr(s, "Use this design?", "Применить дизайн?"), p)
-        let note = if art { tr(s, "Adds both images to your characters.", "Оба рисунка появятся в списке персонажей.") }
+        let note = if frame.portrait.is_some() { tr(s, "Includes both character images.", "Включает оба изображения персонажа.") }
             else { tr(s, "Uses a built-in character.", "Используется встроенный персонаж.") }
         label(mut v, "art", note, p.text)
         label(mut v, "scope", tr(s, "This changes the character, both layouts and transparency. Your reviews, goals and widget position stay the same.",

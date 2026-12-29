@@ -32,6 +32,10 @@ struct Print {
     width: u64 = 380
     height: u64 = 165
     tall: bool = false
+    density: u64 = 2000
+    budget: u64 = 1_600_000
+    library: DesignLibrary = DesignLibrary {}
+    extra: Vec<CustomCharacter> = []
     ru: bool = false
     character: str = "miku"
     portrait: Option<CustomCharacter> = .None
@@ -46,17 +50,15 @@ fn studio_frame(s: Model) -> Print {
     let b = target_bounds(s)
     let print = Print {
         picture: s.studio.picture, format: s.studio.format, challenge: s.studio.challenge
-        width: b.width, height: b.height, tall: b.tall(), ru: russian(s)
+        width: b.width, height: b.height, tall: b.tall(), ru: russian(s), density: b.density, budget: b.budget
+        library: active_library(s.prefs.library) ?? DesignLibrary {}
         compact: s.prefs.compactLayout.clone(), large: s.prefs.tallLayout.clone()
         character: s.prefs.character.clone(), transparency: s.prefs.transparency
     }
+    let needed = print.library.characters()
     for item in s.prefs.custom {
-        if item.id == print.character {
-            let pose = item.clone()
-            pose.name = "Artwork"
-            print.portrait = .Some(move pose)
-            break
-        }
+        if item.id == print.character { print.portrait = .Some(CustomCharacter { name: "Artwork", ..item.clone() }) }
+        else if needed.contains(item.id) { print.extra.push(CustomCharacter { name: "Artwork", ..item.clone() }) }
     }
     if s.studio.figures is .Some(data) && personal_picture(print.picture) {
         print.personal = true
@@ -83,25 +85,31 @@ fn personal_figures(s: Model) -> Option<Figures> {
         f.row = a.history.today_row.to_u64()
         for i in 0..7u64 { f.days[i] = a.history.counts[n - 7 + i] }
     } else {
-        let layout = if s.prefs.tall { s.prefs.tallLayout } else { s.prefs.compactLayout }
-        f.today = a.today
-        if layout == "studyPulse" {
-            f.reviews = a.daily_reviewed
-            f.learned = a.daily_learned
-        }
-        if layout != "focus" && layout != "dailyQuests" { f.streak = a.streak }
-        if layout == "dailyQuests" {
-            if s.score is .Some(score) { f.quests = score.completed }
-            if s.prefs.tall {
-                f.new_cards = a.new_today
-                f.review_goal = s.prefs.reviewTarget
-                f.new_goal = s.prefs.newTarget
+        let b = target_bounds(s)
+        let .Some(d) = resolve_design(s.prefs, b, design_source(s.prefs, b)) else { return .None }
+        for item in d.layers {
+            if !streak.core.layer_visible(item, b.width, b.height) { continue }
+            if item.kind == "week" {
+                f.row = a.history.today_row.to_u64()
+                for i in 0..(f.row + 1) {
+                    f.days[i] = if a.history.counts[n - 1 - f.row + i] > 0 { 1 } else { 0 }
+                }
             }
-        }
-        if layout == "current" && s.prefs.tall {
-            f.row = a.history.today_row.to_u64()
-            for i in 0..(f.row + 1) {
-                f.days[i] = if a.history.counts[n - 1 - f.row + i] > 0 { 1 } else { 0 }
+            if item.kind == "image" && !item.image.starts_with("image-") { f.today = a.today }
+            if item.kind == "quests" || item.binding == "quests" || item.binding == "questCount" {
+                if s.score is .Some(score) { f.quests = score.completed }
+            }
+            match item.binding {
+                "today" | "cardsLabel" | "cardsShort" | "todayLabel" => f.today = a.today
+                "newToday" => f.new_cards = a.new_today
+                "streak" | "streakLabel" | "streakCaption" => f.streak = a.streak
+                "dailyReviewed" => f.reviews = a.daily_reviewed
+                "dailyLearned" => f.learned = a.daily_learned
+                "reviewTarget" => f.review_goal = s.prefs.reviewTarget
+                "newTarget" => f.new_goal = s.prefs.newTarget
+                "reviewGoal" => { f.review_goal = s.prefs.reviewTarget; f.today = a.today }
+                "newGoal" => { f.new_goal = s.prefs.newTarget; f.new_cards = a.new_today }
+                _ => {}
             }
         }
     }
@@ -138,9 +146,10 @@ fn print_size(p: Print) -> (u64, u64) {
 fn print_style(p: Print) -> Prefs {
     let style = Prefs {
         tall: p.tall, character: p.character.clone(), compactLayout: p.compact.clone(), tallLayout: p.large.clone()
-        transparency: p.transparency
+        transparency: p.transparency, library: p.library.clone()
     }
     if p.portrait is .Some(item) { style.custom.push(item.clone()) }
+    for item in p.extra { style.custom.push(item.clone()) }
     move style
 }
 
@@ -159,15 +168,19 @@ fn isolated_print(platform: Platform, p: Print) -> Model {
 /// Not an interchange format. Only an internal request to the platform's
 /// renderer can construct this model. Never accept this as an import.
 pub fn print_model(platform: Platform, frame: str) -> Option<Model> {
-    if frame.len() > 4096 { return .None }
+    if frame.len() > STYLE_MANIFEST_BYTES + 4096 ||
+        !(try std.json.check_depth_at(frame, 0, std.json.MAX_DEPTH - 7)).is_ok() { return .None }
     let .Ok(p) = try std.json.decode<Print>(frame) else { return .None }
-    if p.width < 80 || p.height < 50 || p.width > 4096 || p.height > 4096 || p.transparency < 0 || p.transparency > 100
+    if p.density < 100 || p.density > 8000 || p.budget == 0 || p.budget > 1_600_000 ||
+        p.width < 80 || p.height < 50 || p.width > 4096 || p.height > 4096 || p.transparency < 0 || p.transparency > 100
         || !valid_layout(p.compact, false) || !valid_layout(p.large, true)
         || (p.challenge != 7 && p.challenge != 14 && p.challenge != 30) { return .None }
     if p.portrait is .Some(item) {
         if !custom_id(item.id) || item.id != p.character || !builtin(item.palette)
             || !valid_size(item.waitingWidth, item.waitingHeight) || !valid_size(item.happyWidth, item.happyHeight) { return .None }
     } else if !builtin(p.character) { return .None }
+    let setup = device_setup(print_style(p))
+    if parse_device_setup(std.json.encode(setup)).is_none() || (setup.library ?? DesignLibrary {}) != p.library { return .None }
     let f = p.figures
     if f.row >= 7 || f.days.len() != 7 || f.review_goal < 1 || f.new_goal < 1
         || f.review_goal > streak.core.MAX_GOAL || f.new_goal > streak.core.MAX_GOAL || f.quests < 0 || f.quests > 4 { return .None }

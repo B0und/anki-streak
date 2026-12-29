@@ -50,7 +50,7 @@ fn reset_figures(mut s: Model) {
 
 fn studio_expire(mut s: Model) {
     if s.studio.page is .Images || s.studio.page is .Review {
-        if s.studio.reference is .Some(style) && style != shared_style(s.prefs) {
+        if s.studio.reference is .Some(style) && style != shared_style(s) {
             return reset_figures(mut s)
         }
     }
@@ -128,7 +128,7 @@ fn studio_do_image(mut s: Model, action: str) {
     let (width, height) = print_size(print)
     let text = if action == "saveImage" { tr(s, "Save picture", "Сохранить картинку") }
         else if action == "copyImage" { "" } else { caption(s, print) }
-    studio_issue(mut s, StudioRequest { action: action.clone(), text, frame: std.json.encode(print), width, height })
+    studio_issue(mut s, StudioRequest { action: action.clone(), text, frame: std.json.encode(print), widget: print.picture is .Widget, width, height })
 }
 
 fn studio_action(mut s: Model, msg: StudioMsg) {
@@ -150,7 +150,7 @@ fn studio_action(mut s: Model, msg: StudioMsg) {
             .Cancel => { let _ = studio_back(mut s) }
             .Alt(on) => s.studio.alt = on
             .Link => s.studio.include_link = !s.studio.include_link
-            .Remix => if builtin(s.prefs.character) { s.studio.remix = !s.studio.remix }
+            .Remix => if !remix_code(studio_frame(s)).is_empty() { s.studio.remix = !s.studio.remix }
             .CopyText => {
                 let p = studio_frame(s)
                 let text = if s.studio.alt { alt_text(s, p) } else { caption(s, p) }
@@ -207,14 +207,14 @@ fn studio_action(mut s: Model, msg: StudioMsg) {
             else if personal_figures(s) is .Some(data) {
                 s.studio.figures = .Some(data.clone())
                 s.studio.source = s.prefs.profile.clone()
-                s.studio.reference = .Some(shared_style(s.prefs))
+                s.studio.reference = .Some(shared_style(s))
             }
         }
         .CopyImage => studio_do_image(mut s, "copyImage")
         .SaveImage => studio_do_image(mut s, "saveImage")
         .Review => {
             s.studio.alt = false
-            s.studio.reference = .Some(shared_style(s.prefs))
+            s.studio.reference = .Some(shared_style(s))
             s.studio.page = .Review
         }
         _ => {}

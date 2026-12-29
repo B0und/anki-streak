@@ -3,6 +3,7 @@ package com.ankistreak.blood;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
@@ -24,11 +25,17 @@ final class Snapshot {
     private Paint brush;
 
     private native boolean printFrame(byte[] model, float width, float height);
+    private native byte[] printWidget(byte[] model);
 
-    static byte[] export(Context app, byte[] request, int width, int height) throws IOException {
+    static byte[] export(Context app, byte[] request, int width, int height, boolean widget) throws IOException {
+        Snapshot frame = new Snapshot(app);
+        if (widget) {
+            byte[] png = frame.printWidget(request);
+            if (png == null || png.length == 0 || png.length > 16 * 1024 * 1024) throw new IOException();
+            return png;
+        }
         if (width <= 0 || height <= 0 || width > 1024 || height > 1024 ||
             (long)width * height > 1_000_000) throw new IOException();
-        Snapshot frame = new Snapshot(app);
         frame.bitmap = Bitmap.createBitmap(width * 2, height * 2, Bitmap.Config.ARGB_8888);
         try {
             frame.canvas = new Canvas(frame.bitmap);

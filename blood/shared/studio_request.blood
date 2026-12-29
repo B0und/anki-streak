@@ -8,6 +8,7 @@ pub struct StudioRequest {
     pub text: str = ""
     pub frame: str = ""
     pub style: str = ""
+    pub widget: bool = false
     pub width: u64 = 0
     pub height: u64 = 0
 }

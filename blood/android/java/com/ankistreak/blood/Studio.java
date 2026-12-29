@@ -94,7 +94,8 @@ final class Studio {
                     }
                     case "copyImage", "saveImage", "sendImage", "postX" -> {
                         byte[] bytes = Snapshot.export(activity, request.getString("frame").getBytes(StandardCharsets.UTF_8),
-                            Math.toIntExact(request.getLong("width")), Math.toIntExact(request.getLong("height")));
+                            Math.toIntExact(request.getLong("width")), Math.toIntExact(request.getLong("height")),
+                            request.getBoolean("widget"));
                         output(reply, action, text, PNG, bytes);
                     }
                     default -> reply.send(0, "", "invalid");

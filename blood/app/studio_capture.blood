@@ -77,12 +77,13 @@ priv fn verify_parity(mut m: streak.Model, name: str) -> bool
     if !req.frame.contains("\"personal\":true") { return false }
     let png = studio_image(SAMPLE_ART, CAPTURE_DIR, req)
     if png.is_empty() { return false }
-    let widget = m.clone()
-    widget.widget_only = true
-    let file = "$CAPTURE_DIR/$name.png"
-    if !render_frame(SAMPLE_ART, CAPTURE_DIR, mut widget, file, req.width, req.height) { return false }
-    let .Ok(actual) = try std.sys.Fs.read(file) else { return false }
-    std.bytes.eq(actual.view_of(), png.view_of())
+    let (w, h) = streak.widget_size(m.prefs)
+    let b = streak.WidgetBounds { width: w.to_u64(), height: h.to_u64() }
+    let resources = streak.WidgetResources {}
+    let .Some(actual) = streak.render_widget(mut resources, streak.publication_scene(m, b),
+        |key: str| -> Vec<u8> { read_widget_asset(SAMPLE_ART, CAPTURE_DIR, key) }) else { return false }
+    let .Ok(expected) = try actual.png() else { return false }
+    !actual.missing && png == expected && (try std.sys.Fs.write_atomic("$CAPTURE_DIR/$name.png", png)).is_ok()
 }
 
 priv fn check_layouts() -> bool
@@ -174,8 +175,9 @@ priv fn record_exchange(mut m: streak.Model) -> bool needs { std.sys.Fs, std.sys
     let design = streak.Design { palette: "miku", compact: "studyPulse", tall: "current", transparency: 12,
         waiting: sample_pose(false), happy: sample_pose(true) }
     let .Some(raw) = streak.encode_design(design) else { return false }
-    let .Ok(body) = try std.text.from_utf8(raw) else { return false }
-    reply_fixture(mut m, jobs[0].id, body)
+    reply_fixture(mut m, jobs[0].id, "document")
+    let .Some(source) = streak.pending_bytes(m) else { return false }
+    streak.supply_bytes(mut m, source, raw.view_of())
     studio_screen(mut m, "preview", 1024.0, 680.0)
 }
 
@@ -225,6 +227,7 @@ pub fn studio_capture() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Random,
     if !record_exchange(mut m) { return 8 }
     capture_step(mut m, .Studio(.Cancel))
     capture_step(mut m, .Studio(.Images))
+    let _ = streak.take_requests(mut m)
     if !record_cards(mut m) { return 9 }
     if !check_layouts() { return 10 }
     std.sys.Stdio.eprintln("18 identical widget PNGs across all 9 layouts. Screens and posters in $CAPTURE_DIR.")

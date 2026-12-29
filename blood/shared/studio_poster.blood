@@ -26,23 +26,15 @@ priv fn imprint(mut v: ui.View<Msg>, s: Model, p: Print, tone: Colors, k: f32) {
     }
 }
 
-fn print_widget(mut v: ui.View<Msg>, m: Model, p: Print, tall: bool, data: WidgetStats, w: f32, h: f32, k: f32) {
-    let layout = if tall { p.large } else { p.compact }
-    widget_layout(mut v, m, w, h, tall, layout, (100 - p.transparency).to_f32() / 100.0, k, .Some(data))
-}
-
 priv fn example(mut v: ui.View<Msg>, s: Model, p: Print, tone: Colors, second: bool, width: f32, height: f32, k: f32) {
     let sizes = p.picture is .Sizes
-    let tall = if sizes { second } else { p.tall }
-    let h = if tall { 212.0f32 } else { 142.0f32 }
-    let scale = std.num.min<f32>(width / 344.0, (height - 42.0 * k) / h)
     let name = if sizes {
         if second { tr(s, "Tall", "Высокий") } else { tr(s, "Compact", "Компактный") }
     } else if second { tr(s, "After", "После") } else { tr(s, "Before", "До") }
     v.col(if second { "after" } else { "before" }, ui.Box { align: .Center, justify: .Center,
         w: .Fixed(width), h: .Fixed(height), gap: 8.0 * k }) { mut v =>
         print_type(mut v, s, "pose", name, tone.muted, width, 16.0 * k, true, .Center, .Fixed(22.0 * k))
-        print_widget(mut v, s, p, tall, print_stats(p.figures, !sizes && !second), 344.0, h, scale)
+        print_widget(mut v, s, p, if second { 1 } else { 0 }, width, height - 42.0 * k)
     }
 }
 
@@ -168,7 +160,7 @@ fn draw_print(mut v: ui.View<Msg>, s: Model, p: Print, width: f32, height: f32) 
     let (a, b) = print_logical(p)
     let k = std.num.min<f32>(width / a.to_f32(), height / b.to_f32())
     if p.picture is .Widget {
-        return print_widget(mut v, s, p, p.tall, print_stats(p.figures), a.to_f32(), b.to_f32(), k)
+        return print_widget(mut v, s, p, 0, width, height)
     }
     let c = selected_character(s)
     let pair = p.picture is .Moods || p.picture is .Sizes

@@ -42,7 +42,7 @@ fn caption(s: Model, p: Print) -> str {
             "Вот мой виджет в Anki Streak. А что у вас на главном экране?")
     }
     if !p.personal && !(p.picture is .Challenge) { text.push(tr(s, " Sample stats.", " Цифры для примера.")) }
-    if s.studio.remix && builtin(p.character) {
+    if s.studio.remix && !remix_code(p).is_empty() {
         let code = remix_code(p)
         text.push(tr(s, "\nRemix this design · $code", "\nКод оформления · $code"))
     }
@@ -51,7 +51,15 @@ fn caption(s: Model, p: Print) -> str {
 }
 
 fn describe_widget(s: Model, p: Print) -> str {
-    let layout = if p.tall { p.large } else { p.compact }
+    let model = isolated_print(s.platform, p)
+    let b = print_bounds(p, 0)
+    let name = design_source(model.prefs, b)
+    if !built_in_design(name) {
+        let scenes = print_scenes(model, p)
+        if !scenes.is_empty() { return scenes[0].description.clone() }
+        return tr(s, "Custom layout.", "Свой макет.")
+    }
+    let layout = if name == "dailyProgress" { "current" } else { name.clone() }
     let f = p.figures
     let stats = "${f.today} ${cards_today(s, f.today)}"
     if layout == "dailyQuests" {
@@ -87,7 +95,7 @@ fn alt_text(s: Model, p: Print) -> str {
         .Widget => describe_widget(s, p)
     }
     text.push(detail)
-    if p.picture is .Sizes { text.push("${shared_layout(s, p.compact)} / ${shared_layout(s, p.large)}.") }
+    if p.picture is .Sizes { text.push("${print_names(s, p)}.") }
     if p.picture is .Week {
         for i in 0..7u64 {
             let label = weekday(s, (p.figures.row + 1 + i) % 7, false)

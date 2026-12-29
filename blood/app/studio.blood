@@ -11,6 +11,9 @@ fn studio_image(art: str, config: str, req: streak.StudioRequest) -> Vec<u8>
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, ui.WindowHost, SampleFrame }
 {
     let .Some(model) = streak.print_model(.Linux, req.frame) else { return [] }
+    if req.widget {
+        return streak.print_widget_png(model, |key: str| -> Vec<u8> { read_widget_asset(art, config, key) })
+    }
     let suffix = streak.random_suffix()
     if suffix.is_empty() { return [] }
     let dir = std.path.join(config, ".export-$suffix")

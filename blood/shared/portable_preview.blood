@@ -44,12 +44,12 @@ fn preview_sizes(s: Model, prefs: Prefs) -> Vec<WidgetBounds> {
     let items: Vec<WidgetBounds> = [target_bounds(s)]
     for pin in candidates(s) { if !items[0].same(pin) { items.push(pin) } }
     for rule in prefs.library.sizes {
-        let b = WidgetBounds { width: rule.width, height: rule.height }
+        let b = unpinned_bounds(s, rule.width, rule.height)
         if !(for item in items { if item.same(b) { break true } } else { false }) { items.push(b) }
     }
     // Include both legacy layouts, even on a device with only one widget.
     for h in [142u64, 212u64] {
-        let b = WidgetBounds { width: 344, height: h }
+        let b = unpinned_bounds(s, 344, h)
         if !(for item in items { if item.same(b) { break true } } else { false }) { items.push(b) }
     }
     move items

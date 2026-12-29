@@ -171,8 +171,8 @@ priv fn streak_record(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         let goal = if score.remaining == 0 { tr(s, "Goal met", "Цель достигнута") }
             else if progress != a.streak { tr(s, "This interval", "Этот интервал") }
             else { tr(s, "Streak goal", "Цель серии") }
-        let value = tr(s, "$progress of ${day_count(s, interval)}", "$progress из ${day_count(s, interval)}")
-        bar(mut v, "target", progress, interval, p.warm, span, 6.0)
+        let days = ru_form(interval, "дня", "дней", "дней")
+        let value = tr(s, "$progress of ${day_count(s, interval)}", "$progress из $interval $days")
         let edit = tr(s, "Edit", "Изменить")
         let available = span - 32.0 - v.measure_text(edit, type_style(p, .Action))
         let full = "$goal · $value"
@@ -180,9 +180,13 @@ priv fn streak_record(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             tr(s, "Goal · $value", "Цель · $value")
         } else { full }
         let across = available >= v.measure_text(summary, type_style(p, .Note))
-        adaptive(mut v, "target-info", across, ui.Box { gap: 8.0, align: if across { .Center } else { .Start } }) { mut v =>
-            copy(mut v, p, "milestone", summary, .Note, p.text)
-            if summary != full { v.describe_label(full) }
+        adaptive(mut v, "target-info", across, ui.Box { gap: 12.0, align: if across { .Center } else { .Start } }) { mut v =>
+            let track = if across { available } else { span }
+            v.col("interval", ui.Box { gap: 8.0 }) { mut v =>
+                copy(mut v, p, "milestone", if across { summary } else { full }, .Note, p.text)
+                if across && summary != full { v.describe_label(full) }
+                bar(mut v, "target", progress, interval, p.warm, track, 6.0)
+            }
             v.row("edit", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                 v.decorative()
                 icon(mut v, "pencil", .Edit, p.warm, 16.0)

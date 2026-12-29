@@ -35,11 +35,11 @@ appId: com.ankistreak.anime
 - tapOn: Widget
 - tapOn: Compact
 - assertVisible: Emilia
-- assertVisible: "avg. reviews"
+- assertVisible: "Daily average · [0-9]+ cards? reviewed · [0-9]+ new"
 - takeScreenshot: blood-upgrade-after
 - launchApp
 - tapOn: Settings
 - assertVisible: "Total cards 30 · New cards 15"
 - tapOn: Widget
 - assertVisible: Emilia
-- assertVisible: "avg. reviews"
+- assertVisible: "Daily average · [0-9]+ cards? reviewed · [0-9]+ new"

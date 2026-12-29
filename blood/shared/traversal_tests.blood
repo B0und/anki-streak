@@ -1,5 +1,51 @@
 namespace streak
 
+priv fn preset_at(scene: ui.Scene<Msg>, group: u64, n: i64) -> ui.Id {
+    let .Some(block) = scene.routing.displayed.block else { return ui.Id.none() }
+    let bindings = scene.bindings[block]
+    for action in bindings.actions {
+        if bindings.msgs[action.msg.to_u64()] is .Preset(index, value) && index == group && value == n {
+            return ui.Id { bits: action.key }
+        }
+    }
+    ui.Id.none()
+}
+
+test "goal presets enter at the selected or first choice and arrows stay in the group" {
+    for platform in [Platform.Android, .Linux] {
+        for value in [23i64, 30] {
+            let s = create(platform)
+            s.prefs.reviewTarget = value
+            let scene = ui.Scene.open<Msg>(1024, if platform is .Android { 390.0 } else { 1280.0 }, 960.0)
+            let window = ui.Window.headless(.Light)
+            scene.prefer(.Instant)
+            ui.dispatch(mut scene, mut s, .Go(.Goals))
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let inc = spoken_action(scene, "Increase Total cards")
+            assert !inc.is_none()
+            scene.input(mut s, .Focus { id: inc })
+            let tab = ui.engine.HostEvent {
+                kind: ui.engine.EV_KEY, mods: 0, a: ui.engine.HOST_KEY_TAB, b: 0, t_ns: 1
+            }
+            let .Some(id) = reveal_tab(mut scene, tab) else { return std.r#test.fail_msg("Missing radio stop") }
+            assert id == preset_at(scene, 0, if value == 30 { 30 } else { 10 })
+            scene.input(mut s, .Focus { id })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert s.draft.reviews == "$value"
+            for (key, n) in [(ui.KeyIn.End, 50i64), (.Right, 10), (.Down, 20), (.Up, 10), (.Left, 50), (.Home, 10)] {
+                scene.input(mut s, .Key { key })
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                let focus = preset_at(scene, 0, n)
+                assert scene.focused() == focus && s.draft.reviews == "$n"
+                assert scene.a11y.node(focus) is .Some(node) && (node.flags & ui.CHECKED) != 0u8
+            }
+            assert reveal_tab(mut scene, tab) == .Some(spoken_action(scene, "Decrease New cards"))
+            assert reveal_tab(mut scene, ui.engine.HostEvent { mods: 2, ..tab }) == .Some(inc)
+            assert s.prefs.reviewTarget == value
+        }
+    }
+}
+
 test "Tab and Shift Tab cross the viewport boundary and Enter opens a revealed row" {
     for platform in [Platform.Android, .Linux] {
         let s = create(platform)

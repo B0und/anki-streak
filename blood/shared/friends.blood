@@ -67,13 +67,17 @@ fn report_reply(mut s: Model, data: std.json.Value) {
 fn open_social(mut s: Model) {
     s.friends.confirm = .None
     s.friends.tools = .None
+    s.friends.initial_profile = .None
+    s.friends.creating_profile = false
     if s.page is .Profile {
         s.editor.placeholder = tr(s, "Display name", "Имя")
         s.friends.profile = s.prefs.profile.clone()
         s.friends.sharing = false
+        s.friends.creating_profile = s.friends.board is .Some(board) && board.me.is_none()
         if s.friends.board is .Some(board) && board.me is .Some(me) {
             let name = me.name.clone()
             s.friends.sharing = me.sharing && !s.prefs.profile.is_empty() && s.prefs.sharedProfile == s.prefs.profile
+            s.friends.initial_profile = .Some((name.clone(), s.friends.sharing))
             set_field(mut s, name)
         }
     } else if s.page is .Invite {
@@ -84,6 +88,11 @@ fn open_social(mut s: Model) {
     } else if s.page is .Friends || s.page is .Leaders {
         load_board(mut s)
     }
+}
+
+fn profile_changed(s: Model) -> bool {
+    let .Some((name, sharing)) = s.friends.initial_profile else { return true }
+    name != s.editor.value.trim() || sharing != s.friends.sharing
 }
 
 fn save_profile(mut s: Model) {
@@ -100,6 +109,7 @@ fn save_profile(mut s: Model) {
         s.friends.failure = tr(s, "Check the connected Anki profile before sharing.", "Перед публикацией проверьте профиль Anki.")
         return
     }
+    if !profile_changed(s) { return }
     let body = "{\"name\":${std.json.encode(name)},\"sharing\":$share"
     if share && current_report(s) is .Some(r) {
         body.push(",\"report\":${std.json.encode(r)}")
@@ -137,7 +147,7 @@ fn lookup_invite(mut s: Model, code: str, recover: bool) {
     // Keep only the validated code in this Friends session. Sign-in and a
     // new profile may both be needed before we can ask who sent the invite.
     // The preview is never a request to add the sender.
-    if !s.friends.account || (s.friends.board is .Some(board) && board.me.is_none()) {
+    if !s.friends.account || !(s.friends.board is .Some(board) && board.me.is_some()) {
         s.friends.pending = code.clone()
         s.friends.failure = ""
         s.friends.invalid_field = false

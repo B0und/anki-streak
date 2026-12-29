@@ -1,7 +1,7 @@
 namespace streak
 
 priv fn profile_create(s: Model) -> bool {
-    if s.friends.board is .Some(board) { board.me.is_none() } else { false }
+    if s.friends.board is .Some(board) { board.me.is_none() } else { s.friends.creating_profile }
 }
 
 priv fn form_footer(s: Model, p: Theme, f: Frame) -> bool {
@@ -47,8 +47,9 @@ priv fn form_actions(mut v: ui.View<Msg>, s: Model, p: Theme, room: f32) {
         } else if pair {
             press(mut v, p, "cancel", cancel, .Back, .Secondary, .None, .Hug, idle, cancel, inset)
         }
+        let enabled = idle && !s.friends.invalid_field && (!profile || profile_changed(s))
         press(mut v, p, "apply", caption, action.clone(), if pair { .Primary } else { .Secondary },
-            .None, .Hug, idle && !s.friends.invalid_field, label, inset)
+            .None, .Hug, enabled, label, inset)
     }
 }
 
@@ -159,10 +160,10 @@ priv fn receive_invite(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             social_status(mut v, s, p)
         } else if !s.friends.account || profile_create(s) {
             let note = if fixed && !s.friends.account {
-                tr(s, "Sign in next to see their name.", "После входа вы увидите имя друга.")
+                tr(s, "Sign-in required to check this invite.", "Для проверки нужен вход.")
             } else if !s.friends.account {
-                tr(s, "Sign in next to see who invited you. You decide whether to add them.",
-                    "После входа вы увидите имя и решите, добавлять ли друга.")
+                tr(s, "Sign-in is required to see who invited you. You choose whether to add them.",
+                    "Чтобы узнать имя друга, нужен вход. Вы сами решите, добавлять ли его.")
             } else { tr(s, "Create a profile next to check this invite.", "Затем создайте профиль, чтобы проверить код.") }
             copy(mut v, p, "next", note, .Note, p.muted)
         }
@@ -173,6 +174,7 @@ priv fn receive_invite(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
 priv fn send_invite(mut v: ui.View<Msg>, s: Model, p: Theme, wide: bool, width: f32) {
     let ready = s.friends.id == 0
     let fresh = s.friends.created.is_empty()
+    let tight = width < 244.0 * p.scale
     let style = v.style(ui.Style {
         radius: p.radius, bg: .Some(rgb(p.surface))
         gradient: .Some(ui.Gradient { from: rgb(p.hero), to: rgb(p.surface), vertical: true })
@@ -181,8 +183,9 @@ priv fn send_invite(mut v: ui.View<Msg>, s: Model, p: Theme, wide: bool, width: 
         if wide && frame_for(s, v.width(), v.height()).height >= 480.0 * p.scale {
             spot(mut v, s, p, .Invitation, 104.0)
         }
-        heading(mut v, "title", tr(s, "Invite link", "Ссылка для друга"), p)
-        let hint = if fresh {
+        heading(mut v, "title", tr(s, "Invite link", if tight { "Ссылка" } else { "Ссылка для друга" }), p)
+        let hint = if fresh && tight { tr(s, "One use · 24 hours", "Один раз · 24 часа") }
+        else if fresh {
             tr(s, "Each link works once and expires in 24 hours.", "Ссылка действует 24 часа. Ей можно воспользоваться один раз.")
         } else {
             tr(s, "Each link works once for 24 hours. Creating a new one won’t cancel earlier links.",
@@ -208,8 +211,9 @@ priv fn send_invite(mut v: ui.View<Msg>, s: Model, p: Theme, wide: bool, width: 
         }
         let title = if fresh { tr(s, "Create invite link", "Создать приглашение") }
             else { tr(s, "New invite link", "Новая ссылка") }
-        press(mut v, p, "create", title, .Social(.NewLink), if fresh { .Primary } else { .Quiet },
-            .Some(if fresh { .Link } else { .Refresh }), .Hug, ready)
+        let caption = if tight && fresh { tr(s, "Create link", "Создать") } else { title.clone() }
+        press(mut v, p, "create", caption, .Social(.NewLink), if fresh { .Primary } else { .Quiet },
+            .Some(if fresh { .Link } else { .Refresh }), .Hug, ready, title)
     }
 }
 

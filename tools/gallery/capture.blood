@@ -23,6 +23,7 @@ struct Element {
     label: str
     value: str
     role: str
+    preset_group: u64 = 0
     slider: bool = false
     range: Vec<f32> = []
     flags: u8
@@ -91,6 +92,7 @@ fn inspect(surface: streak.app.Surface, s: streak.Model, shot: Capture) -> Repor
         let value = std.text.from_utf8_slice(bytes.view_of()[start..(start + node.value_len.to_u64())]) ?? ""
         let rect = scene.rect_of(id) ?? ui.Rect.zero()
         let item = Element { label, value, role: "${sem.role}", flags: node.flags, focus: scene.focused() == id, bounds: bounds(rect) }
+        if sem.role is .RadioButton { item.preset_group = preset_group(scene, id) }
         for mark in decl.marks {
             if decl.id[mark.node.to_u64()] != id { continue }
             if mark.extra == ui.engine.MARK_LIVE_POLITE { item.live = true }
@@ -187,12 +189,50 @@ fn tab(mut surface: streak.app.Surface, mut s: streak.Model, reverse: bool = fal
     surface.scene.focused()
 }
 
+// The old comparison app has the same typed actions without arrow bindings.
+// Check the actual key registry, so that comparison still visits every radio.
+fn preset_group(scene: ui.Scene<streak.Msg>, id: ui.Id) -> u64 {
+    let d = scene.slab.v.decl
+    if !(for key in d.keys { if key.owner == id && key.key is .Right { break true } } else { false }) { return 0 }
+    let .Some(index) = d.find(id) else { return 0 }
+    let .Some(msg) = d.msg[index.to_u64()] else { return 0 }
+    let .Some(block) = scene.routing.displayed.block else { return 0 }
+    let .Preset(group, _) = scene.bindings[block].msgs[msg.to_u64()] else { return 0 }
+    group + 1
+}
+
+fn traverse_presets(mut surface: streak.app.Surface, mut s: streak.Model, id: ui.Id, group: u64) -> str needs { ui.WindowHost } {
+    if !reveal(mut surface, mut s, id) { return "missing preset group $group" }
+    surface.scene.input(mut s, .Focus { id })
+    surface.frame(s)
+    for key in [ui.engine.HOST_KEY_RIGHT, ui.engine.HOST_KEY_LEFT] {
+        let seen: Vec<ui.Id> = []
+        for _ in 0..4 {
+            let event = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: key, b: 0, t_ns: surface.scene.now_ns }
+            if !surface.route(mut s, event) { return "preset arrow quit" }
+            surface.frame(s)
+            let focus = surface.scene.focused()
+            let .Some(node) = surface.scene.a11y.node(focus) else { return "preset focus lost" }
+            if seen.contains(focus) || preset_group(surface.scene, focus) != group || (node.flags & ui.CHECKED) == 0u8 ||
+                surface.scene.control(focus).is_none() || !surface.scene.focus_visible() { return "invalid arrow step in preset group $group" }
+            seen.push(focus)
+        }
+        if surface.scene.focused() != id { return "preset group failed to wrap" }
+    }
+    ""
+}
+
 // Use the full semantic tree as an independent count. Only visible controls
 // appear in Blood's hit list, so the hit list cannot expose skipped rows.
 fn traverse(mut surface: streak.app.Surface, mut s: streak.Model, mut report: Report) -> str needs { ui.WindowHost } {
     let expected = 0u64
+    let groups: Vec<u64> = []
     for node in report.nodes {
         if (node.flags & ui.DISABLED) != 0u8 { continue }
+        if node.preset_group > 0 {
+            if groups.contains(node.preset_group) { continue }
+            groups.push(node.preset_group)
+        }
         if node.role == "Role.Button" || node.role == "Role.Switch" || node.role == "Role.RadioButton" ||
             node.role == "Role.TextField" || !node.click.is_empty() { expected += 1 }
     }
@@ -223,6 +263,12 @@ fn traverse(mut surface: streak.app.Surface, mut s: streak.Model, mut report: Re
     if wrap != order[0] { return "Tab failed to cycle" }
     for i in 0..expected {
         if tab(mut surface, mut s, true) != order[expected - i - 1] { return "Shift+Tab order at $i" }
+    }
+    for id in order {
+        let group = preset_group(surface.scene, id)
+        if group == 0 { continue }
+        let failure = traverse_presets(mut surface, mut s, id, group)
+        if !failure.is_empty() { return failure }
     }
     report.stops = expected
     ""

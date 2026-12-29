@@ -218,11 +218,17 @@ pub fn gallery_fixture(mut scene: ui.Scene<Msg>, mut s: Model, name: str, start:
         return s.status is .Offline
     }
     if !gallery_study(mut scene, mut s, name) { return false }
-    if name == "offline" || name == "refreshing" {
+    if name == "offline" || name == "refreshing" || name == "launch-error" || name == "sync-offline" {
         ui.dispatch(mut scene, mut s, .Refresh)
         if name == "refreshing" { return s.status is .Reading }
         let id = s.read.id
         gallery_reply(mut scene, mut s, id, "", 0, "offline")
+        if name == "launch-error" {
+            ui.dispatch(mut scene, mut s, .Study)
+            ui.dispatch(mut scene, mut s, .Host(r#"{"event":"actionError","op":"open"}"#))
+            return s.status is .Offline && !s.notice.is_empty()
+        }
+        if name == "sync-offline" { ui.dispatch(mut scene, mut s, .Go(.Sync)) }
         return s.status is .Offline
     }
     if name == "day" { ui.dispatch(mut scene, mut s, .Day(4)); return s.selected_day.is_some() }

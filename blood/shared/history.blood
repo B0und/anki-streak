@@ -342,7 +342,7 @@ priv fn pin_inspector(s: Model, p: Theme, f: Frame) -> bool {
     let toolbar = if f.width < 144.0 * p.scale + p.hit { 48.0 * p.scale } else { 0.0f32 }
     let agent = if s.agent.phase is .Off || s.agent.phase is .Ended || s.agent.phase is .Ending { 0.0f32 }
         else { 24.0 + p.hit * p.scale }
-    let available = f.height - f.header - toolbar - agent - if f.tabs { 68.0f32 } else { 0.0f32 }
+    let available = f.height - f.header - toolbar - agent - tab_height(s, p, f)
     let rows = std.num.min<f32>(520.0 * p.scale, f.width) < (p.hit + 8.0) * 3.0 + 40.0 + 208.0 * p.scale
     let need = 56.0 * p.scale + 24.0 + if rows { p.hit + 8.0 } else { 0.0f32 }
     available < 440.0 * p.scale && available >= need + p.hit * 2.0

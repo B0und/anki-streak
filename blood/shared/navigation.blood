@@ -253,6 +253,8 @@ fn commit_goals(mut s: Model, mut cmds: ui.Cmds<Msg>) {
 struct ProfileDraft {
     profile: str
     sharing: bool
+    creating: bool = false
+    changed: bool = true
 }
 
 /// Keep an Android recreation local to this screen. The durable snapshot
@@ -272,18 +274,30 @@ struct Session {
     profile: Option<ProfileDraft> = .None
     friends_from_settings: bool = false
     receiving: bool = false
+    pending_invite: str = ""
 }
 
 pub fn session(s: Model) -> str {
     let selected = if s.selected_day is .Some(n) { n.to_i64() } else { -1 }
     let discard = if s.discard is .Some(to) { page_id(to).to_i64() } else { -1 }
     let profile: Option<ProfileDraft> = if s.page is .Profile {
-        .Some(ProfileDraft { profile: s.friends.profile.clone(), sharing: s.friends.sharing })
+        .Some(ProfileDraft {
+            profile: s.friends.profile.clone(), sharing: s.friends.sharing
+            creating: s.friends.creating_profile, changed: profile_changed(s)
+        })
     } else { .None }
+    // The pending input belongs to the same transient Android form state
+    // as the typed code. Never persist it in preferences or trust a cached
+    // sender after recreation. A fresh board must precede another preview.
+    let pending = if s.page is .Friends || s.page is .Profile { s.friends.pending.clone() }
+        else if s.page is .Invite && (!s.friends.preview.is_empty() || s.friends.op is .Preview) {
+            s.friends.code.clone()
+        } else { "" }
     std.json.encode(Session {
         page: page_id(s.page), parent: page_id(s.parent), goal: s.editing, draft: s.draft.clone()
         text: s.editor.value.clone(), anchor: s.editor.selection.anchor, caret: s.editor.selection.caret, medal: s.medal, selected, discard, profile
         friends_from_settings: s.friends_from_settings, receiving: s.page is .Invite && s.friends.receiving
+        pending_invite: pending
     })
 }
 
@@ -293,6 +307,11 @@ pub fn restore_session(mut s: Model, json: str) {
     enter(mut s, PAGES[r.page])
     s.parent = PAGES[r.parent]
     s.friends_from_settings = r.friends_from_settings || (s.page is .Friends && s.parent is .Settings)
+    if s.friends.social && (s.page is .Friends || s.page is .Profile || s.page is .Invite) &&
+        !r.pending_invite.is_empty() && streak.core.invite_code(r.pending_invite) == r.pending_invite {
+        s.friends.pending = r.pending_invite.clone()
+        if s.page is .Invite { return enter(mut s, .Friends) }
+    }
     if s.page is .Friends { s.parent = if s.friends_from_settings { .Settings } else { .Home } }
     if s.page is .Leaders && s.platform is .Android { s.parent = .Friends }
     if s.page is .Invite { s.friends.receiving = r.receiving }
@@ -302,6 +321,8 @@ pub fn restore_session(mut s: Model, json: str) {
         let .Some(draft) = r.profile else { return enter(mut s, .Friends) }
         s.friends.profile = draft.profile
         s.friends.sharing = draft.sharing
+        s.friends.creating_profile = draft.creating
+        if !draft.changed { s.friends.initial_profile = .Some((r.text.trim().clone(), draft.sharing)) }
     }
     if s.page is .Award {
         if r.medal < 4 && s.prefs.awards.contains(AWARDS[r.medal]) { s.medal = r.medal }

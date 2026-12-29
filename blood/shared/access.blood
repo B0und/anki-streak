@@ -27,10 +27,11 @@ fn feature(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, kind: Spot, body
     let wide = width >= 556.0 * p.scale
     let height = v.height() - s.insets.top - s.insets.bottom
     let compact = !wide && (height < 710.0 || width < 330.0 || p.scale >= 1.2)
-    let inset = if wide { std.num.clamp<f32>(width * 0.045, 24.0, 40.0) }
+    let tight = !wide && p.touch && (height < 400.0 || (p.scale > 1.5 && width < 236.0 * p.scale))
+    let inset = if tight { 12.0f32 } else if wide { std.num.clamp<f32>(width * 0.045, 24.0, 40.0) }
         else if compact { p.inset } else { p.inset + 4.0 }
     let short = height < 556.0 || p.scale > 1.4
-    let gap = if compact { 12.0f32 } else { 16.0f32 }
+    let gap = if tight { 8.0f32 } else if compact { 12.0f32 } else { 16.0f32 }
     let edge = if wide { std.num.min<f32>(width * 0.39, 320.0) }
         else if compact { std.num.clamp<f32>(height * 0.17, 84.0, 120.0) }
         else { std.num.clamp<f32>(width * 0.47, 128.0, 190.0) }
@@ -88,6 +89,8 @@ fn sign_in(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let agent = s.page is .Agent
     let leaders = s.page is .Leaders
     let narrow = width < 238.0 * p.scale
+    let height = v.height() - s.insets.top - s.insets.bottom
+    let tight = p.touch && ((height < 400.0 && p.scale > 1.3) || (narrow && height < 360.0 * p.scale))
     let kind = if agent { Spot.Plotter } else if leaders { Spot.Trophy } else { Spot.Invitation }
     feature(mut v, s, p, width, kind) { mut v =>
         let title = if agent { tr(s, "Design with an agent", "Дизайн с агентом") }
@@ -96,6 +99,7 @@ fn sign_in(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             else { tr(s, "Study with friends", "Учитесь вместе") }
         let detail = if narrow && agent { tr(s, "Sign in to customize the widget with AI.", "Войдите для настройки виджета с ИИ.") }
             else if narrow && pending { tr(s, "Sign in to review the invite.", "Войдите, чтобы узнать имя друга.") }
+            else if narrow && leaders { tr(s, "See your place among friends.", "Узнайте своё место среди друзей.") }
             else if narrow { tr(s, "Compare your Anki streaks.", "Сравните серии в Anki.") }
             else if agent { tr(s, "Use your Friends account to let an AI agent customize your widget.",
                 "Войдите в аккаунт «Друзей», чтобы ИИ-агент мог настроить ваш виджет.") }
@@ -112,6 +116,11 @@ fn sign_in(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                 tr(s, "Add a Google account or check Play services.", "Проверьте аккаунт и сервисы Google Play."))
             press(mut v, p, "accounts", if narrow { tr(s, "Accounts", "Аккаунты") } else { label.clone() },
                 .Social(.Accounts), .Primary, .Some(.External), .Hug, true, label)
+        } else if tight {
+            let primary = if pending || agent { title.clone() }
+                else { tr(s, "Compare streaks", "Сравните серии") }
+            copy(mut v, p, "title", primary, .Title, p.text, .Center)
+            v.describe_heading()
         } else { feature_text(mut v, p, width, title, detail) }
         // Keep the sign-in target out of the accessibility tree until local
         // sign-out has finished and an activation can actually start login.
@@ -140,7 +149,7 @@ fn sign_in(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                 tr(s, "Agents can’t read your study history, friends or account settings.",
                     "Агенту недоступны история занятий, друзья и настройки аккаунта."))
         } else {
-            explanation(mut v, p, "privacy", .Lock, tr(s, "Sharing is optional", "Делиться необязательно"),
+            explanation(mut v, p, "privacy", .Lock, tr(s, "Sharing is optional", "Вы решаете, делиться ли серией"),
                 tr(s, "If you opt in, Friends receives your streak length and the time it was checked.",
                     "Только с вашего разрешения сервис получает длину серии и время проверки."))
             if leaders {

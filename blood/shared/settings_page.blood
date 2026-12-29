@@ -54,6 +54,32 @@ priv fn setting_link(mut v: ui.View<Msg>, s: Model, p: Theme, dest: Page, glyph:
     if divider { rule(mut v, p, "line-$id", p.inset + 36.0) }
 }
 
+priv fn shortcut_hint(mut v: ui.View<Msg>, p: Theme, width: f32, key: str, action: str, chord: str) {
+    let style = type_style(p, .Note)
+    let fits = v.measure_text(action, style) + v.measure_text(chord, style) + 32.0 <= width
+    adaptive(mut v, key, fits, ui.Box { gap: if fits { 12.0 } else { 4.0 } }) { mut v =>
+        copy(mut v, p, "action", action, .Note, p.muted)
+        copy(mut v, p, "keys", chord, .Note, p.text, .Left, .Hug)
+    }
+}
+
+priv fn shortcut_guide(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, wide: bool) {
+    let span = if wide { (width - p.gap) * 0.5 } else { width }
+    v.col("keyboard", ui.Box { gap: 12.0 }) { mut v =>
+        heading(mut v, "title", tr(s, "Keyboard shortcuts", "Сочетания клавиш"), p)
+        adaptive(mut v, "hints", wide, ui.Box { gap: if wide { p.gap } else { 8.0 } }) { mut v =>
+            v.col("navigation", ui.Box { gap: 8.0 }) { mut v =>
+                shortcut_hint(mut v, p, span, "switch", tr(s, "Switch sections", "Перейти в раздел"), "Ctrl+1 – Ctrl+7")
+                shortcut_hint(mut v, p, span, "back", tr(s, "Go back", "Назад"), "Esc")
+            }
+            v.col("zoom", ui.Box { gap: 8.0 }) { mut v =>
+                shortcut_hint(mut v, p, span, "size", tr(s, "Text size", "Размер текста"), "Ctrl+−   Ctrl++")
+                shortcut_hint(mut v, p, span, "reset", tr(s, "Reset text size", "Исходный размер"), "Ctrl+0")
+            }
+        }
+    }
+}
+
 fn settings_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let wide = width >= 2.0 * (184.0 * p.scale + 104.0) + p.gap
     let group = group_box(mut v, p)
@@ -88,6 +114,7 @@ fn settings_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             }
         }
     }
+    if s.platform is .Linux { shortcut_guide(mut v, s, p, width, wide) }
 }
 
 fn radio_mark(mut v: ui.View<Msg>, p: Theme, selected: bool) {
@@ -146,11 +173,29 @@ priv fn color_example(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         "Цвета приложения и истории занятий зависят от персонажа на вкладке «Виджет»."), .Body, p.muted)
 }
 
+priv fn text_size_controls(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let percent = std.f32.round(s.font_scale * 100.0).to_u64()
+    let reset = tr(s, "Reset", "Сбросить")
+    let size = tr(s, "Text size", "Размер текста")
+    let name = "$size · $percent%"
+    let wide = v.measure_text(name, type_style(p, .Label)) + 2.0 * p.hit + 32.0 + press_width(mut v, p, reset) <= width
+    adaptive(mut v, "text-size", wide, ui.Box { gap: 8.0, align: if wide { .Center } else { .Start } }) { mut v =>
+        copy(mut v, p, "label", name, .Label, p.text)
+        v.describe_live_polite()
+        v.row("buttons", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+            press(mut v, p, "smaller", "−", .Zoom(-1), .Secondary, .None, .Hug, percent > 85, tr(s, "Decrease text size", "Уменьшить текст"), 8.0)
+            press(mut v, p, "larger", "+", .Zoom(1), .Secondary, .None, .Hug, percent < 200, tr(s, "Increase text size", "Увеличить текст"), 8.0)
+            press(mut v, p, "reset", reset, .Zoom(0), .Quiet, .None, .Hug, percent != 100, tr(s, "Reset text size", "Исходный размер текста"), 8.0)
+        }
+    }
+}
+
 fn appearance_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let language = s.page is .Language
     let wide = width >= 560.0 + 240.0 * (p.scale - 1.0)
     let span = if wide { (width - p.gap) * 0.5 } else { width }
     let group = group_box(mut v, p)
+    if !language && s.platform is .Linux { text_size_controls(mut v, s, p, width) }
     adaptive(mut v, "preference", wide, ui.Box { gap: p.gap }) { mut v =>
         v.col("choices", group) { mut v =>
             for i in 0..3u64 {
@@ -296,7 +341,7 @@ fn sync_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             }
         }
     }
-    if s.platform is .Linux && s.activity.is_none() && !(s.status is .Reading) {
+    if s.platform is .Linux && !(s.status is .Ready || s.status is .Reading) {
         anki_connect_help(mut v, s, p, width)
     }
 }

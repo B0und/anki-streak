@@ -1,0 +1,82 @@
+namespace streak
+
+priv fn agent_test_connection(ru: bool, scale: f32, images: bool) -> Model {
+    let s = create(.Android)
+    app_step(mut s, .Host(r#"{"event":"start","social":true,"account":true,"clock":{"at":1000}}"#))
+    s.image_support = images
+    s.ru = ru
+    s.font_scale = scale
+    s.insets = ui.Insets { top: 28.0, bottom: 24.0 }
+    app_step(mut s, .Go(.Agent))
+    app_step(mut s, .Agent(.Connect))
+    move s
+}
+
+test "Agent approval keeps the warning and decisions together while details scroll" {
+    for ru in [true, false] {
+        for width in [540.0f32, 640.0f32] {
+            for scale in [1.0f32, 1.3f32, 2.0f32] {
+                for images in [true, false] {
+                    let s = agent_test_connection(ru, scale, images)
+                    let id = s.agent.id
+                    host_response(mut s, id, r#"{"sessionId":"session","code":"example"}"#)
+                    let ticket = s.agent.id
+                    host_response(mut s, ticket, r#"{"kind":"approve","requestId":"approval","client":"Desktop","deadline":12000}"#)
+                    assert s.agent.phase is .Approval && s.agent.images == images
+                    if images { s.notice = tr(s, "Goals saved", "Цели сохранены") }
+                    let scene = ui.Scene.open<Msg>(1024, width, 320.0)
+                    let window = ui.Window.headless(.Light)
+                    scene.prefer(.Instant)
+                    let _ = scene.step(s, mut window, ui.OutlineText {})
+                    let title = semantic_node(scene, approval_scope(s), .Heading)
+                    let client = semantic_node(scene, "Desktop", .Label)
+                    let warning = semantic_node(scene, tr(s, "Approve only requests you started.",
+                        "Разрешайте только свои запросы."), .Label)
+                    let .Some(summary) = scene.rect_of(title) else { return std.r#test.fail_msg("Missing scope") }
+                    let .Some(source) = scene.rect_of(client) else { return std.r#test.fail_msg("Missing client") }
+                    let .Some(note) = scene.rect_of(warning) else { return std.r#test.fail_msg("Missing warning") }
+                    assert summary.y >= s.insets.top && summary.y + summary.h <= source.y
+                    assert source.y + source.h <= note.y
+                    let approve = spoken_action(scene, tr(s, "Approve", "Разрешить"))
+                    let deny = spoken_action(scene, tr(s, "Deny", "Отклонить"))
+                    for action in [deny, approve] {
+                        let .Some(button) = scene.rect_of(action) else { return std.r#test.fail_msg("Missing action") }
+                        assert button.y >= note.y + note.h && button.h >= 48.0 && button.y + button.h <= 296.0
+                    }
+                    scene.input(mut s, .Wheel { x: width / 2.0, y: summary.y + 4.0, dy: 960.0 })
+                    let _ = scene.step(s, mut window, ui.OutlineText {})
+                    assert scene.rect_of(title) is .Some(moved) && moved.y < summary.y
+                    assert scene.rect_of(warning) is .Some(fixed) && fixed.y == note.y
+                    scene.input(mut s, .Activate { id: approve })
+                    assert s.agent.phase is .Granting && s.agent.ticket == ticket
+                }
+            }
+        }
+    }
+}
+
+test "Agent expired code explains how to end the session and request another code" {
+    for ru in [true, false] {
+        let s = agent_test_connection(ru, 2.0, true)
+        let id = s.agent.id
+        host_response(mut s, id, r#"{"sessionId":"session","code":"example","serverTime":1000,"pairingExpiresAt":1000}"#)
+        assert s.agent.phase is .Waiting && s.agent.code.is_empty() && !s.agent.paired
+        let scene = ui.Scene.open<Msg>(1024, 540.0, 320.0)
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let hint = tr(s, "For a new code, end this session and enable agent mode again.",
+            "Для нового кода завершите сеанс и снова включите режим агента.")
+        let text = semantic_node(scene, hint, .Label)
+        let end = spoken_action(scene, tr(s, "End session", "Завершить сеанс"))
+        assert !text.is_none() && !end.is_none()
+        assert spoken_action(scene, tr(s, "Copy code", "Скопировать код")).is_none()
+        scene.input(mut s, .Activate { id: end })
+        assert s.agent.phase is .Ended
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let retry = spoken_action(scene, tr(s, "Enable agent mode", "Включить режим агента"))
+        assert !retry.is_none()
+        scene.input(mut s, .Activate { id: retry })
+        assert s.agent.phase is .Connecting && s.agent.id != id
+    }
+}

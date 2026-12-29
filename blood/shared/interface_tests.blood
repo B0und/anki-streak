@@ -57,6 +57,42 @@ test "Android text scaling survives service replies and Linux zoom works on the 
     assert needs_cjk("Anki · 日本語") && !needs_cjk("Anki · Русский")
 }
 
+test "Linux connection and text size controls expose their actions and recover from launch errors" {
+    let s = create(.Linux)
+    s.status = .Offline
+    let scene = ui.Scene.open<Msg>(1024, 830.0, 635.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let id = spoken_action(scene, "Anki offline · AnkiConnect")
+    assert !id.is_none() && scene.control(id).is_some()
+    scene.input(mut s, .Activate { id })
+    assert s.page is .Sync
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !spoken_action(scene, "Copy code").is_none()
+    ui.dispatch(mut scene, mut s, .Host(r#"{"event":"actionError","op":"open"}"#))
+    assert s.notice.contains("open Anki") && s.notice.contains("manually") && s.notice.contains("refresh")
+    ui.dispatch(mut scene, mut s, .Go(.Settings))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "Keyboard shortcuts", .Heading).is_none()
+    for keys in ["Ctrl+1 – Ctrl+7", "Ctrl+−   Ctrl++", "Ctrl+0", "Esc"] {
+        assert !semantic_node(scene, keys, .Label).is_none()
+    }
+    ui.dispatch(mut scene, mut s, .Go(.Appearance))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    scene.input(mut s, .Activate { id: spoken_action(scene, "Increase text size") })
+    assert s.font_scale > 1.0
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "Text size · 110%", .Label).is_none()
+    scene.input(mut s, .Activate { id: spoken_action(scene, "Reset text size") })
+    assert s.font_scale == 1.0
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let reset = spoken_action(scene, "Reset text size")
+    assert scene.a11y.node(reset) is .Some(button) && (button.flags & ui.DISABLED) != 0
+    scene.input(mut s, .Activate { id: spoken_action(scene, "Decrease text size") })
+    assert s.font_scale < 1.0
+}
+
 test "Android setup opens the store only where AnkiDroid is missing or outdated" {
     for platform in [Platform.Android, .Linux] {
         for status in [Status.Missing, .Unsupported, .Permission, .Offline, .Ready] {
@@ -365,10 +401,42 @@ test "wide Linux editors center in the workspace while collections keep a common
         let id = semantic_node(scene, title, .Heading)
         let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("No header for $title") }
         if page is .Home { left = box.x }
-        if page is .Goals || page is .Profile || page is .Invite || page is .Interval {
+        if page is .Goals || page is .Profile || page is .Interval {
             let f = frame_for(s, 1440.0, 900.0)
             assert box.x > left && std.f32.abs((box.x - f.rail) - (1440.0 - box.x - f.width)) < 1.0
         } else { assert left > 0.0 && left == box.x }
+    }
+}
+
+test "discard focuses one question, names both values and leaves a recoverable invalid draft" {
+    for platform in [Platform.Android, .Linux] {
+        let s = create(platform)
+        s.prefs.reviewTarget = 50
+        s.prefs.newTarget = 10
+        let scene = ui.Scene.open<Msg>(1024, if platform is .Android { 320.0 } else { 1440.0 }, 900.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Goals))
+        ui.dispatch(mut scene, mut s, .GoalText(0, "35"))
+        ui.dispatch(mut scene, mut s, .GoalText(1, ""))
+        assert goal_summary(s, s.draft) == "Check the new card target."
+        ui.dispatch(mut scene, mut s, .Back)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let question = semantic_node(scene, "Discard changes?", .Heading)
+        assert !question.is_none()
+        let decl = scene.slab.v.decl
+        let requests = 0u64
+        for mark in decl.marks {
+            if mark.extra != ui.engine.MARK_FOCUS_REQ { continue }
+            assert decl.id[mark.node.to_u64()] == question
+            requests += 1
+        }
+        assert requests == 1
+        assert !semantic_node(scene, "Total cards. Saved 50. Draft 35.", .Label).is_none()
+        assert !semantic_node(scene, "New cards. Saved 10. Draft blank.", .Label).is_none()
+        scene.input(mut s, .Activate { id: spoken_action(scene, "Keep editing") })
+        assert s.discard.is_none() && s.draft.reviews == "35" && s.draft.new_cards.is_empty()
+        assert s.prefs.reviewTarget == 50 && s.prefs.newTarget == 10
     }
 }
 

@@ -240,6 +240,13 @@ fn launch_external(program: str, move args: Vec<str>) -> bool needs { std.sys.Pr
     }
 }
 
-fn open_anki() -> bool needs { std.sys.Process } {
-    launch_external("anki", []) || launch_external("flatpak", ["run", "net.ankiweb.Anki"])
+fn open_anki(native: str = "anki", flatpak: str = "flatpak") -> bool needs { std.sys.Process } {
+    if launch_external(native, []) { return true }
+    // Starting the Flatpak executable alone also succeeds when the app
+    // isn't installed. Check the local installation on the Anki worker.
+    let check = std.sys.command(flatpak)
+    check.args = ["info", "net.ankiweb.Anki"]
+    check.timeout_ns = 2_000_000_000
+    let installed = try std.sys.Process.run_status(check)
+    installed is .Ok(output) && output.status is .Code(0) && launch_external(flatpak, ["run", "net.ankiweb.Anki"])
 }

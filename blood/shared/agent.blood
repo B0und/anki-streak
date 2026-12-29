@@ -340,7 +340,8 @@ fn agent_note(s: Model) -> str {
         .Conflict => tr(s, "End the session on your other device first.", "Сначала завершите сеанс на другом устройстве.")
         .Lost => tr(s, "Connection lost. Start a new session to reconnect.", "Связь потеряна. Начните новый сеанс.")
         .Denied => tr(s, "Access denied.", "Доступ отклонён.")
-        .Expired => tr(s, "The request expired.", "Время запроса истекло.")
+        .Expired => tr(s, "Request expired. Enable agent mode again to retry.",
+            "Время запроса истекло. Включите режим агента снова.")
         .Inactive => tr(s, "No activity for 15 minutes.", "Нет активности 15 минут.")
         .Read => tr(s, "Widget settings read.", "Агент прочитал настройки виджета.")
         .Applied => tr(s, "Widget updated.", "Виджет обновлён.")

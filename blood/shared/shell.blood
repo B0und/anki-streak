@@ -67,8 +67,12 @@ fn body_height(s: Model, p: Theme, f: Frame) -> f32 {
     let title = if notice { 56.0 * p.scale } else { f.header }
     let strips = (if agent { p.hit * p.scale + 12.0 } else { 0.0f32 }) +
         (if !notice && alerts(s) { 72.0 * p.scale } else { 0.0f32 })
-    let tabs = if !f.tabs { 0.0f32 } else if stacked_navigation(s, p, f.width + f.pad * 2.0) { 104.0f32 } else { 68.0f32 }
-    f.height - title - strips - tabs
+    f.height - title - strips - tab_height(s, p, f)
+}
+
+fn tab_height(s: Model, p: Theme, f: Frame) -> f32 {
+    if !f.tabs { return 0.0 }
+    if stacked_navigation(s, p, f.width + f.pad * 2.0) { p.hit * 2.0 + 8.0 } else { 68.0f32 }
 }
 
 fn page_icon(page: Page) -> Icon {
@@ -183,17 +187,21 @@ fn sidebar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
             let style = row_style(mut v, p, false, p.control)
             let label = connection(s)
             let color = match s.status { .Ready => p.good, .Reading => p.accent, _ => p.warm }
-            v.row("connection", ui.Box { style, min_h: p.hit, gap: 12.0, pad: ui.Insets.xy(inset, 8.0), align: .Center }) { mut v =>
+            v.row("connection", ui.Box { style, min_h: p.hit, gap: 8.0, pad: ui.Insets.xy(inset, 8.0), align: .Center }) { mut v =>
                 let dot = surface(mut v, color, 4.0)
-                v.row("indicator", ui.Box { w: .Fixed(20.0), justify: .Center }) { mut v =>
+                v.row("indicator", ui.Box { w: .Fixed(if f.rail >= 200.0 { 20.0 } else { 12.0 }), justify: .Center }) { mut v =>
                     v.rect("dot", ui.Box { style: dot, w: .Fixed(8.0), h: .Fixed(8.0) })
                 }
                 v.decorative()
-                copy(mut v, p, "text", label, .Caption, p.muted)
-                v.describe_live_polite()
+                copy(mut v, p, "text", label, .Caption, p.text)
+                v.decorative()
+                icon(mut v, "open", .Next, p.accent, 16.0)
+                v.decorative()
             }
             v.on_click(.Go(.Sync))
             v.describe_label("$label · ${page_title(s, .Sync)}")
+            v.describe_click_label(page_title(s, .Sync))
+            v.describe_live_polite()
         }
         nav_button(mut v, s, p, .Settings, f, inset)
     }
@@ -294,14 +302,15 @@ fn session_strip(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
     let wide = f.width >= press_width(mut v, p, end, .Some(.Stop)) + v.measure_text(review, type_style(p, .Label)) + 68.0
     let style = surface(mut v, if pending { blend(p.surface, p.warm, 0.1) } else { p.subtle }, p.control)
     v.col("session", ui.Box { pad: ui.Insets { left: f.pad, right: f.pad, bottom: 12.0 } }) { mut v =>
-        v.row("active", ui.Box { style, align: .Center, gap: 8.0 }) { mut v =>
+        v.row("active", ui.Box { style, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
             let link = row_style(mut v, p, false, p.control)
-            v.row("agent", ui.Box { style: link, min_h: p.hit, pad: ui.Insets.xy(12.0, 4.0), align: .Center, gap: 8.0 }) { mut v =>
+            v.row("agent", ui.Box { style: link, w: if wide { .Hug } else { .Fill }, min_h: p.hit,
+                pad: ui.Insets.xy(12.0, 4.0), align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
                 if wide {
                     icon(mut v, "icon", if pending { .Lock } else { .Sparkles }, p.accent, 18.0)
                     v.decorative()
                 }
-                copy(mut v, p, "text", review, if wide { .Label } else { .Action }, p.text, if wide { .Left } else { .Center })
+                copy(mut v, p, "text", review, if wide { .Label } else { .Action }, p.text, if wide { .Left } else { .Center }, .Hug)
                 v.decorative()
             }
             v.on_click(.Go(.Agent))
@@ -370,8 +379,13 @@ fn toolbar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
     let side = f.rail > 0.0
     let back = toolbar_back(s, side)
     let tight = f.height < 400.0
-    let role = if tight && p.scale > 1.3 { TypeRole.Title } else if back { TypeRole.Headline } else { TypeRole.Page }
-    let title = if s.page is .Interval && tight {
+    let short_invite = s.page is .Invite && f.width < 220.0 * p.scale
+    let short_layout = s.page is .Layouts && v.measure_text(page_title(s, .Layouts), type_style(p, .Headline)) + p.hit + 8.0 > f.width
+    let role = if (tight && p.scale > 1.3) || short_invite || short_layout { TypeRole.Title }
+        else if back { TypeRole.Headline } else { TypeRole.Page }
+    let title = if short_layout {
+        tr(s, "Layouts", "Макеты")
+    } else if s.page is .Interval && tight {
         tr(s, "Interval", "Интервал")
     } else if s.page is .Profile && tight {
         tr(s, "Profile", "Профиль")
@@ -380,7 +394,7 @@ fn toolbar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
         tr(s, "Agent", "Агент")
     } else if s.page is .Invite && !s.friends.preview.is_empty() {
         tr(s, "New friend", "Новый друг")
-    } else if s.page is .Invite && tight {
+    } else if s.page is .Invite && (tight || short_invite) {
         tr(s, "Invite", if s.friends.receiving { "Код друга" } else { "Пригласить" })
     } else if s.page is .Invite && s.friends.receiving {
         tr(s, "Use invite code", "Ввести код")
@@ -400,7 +414,7 @@ fn toolbar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
             notices(mut v, s, p, true)
         } else {
             heading(mut v, "title", title, p, role)
-            if s.friends.confirm is .None && !(s.page is .Agent && s.agent.phase is .Approval) &&
+            if s.discard.is_none() && s.friends.confirm is .None && !(s.page is .Agent && s.agent.phase is .Approval) &&
                 !(s.page is .Invite && !s.friends.preview.is_empty()) && !s.friends.invalid_field {
                 v.request_a11y_focus(s.pane)
             }
@@ -543,7 +557,7 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
         if f.phone_rail { phone_sidebar(mut v, s, p) }
         // Center single-purpose editors within the workspace. Collections
         // keep the common leading edge as users switch sections.
-        let form = s.page is .Goals || s.page is .Interval || s.page is .Profile || s.page is .Invite
+        let form = s.page is .Goals || s.page is .Interval || s.page is .Profile
         let content_limit = if form { f.width } else { APP_WIDTH }
         let gutter = if f.rail > 0.0 { std.num.max<f32>(0.0, std.f32.round((available - f.rail - content_limit) / 2.0) - f.pad) }
             else { 0.0f32 }

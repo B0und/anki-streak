@@ -258,6 +258,14 @@ test "single-column desktop widget placement precedes inspection even at double 
                 assert place == preference_control(scene, { msg => msg is .Pin })
                 let .Some(box) = scene.rect_of(place) else { return std.r#test.fail_msg("No placement action") }
                 assert box.y >= 0.0 && box.y + box.h <= 635.0 && box.x >= 0.0 && box.x + box.w <= 830.0
+                if !pinned {
+                    let hint = tr(s, "Drag the widget to move it. Drag a corner to resize it.",
+                        "Перетащите виджет в нужное место. Потяните за угол, чтобы изменить размер.")
+                    let .Some(note) = scene.rect_of(semantic_node(scene, hint, .Label)) else {
+                        return std.r#test.fail_msg("No widget placement guidance")
+                    }
+                    assert note.y >= box.y + box.h && note.y + note.h <= 635.0
+                }
                 let inspect = spoken_action(scene, tr(s, "Inspect widget", "Увеличить виджет"))
                 let flip = preference_control(scene, { msg => msg is .Flip })
                 for action in [inspect, flip] {
@@ -305,6 +313,8 @@ test "desktop widget placement actions follow visibility and preserve a saved lo
         scene.input(mut s, .Activate { id: show })
         let _ = scene.step(s, mut window, ui.OutlineText {})
         assert s.prefs.positionLocked && s.prefs.pinned == scene.a11y.node(lock).is_some()
+        let saved = semantic_node(scene, "Size and position are locked. Show the widget to unlock it.", .Label)
+        assert s.prefs.pinned == saved.is_none()
     }
     assert s.prefs.pinned
     ui.dispatch(mut scene, mut s, .PinFailed(.Layer))
@@ -487,6 +497,83 @@ test "Linux connection settings offer the add-on code before the first sync" {
     scene.input(mut s, .Activate { id: refresh })
     let _ = scene.step(s, mut window, ui.OutlineText {})
     assert s.status is .Reading && scene.a11y.node(code).is_none()
+}
+
+test "widget preview transcripts preserve every design without announcing the artwork twice" {
+    let s = preferences_phone()
+    s.prefs.language = "en"
+    s.prefs.reviewTarget = 50
+    s.prefs.newTarget = 10
+    s.font_scale = 2.0
+    s.insets.top = 32.0
+    let scene = ui.Scene.open<Msg>(512, 320.0, 680.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Widget))
+    for tall in [false, true] {
+        ui.dispatch(mut scene, mut s, .Set(.Tall(tall)))
+        for i in 0..LAYOUTS.len() {
+            if !valid_layout(LAYOUTS[i], tall) { continue }
+            ui.dispatch(mut scene, mut s, .Set(.Layout(i)))
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let n = if s.score is .Some(score) { score.completed } else { 0i64 }
+            let primary = match i {
+                1 => "36 cards today"
+                2 => "12-day streak · 36 cards today"
+                3 => "$n of 4 daily quests"
+                _ => "36 cards today · 12-day streak"
+            }
+            let detail = if i == 4 { "Daily average · 31 cards reviewed · 5 new" }
+                else if tall && i == 0 { "Study days this week · Monday, Tuesday, Wednesday" }
+                else if tall && i == 3 { "Cards 36/50 · New 8/10" } else { "" }
+            for label in [primary, detail] {
+                if label.is_empty() { continue }
+                let id = semantic_node(scene, label, .Label)
+                let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("Missing transcript: $label") }
+                assert box.x >= 16.0 && box.x + box.w <= 304.0 && box.y + box.h <= 552.0
+            }
+            for raw in ["cards today", "avg. reviews", "daily quests", "36"] {
+                assert semantic_node(scene, raw, .Label).is_none()
+            }
+        }
+    }
+}
+
+test "both galleries fit on a small desktop, with an explicit count for each size class" {
+    for language in ["ru", "en"] {
+        let s = preferences_phone()
+        s.platform = .Linux
+        s.prefs.language = language.clone()
+        s.insets = ui.Insets.zero()
+        let scene = ui.Scene.open<Msg>(512, 830.0, 635.0)
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Widget))
+        ui.dispatch(mut scene, mut s, .Go(.Layouts))
+        for tall in [false, true] {
+            ui.dispatch(mut scene, mut s, .Set(.Tall(tall)))
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let count = if tall { tr(s, "4 layouts", "4 макета") } else { tr(s, "5 layouts", "5 макетов") }
+            assert !semantic_node(scene, count, .Label).is_none()
+            if !tall {
+                let progress = semantic_node(scene, layout_name(s, 0), .RadioButton)
+                let pulse = semantic_node(scene, layout_name(s, 4), .RadioButton)
+                let .Some(first) = scene.rect_of(progress) else { return std.r#test.fail_msg("No Daily Progress") }
+                let .Some(next) = scene.rect_of(pulse) else { return std.r#test.fail_msg("No Study Pulse") }
+                assert first.x < next.x && first.y == next.y && first.w == next.w
+            }
+            for i in 0..LAYOUTS.len() {
+                let item = semantic_node(scene, layout_name(s, i), .RadioButton)
+                if !valid_layout(LAYOUTS[i], tall) {
+                    assert item.is_none()
+                    continue
+                }
+                let .Some(box) = scene.rect_of(item) else { return std.r#test.fail_msg("Missing layout $i") }
+                assert box.y >= 76.0 && box.h >= 40.0 && box.x >= 184.0 && box.x + box.w <= 810.1
+                assert box.y + box.h <= 635.0
+            }
+        }
+    }
 }
 
 test "layout choices open on the saved design and stay put while comparing" {

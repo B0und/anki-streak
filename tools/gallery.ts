@@ -41,7 +41,7 @@ const { values } = parseArgs({
 // These controls were introduced after the comparison revision.
 if (!values.baseline && !values.compare) {
   screens.push("friends-manage", "friends-account", "friends-settings", "friends-refresh", "friends-clearing",
-    "widget-inspect", "widget-inspect-tall", "agent-approval-notice", "invite-code-out")
+    "widget-inspect", "widget-inspect-tall", "agent-approval-notice", "invite-code-out", "launch-error", "sync-offline")
 }
 if (values.help) {
   console.log(`bun tools/gallery.ts [--baseline] [--out NAME] [--pages NAME,NAME | all]
@@ -278,7 +278,7 @@ try {
     profiles.push({ tag, platform: android ? "android" : "linux" })
     const files: string[] = []
     for (const name of values.smoke ? ["smoke", ...pages] : pages) {
-      if (android && name === "widget-lock") continue
+      if (android && ["widget-lock", "launch-error", "sync-offline"].includes(name)) continue
       if (!android && ["missing", "unsupported", "pin-error", "sync-permission", "sync-missing"].includes(name)) continue
       const file = join(output, `${tag}-${name}`)
       const start = startEvent(name, android, dark, language, portrait)

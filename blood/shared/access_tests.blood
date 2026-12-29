@@ -282,6 +282,100 @@ test "invite consent and sharing are grouped even with a keyboard and double tex
     }
 }
 
+priv fn recreate_friends(input: Model, account: bool) -> Model {
+    let saved = session(input)
+    let s = create(.Android)
+    app_step(mut s, .Host("{\"event\":\"start\",\"social\":true,\"account\":$account,\"clock\":{\"at\":1000}}"))
+    restore_session(mut s, saved)
+    move s
+}
+
+test "a pending invite survives recreation and requires fresh profile and sender checks" {
+    let s = create(.Android)
+    app_step(mut s, .Host(r#"{"event":"start","social":true,"clock":{"at":1000}}"#))
+    app_step(mut s, .Go(.Friends))
+    app_step(mut s, .Social(.UseCode))
+    app_step(mut s, .Text(CODE))
+    app_step(mut s, .Submit)
+    let waiting = recreate_friends(s, false)
+    assert waiting.page is .Friends && waiting.friends.pending == CODE && waiting.friends.op is .Idle
+    app_step(mut waiting, .Social(.DismissInvite))
+    assert !session(waiting).contains(CODE)
+    let profile = recreate_friends(s, true)
+    assert profile.friends.op is .Board
+    let get = profile.friends.id
+    host_response(mut profile, get, r#"{"asOf":1000,"me":null,"friends":[]}"#)
+    app_step(mut profile, .Go(.Profile))
+    app_step(mut profile, .Text("Alice"))
+    let editor = recreate_friends(profile, true)
+    assert editor.page is .Profile && editor.friends.creating_profile && editor.editor.value == "Alice"
+    app_step(mut editor, .Submit)
+    for request in take_requests(mut editor) { assert !request.body.contains(CODE) }
+    let save = editor.friends.id
+    host_response(mut editor, save, ALICE)
+    assert editor.friends.op is .Preview && editor.friends.code == CODE
+    let checking = recreate_friends(editor, true)
+    assert checking.friends.op is .Board && checking.friends.pending == CODE
+    let lookup = editor.friends.id
+    host_response(mut editor, lookup, BOB)
+    assert editor.friends.preview == "Bob" && !session(editor).contains("Bob")
+    let confirm = recreate_friends(editor, true)
+    assert confirm.friends.op is .Board && confirm.friends.preview.is_empty()
+    let fetch = confirm.friends.id
+    host_response(mut confirm, fetch, ALICE)
+    assert confirm.friends.op is .Preview && confirm.friends.code == CODE
+    for request in take_requests(mut confirm) {
+        if request.op == "save" { assert !request.body.contains(CODE) }
+    }
+    let check = confirm.friends.id
+    host_response(mut confirm, check, BOB)
+    assert confirm.page is .Invite && confirm.friends.preview == "Bob" && confirm.requests.is_empty()
+    app_step(mut confirm, .Social(.Accept))
+    assert confirm.friends.op is .Accept
+}
+
+test "a restored code editor must load the current profile before requesting a preview" {
+    let s = signed_in(.Android)
+    app_step(mut s, .Social(.UseCode))
+    app_step(mut s, .Text(CODE))
+    let editor = recreate_friends(s, true)
+    assert editor.page is .Invite && editor.editor.value == CODE && editor.friends.board.is_none()
+    app_step(mut editor, .Submit)
+    assert editor.page is .Friends && editor.friends.pending == CODE && editor.friends.op is .Board
+    let get = editor.friends.id
+    host_response(mut editor, get, ALICE)
+    assert editor.page is .Invite && editor.friends.op is .Preview
+}
+
+test "profile Save follows actual changes including local sharing and restored idle drafts" {
+    for platform in [Platform.Android, .Linux] {
+        let s = signed_in(platform)
+        app_step(mut s, .Go(.Profile))
+        let scene = ui.Scene.open<Msg>(1024, 420.0, 900.0)
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let id = spoken_action(scene, "Save profile")
+        assert scene.a11y.node(id) is .Some(save) && (save.flags & ui.DISABLED) != 0
+        let _ = take_requests(mut s)
+        scene.input(mut s, .Activate { id })
+        app_step(mut s, .Text("  Alice "))
+        app_step(mut s, .Submit)
+        assert s.friends.op is .Idle && s.requests.is_empty()
+        let restored = recreate_friends(s, true)
+        assert !profile_changed(restored)
+        ui.dispatch(mut scene, mut s, .Text("Alicia"))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert scene.a11y.node(id) is .Some(changed) && (changed.flags & ui.DISABLED) == 0
+        app_step(mut s, .Text("Alice"))
+        assert !profile_changed(s)
+        app_step(mut s, .Social(.Toggle))
+        assert profile_changed(s)
+        app_step(mut s, .Social(.Toggle))
+        assert !profile_changed(s)
+    }
+}
+
 test "a missing profile keeps an unused invitation for the profile setup path" {
     let s = signed_in(.Android)
     app_step(mut s, .Social(.UseCode))

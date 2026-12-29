@@ -1,8 +1,13 @@
 namespace streak
 
 fn goal_summary(s: Model, values: Goals) -> str {
-    let reviews = if streak.core.valid_goal(values.reviews).is_some() { values.reviews.clone() } else { "—" }
-    let fresh = if streak.core.valid_goal(values.new_cards).is_some() { values.new_cards.clone() } else { "—" }
+    let total_valid = streak.core.valid_goal(values.reviews).is_some()
+    let new_valid = streak.core.valid_goal(values.new_cards).is_some()
+    if !total_valid && !new_valid { return goal_error(s) }
+    if !total_valid { return tr(s, "Check the total card target.", "Проверьте общее число карточек.") }
+    if !new_valid { return tr(s, "Check the new card target.", "Проверьте число новых карточек.") }
+    let reviews = values.reviews
+    let fresh = values.new_cards
     tr(s, "Total cards $reviews · New cards $fresh", "Всего $reviews · Новые $fresh")
 }
 
@@ -49,12 +54,20 @@ priv fn goal_presets(mut v: ui.View<Msg>, p: Theme, id: u64, valid: Option<i64>,
     let slot = std.num.max(p.hit, v.measure_text("50", type_style(p, .Action)) + 16.0)
     let cols = if inner >= 4.0 * slot + 20.0 { 4u64 } else { 2u64 }
     v.col("presets", ui.Box { style: presets, pad: ui.Insets.all(4.0), gap: 4.0 }) { mut v =>
+        let group = v.scope_id()
         for row in 0..(4 / cols) {
             v.row_ix(row, ui.Box { gap: 4.0 }) { mut v =>
                 for col in 0..cols {
-                    let value = choices[row * cols + col]
+                    let index = row * cols + col
+                    let value = choices[index]
                     option(mut v, p, "preset-$value", "$value", valid == .Some(value), .Preset(id, value))
                     v.describe_click_label("$name $value")
+                    let step = if cols == 2 { 2u64 } else { 1u64 }
+                    for (key, to) in [(ui.KeyIn.Left, (index + 3) % 4), (.Right, (index + 1) % 4),
+                        (.Up, (index + 4 - step) % 4), (.Down, (index + step) % 4), (.Home, 0), (.End, 3)] {
+                        let target = group.index(to / cols).child("preset-${choices[to]}")
+                        v.on_key(key, ui.Mods {}, .MovePreset(id, choices[to], target))
+                    }
                 }
             }
         }
@@ -111,7 +124,7 @@ priv fn goal_card(mut v: ui.View<Msg>, s: Model, p: Theme, id: u64, width: f32, 
     v.col_at("goal", id, box) { mut v =>
         v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             if inner >= 180.0 * p.scale {
-                icon(mut v, "icon", glyph, if id == 2 { p.warm } else { p.accent }, 20.0)
+                icon(mut v, "icon", glyph, if id == 2 { p.warm } else if id == 1 { p.info } else { p.accent }, 20.0)
                 v.decorative()
             }
             heading(mut v, "name", name, p)
@@ -138,7 +151,8 @@ priv fn goal_card(mut v: ui.View<Msg>, s: Model, p: Theme, id: u64, width: f32, 
         if !p.touch && !compact { goal_detail(mut v, s, p, id, valid, inner) }
         if measure {
             if valid is .Some(n) {
-                bar(mut v, "reached", current, n, if current >= n { p.good } else { p.accent }, inner, 4.0)
+                let fill = if current >= n { p.good } else if id == 1 { p.info } else { p.accent }
+                bar(mut v, "reached", current, n, fill, inner, 4.0)
                 v.describe_label(tr(s, "Today · $progress", "Сегодня · $progress"))
             } else {
                 let error = surface(mut v, p.danger, 2.0, 0.2)
@@ -182,23 +196,40 @@ priv fn interval_example(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
 }
 
 priv fn discard_goals(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
-    let box = panel(mut v, p)
+    let compact = width < 280.0 * p.scale
+    let box = if compact { panel(mut v, p, 12.0, 8.0) } else { panel(mut v, p) }
     v.col("discard", box) { mut v =>
-        heading(mut v, "question", tr(s, "Discard changes?", "Отменить изменения?"), p, .Headline)
-        let message = if s.page is .Interval {
-            let duration = day_count(s, s.prefs.streakTarget)
-            tr(s, "Your interval will stay at $duration.", "Интервал останется прежним · $duration")
-        } else {
-            let saved = goal_summary(s, targets(s.prefs))
-            tr(s, "Your current goals will stay the same.\n$saved", "Сохранятся прежние цели.\n$saved")
+        heading(mut v, "question", tr(s, "Discard changes?", "Отменить изменения?"), p, if compact { .Title } else { .Headline })
+        v.request_a11y_focus(s.pane)
+        copy(mut v, p, "saved", tr(s, "Saved → Draft", "Было → Правки"), .Note, p.muted)
+        let old = targets(s.prefs)
+        let interval = s.page is .Interval
+        let from = if interval { 2u64 } else { 0u64 }
+        let end = if interval { 3u64 } else { 2u64 }
+        for id in from..end {
+            let saved = goal_value(old, id)
+            let draft = goal_value(s.draft, id)
+            if saved == draft { continue }
+            let value = if draft.is_empty() { tr(s, "blank", "пусто") }
+                else if draft.len() > 4 { tr(s, "invalid", "ошибка") } else { draft.clone() }
+            let label = if interval { tr(s, "Interval in days", "Дней") } else { goal_name(s, id) }
+            let spoken = tr(s, "$label. Saved $saved. Draft $value.", "$label. Сохранено $saved. Черновик $value.")
+            let together = v.measure_text("$label   $saved → $value", type_style(p, .Label)) + 16.0 <= width - p.inset * 2.0
+            adaptive(mut v, "change-$id", together, ui.Box { gap: if together { 16.0 } else { 4.0 } }) { mut v =>
+                copy(mut v, p, "name", label, .Body, p.text)
+                v.decorative()
+                copy(mut v, p, "values", "$saved → $value", .Label, if id == 1 { p.info } else { p.text }, .Left, .Hug)
+                v.describe_label(spoken)
+            }
         }
-        copy(mut v, p, "saved", message, .Body, p.muted)
         let keep = tr(s, "Keep editing", "Продолжить редактирование")
         let drop = tr(s, "Discard", "Отменить изменения")
-        let together = press_width(mut v, p, keep) + press_width(mut v, p, drop) + 8.0 <= width - p.inset * 2.0
+        let accept = if compact && russian(s) { "Вернуться" } else { keep.clone() }
+        let reject = if compact && russian(s) { "Отменить" } else { drop.clone() }
+        let together = press_width(mut v, p, accept) + press_width(mut v, p, reject) + 8.0 <= width - p.inset * 2.0
         adaptive(mut v, "actions", together, ui.Box { gap: 8.0 }) { mut v =>
-            press(mut v, p, "keep", keep, .Back, .Primary)
-            press(mut v, p, "confirm", drop, .Discard, .Danger)
+            press(mut v, p, "keep", accept, .Back, .Primary, .None, .Hug, true, keep)
+            press(mut v, p, "confirm", reject, .Discard, .Danger, .None, .Hug, true, drop)
         }
     }
 }

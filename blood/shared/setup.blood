@@ -129,13 +129,13 @@ fn anki_connect_help(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         let title = if s.prefs.profile.is_empty() { tr(s, "Install AnkiConnect", "Установите AnkiConnect") }
             else { tr(s, "If AnkiConnect is missing", "Если нет AnkiConnect") }
         heading(mut v, "title", title, p)
-        let instructions = tr(s, "In Anki, open Tools → Add-ons → Get Add-ons. Enter this code, restart Anki, then refresh here.",
-            "В Anki откройте «Инструменты» → «Дополнения» и выберите загрузку дополнений. Введите код, перезапустите Anki и обновите данные здесь.")
-        copy(mut v, p, "steps", instructions, .Body, p.muted)
         adaptive(mut v, "addon", inline, ui.Box { gap: 12.0, align: if inline { .Center } else { .Start } }) { mut v =>
             copy(mut v, p, "code", code, .Title, p.text, .Left, .Hug)
             press(mut v, p, "copy", action, .CopyAddon, .Secondary, .Some(.Copy))
         }
+        let instructions = tr(s, "In Anki, open Tools → Add-ons → Get Add-ons. Enter this code, restart Anki, then refresh here.",
+            "В Anki откройте «Инструменты» → «Дополнения» и выберите загрузку дополнений. Введите код, перезапустите Anki и обновите данные здесь.")
+        copy(mut v, p, "steps", instructions, .Body, p.muted)
     }
 }
 

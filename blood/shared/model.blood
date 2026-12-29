@@ -124,6 +124,7 @@ pub enum Msg {
     Goal(u64, ui.Id)
     GoalText(u64, str)
     Preset(u64, i64)
+    MovePreset(u64, i64, ui.Id)
     Step(u64, i64)
     Defaults
     Discard
@@ -350,6 +351,11 @@ impl ui.App<Msg> for Model {
             .Preset(index, n) => {
                 select_goal(mut s, index)
                 preset(mut s, n)
+            }
+            .MovePreset(index, n, target) => {
+                select_goal(mut s, index)
+                preset(mut s, n)
+                cmds.focus(target)
             }
             .Step(index, amount) => {
                 select_goal(mut s, index)

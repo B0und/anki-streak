@@ -54,8 +54,10 @@ route saves its last frame as `*-smoke.png` and exits nonzero.
 `--tabs N` then sends N Tab presses before the screenshot.
 `--traverse` follows the screenshot with a complete forward and reverse
 keyboard cycle. Each enabled action in the semantic tree must have a named,
-visible focus stop that the pointer can reach. The checks include clipped
-lists and scroll to controls below the fold. Each row of `diagnostics.json`
+visible focus stop that the pointer can reach. Each group of goal presets
+uses one Tab stop. The harness also cycles through every radio in that group
+in both directions with the arrow keys, checking selection and focus. The
+checks include clipped lists and scroll to controls below the fold. Each row of `diagnostics.json`
 records its number of stops. A failed cycle names the affected frame.
 The `friends-long` and `leaders-long` cases use the 40-character name limit
 with spaces, Cyrillic, accents, and an unbroken identifier. The current
@@ -65,7 +67,9 @@ while `friends-refresh` and `friends-clearing` capture in-flight requests.
 `widget-inspect` and `widget-inspect-tall` show the two zoomed widget
 previews. `agent-approval-notice` starts with a pending achievement while
 the app asks for permission. `invite-code-out` opens code entry before
-sign-in. Baseline comparisons omit these nine cases.
+sign-in. On Linux, `launch-error` exercises the Anki launch failure notice
+and `sync-offline` opens connection settings with cached study data.
+Baseline comparisons omit these eleven cases.
 
 ## Reading the results
 

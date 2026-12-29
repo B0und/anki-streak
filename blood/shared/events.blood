@@ -136,6 +136,9 @@ fn receive(mut s: Model, raw: str) {
                 tr(s, "Hold the home screen and choose Widgets, then Anki Streak.", "Зажмите главный экран и выберите Виджеты, затем Anki Streak.")
             } else if string(data, "op") == "install" {
                 tr(s, "Open your app store and search for AnkiDroid.", "Откройте магазин приложений и найдите AnkiDroid.")
+            } else if string(data, "op") == "open" && s.platform is .Linux {
+                tr(s, "Couldn’t open Anki. Install it or open it manually, then refresh.",
+                    "Не удалось открыть Anki. Установите или запустите Anki вручную и обновите данные.")
             } else if string(data, "op") == "copy" && (s.page is .Home || s.page is .Sync || s.page is .Decks) {
                 tr(s, "Couldn’t copy. Enter $ANKICONNECT_CODE in Anki.", "Введите $ANKICONNECT_CODE в Anki вручную.")
             } else if string(data, "op") == "copy" || string(data, "op") == "share" {

@@ -13,7 +13,9 @@ priv fn access_scope(mut v: ui.View<Msg>, s: Model, p: Theme) {
             tr(s, "Change the character and background transparency.",
                 "Смена персонажа и прозрачности фона.")
         }
-        explanation(mut v, p, "permissions", .Palette, tr(s, "Widget design", "Оформление виджета"), changes)
+        if !(a.phase is .Approval) {
+            explanation(mut v, p, "permissions", .Palette, tr(s, "Widget design", "Оформление виджета"), changes)
+        }
         explanation(mut v, p, "privacy", .Lock, tr(s, "Stays private", "Недоступно агенту"),
             tr(s, "Study history, friends and account settings.", "История занятий, друзья и настройки аккаунта."))
         rule(mut v, p, "rule")
@@ -22,14 +24,22 @@ priv fn access_scope(mut v: ui.View<Msg>, s: Model, p: Theme) {
     }
 }
 
+priv fn pairing_expired(a: Agent) -> bool { a.phase is .Waiting && a.code.is_empty() && !a.paired }
+
 priv fn agent_server(mut v: ui.View<Msg>, s: Model, p: Theme) {
     let box = panel(mut v, p)
     v.col("server", box) { mut v =>
         heading(mut v, "title", tr(s, "MCP server URL", "Адрес MCP-сервера"), p)
         copy(mut v, p, "url", "${s.agent.origin}/mcp", .Label, p.accent)
         press(mut v, p, "copy", tr(s, "Copy URL", "Скопировать адрес"), .Agent(.CopyUrl), .Secondary, .Some(.Copy))
-        copy(mut v, p, "how", tr(s, "Add this URL to your MCP client and follow its sign-in link on your computer.",
-            "Добавьте адрес в клиент MCP и откройте его ссылку для входа на компьютере."), .Note, p.muted)
+        let detail = if pairing_expired(s.agent) {
+            tr(s, "Linked agents can still connect until you end the session.",
+                "Пока сеанс открыт, привязанные агенты могут подключаться.")
+        } else {
+            tr(s, "Add this URL to your MCP client and follow its sign-in link on your computer.",
+                "Добавьте адрес в клиент MCP и откройте его ссылку для входа на компьютере.")
+        }
+        copy(mut v, p, "how", detail, .Note, p.muted)
     }
 }
 
@@ -45,18 +55,19 @@ priv fn agent_recent(mut v: ui.View<Msg>, s: Model, p: Theme) {
 
 priv fn agent_invitation(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let large = width >= 580.0 * p.scale
+    let short = body_height(s, p, frame_for(s, v.width(), v.height())) < 220.0 * p.scale
     let style = v.style(ui.Style {
         radius: p.radius, bg: .Some(rgb(p.surface))
         gradient: .Some(ui.Gradient { from: rgb(p.surface), to: rgb(p.hero), vertical: false })
     })
     let box = ui.Box { style, gap: 16.0, pad: ui.Insets.all(p.inset), align: if large { .Center } else { .Start } }
     adaptive(mut v, "start", large, box) { mut v =>
-        v.col("offer", ui.Box { gap: 12.0, max_w: 472.0 }) { mut v =>
-            heading(mut v, "title", agent_status(s), p, .Headline)
+        v.col("offer", ui.Box { gap: if short { 8.0 } else { 12.0 }, max_w: 472.0 }) { mut v =>
+            heading(mut v, "title", agent_status(s), p, if short { .Title } else { .Headline })
             v.describe_live_polite()
-            if !(s.agent.recent is .Conflict) {
-                copy(mut v, p, "purpose", tr(s, "Pair your MCP client to customize your widget. You’ll approve its request before it can make changes.",
-                    "Подключите клиент MCP для настройки виджета. Прежде чем внести изменения, он запросит у вас доступ."), .Body, p.muted)
+            if s.agent.phase is .Off {
+                copy(mut v, p, "purpose", tr(s, "An MCP client can edit your widget with your approval.",
+                    "Клиент MCP сможет менять виджет с вашего разрешения."), if short { .Note } else { .Body }, p.muted)
             }
             agent_recent(mut v, s, p)
             press(mut v, p, "enable", tr(s, "Enable agent mode", "Включить режим агента"), .Agent(.Connect), .Primary, .Some(.Sparkles))
@@ -84,12 +95,20 @@ priv fn agent_decision(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
 fn agent_footer(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
     if !fixed_decision(s, p, f) { return }
     rule(mut v, p, "agent-rule")
-    v.col("agent-actions", ui.Box { pad: ui.Insets.xy(f.pad, 6.0) }) { mut v =>
+    // Keep the trust warning with the ticket-bound actions, even when the
+    // supplied client name or permission details need vertical scrolling.
+    v.col("agent-actions", ui.Box { pad: ui.Insets.xy(f.pad, 6.0), gap: 4.0 }) { mut v =>
+        v.row("safety", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            icon(mut v, "mark", .Alert, p.warm, 18.0)
+            v.decorative()
+            copy(mut v, p, "warning", tr(s, "Approve only requests you started.",
+                "Разрешайте только свои запросы."), .Caption, p.text)
+        }
         agent_decision(mut v, s, p, f.width)
     }
 }
 
-priv fn agent_approval(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+priv fn agent_approval(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, compact: bool) {
     let a = s.agent
     copy(mut v, p, "permission", tr(s, "This client can read and change your widget character and transparency.",
         "Клиент сможет читать и менять персонажа и прозрачность виджета."), .Body, p.text)
@@ -97,9 +116,11 @@ priv fn agent_approval(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         copy(mut v, p, "portraits", tr(s, "It can also add portraits and request previews with sample numbers.",
             "Также он сможет добавлять портреты и запрашивать примеры с условными данными."), .Body, p.text)
     }
-    feedback(mut v, p, "warning", tr(s, "Approve only if you started this request. Denying ends the session.",
-        "Подтверждайте только свои запросы. Отказ завершит сеанс."), .Warning)
-    if !fixed_decision(s, p, frame_for(s, v.width(), v.height())) {
+    if compact {
+        copy(mut v, p, "denial", tr(s, "Denying ends the session.", "Отказ завершит сеанс."), .Note, p.muted)
+    } else {
+        feedback(mut v, p, "warning", tr(s, "Approve only if you started this request. Denying ends the session.",
+            "Подтверждайте только свои запросы. Отказ завершит сеанс."), .Warning)
         agent_decision(mut v, s, p, width)
     }
 }
@@ -120,8 +141,8 @@ priv fn agent_pairing(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         copy(mut v, p, "paired", tr(s, "Connect your agent and approve its request here.",
             "Подключите агента и подтвердите запрос здесь."), .Body, p.muted)
     } else {
-        feedback(mut v, p, "expired", tr(s, "Linked agents can still connect. Restart the session for a new code.",
-            "Привязанные агенты могут подключаться. Для нового кода начните сеанс заново."), .Warning)
+        copy(mut v, p, "expired", tr(s, "For a new code, end this session and enable agent mode again.",
+            "Для нового кода завершите сеанс и снова включите режим агента."), .Note, p.text)
     }
 }
 
@@ -135,18 +156,20 @@ fn approval_scope(s: Model) -> str {
 
 // Keep the actual permission ahead of both the client-provided name and
 // the fixed decisions when there is only room for a few lines of text.
-priv fn approval_summary(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
-    heading(mut v, "title", approval_scope(s), p, .Action)
+priv fn approval_summary(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, room: f32) {
+    let role = if room < 120.0 { TypeRole.Caption } else { TypeRole.Label }
+    let title: TypeRole = if room < 100.0 { .Caption } else if room < 120.0 { .Action } else { .Title }
+    heading(mut v, "title", approval_scope(s), p, title)
     v.describe_live_polite()
     v.request_a11y_focus(s.pane)
     let cue = tr(s, "Scroll for details", "Подробнее ниже")
-    let row = v.measure_text(s.agent.client, type_style(p, .Label)) + 68.0 +
+    let row = v.measure_text(s.agent.client, type_style(p, role)) + 68.0 +
         v.measure_text(cue, type_style(p, .Caption)) <= width
     adaptive(mut v, "scope", row, ui.Box { gap: 8.0, align: if row { .Center } else { .Start } }) { mut v =>
         v.row("source", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             icon(mut v, "mark", .Lock, p.accent, 18.0)
             v.decorative()
-            copy(mut v, p, "client", s.agent.client, .Label, p.accent)
+            copy(mut v, p, "client", s.agent.client, role, p.accent)
         }
         v.row("next", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
             copy(mut v, p, "details", cue, .Caption, p.muted, .Left, .Hug)
@@ -158,27 +181,40 @@ priv fn approval_summary(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
 
 priv fn agent_session(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let a = s.agent
-    let compact = fixed_decision(s, p, frame_for(s, v.width(), v.height()))
-    let box = if compact { panel(mut v, p, 8.0, 6.0) } else { panel(mut v, p, p.inset, 16.0) }
+    let f = frame_for(s, v.width(), v.height())
+    let compact = fixed_decision(s, p, f)
+    let expired = pairing_expired(a)
+    if compact {
+        // Keep space for the two-line scope and client. A visible notice
+        // or larger type can consume the usual card padding in landscape.
+        let room = body_height(s, p, f) / p.scale
+        let card = panel(mut v, p, p.inset, if room < 120.0 { 4.0 } else { 8.0 })
+        let pad = ui.Insets.xy(p.inset, if room < 120.0 { 6.0 } else { 12.0 })
+        let min_h = if room < 100.0 { 0.0f32 } else { p.hit * 2.0 + p.inset }
+        v.col("request", ui.Box { pad, min_h, justify: .Center, ..card }) { mut v =>
+            approval_summary(mut v, s, p, width - p.inset * 2.0, room)
+        }
+    }
+    let box = if expired { panel(mut v, p, 12.0, 8.0) } else { panel(mut v, p, p.inset, 16.0) }
     v.col("session", box) { mut v =>
-        if compact {
-            approval_summary(mut v, s, p, width - 16.0)
-            rule(mut v, p, "more")
-        } else {
+        if !compact {
             let glyph: Icon = match a.phase {
                 .Approval => .Lock
                 .Active => .Check
                 .Connecting | .Granting | .Ending => .Refresh
-                _ => .Sparkles
+                _ => if expired { .Alert } else { .Sparkles }
             }
+            let title = agent_status(s)
+            let role = if expired { TypeRole.Title } else { TypeRole.Headline }
+            if expired && v.measure_text(title, type_style(p, role)) + 34.0 > width - 24.0 { role = .Label }
             v.row("status", ui.Box { gap: 12.0, align: .Center }) { mut v =>
                 if glyph is .Refresh && p.motion {
                     ui.kit.spinner(mut v, "progress", 22.0, rgb(p.accent))
                 } else {
-                    icon(mut v, "mark", glyph, if a.phase is .Active { p.good } else { p.accent })
+                    icon(mut v, "mark", glyph, if expired { p.warm } else if a.phase is .Active { p.good } else { p.accent })
                     v.decorative()
                 }
-                heading(mut v, "title", agent_status(s), p, .Headline)
+                heading(mut v, "title", title, p, role)
                 v.describe_live_polite()
                 if a.phase is .Approval { v.request_a11y_focus(s.pane) }
             }
@@ -187,7 +223,7 @@ priv fn agent_session(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             }
         }
         if a.phase is .Approval {
-            agent_approval(mut v, s, p, width - p.inset * 2.0)
+            agent_approval(mut v, s, p, width - p.inset * 2.0, compact)
         } else if a.phase is .Waiting {
             agent_pairing(mut v, s, p, width - p.inset * 2.0)
         }
@@ -224,7 +260,7 @@ fn agent_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     } else {
         let span = if side { (width - p.gap) * 0.55 } else { width }
         adaptive(mut v, "pairing", side, ui.Box { gap: p.gap }) { mut v =>
-            v.col("primary", ui.Box { w: if side { .Fixed(span) } else { .Fill } }) { mut v =>
+            v.col("primary", ui.Box { gap: p.gap, w: if side { .Fixed(span) } else { .Fill } }) { mut v =>
                 agent_session(mut v, s, p, span)
             }
             v.col("guide", ui.Box { gap: p.gap }) { mut v =>

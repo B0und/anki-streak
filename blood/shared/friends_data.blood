@@ -155,6 +155,8 @@ struct Friends {
     rankings: Vec<Ranking> = []
     sharing: bool = false
     profile: str = ""
+    creating_profile: bool = false
+    initial_profile: Option<(str, bool)> = .None
     pending: str = ""
     created: str = ""
     receiving: bool = false

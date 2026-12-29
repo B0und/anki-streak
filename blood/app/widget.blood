@@ -3,7 +3,7 @@ namespace streak.app
 extern service WidgetLayer {
     fn capture(opening: u64) -> u64 = "streak_layer_capture"
     fn clear() = "streak_layer_clear"
-    fn place(x: i32, y: i32, w: u32, h: u32, resize: u64) = "streak_layer_place"
+    fn place(x: i32, y: i32, w: u32, h: u32, resize: u64, commit: u64) = "streak_layer_place"
     fn mark() = "streak_layer_mark"
     fn applied() -> u64 = "streak_layer_applied"
 }
@@ -19,6 +19,20 @@ struct Placement {
 @derive(Copy)
 enum Gesture { None, Open, Place(Placement), Remap, Close }
 
+// Sway keeps an implicit pointer grab in the coordinate space at button
+// press. KWin and Hyprland deliver coordinates on the repositioned layer.
+@derive(Copy)
+enum GrabOrigin { Layer, Press, Hyprland }
+
+fn grab_origin() -> GrabOrigin needs { std.sys.Env } {
+    let desktop = std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? ""
+    let sway = std.sys.Env.var("SWAYSOCK") ?? ""
+    let hypr = std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") ?? ""
+    if desktop == "Hyprland" || desktop == "hyprland" || (desktop.is_empty() && !hypr.is_empty()) { .Hyprland }
+    else if desktop == "sway" || (desktop.is_empty() && !sway.is_empty()) { .Press }
+    else { .Layer }
+}
+
 struct Widget {
     surface: Surface = Surface { scene: ui.Scene.open_in<streak.Msg>(2, 128, 380.0, 165.0) }
     placement: Placement = Placement {}
@@ -26,7 +40,11 @@ struct Widget {
     presented: u64 = 1
     viewport: Placement = Placement {}
     hover: bool = false
+    grab: GrabOrigin = .Layer
     drag: Option<Drag> = .None
+    released: Option<(i64, i64)> = .None
+    resize_after: u64 = 0
+    configure_by: u64 = 0
 }
 
 fn Widget.close(mut w: Widget) needs { ui.WindowHost, WidgetLayer } {
@@ -34,6 +52,9 @@ fn Widget.close(mut w: Widget) needs { ui.WindowHost, WidgetLayer } {
     w.presented = 1
     w.viewport = Placement {}
     w.drag = .None
+    w.released = .None
+    w.resize_after = 0
+    w.configure_by = 0
     w.hover = false
     w.surface.window.close()
     w.placement = Placement {}
@@ -94,6 +115,7 @@ fn fit(prefs: streak.Prefs, bounds: Placement) -> Placement {
 struct Drag {
     origin: Placement
     active: bool = false
+    motion_ns: u64 = 0
     start_x: i64
     start_y: i64
     dx: i64 = 0
@@ -105,19 +127,33 @@ struct Drag {
 // Wayland sends surface-local coordinates. Input queued while waiting for a
 // resized frame belongs to the old origin until the compositor accepts it.
 fn Drag.motion(d: Drag, current: Placement, previous: Placement, applied: u64,
-    time: u64, x: i64, y: i64) -> Drag {
-    let at = if applied == 0 || time < applied { previous } else { current }
+    time: u64, x: i64, y: i64, grab: GrabOrigin = .Layer) -> Drag {
+    let at = if grab is .Press { d.origin } else if applied == 0 || time < applied { previous } else { current }
     let dx = x + at.x - d.origin.x - d.start_x
     let dy = y + at.y - d.origin.y - d.start_y
     let active = d.active || dx <= -4 || dx >= 4 || dy <= -4 || dy >= 4
-    Drag { dx, dy, active, ..d }
+    Drag { dx, dy, active, motion_ns: time, ..d }
+}
+
+// In Hyprland, moving the origin between two samples can race the next
+// pointer event. Submit on a fresh sample or once motion has settled.
+fn Drag.preview_ready(d: Drag, grab: GrabOrigin, after: u64, now: u64) -> bool {
+    if grab is .Hyprland && d.motion_ns < after { return now.saturating_sub(d.motion_ns) >= 50_000_000 }
+    now >= after
 }
 
 fn edge(n: i64, size: i64) -> i64 {
     if n < 26 { -1 } else if n >= size - 26 { 1 } else { 0 }
 }
 
-fn press(x: i64, y: i64, p: Placement) -> Drag {
+// A Wayland button event carries no coordinates. After a drag, the host's
+// last motion may be relative to a layer that has since moved.
+fn Drag.pointer(d: Drag) -> (i64, i64) {
+    (d.origin.x + d.start_x + d.dx, d.origin.y + d.start_y + d.dy)
+}
+
+fn press(local_x: i64, local_y: i64, p: Placement, released: Option<(i64, i64)> = .None) -> Drag {
+    let (x, y) = if released is .Some((px, py)) { (px - p.x, py - p.y) } else { (local_x, local_y) }
     let a = edge(x, p.w)
     let b = edge(y, p.h)
     if a != 0 && b != 0 { return Drag { origin: p, start_x: x, start_y: y, side_x: a, side_y: b } }
@@ -151,27 +187,57 @@ fn Drag.location(d: Drag, bounds: Placement) -> Placement {
 
 fn Widget.dragging(w: Widget) -> bool { w.drag is .Some(_) }
 
+priv fn Widget.resize(mut w: Widget, mut model: streak.Model) needs { ui.WindowHost } {
+    let p = w.placement
+    w.surface.window.set_logical_size(p.w.to_u32(), p.h.to_u32())
+    w.surface.scene.input(mut model, .Resize { width: p.w.to_f32(), height: p.h.to_f32() })
+    w.surface.scene.invalidate()
+}
+
 fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str) needs { std.sys.Fs, ui.WindowHost, WidgetLayer } {
+    if w.configure_by != 0 {
+        if ui.WindowHost.now_ns() < w.configure_by { return }
+        // A compositor may accept the requested geometry without echoing
+        // the size. Fall back to the client-sized path for this session.
+        w.configure_by = 0
+        w.presented = 1
+        w.grab = .Layer
+        w.resize(mut model)
+    }
     let p = fit(model.prefs, w.viewport)
     if w.drag is .Some(d) && d.active && !model.prefs.positionLocked {
         p = d.location(w.viewport)
     }
-    let changed = w.presented != 0 && w.placement != p
+    // Resizing reallocates the swapchain. Coalesce motion while previewing,
+    // but always apply the final placement on release.
+    let resized = w.placement.w != p.w || w.placement.h != p.h
+    let resize_preview = w.dragging() && resized
+    let ready = if resized && w.drag is .Some(d) {
+        d.preview_ready(w.grab, w.resize_after, ui.WindowHost.now_ns())
+    } else { true }
+    let changed = w.presented != 0 && w.placement != p && ready
+    let moving = changed && w.dragging() && !(w.grab is .Press) && (w.placement.x != p.x || w.placement.y != p.y)
     if changed {
         w.previous = w.placement
-        let resized = w.placement.w != p.w || w.placement.h != p.h
-        if resized {
-            w.surface.window.set_logical_size(p.w.to_u32(), p.h.to_u32())
-            w.surface.scene.input(mut model, .Resize { width: p.w.to_f32(), height: p.h.to_f32() })
-            w.surface.scene.invalidate()
-        }
-        WidgetLayer.place(p.x.to_i32(), p.y.to_i32(), p.w.to_u32(), p.h.to_u32(), if resized { 1 } else { 0 })
         w.placement = p
+        // Hyprland can reply to wl_display.sync before it applies a queued
+        // surface commit. Request the geometry without a new buffer and use
+        // the resulting configure event to switch pointer coordinates.
+        let configure = moving && resized && w.grab is .Hyprland
+        if resized && !configure { w.resize(mut model) }
+        WidgetLayer.place(p.x.to_i32(), p.y.to_i32(), p.w.to_u32(), p.h.to_u32(),
+            if resized { 1 } else { 0 }, if configure || !resized { 1 } else { 0 })
+        if configure {
+            w.presented = 0
+            w.configure_by = ui.WindowHost.now_ns() + 250_000_000
+            return
+        }
     }
     model.widget_handles = (w.hover || w.dragging()) && !model.prefs.positionLocked
     w.surface.bind(mut model, config)
     w.surface.frame(model)
-    if changed && w.dragging() && (w.previous.x != p.x || w.previous.y != p.y) {
+    if changed && resize_preview { w.resize_after = ui.WindowHost.now_ns() + 33_333_333 }
+    if moving {
         WidgetLayer.mark()
         w.presented = 0
     }
@@ -182,21 +248,33 @@ fn Widget.poll(mut w: Widget, wait: u64, mut events: [ui.engine.HostEvent], mut 
     needs { ui.WindowHost, WidgetLayer }
 {
     let n = w.surface.window.poll_window(wait, mut events, mut w.surface.scene, ui.OutlineText {})
-    if w.presented == 0 { w.presented = WidgetLayer.applied() }
+    if w.presented == 0 && w.configure_by == 0 { w.presented = WidgetLayer.applied() }
+    let action = Gesture.None
     for i in 0..n {
         let event = events[i]
         if event.kind == ui.engine.EV_QUIT { return .Close }
         if event.kind == ui.EV_HIDDEN { return .Remap }
-        if event.kind == ui.engine.EV_BLUR { w.drag = .None }
+        if event.kind == ui.engine.EV_BLUR {
+            w.drag = .None
+            w.released = .None
+        }
         if event.kind == ui.engine.EV_RESIZE || event.kind == ui.engine.EV_TICK {
+            if event.kind == ui.engine.EV_RESIZE && w.configure_by != 0
+                && event.a.to_i64() / 16 == w.placement.w && event.b.to_i64() / 16 == w.placement.h {
+                w.configure_by = 0
+                w.presented = event.t_ns
+                w.resize_after = ui.WindowHost.now_ns() + 33_333_333
+                w.surface.scene.invalidate()
+            }
             let _ = w.surface.window.route_event(event, mut w.surface.scene, mut model)
         }
         let x = event.a.to_i64() / 16
         let y = event.b.to_i64() / 16
         if event.kind == ui.engine.EV_DOWN && w.placement.w > 0 && ui.engine.button_from_mods(event.mods) is .Left {
-            w.drag = .Some(press(x, y, w.placement))
+            w.drag = .Some(press(x, y, w.placement, w.released))
         }
         if event.kind == ui.engine.EV_MOVE {
+            w.released = .None
             let inside = x >= 0 && y >= 0 && x < w.placement.w && y < w.placement.h
             if inside != w.hover {
                 w.hover = inside
@@ -207,17 +285,18 @@ fn Widget.poll(mut w: Widget, wait: u64, mut events: [ui.engine.HostEvent], mut 
         }
         if w.drag is .Some(d) {
             if event.kind == ui.engine.EV_MOVE {
-                w.drag = .Some(d.motion(w.placement, w.previous, w.presented, event.t_ns, x, y))
+                w.drag = .Some(d.motion(w.placement, w.previous, w.presented, event.t_ns, x, y, w.grab))
             }
             if event.kind == ui.engine.EV_UP && ui.engine.button_from_mods(event.mods) is .Left {
-                let action = if !d.active { Gesture.Open }
+                action = if !d.active { Gesture.Open }
                     else if model.prefs.positionLocked { Gesture.None }
                     else { Gesture.Place(d.location(w.viewport)) }
                 w.drag = .None
+                w.released = .Some(d.pointer())
                 w.surface.scene.invalidate()
-                return action
             }
         }
     }
-    .None
+    // A configure can share the input batch with button release.
+    action
 }

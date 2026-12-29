@@ -1,11 +1,27 @@
 namespace streak.linux
 
-@derive(Copy, std.Json, Eq, std.Show)
+@derive(Copy, Eq, std.Show)
 priv struct Geometry {
     left: u64
     top: u64
+    width: u64
+    height: u64
+}
+
+@derive(Copy, std.Json)
+priv struct SavedPlacement {
+    left: u64
+    top: u64
+    tall: bool
     tallWidth: u64
     tallHeight: u64
+    compactWidth: u64
+    compactHeight: u64
+}
+
+priv fn SavedPlacement.geometry(p: SavedPlacement) -> Geometry {
+    let (width, height) = if p.tall { (p.tallWidth, p.tallHeight) } else { (p.compactWidth, p.compactHeight) }
+    Geometry { left: p.left, top: p.top, width, height }
 }
 
 // The virtual compositor has a black background and exactly one mapped panel.
@@ -30,7 +46,7 @@ priv fn visible_widget(path: str) -> Geometry needs { std.sys.Fs }
         }
     }
     verify(area > 0 && area * 10 > (right - left) * (bottom - top) * 9, "$path is blank or fragmented")?
-    Geometry { left, top, tallWidth: right - left, tallHeight: bottom - top }
+    Geometry { left, top, width: right - left, height: bottom - top }
 }
 
 priv fn kwin_gestures() needs { std.sys.Fs, std.sys.Process }
@@ -52,17 +68,20 @@ priv fn kwin_gestures() needs { std.sys.Fs, std.sys.Process }
     cmd.env = .Some(move env)
     cmd.args = ["--", "bash", "$root/blood/linux/test-kwin.sh", "$root/$BINARY"]
     // Start point and pointer delta, followed by expected screen bounds.
-    let moves: [(i64, i64, i64, i64, u64, u64, u64, u64); 5] = [
+    let moves: [(i64, i64, i64, i64, u64, u64, u64, u64); 7] = [
         (590, 230, -192, 144, 168, 244, 460, 260),
         (615, 493, 120, 72, 168, 244, 580, 332),
         (180, 256, -56, -56, 112, 188, 636, 388),
         (736, 200, -80, 40, 112, 228, 556, 348),
         (124, 564, 56, -44, 168, 228, 500, 304),
+        // Cross both legacy size slots and re-grab the opposite corner.
+        (656, 520, -284, -192, 168, 228, 216, 112),
+        (180, 240, -92, -74, 76, 154, 308, 186),
     ]
     let targets: Vec<Geometry> = []
-    for (x, y, dx, dy, left, top, tallWidth, tallHeight) in moves {
+    for (x, y, dx, dy, left, top, width, height) in moves {
         for n in [x, y, dx, dy] { cmd.args.push("$n") }
-        targets.push(Geometry { left, top, tallWidth, tallHeight })
+        targets.push(Geometry { left, top, width, height })
     }
     run(cmd)?
     let trace = std.sys.Fs.read_text("$dir/widget.log")?
@@ -70,7 +89,7 @@ priv fn kwin_gestures() needs { std.sys.Fs, std.sys.Process }
         "KWin remapped or detached the widget during a gesture")?
     for i in 0..targets.len() {
         let expected = targets[i]
-        let saved = std.json.decode_bytes<Geometry>(std.sys.Fs.read("$dir/$i.json")?)?
+        let saved = std.json.decode_bytes<SavedPlacement>(std.sys.Fs.read("$dir/$i.json")?)?.geometry()
         verify(saved == expected, "Gesture $i saved $saved, expected $expected")?
         for phase in ["held", "drop"] {
             let frame = visible_widget("$dir/$phase-$i.png")?

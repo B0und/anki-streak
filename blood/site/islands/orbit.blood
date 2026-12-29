@@ -1,0 +1,207 @@
+namespace streak_site
+
+priv fn orbit_header(mut v: web.View<Msg>) {
+    v.header { v =>
+        v.class("orb-nav")
+        v.a("#sky") { v =>
+            v.class("orb-brand")
+            v.img("./orbit/mark.svg", "") { v => v.aria_hidden() }
+            v.text("Anki Streak")
+        }
+        v.nav { v =>
+            v.aria_label("Main")
+            v.a("#views") { v => v.text("Widget layouts") }
+            v.a(REPO) { v =>
+                v.text("GitHub")
+                v.svg("0 0 16 16") { v => v.aria_hidden(); v.svg_path("M3 13 13 3M3 3h10v10") }
+            }
+            v.a("#get") { v =>
+                v.class("orb-get")
+                v.data("get", "")
+                v.text("Download")
+                v.svg("0 0 18 18") { v => v.aria_hidden(); v.svg_path("M9 1v11m-5-5 5 5 5-5M2 14v2h14v-2") }
+            }
+        }
+    }
+}
+
+priv fn orbit_dial(mut v: web.View<Msg>) {
+    v.div { v =>
+        v.class("orb-dial")
+        v.aria_hidden()
+        v.svg("0 0 720 720") { v =>
+            v.class("orb-thread")
+            v.svg_path_with("M7.87 285.15 76.32 138.36 202.19 36.43 360 0 517.81 36.43 643.68 138.36") { v =>
+                v.attr("pathLength", "1")
+            }
+            v.svg_path("M643.68 138.36 712.13 285.15")
+        }
+        v.ol { v =>
+            for day in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Today"] {
+                v.li { v =>
+                    v.span { v => v.text(day) }
+                }
+            }
+        }
+    }
+}
+
+priv fn orbit_moon(mut v: web.View<Msg>, shower: bool) {
+    v.button { v =>
+        v.class("orb-moon")
+        v.data("secret", "")
+        v.aria_label("Meteor shower")
+        v.aria("pressed", if shower { "true" } else { "false" })
+        v.title_attr(if shower { "Hide the meteor shower" } else { "Make a wish" })
+        v.on_click(.Secret)
+        v.img("./orbit/moon.svg", "") { v => v.aria_hidden() }
+    }
+    v.div { v =>
+        v.class("orb-meteors")
+        v.aria_hidden()
+        for i in 0..9u64 {
+            v.span { v => v.class("orb-trail-$i") }
+        }
+    }
+}
+
+priv fn orbit_demo(mut v: web.View<Msg>, step: u64) {
+    let events = [
+        "One review keeps your streak going.",
+        "Seven days in a row. You lit the last star.",
+        "12 cards today, including 3 new ones.",
+        "20 cards and 5 new. Both goals met!"
+    ]
+    let actions = ["Try one review", "Review 11 more", "Review 8 more", "Replay the day"]
+    v.div { v =>
+        v.class("orb-demo")
+        v.h1 { v =>
+            v.text("Light up ")
+            v.em { v => v.text("today.") }
+        }
+        v.p { v =>
+            v.class("orb-lead")
+            v.text("See your Anki streak and daily goals on your Android home screen or Linux desktop.")
+        }
+        v.div { v =>
+            v.class("orb-widget")
+            widget(mut v, step, "current")
+        }
+        v.button { v =>
+            v.class("orb-advance")
+            v.data("demo", "")
+            v.on_click(.Step((step + 1) % 4))
+            v.svg("0 0 24 24") { v =>
+                v.aria_hidden()
+                if step == 3 {
+                    v.svg_path("M4 10a8.3 8.3 0 1 1 1 6M4 4v6h6")
+                } else {
+                    v.svg_path("M10 3c0 6 2 10 8 10-6 0-8 3-8 9 0-6-2-9-8-9 6 0 8-4 8-10ZM19 2v6m-3-3h6")
+                }
+            }
+            v.text(actions[step])
+        }
+        v.p { v =>
+            v.class("orb-note")
+            v.attr("role", "status")
+            v.aria("atomic", "true")
+            v.span { v => v.text("Sample day") }
+            v.text(events[step])
+        }
+    }
+}
+
+priv fn orbit_layout(mut v: web.View<Msg>, current: u64, index: u64, name: str, hint: str) {
+    v.button { v =>
+        v.aria("pressed", if current == index { "true" } else { "false" })
+        v.aria("controls", "orb-sample")
+        v.on_click(.Pick(index))
+        v.span { v => v.text(name) }
+        v.small { v => v.text(hint) }
+    }
+}
+
+priv fn orbit_views(mut v: web.View<Msg>, s: State) {
+    let layouts = ["week", "first", "goals"]
+    v.section { v =>
+        v.id("views")
+        v.class("orb-views orb-width")
+        v.div { v =>
+            v.class("orb-intro")
+            v.h2 { v => v.text("Your week, "); v.em { v => v.text("your way.") } }
+            v.p { v =>
+                v.text("Review in Anki or AnkiDroid as usual. Try these widget layouts to see the same study day three ways.")
+            }
+        }
+        v.div { v =>
+            v.class("orb-choices")
+            v.role("group")
+            v.aria_label("Preview a widget layout")
+            orbit_layout(mut v, s.pick, 0, "Daily Progress", "See which days you studied this week.")
+            orbit_layout(mut v, s.pick, 1, "Streak First", "Put your streak above today’s card count.")
+            orbit_layout(mut v, s.pick, 2, "Daily Quests", "Track separate goals for reviews and new cards.")
+        }
+        v.figure { v =>
+            v.id("orb-sample")
+            v.class("orb-preview")
+            v.data("view", layouts[s.pick])
+            v.div { v =>
+                v.class("orb-scope")
+                v.aria("live", "polite")
+                widget(mut v, s.step, layouts[s.pick])
+            }
+            v.figcaption { v => v.text("Sample widget with a custom portrait") }
+        }
+    }
+}
+
+fn orbit_draw(s: State, mut v: web.View<Msg>) {
+    v.section { v =>
+        v.class("orb-sky")
+        v.id("sky")
+        v.data("step", "${s.step}")
+        v.data("shower", if s.secret { "on" } else { "off" })
+        orbit_header(mut v)
+        orbit_moon(mut v, s.secret)
+        orbit_dial(mut v)
+        orbit_demo(mut v, s.step)
+    }
+    orbit_views(mut v, s)
+}
+
+fn orbit_after(mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.id("get")
+        v.class("orb-install orb-width")
+        v.div { v =>
+            v.class("orb-inside")
+            v.img("./orbit/stargazer.webp", "An orange cat looking out through the open observatory dome beside a brass telescope.") { v =>
+                v.attr("width", "1252")
+                v.attr("height", "1254")
+            }
+        }
+        v.div { v =>
+            v.class("orb-builds")
+            v.h2 { v => v.text("Get "); v.em { v => v.text("Anki Streak.") } }
+            v.p { v =>
+                v.a(RELEASE) { v => v.text("Version 1.14.4") }
+                v.text(" for Android and Linux on KDE Plasma Wayland or Hyprland.")
+            }
+            downloads(mut v)
+            v.h3 { v => v.text("Connect to Anki") }
+            setup(mut v)
+        }
+    }
+    v.footer { v =>
+        v.class("orb-nav orb-footer")
+        v.a("#sky") { v =>
+            v.class("orb-brand")
+            v.img("./orbit/mark.svg", "") { v => v.aria_hidden() }
+            v.text("Anki Streak")
+        }
+        v.a(REPO) { v =>
+            v.text("View on GitHub")
+            v.svg("0 0 16 16") { v => v.aria_hidden(); v.svg_path("M3 13 13 3M3 3h10v10") }
+        }
+    }
+}

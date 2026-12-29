@@ -1,0 +1,169 @@
+/// Render the app's retained scene into SVG symbols at build time. The
+/// preview only switches symbols. No collection, provider or access bridge
+/// is compiled into the browser module.
+namespace streak_builder
+
+priv const SUNDAY: i64 = 1_709_481_600_000 // 2024-03-03, 16:00 UTC
+priv const CAT: str = "custom-abcdeffedcba12345678901234567890"
+
+fn sample(step: u64) -> streak.core.Snapshot fails { std.sys.IoError } {
+    let source = streak.core.RefreshSnapshot {
+        clock: streak.core.Clock { at: SUNDAY, offset: 0, zone: "Local", changes: 0 }
+        prefs: streak.core.PrefsMap { entries: [] }
+        excluded: []
+    }
+    let history = Vec.filled<i64>(streak.core.COMPLETED_DAYS, 0)
+    // Newest first. A gap before Monday makes this a six-day streak.
+    for (i, n) in [(0u64, 18i64), (1, 23), (2, 15), (3, 10), (4, 22), (5, 16)] {
+        history[i] = n
+    }
+    let today = streak_site.CARDS[step]
+    let read = streak.core.RefreshRequest {
+        started: source.clone(), finished: source, force: false, known_decks: []
+        observed: streak.core.Observed {
+            today, new_today: streak_site.NEW[step], introduced: 21
+            due_reviews: 20 - today, included_today: .None
+        }
+        history: streak.core.RefreshHistory { unchanged: true, live: .Some(move history), saved: .None }
+    }
+    let .Ok(.Ready(snapshot, _)) = streak.core.refresh(read) else {
+        fail std.sys.io(.Invalid, "Could not compute the sample study day")
+    }
+    move snapshot
+}
+
+priv fn sample_model(snapshot: streak.core.Snapshot, layout: str, transparency: u64) -> streak.Model {
+    let settings = streak.Prefs {
+        character: CAT, transparency: transparency.to_i64()
+        custom: [streak.CustomCharacter {
+            id: CAT, name: "Pip", palette: "miku"
+            waitingWidth: 384, waitingHeight: 384, happyWidth: 384, happyHeight: 384
+        }]
+        compactLayout: layout.clone()
+        tallLayout: if layout == "goals" { "dailyQuests" } else { "current" }
+        snapshot: streak.core.encode_snapshot(snapshot)
+    }
+    streak.restore_widget(.Android, streak.WidgetState {
+        settings: std.json.encode(settings), clock: streak.Clock { at: SUNDAY }, dark: false, ru: false
+    })
+}
+
+priv fn ink(color: simd<f16, 4>) -> str {
+    let c = std.simd.f16x4.to_array(color)
+    let alpha = c[3].to_f32()
+    if alpha <= 0.0 { return "none" }
+    let r = ui.linear_to_srgb_u8(c[0].to_f32() / alpha)
+    let g = ui.linear_to_srgb_u8(c[1].to_f32() / alpha)
+    let b = ui.linear_to_srgb_u8(c[2].to_f32() / alpha)
+    "rgba($r,$g,$b,$alpha)"
+}
+
+priv fn bounds(mut v: web.View<web.NoMsg>, box: simd<f32, 4>, inset: f32 = 0.0) {
+    let r = std.simd.f32x4.to_array(box)
+    v.attr("x", "${r[0] + inset}")
+    v.attr("y", "${r[1] + inset}")
+    v.width_attr("${r[2] - 2.0 * inset}")
+    v.height_attr("${r[3] - 2.0 * inset}")
+}
+
+priv fn clip(mut v: web.View<web.NoMsg>, id: str, index: u32) {
+    if index != ui.engine.NO_CLIP { v.attr("clip-path", "url(#$id-clip-$index)") }
+}
+
+priv fn symbol(mut v: web.View<web.NoMsg>, snapshot: streak.core.Snapshot, layout: str, step: u64, transparency: u64 = 0) fails { std.sys.IoError } {
+    let app = sample_model(snapshot, layout, transparency)
+    let height = streak_site.height(layout)
+    let scene = ui.Scene.open<streak.Msg>(256, 380.0, height.to_f32())
+    scene.prefer(.Instant)
+    let window = ui.Window.headless(.Dark)
+    let _ = scene.step(app, mut window, ui.OutlineText {})
+    let fb = window.core.fb
+    let bytes: [u8] = if fb.text.len() > 0 { fb.text.view_of() } else { scene.slab.v.decl.bytes.view_of() }
+    let id = streak_site.frame_id(layout, step, transparency)
+    if fb.runs.is_empty() || fb.images.len() != 1 || (transparency != 100 && fb.quads.is_empty()) {
+        fail std.sys.io(.Invalid, "$id has an incomplete widget frame")
+    }
+    let _ = v.open_svg("symbol")
+    v.id(id)
+    v.attr("viewBox", "0 0 380 $height")
+    for i in 0..fb.clips.len() {
+        let c = fb.clips[i]
+        let _ = v.open_svg("clipPath")
+        v.id("$id-clip-$i")
+        let _ = v.open_svg("rect")
+        bounds(mut v, c.rect)
+        v.attr("rx", "${std.simd.f32x4.to_array(c.radii)[0]}")
+        v.close()
+        v.close()
+    }
+    for q in fb.quads {
+        let _ = v.open_svg("rect")
+        if (q.flags & ui.engine.QUAD_CLIP_INDEX) != 0 { clip(mut v, id, q.flags >> 16) }
+        let line = std.simd.f16x4.to_array(q.border)[0].to_f32()
+        bounds(mut v, q.rect, line / 2.0)
+        v.attr("rx", "${std.simd.f16x4.to_array(q.radii)[0].to_f32()}")
+        v.attr("fill", ink(q.fill))
+        if line > 0.0 {
+            v.attr("stroke", ink(q.second_ink))
+            v.attr("stroke-width", "$line")
+        }
+        v.close()
+    }
+    for image in fb.images {
+        let name = streak.art_name(app, image.image.to_u64() - 1)
+        if !name.starts_with(CAT) { fail std.sys.io(.Invalid, "Missing custom portrait in $id") }
+        let face = if name.ends_with("/happy") { "happy" } else { "waiting" }
+        let _ = v.open_svg("image")
+        if (image.flags & ui.engine.IMAGE_CLIP_INDEX) != 0 { clip(mut v, id, image.flags >> 16) }
+        bounds(mut v, image.rect)
+        v.href("./widget/$face.webp")
+        v.close()
+    }
+    for run in fb.runs {
+        let start = run.byte_off.to_u64()
+        let end = start + run.byte_len.to_u64()
+        let text = std.text.from_utf8_lossy(bytes[start..end])
+        let r = std.simd.f32x4.to_array(run.rect)
+        let shift = std.simd.f32x2.to_array(run.shift)
+        let align = run.align.to_u32() & 3u32
+        let color = run.rgba
+        let _ = v.open_svg("text")
+        if (run.align & ui.engine.RUN_CLIP_INDEX) != 0 {
+            clip(mut v, id, std.simd.f32x4.to_array(run.clip)[0].to_bits())
+        }
+        v.attr("x", "${r[0] + shift[0] + align.to_f32() * r[2] / 2.0}")
+        v.attr("y", "${r[1] + shift[1] + r[3] / 2.0}")
+        v.attr("text-anchor", match align { 1 => "middle", 2 => "end", _ => "start" })
+        v.attr("dominant-baseline", "central")
+        v.attr("fill", "rgb(${color[0]},${color[1]},${color[2]})")
+        v.attr("font-family", "WidgetRoboto, sans-serif")
+        v.attr("font-size", "${run.size_milli.to_f32() / 64.0}")
+        v.attr("font-weight", if run.face == 3 { "700" } else { "400" })
+        v.text(text)
+        v.close()
+    }
+    v.close()
+}
+
+fn gallery(desk: bool) -> str fails { std.sys.IoError } {
+    let v = web.View.new<web.NoMsg>()
+    let _ = v.open_svg("svg")
+    v.width_attr("0")
+    v.height_attr("0")
+    v.aria_hidden()
+    v.class("widget-definitions")
+    if desk {
+        for step in 0..2u64 {
+            let data = sample(step)?
+            for layout in streak_site.LAYOUTS { symbol(mut v, data, layout, step)? }
+            for tick in 1..11u64 { symbol(mut v, data, "current", step, tick * 10)? }
+        }
+    } else {
+        for step in 0..streak_site.CARDS.len() {
+            let data = sample(step)?
+            for layout in streak_site.LAYOUTS { symbol(mut v, data, layout, step)? }
+        }
+    }
+    v.close()
+    v.render_html(.Static)
+}

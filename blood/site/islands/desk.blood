@@ -1,0 +1,211 @@
+namespace streak_site
+
+priv fn desk_icon<M>(mut v: web.View<M>, icon: str) {
+    let _ = v.open_svg("svg")
+    v.attr("viewBox", "0 0 24 24")
+    v.class("desk-icon")
+    v.aria_hidden()
+    v.svg_path(match icon {
+        "left" => "M15 5 8 12 15 19"
+        "right" => "M9 5 16 12 9 19"
+        "up" => "M12 21V3M5 10 12 3 19 10"
+        "close" => "M6 6 18 18M6 18 18 6"
+        "cards" => "M5 5 3 6Q1 7 2 9L6 19M10 4 7 5Q5 6 6 8L10 19M12 4H20Q22 4 22 6V18Q22 20 20 20H12Q10 20 10 18V6Q10 4 12 4ZM14 12 15.5 13.5 19 10"
+        _ => "M12 3V21M5 14 12 21 19 14"
+    })
+    v.close()
+}
+
+// A little paper flashcard tucked under the cat, independent of the product.
+priv fn desk_secret(mut v: web.View<Msg>, revealed: bool) {
+    v.div { v =>
+        v.class("desk-card")
+        v.button { v =>
+            v.class("desk-flip")
+            v.on_click(.FlipCard)
+            v.aria("live", "polite")
+            v.data("answer", if revealed { "yes" } else { "no" })
+            v.span { v =>
+                v.attr("lang", if revealed { "en" } else { "es" })
+                v.text(if revealed { "the cat" } else { "el gato" })
+            }
+            v.small { v => v.text(if revealed { "See Spanish" } else { "Flip for English" }) }
+        }
+        v.button { v =>
+            v.class("desk-close")
+            v.aria_label("Put the flashcard back")
+            v.on_click(.Secret)
+            desk_icon(mut v, "close")
+        }
+    }
+}
+
+priv fn desk_showcase(mut v: web.View<Msg>, s: State) {
+    let styles = ["studyPulse", "first", "dailyQuests", "focus", "current"]
+    let names = ["Study Pulse", "Streak First", "Daily quests", "Daily Focus", "Daily Progress"]
+    let position = s.pick % styles.len()
+    v.div { v =>
+        v.class("desk-carousel")
+        v.role("group")
+        v.aria_label("Sample compact widget layouts")
+        if s.secret {
+            desk_secret(mut v, s.translated)
+        } else {
+            v.button { v =>
+                v.aria_label("Previous widget layout")
+                v.class("desk-arrow")
+                v.on_click(.Pick((position + styles.len() - 1) % styles.len()))
+                desk_icon(mut v, "left")
+            }
+            v.div { v =>
+                v.class("desk-preview")
+                v.data("side", if position % 2 == 0 { "front" } else { "back" })
+                widget(mut v, s.step, styles[position])
+            }
+            v.button { v =>
+                v.aria_label("Next widget layout")
+                v.class("desk-arrow")
+                v.on_click(.Pick((position + 1) % styles.len()))
+                desk_icon(mut v, "right")
+            }
+            v.div { v =>
+                v.class("desk-caption")
+                v.role("status")
+                v.text("${names[position]} · Sample")
+                v.span { v =>
+                    v.class("desk-outcome")
+                    v.text(if s.step == 0 { ", 0 cards today, six-day streak" } else { ", 1 card today, seven-day streak" })
+                }
+            }
+        }
+    }
+}
+
+priv fn desk_transparency(mut v: web.View<Msg>, step: u64, amount: u64) {
+    v.section { v =>
+        v.class("desk-transparency desk-width")
+        v.div { v =>
+            v.class("desk-copy")
+            v.h2 { v => v.text("Let the wallpaper show through.") }
+            v.p { v => v.text("Slide the background out of the picture. Your review count and study buddy stay put, even at full transparency.") }
+            v.label { v =>
+                v.attr("for", "background")
+                v.text("Background transparency")
+                v.span { v => v.text("$amount%") }
+            }
+            v.input { v =>
+                v.id("background")
+                v.type_attr("range")
+                v.attr("min", "0")
+                v.attr("max", "100")
+                v.attr("step", "10")
+                v.aria("valuetext", "$amount%")
+                v.value_prop("$amount")
+                v.on_input(.Transparency)
+            }
+        }
+        v.figure { v =>
+            v.class("desk-paper")
+            widget(mut v, step, "current", amount)
+            v.figcaption { v => v.text("Daily Progress · Sample widget") }
+        }
+    }
+}
+
+fn desk_draw(s: State, mut v: web.View<Msg>) {
+    v.section { v =>
+        v.id("desk")
+        v.class("desk-table")
+        v.div { v =>
+            v.class("desk-plane")
+            v.button { v =>
+                v.class("desk-cat")
+                v.attr("data-secret", "")
+                v.aria_label(if s.secret { "Meow! Put the flashcard back" } else { "Psst! Lift the paper cat" })
+                v.aria("expanded", if s.secret { "true" } else { "false" })
+                v.on_click(.Secret)
+                v.span { v => v.aria_hidden(); v.text(if s.secret { "meow!" } else { "psst!" }) }
+            }
+        }
+        v.div { v =>
+            v.class("desk-intro")
+            v.a("#desk") { v =>
+                v.class("desk-brand")
+                desk_icon(mut v, "cards")
+                v.text("Anki Streak")
+            }
+            v.h1 { v =>
+                v.text("Coffee first.")
+                v.br()
+                v.em { v => v.text("Then a card.") }
+            }
+            v.p { v => v.text("Your Anki streak on an Android home screen or Linux desktop.") }
+            desk_showcase(mut v, s)
+            v.div { v =>
+                v.class("desk-actions")
+                if !s.secret {
+                    v.button { v =>
+                        v.class("desk-review")
+                        v.on_click(.Step(if s.step == 0 { 1 } else { 0 }))
+                        v.data("demo", "")
+                        v.text(if s.step == 0 { "Try a review" } else { "Reset sample" })
+                    }
+                }
+                v.a("#get") { v =>
+                    v.class("desk-get")
+                    v.data("get", "")
+                    v.text("Download")
+                    desk_icon(mut v, "down")
+                }
+            }
+        }
+    }
+    desk_transparency(mut v, s.step, s.transparency)
+}
+
+priv fn desk_story(mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.class("desk-story")
+        v.div { v =>
+            v.class("desk-width")
+            v.figure { v =>
+                v.img("./stills/android-widget.png", "Widget settings on Android with the Tall layout and transparency control.") { v =>
+                    v.width_attr("1080")
+                    v.height_attr("2400")
+                }
+                v.figcaption { v => v.text("The Widget tab in Anki Streak") }
+            }
+            v.div { v =>
+                v.class("desk-copy")
+                v.h2 { v => v.text("What goes on your desk?") }
+                v.h3 { v => v.text("A count or a whole week") }
+                v.p { v => v.text("Try the five compact layouts above. Want to see the last few days together? Choose Tall and Daily Progress in the Widget tab.") }
+                v.h3 { v => v.text("A familiar face") }
+                v.p { v => v.text("Pick a character or use Agent mode to add your own waiting and happy portraits, like the cat in these samples. Your first review in Anki or AnkiDroid brings out the smile.") }
+                v.h3 { v => v.text("A record of the small days") }
+                v.p { v => v.text("Open the app and pick any day in 17 weeks of review history. Even the one-card mornings count.") }
+            }
+        }
+    }
+}
+
+fn desk_after(mut v: web.View<web.NoMsg>) {
+    desk_story(mut v)
+    v.section { v =>
+        v.id("get")
+        v.class("desk-install desk-width")
+        v.h2 { v => v.text("Set out tomorrow’s cards.") }
+        v.p { v =>
+            v.text("Download Anki Streak ")
+            v.a(RELEASE) { v => v.text("v1.14.4") }
+            v.text(" for Android or for Linux on KDE Plasma Wayland and Hyprland.")
+        }
+        downloads(mut v)
+        v.h3 { v => v.text("First morning setup") }
+        setup(mut v)
+        v.footer { v =>
+            v.a(REPO) { v => v.text("Source on GitHub") }
+            v.a("#desk") { v => v.text("Back to the desk"); desk_icon(mut v, "up") }
+        }
+    }
+}

@@ -1,0 +1,39 @@
+namespace streak_builder
+
+test "the sample week and quest captions agree with the shared study logic" {
+    let prefs = streak.core.PrefsMap { entries: [] }
+    for i in 0..streak_site.CARDS.len() {
+        let .Ok(day) = try sample(i) else { return std.r#test.fail_msg("cannot load sample $i") }
+        let score = streak.core.progress(day, prefs)
+        assert day.today == streak_site.CARDS[i] && day.new_today == streak_site.NEW[i]
+        assert day.streak == (if i == 0 { 6i64 } else { 7i64 })
+        assert day.history.today_row == 6
+        assert day.daily_reviewed == 3 && day.daily_learned == 1
+        assert day.due_reviews == 20 - day.today
+        assert day.queue_cleared == (i == 3)
+        assert score.completed == [0i64, 1, 1, 4][i]
+    }
+}
+
+test "all four review states render the custom portrait and each available example" {
+    let .Ok(frames) = try gallery(false) else { return std.r#test.fail_msg("cannot render widgets") }
+    for step in 0..streak_site.CARDS.len() {
+        for layout in streak_site.LAYOUTS {
+            assert frames.contains("id=\"sample-$layout-$step\"")
+        }
+    }
+    assert frames.contains("./widget/happy.webp") && frames.contains("./widget/waiting.webp")
+    assert frames.contains("12") && frames.contains("4/4") && frames.contains("avg. reviews")
+    assert !frames.contains("https:")
+}
+
+test "the desk slider uses real frames all the way to a fully transparent background" {
+    let .Ok(frames) = try gallery(true) else { return std.r#test.fail_msg("cannot render transparency samples") }
+    for step in 0..2u64 {
+        for tick in 0..11u64 {
+            let id = streak_site.frame_id("current", step, tick * 10)
+            assert frames.contains("id=\"$id\"")
+        }
+    }
+    assert frames.contains("./widget/happy.webp") && frames.contains("./widget/waiting.webp")
+}

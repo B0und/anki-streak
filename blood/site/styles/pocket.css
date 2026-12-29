@@ -1,0 +1,676 @@
+@font-face {
+  font-family: "Pocket Nunito";
+  font-weight: 200 1000;
+  font-display: swap;
+  src: url("./pocket/nunito-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Pocket Pixel";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./pocket/pixelify-sans-700-latin.woff2") format("woff2");
+}
+html { scrollbar-color: #674395 #e7d6ff }
+.pocket {
+  --ink: #302451;
+  --cave: #302547;
+  --cream: #fff8e9;
+  --gold: #ffda59;
+  --pixel: "Pocket Pixel", "Pocket Nunito", sans-serif;
+  background: var(--cave);
+  color: var(--ink);
+  font: 670 1.12rem/1.55 "Pocket Nunito", sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow: clip;
+}
+.pocket ::selection { background: var(--gold); color: var(--ink); }
+.pocket :is(a, button, summary) {
+  scroll-margin-block: 25px 6px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.pocket :focus-visible { outline: 4px solid #561eb2; outline-offset: 4px; }
+.pocket :is(h1, h2, h3) { text-wrap: balance; }
+.pocket button { border: 0; padding: 0; background: transparent; }
+.pocket a { text-underline-offset: .2em; }
+.pocket h2, .pocket h3 { font-family: var(--pixel); font-weight: 700; line-height: 1.05; }
+.pocket h2 { font-size: clamp(2.3rem, 4.7vw, 4.5rem); letter-spacing: -.03em; }
+.pocket h3 { font-size: clamp(1.45rem, 2.26vw, 2rem); letter-spacing: -.02em; }
+
+/* The far sky and the meadow scale independently of the handheld. */
+.pk-hero {
+  isolation: isolate;
+  position: relative;
+  min-height: min(100svh, 1150px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: clamp(38px, 5svh, 65px) 0 clamp(114px, 14svh, 175px);
+  background: linear-gradient(#ac96f9 0%, #d2b7ff 28%, #ffcde8 53%, #fff1dc 79%);
+  --lawn: clamp(185px, min(19vw, 28svh), 340px);
+}
+.pk-sky, .pk-sky span, .pk-sky::before, .pk-courier, .pk-hero h1::after, .pk-hero h1::before {
+  position: absolute;
+  pointer-events: none;
+  image-rendering: pixelated;
+}
+.pk-sky { inset: 0; z-index: -1; overflow: hidden; }
+.pk-sky span { background: center/100% 100% no-repeat; }
+.pk-sky::before {
+  content: "";
+  inset: 0;
+  opacity: 0;
+  background: linear-gradient(#211857, #534ab2 39%, #ab7cdc 67%, #ffcabe 88%);
+  transition: opacity .65s;
+}
+.pk-sky .pk-cloud { background-image: url("./pocket/cloud.png"); aspect-ratio: 156/66; width: 36%; }
+.pk-cloud.east { right: -2%; top: 17%; scale: -1 1; }
+.pk-cloud.west { left: -4%; top: 10%; }
+.pk-cloud.north { top: 44%; right: 0; width: 48%; scale: -1 1; }
+.pk-cloud.south { top: 48%; left: -3%; width: 52%; }
+.pk-sky .pk-mill, .pk-sky .pk-village { aspect-ratio: 81/85; }
+.pk-sky .pk-mill {
+  background-image: url("./pocket/windmill.png");
+  top: 13%;
+  right: max(10%, (100% - 1120px)/2);
+  width: clamp(116px, 13vw, 222px);
+}
+.pk-sky .pk-village {
+  background-image: url("./pocket/village.png");
+  top: 18%;
+  left: max(8%, (100% - 1220px)/2);
+  width: clamp(80px, 10.2vw, 177px);
+}
+.pk-sky .pk-tree {
+  background-image: url("./pocket/cherry.png");
+  width: clamp(290px, min(32vw, 54svh), 610px);
+  aspect-ratio: 126/127;
+  bottom: calc(var(--lawn)*.74);
+}
+.pk-tree.left { left: -3.2%; }
+.pk-tree.right { right: -6%; scale: -1 1; transform-origin: bottom; transform: scale(.9); }
+.pk-sky .pk-grass {
+  background-image: url("./pocket/meadow.png");
+  left: 50%;
+  bottom: -1px;
+  width: max(100%, 840px);
+  height: var(--lawn);
+  translate: -50% 0;
+}
+.pk-sky :is(.pk-stars,.pk-petals) {
+  mask-image: radial-gradient(ellipse 32% 14% at 50% 20%, transparent 58%, #000 96%);
+}
+.pk-sky .pk-stars {
+  inset: 0;
+  background: url("./pocket/stars.png") top center/792px auto repeat;
+  transition: opacity .55s;
+  opacity: .55;
+}
+.pk-sky .pk-petals {
+  inset: -10% -4% 0;
+  background: url("./pocket/petals.png") top center/780px auto repeat;
+  animation: pk-fall 10s steps(46,end) infinite alternate;
+}
+@keyframes pk-fall { to { translate: 3% 7%; } }
+.pk-midnight .pk-sky::before { opacity: 1; }
+.pk-midnight .pk-intro { color: #fffafb; }
+.pk-midnight .pk-stars { opacity: 1; }
+.pk-midnight .pk-sky .pk-petals { filter: brightness(1.5) hue-rotate(70deg); }
+.pk-sky :is(.pk-grass, .pk-cloud, .pk-tree, .pk-mill, .pk-village)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: center/100% 100% no-repeat;
+  opacity: 0;
+  transition: opacity .65s;
+}
+.pk-sky .pk-grass::after { background-image: url("./pocket/meadow-night.png"); }
+.pk-sky .pk-cloud::after { background-image: url("./pocket/cloud-night.png"); }
+.pk-sky .pk-tree::after { background-image: url("./pocket/cherry-night.png"); }
+.pk-sky .pk-mill::after { background-image: url("./pocket/windmill-night.png"); }
+.pk-sky .pk-village::after { background-image: url("./pocket/village-night.png"); }
+.pk-midnight .pk-sky span::after { opacity: 1; }
+.pk-hero h1 {
+  position: relative;
+  width: clamp(405px, min(47vw, 68svh), 725px);
+  filter: drop-shadow(0 6px 0.8px #7953b033);
+}
+.pk-hero h1 img { width: 100%; height: auto; image-rendering: pixelated; }
+.pk-hero h1::after, .pk-hero h1::before {
+  content: "";
+  background: url("./pocket/spark.png") center/contain no-repeat;
+  width: 7%;
+  aspect-ratio: 13/15;
+  top: 24%;
+}
+.pk-hero h1::before { left: -13%; }
+.pk-hero h1::after { right: -13%; }
+.pk-intro {
+  position: relative;
+  text-wrap: balance;
+  max-width: 46ch;
+  font-size: clamp(1.1rem, min(1.6vw, 2.55svh), 1.54rem);
+  font-weight: 790;
+  line-height: 1.32;
+  margin-top: clamp(15px, 2.3svh, 26px);
+  padding-inline: 12px;
+  transition: color .2s steps(1,end);
+}
+
+/* Warm molded shell with a seam, shoulder keys and countersunk hardware. */
+.pk-console {
+  position: relative;
+  container-type: inline-size;
+  width: min(92vw, 102svh, 990px);
+  min-width: min(760px, 96vw);
+  margin: clamp(56px, 7.8svh, 90px) auto clamp(46px, 6.1svh, 78px);
+  isolation: isolate;
+}
+.pk-courier {
+  z-index: 1;
+  bottom: 96%;
+  left: 4.6%;
+  width: 15%;
+  aspect-ratio: 41/32;
+  background: url("./pocket/courier.png") center/contain no-repeat;
+  filter: drop-shadow(0 .3cqw .11cqw #673a6030);
+}
+.pk-console:not([data-day="0"]) .pk-courier {
+  background-image: url("./pocket/courier-smile.png");
+  animation: pk-hop .6s steps(8,end);
+}
+.pk-console[data-day="3"] .pk-courier { animation-name: pk-party; }
+.pk-console[data-day="3"] .pk-courier::after {
+  content: "";
+  position: absolute;
+  inset: 29% -33% auto auto;
+  width: 28%;
+  aspect-ratio: 13/15;
+  background: url("./pocket/spark.png") center/contain no-repeat;
+}
+@keyframes pk-hop { 40% { translate: 0 -16%; } }
+@keyframes pk-party { 30%,75% { translate: 0 -24%; } 55% { translate: 0; } }
+/* Each pixel of the plate gets one unit. The live widget and controls use
+   the same coordinates as the sprites in tools/pocket-art.mjs. */
+.pk-shell {
+  --u: calc(100cqw / 320);
+  position: relative;
+  aspect-ratio: 320 / 126;
+}
+.pk-shell::before,
+.pk-screen::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  image-rendering: pixelated;
+  z-index: -1;
+}
+.pk-shell::before {
+  inset: calc(-4 * var(--u)) 0 calc(-6 * var(--u));
+  background: url("./pocket/shell-wide.png") center/100% 100% no-repeat;
+  filter: drop-shadow(0 1.65cqw 1.55cqw #57255150);
+}
+.pk-screen {
+  isolation: isolate;
+  position: absolute;
+  inset: calc(6 * var(--u)) calc(70 * var(--u)) auto;
+  padding-inline: calc(9 * var(--u));
+  color: #fcf8ff;
+}
+.pk-screen::before {
+  inset: calc(-2 * var(--u)) calc(-2 * var(--u)) auto;
+  height: calc(106 * var(--u));
+  background: url("./pocket/bezel-wide.png") center/100% 100% no-repeat;
+}
+.pk-bezel, .pk-screen p {
+  display: flex;
+  align-items: center;
+  font-size: max(.8rem, 1.66cqw);
+  line-height: 1.14;
+}
+.pk-bezel {
+  height: calc(16 * var(--u));
+  justify-content: space-between;
+  color: #e8e1ff;
+  font-weight: 790;
+}
+.pk-bezel span:first-child {
+  padding-inline-start: calc(8 * var(--u));
+  font: 700 max(.84rem, 1.8cqw)/1 var(--pixel);
+}
+.pk-screen p {
+  height: calc(16 * var(--u));
+  justify-content: center;
+  font-weight: 730;
+  color: #fff8e5;
+}
+.pk-center {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: calc(17 * var(--u));
+}
+.pk-reset, .pk-pad>span {
+  text-transform: uppercase;
+  color: #544562;
+  font-size: max(.73rem, 1.38cqw);
+  letter-spacing: .1em;
+  font-weight: 940;
+}
+.pk-reset {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: calc(3 * var(--u));
+}
+/* Swap sprite cells immediately, even when reduced motion shortens all transitions. */
+.pk-reset::before, .pk-ring, .pk-primary span, .pocket .pk-secret {
+  transition-property: none;
+}
+.pk-reset::before {
+  content: "";
+  display: block;
+  width: calc(25 * var(--u));
+  aspect-ratio: 25 / 11;
+  image-rendering: pixelated;
+  background: url("./pocket/reset-key.png") 0 0/300% 100% no-repeat;
+}
+.pk-reset:disabled { cursor: default; }
+.pk-reset:enabled:is(:hover, :focus-visible)::before { background-position-x: 50%; }
+.pk-reset:enabled:active::before { background-position-x: 100%; }
+
+.pk-pad, .pk-keys {
+  position: absolute;
+  top: calc(24 * var(--u));
+  width: calc(70 * var(--u));
+}
+.pk-pad { left: 0; }
+.pk-ring {
+  position: relative;
+  width: calc(55 * var(--u));
+  aspect-ratio: 1;
+  margin-inline: auto;
+  image-rendering: pixelated;
+  background: url("./pocket/rocker.png") 0 0/900% 100% no-repeat;
+}
+.pk-ring button {
+  position: absolute;
+  inset: 0 29% auto;
+  transform-origin: 50% 100%;
+  clip-path: polygon(0 0,100% 0,100% 58%,50% 100%,0 58%);
+  width: 42%;
+  height: 50%;
+}
+.pk-ring .west { rotate: -90deg; }
+.pk-ring .east { rotate: 90deg; }
+.pk-ring .south { rotate: 180deg; }
+.pk-ring:has(:focus-visible) { outline: 4px solid #56229f; outline-offset: 3px; border-radius: 50%; }
+.pk-ring:has(.north:is(:hover,:focus-visible)) { background-position-x: 12.5%; }
+.pk-ring:has(.east:is(:hover,:focus-visible)) { background-position-x: 25%; }
+.pk-ring:has(.south:is(:hover,:focus-visible)) { background-position-x: 37.5%; }
+.pk-ring:has(.west:is(:hover,:focus-visible)) { background-position-x: 50%; }
+.pk-ring:has(.north:active) { background-position-x: 62.5%; }
+.pk-ring:has(.east:active) { background-position-x: 75%; }
+.pk-ring:has(.south:active) { background-position-x: 87.5%; }
+.pk-ring:has(.west:active) { background-position-x: 100%; }
+.pk-pad>span { display: block; margin-top: calc(4 * var(--u)); }
+.pk-keys { right: 0; height: calc(70 * var(--u)); }
+.pk-primary { position: absolute; inset: 0; width: 100%; }
+.pk-primary strong {
+  position: absolute;
+  top: calc(60 * var(--u));
+  left: 0;
+  width: 100%;
+  font-size: max(.89rem,1.84cqw);
+  font-weight: 920;
+  line-height: 1.2;
+  color: #7f2942;
+}
+.pk-primary span, .pocket .pk-secret {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  image-rendering: pixelated;
+}
+.pk-primary span {
+  inset: 0 auto auto calc(21 * var(--u));
+  width: calc(41 * var(--u));
+  padding-bottom: calc(5 * var(--u));
+  font: 700 calc(16 * var(--u))/1 var(--pixel);
+  color: var(--cream);
+  background: url("./pocket/review-key.png") 0 0/300% 100% no-repeat;
+}
+.pocket .pk-secret {
+  left: calc(3 * var(--u));
+  top: calc(29 * var(--u));
+  width: calc(27 * var(--u));
+  background: url("./pocket/star-key.png") 0 0/300% 200% no-repeat;
+}
+.pocket .pk-secret[aria-pressed="true"] { background-position-y: 100%; }
+.pk-primary:is(:hover,:focus-visible) span,
+.pocket .pk-secret:is(:hover,:focus-visible) { background-position-x: 50%; }
+.pk-primary:active span,
+.pocket .pk-secret:active { background-position-x: 100%; }
+.pk-primary:active span { padding-bottom: 0; }
+.pk-primary:focus-visible { outline: none; }
+.pk-primary:focus-visible span, .pocket .pk-secret:focus-visible {
+  outline: 4px solid #56229f;
+  outline-offset: 1px;
+  border-radius: 50%;
+}
+.pk-get {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .68em;
+  padding: .56em 1.25em .62em;
+  border-radius: .54em;
+  border: .13em solid var(--ink);
+  background: var(--gold);
+  box-shadow: inset 0 .13em .04em #fff5a4, inset 0 -.18em .02em #ee9b40,
+    0 .14em .04em var(--ink), 0 .34em .36em #75418447;
+  color: var(--ink);
+  font: 700 clamp(1.37rem, min(1.85vw, 2.95svh), 1.75rem)/1 var(--pixel);
+  text-decoration: none;
+  transition: translate .18s, background-color .18s, box-shadow .18s;
+}
+.pk-get svg { width: .84em; fill: currentColor; }
+.pk-get:hover { translate: 0 -3px; background: #ffe974; }
+.pk-get:active { translate: 0 3px; }
+
+/* The meadow drops into a crystal hollow. */
+.pk-story {
+  isolation: isolate;
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  align-items: center;
+  gap: clamp(32px, 5vw, 80px);
+  padding: clamp(82px, 9.5vw, 150px) max(6.5%, (100% - 1220px)/2);
+  background: url("./pocket/stars.png") top center/792px auto repeat;
+  color: #fff6ef;
+}
+.pk-story::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, var(--cave) 6%, #302547f7 40%, #30254798);
+  z-index: -1;
+}
+.pk-story::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  inset-inline: 0;
+  height: clamp(72px, 9.5vw, 170px);
+  background: url("./pocket/gems.png") left bottom/auto 100% no-repeat;
+  image-rendering: pixelated;
+  z-index: -1;
+}
+.pk-chapter h2 { color: var(--gold); margin-bottom: .42em; }
+.pk-chapter h3 { margin: 1.18em 0 .45em; color: #ffb6ce; }
+.pk-chapter p { text-wrap: pretty; max-width: 46ch; }
+.pk-devices {
+  position: relative;
+  aspect-ratio: 1.28;
+  align-self: center;
+  container-type: inline-size;
+}
+.pk-linux {
+  position: absolute;
+  right: 0;
+  top: 3%;
+  width: 76%;
+  padding: 1.6cqw;
+  border-radius: 3cqw;
+  box-shadow: 0 2cqw 5cqw #170b3260, inset 0 2px 1px #ebe3ff;
+  background: linear-gradient(138deg, #c0b3e4, #776a9c);
+}
+.pk-linux::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  inset-inline: 30%;
+  height: 14%;
+  background: linear-gradient(#534477, #a396c1 65%, #baa9da 66% 91%,#716098 92%);
+  clip-path: polygon(31% 0,69% 0,72% 61%,100% 66%,100% 100%,0 100%,0 66%,28% 61%);
+}
+.pk-linux img { border-radius: 1.7cqw; }
+.pk-phone {
+  position: absolute;
+  left: 0;
+  bottom: 8%;
+  width: 29%;
+  padding: 1.1cqw;
+  border-radius: 4.1cqw;
+  background: linear-gradient(135deg,#fbddea, #927e96 76%, #fad8da);
+  box-shadow: 1.7cqw 2.4cqw 6cqw #180b3480, inset .24cqw .21cqw .23cqw #fffdf5;
+}
+.pk-phone img { border-radius: 3.2cqw; }
+.pk-devices img { height: auto; width: 100%; }
+.pk-devices figcaption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 97%;
+  text-align: center;
+  font-size: .9rem;
+  color: #ebdcff;
+}
+.pk-install {
+  background: #fff3e5;
+  position: relative;
+  isolation: isolate;
+  padding: clamp(65px, 7vw, 115px) 5vw clamp(72px, 8vw, 130px);
+}
+.pk-install::before, .pk-install::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  z-index: -1;
+  aspect-ratio: 81/85;
+  width: min(20%, 285px);
+  background: url("./pocket/village.png") center/contain no-repeat;
+  image-rendering: pixelated;
+}
+.pk-install::before { left: -1%; bottom: 18%; }
+.pk-install::after { right: -1%; bottom: 40%; background-image: url("./pocket/windmill.png"); }
+.pk-station { width: min(100%, 735px); margin-inline: auto; text-align: center; }
+.pk-station>p { text-wrap: balance; max-width: 48ch; margin: 1em auto 2em; }
+.pk-station h3 { margin: 1.8em auto .8em; }
+.pocket .downloads { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.pocket .downloads a {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  position: relative;
+  padding: 19px 24px 23px;
+  color: var(--ink);
+  text-decoration: none;
+  border: 3px solid var(--ink);
+  border-radius: 15px;
+  background: #cbbaff;
+  box-shadow: inset 0 3px 1px #ffffff90, inset 0 -5px 1px #69537b52, 0 3px 1px var(--ink);
+  transition: translate .2s, filter .2s;
+}
+.pocket .downloads a::after {
+  content: "";
+  width: 20px;
+  height: 21px;
+  position: absolute;
+  right: 20px;
+  top: 24px;
+  background: currentColor;
+  clip-path: polygon(40% 0,60% 0,60% 45%,80% 45%,80% 32%,100% 32%,100% 51%,80% 51%,80% 65%,60% 65%,60% 79%,40% 79%,40% 65%,20% 65%,20% 51%,0 51%,0 32%,20% 32%,20% 45%,40% 45%);
+}
+.pocket .downloads a:first-child { background: var(--gold); }
+.pocket .downloads span { font: 700 1.72rem/1 var(--pixel); }
+.pocket .downloads small { font-size: .95rem; font-weight: 800; }
+.pocket .downloads a:hover { translate: 0 -4px; filter: brightness(1.065); }
+.pocket .downloads a:active { translate: 0 2px; }
+.pocket .setup { text-align: left; }
+.pocket .setup details { border-block-start: 2px solid #dec8c5; }
+.pocket .setup details:last-child { border-block-end: 2px solid #dec8c5; }
+.pocket .setup summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  list-style: none;
+  padding: 18px 0;
+  cursor: pointer;
+  font-weight: 870;
+}
+.pocket .setup summary:hover, .pocket .setup a:hover { color: #832866; }
+.pocket .setup summary::-webkit-details-marker { display: none; }
+.pocket .setup summary::after {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: linear-gradient(currentColor 0 0) center/100% 4px no-repeat, linear-gradient(currentColor 0 0) center/4px 100% no-repeat;
+}
+.pocket .setup details[open] summary::after { background-size: 100% 4px,0; }
+.pocket .setup p { line-height: 1.65; padding: 0 0 1.5em; text-wrap: pretty; }
+.pocket .setup code { font-size: .9em; overflow-wrap: anywhere; }
+.pk-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1em 2em;
+  padding: 28px 20px 116px;
+  background: #f9dedc;
+  font-size: 1rem;
+  font-weight: 840;
+}
+.pk-footer a { padding-block: .6em; }
+.pk-footer a:hover { color: #832866; }
+@media (min-width: 761px) and (max-width: 1140px) {
+  .pk-sky .pk-tree { width: 31vw; }
+  .pk-sky .pk-village { left: 3%; top: 9%; }
+  .pk-sky .pk-mill { right: 3%; top: 10%; }
+  .pk-intro { max-width: 41ch; }
+  .pk-sky :is(.pk-cloud.east,.pk-cloud.west) { width: 28%; }
+  .pk-console { margin-top: 82px; }
+  .pk-install::before, .pk-install::after { display: none; }
+}
+@media (min-width: 761px) and (max-height: 806px) {
+  .pk-hero { padding-block: 27px 109px; }
+  .pk-hero h1 { width: 56svh; min-width: 350px; }
+  .pk-console { margin-block: 48px 45px; }
+  .pk-courier { width: 12%; }
+  .pk-intro { font-size: 1.05rem; margin-top: 13px; max-width: 46ch; }
+  .pk-get { font-size: 1.35rem; }
+}
+@media (max-width: 900px) {
+  .pk-story {
+    grid-template-columns: 1fr;
+    gap: 48px;
+    padding: 65px max(7vw, (100% - 580px)/2) 85px;
+  }
+  .pk-chapter p { max-width: 56ch; }
+}
+@media (max-width: 760px) {
+  .pk-hero { --lawn: 180px; padding-block: 4.5svh 114px; }
+  .pk-hero h1 { width: min(81vw, 46svh, 430px); }
+  .pk-hero h1::after, .pk-hero h1::before { width: 6%; }
+  .pk-hero h1::before { left: -9%; }
+  .pk-hero h1::after { right: -9%; }
+  .pk-intro { font-size: clamp(1rem, 4.25vw, 1.13rem); max-width: min(36ch, 98%); margin-top: 15px; }
+  .pk-console { width: min(91%, 431px, 80svh - 322px); min-width: 0; margin-block: min(23vw,10svh,110px) min(4.35svh,42px); }
+  .pk-shell { --u: calc(100cqw / 168); aspect-ratio: 168 / 177; }
+  .pk-shell::before {
+    inset: calc(-3 * var(--u)) 0 calc(-4 * var(--u));
+    background-image: url("./pocket/shell-tall.png");
+  }
+  .pk-courier { width: 27%; bottom: 97%; left: 4%; }
+  .pk-screen {
+    inset-inline: calc(7 * var(--u));
+    padding-inline: calc(6 * var(--u));
+  }
+  .pk-screen::before {
+    height: calc(99 * var(--u));
+    background-image: url("./pocket/bezel-tall.png");
+  }
+  .pk-bezel span:first-child { font-size: max(.8rem, 4cqw); }
+  .pk-bezel span:last-child { font-size: max(.72rem, 3.6cqw); }
+  .pk-screen p { height: calc(17 * var(--u)); font-size: max(.75rem, 3.67cqw); }
+  .pk-pad, .pk-keys { width: calc(66 * var(--u)); top: calc(106 * var(--u)); }
+  .pk-ring { width: calc(47 * var(--u)); }
+  .pk-pad>span { margin-top: calc(3 * var(--u)); font-size: 3.2cqw; }
+  .pk-keys { height: calc(60 * var(--u)); }
+  .pk-primary span { width: calc(38 * var(--u)); font-size: 9.5cqw; }
+  .pk-primary strong { top: calc(50 * var(--u)); left: calc(-4 * var(--u)); font-size: max(.75rem,3.8cqw); }
+  .pocket .pk-secret { left: 0; top: calc(23 * var(--u)); width: calc(25 * var(--u)); }
+  .pk-center { inset: calc(134 * var(--u)) 38% auto; height: auto; }
+  .pk-reset { flex-direction: column; font-size: 3.2cqw; gap: calc(1.5 * var(--u)); min-height: 44px; min-width: 44px; }
+  .pk-sky .pk-mill { width: min(20vw, 95px); top: 22.8%; right: 5%; }
+  .pk-sky :is(.pk-stars,.pk-petals) { mask-image: linear-gradient(#000 4%, transparent 10% 27%, #000 34%); }
+  .pk-sky .pk-village { left: -18%; top: 57%; }
+  .pk-sky .pk-cloud { width: 67%; }
+  .pk-cloud.north, .pk-cloud.south { width: 90%; }
+  .pk-cloud.east { top: 24%; }
+  .pk-cloud.west { top: 20%; }
+  .pk-sky .pk-tree { width: min(60vw, 300px); bottom: 133px; }
+  .pk-tree.left { left: -8%; }
+  .pk-tree.right { right: -9%; }
+  .pk-sky .pk-grass { width: 216%; }
+  .pk-story { font-size: 1.04rem; padding-bottom: 125px; }
+  .pk-install::before, .pk-install::after { display: none; }
+  .pk-install { font-size: 1.04rem; padding-inline: 7vw; padding-top: 53px; }
+  .pocket .downloads { grid-template-columns: 1fr; gap: 14px; }
+  .pocket .downloads a {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 15px 49px 17px 18px;
+  }
+  .pocket .downloads a::after { top: calc(50% - 10px); right: 15px; }
+  .pocket .downloads span { font-size: 1.45rem; }
+  .pocket .downloads small { font-size: .86rem; }
+  .pk-footer { gap: .1em 1.1em; }
+}
+@media (max-width: 760px) and (max-height: 795px) {
+  .pk-console { width: min(91%, 44svh); min-width: min(303px, 94vw); margin-block: 67px 29px; }
+  .pk-hero { padding-block: 24px 102px; }
+  .pk-hero h1 { width: min(80vw, 360px); }
+  .pk-intro { font-size: 1rem; max-width: min(40ch,98%); margin-top: 12px; }
+  .pk-courier { width: 24%; }
+  .pk-get { font-size: 1.22rem; }
+}
+@media (max-width: 760px) and (max-height: 717px) {
+  .pk-console { margin-block: 38px 21px; }
+  .pk-hero { padding-block: 13px 103px; }
+  .pk-courier { width: 18.5%; }
+  .pk-sky .pk-mill { display: none; }
+  .pk-intro { line-height: 1.2; margin-top: 9px; }
+}
+
+@media (min-width: 761px) and (max-height: 705px) {
+  .pk-hero { padding-block: 19px 99px; }
+  .pk-console { margin-block: 41px 34px; min-width: min(704px, 96vw); }
+  .pk-hero h1 { width: 52svh; min-width: 310px; }
+}
+@media (max-width: 760px) and (max-height: 658px) {
+  .pk-hero { padding-block: 9px 95px; }
+  .pk-hero h1 { width: min(69%, 268px); }
+  .pk-intro { font-size: .91rem; max-width: 39ch; line-height: 1.16; margin-top: 6px; }
+  .pk-console { min-width: min(86%, 275px); margin-block: 33px 17px; }
+  .pk-shell { aspect-ratio: 1; }
+  .pk-shell::before { background-image: url("./pocket/shell-short.png"); }
+  .pk-center { top: calc(129 * var(--u)); }
+  .pk-pad, .pk-keys { top: calc(105 * var(--u)); }
+  .pk-primary strong { left: calc(-8 * var(--u)); }
+  .pk-get { font-size: 1.15rem; }
+}
+@media (min-width: 761px) and (max-height: 635px) {
+  .pk-hero { padding-block: 15px 95px; }
+  .pk-console { width: min(92vw, 104svh); min-width: 620px; margin-block: 28px 25px; }
+  .pk-hero h1 { width: 50svh; min-width: 270px; }
+  .pk-courier { width: 10%; }
+  .pk-reset { min-height: 30px; }
+}

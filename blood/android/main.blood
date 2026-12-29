@@ -40,8 +40,7 @@ struct Activity {
     saved: Option<Saved> = .None
     focus: ui.Id = ui.Id.none()
     edges: Option<ui.android.Edges> = .None
-    reader: Vec<u8> = []
-    reading: bool = false
+    reader: streak.AndroidReader = streak.AndroidReader {}
     overlay: ui.Id = ui.Id.none()
 }
 
@@ -91,7 +90,7 @@ pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
 pub fn reader(handle: u64, mut out: [u8]) -> u64 {
     let .Some(s) = std.hot.try_box_take<Activity>(handle) else { return 0 }
     defer { std.hot.box_put<Activity>(handle, move s) }
-    write_bytes(s.reader.view_of(), mut out)
+    s.reader.write(s.surface, mut out)
 }
 
 @export("blood_android_editor")
@@ -130,8 +129,7 @@ priv fn route(mut s: Activity, ev: ui.engine.HostEvent, data: [u8]) {
             update_edges(mut s, edges)
         }
     } else if ev.kind == ui.android.EV_ACCESS {
-        s.reading = s.surface.reader_enabled(ev)
-        s.reader.clear()
+        s.reader.configure(mut s.surface, ev)
     } else if ev.kind == ui.android.EV_ACCESS_ACTION {
         let field = ui.engine.a11y_event_id(ev)
         if ev.mods == ui.android.SET_TEXT && !field.is_none() && ui.engine.current_field(s.surface.inner.window, field) is .Some(_) {
@@ -248,7 +246,6 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, t_ns: u64, reduc
             }
             let id = s.surface.inner.window.focused()
             s.overlay = if s.surface.overlay(id) { id } else { ui.Id.none() }
-            if s.reading { s.reader = s.surface.project_reader([]) }
             s.surface.show(handle)
         }
     }

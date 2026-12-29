@@ -1,0 +1,54 @@
+namespace streak
+
+priv fn projected_text(bytes: [u8], text: str) -> bool {
+    if bytes.len() < text.len() { return false }
+    for start in 0..(bytes.len() - text.len() + 1) {
+        let same = true
+        for i in 0..text.len() {
+            if bytes[start + i] != text.byte(i) { same = false; break }
+        }
+        if same { return true }
+    }
+    false
+}
+
+test "Android publishes Celebrations on reader resume after a goal save without another tick" {
+    let s = create(.Android)
+    let surface = ui.android.Surface.new<Msg>(512, .Light)
+    let shell = ui.FakeShell {}
+    let reader = AndroidReader {}
+    let query: [u8; 0] = []
+    let data = [0u8; 16384]
+    let enabled = ui.engine.HostEvent { kind: ui.android.EV_ACCESS, mods: 0, a: 1, b: 0, t_ns: 1 }
+    let resize = ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 410 * 16, b: 860 * 16, t_ns: 2 }
+    surface.inner.window.prefer(.Instant)
+    reader.configure(mut surface, enabled)
+    ui.android.route(mut surface.inner.window, mut s, resize)
+    for msg in [Msg.Go(.Settings), .Go(.Goals), .Preset(0, 30), .Submit] {
+        ui.dispatch(mut surface.inner.window, mut s, msg.clone())
+    }
+    let _ = surface.inner.window.step(s, mut shell, ui.OutlineText {})
+    assert s.page is .Settings && s.undo.is_some()
+    let before = reader.write(surface, mut query)
+    assert before > 0 && before <= data.len() && reader.write(surface, mut data) == before
+    assert projected_text(data[0..before], "Goals saved")
+    let expiry = s.notice_id
+    let hold = ui.engine.HostEvent { mods: 1, b: 1, ..enabled }
+    reader.configure(mut surface, hold)
+    ui.dispatch(mut surface.inner.window, mut s, .Go(.Celebrations))
+    let _ = surface.inner.window.step(s, mut shell, ui.OutlineText {})
+    ui.dispatch(mut surface.inner.window, mut s, .Expire(expiry))
+    let _ = surface.inner.window.step(s, mut shell, ui.OutlineText {})
+    assert s.page is .Celebrations && s.notice.is_empty() && reader.write(surface, mut query) == 0
+
+    // BloodView reads immediately after releasing IME or scroll deferral.
+    // There may be no later frame until the user performs another action.
+    reader.configure(mut surface, ui.engine.HostEvent { mods: 1, ..enabled })
+    let after = reader.write(surface, mut query)
+    assert after > 0 && after <= data.len() && reader.write(surface, mut data) == after
+    assert projected_text(data[0..after], "Streak milestone · 7")
+    assert !projected_text(data[0..after], "Goals saved")
+    assert !projected_text(data[0..after], "Study goals")
+    reader.configure(mut surface, ui.engine.HostEvent { a: 0, ..enabled })
+    assert reader.write(surface, mut query) == 0 && reader.write(surface, mut data) == 0
+}

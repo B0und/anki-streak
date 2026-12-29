@@ -64,9 +64,9 @@ appId: com.ankistreak.blood
 - tapOn: View widget
 - assertVisible: Orbit
 - assertVisible: "30%"
-- takeScreenshot: blood-sync-waiting
+- takeScreenshot: blood-sync-widget
 - tapOn: Flip preview mood
-- takeScreenshot: blood-sync-happy
+- takeScreenshot: blood-sync-flipped
 - tapOn: Character
 - tapOn: Miku
 - tapOn: Back

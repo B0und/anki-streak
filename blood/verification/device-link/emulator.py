@@ -65,13 +65,17 @@ def receive(peer):
     return read(peer, size)
 
 
-def exchange(peer, digits):
+def fixture():
     identifier = "custom-00112233445566778899aabbccddeeff"
     theme = dict(id=identifier, name="Orbit", palette="roxy",
                  waitingWidth=160, waitingHeight=160, happyWidth=160, happyHeight=160)
-    setup = dict(version=1, appearance="system", compactLayout="studyPulse", tallLayout="focus",
-                 character=identifier, transparency=30, reviewTarget=20, newTarget=5, streakTarget=7,
-                 milestone="firstReview", animate="on", custom=[theme])
+    return dict(version=1, appearance="system", compactLayout="studyPulse", tallLayout="focus",
+                character=identifier, transparency=30, reviewTarget=20, newTarget=5, streakTarget=7,
+                milestone="firstReview", animate="on", custom=[theme])
+
+
+def exchange(peer, digits):
+    setup = fixture()
 
     def packet():
         manifest = text(setup).encode()

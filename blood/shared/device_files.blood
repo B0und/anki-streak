@@ -24,16 +24,17 @@ priv fn read_device_pose(path: str, w: i64, h: i64, kind: |str| -> std.sys.FileK
     .Some(move bytes)
 }
 
-/// A little-endian u32 byte count, the canonical manifest and the original
-/// waiting.rgba then happy.rgba files, in manifest order. The dimensions
-/// approved in that manifest determine every byte range.
-pub fn pack_device_files(root: str, manifest: str, kind: |str| -> std.sys.FileKind from { kind })
+/// A zero byte marks binary frames. A little-endian u32 byte count precedes
+/// the canonical manifest, followed by waiting.rgba and happy.rgba for each
+/// theme in manifest order. The approved dimensions bound each byte range.
+pub fn device_frame(root: str, manifest: str, kind: |str| -> std.sys.FileKind from { kind })
     -> Option<Vec<u8>> needs { std.sys.Fs }
 {
     let .Some(s) = parse_device_setup(manifest) else { return .None }
     let base = std.path.join(root, "characters")
     if !s.custom.is_empty() && (!root.starts_with("/") || kind(root) != .Dir || kind(base) != .Dir) { return .None }
-    let out = std.bytes.Bytes.with_capacity(device_bytes(s, manifest.len()))
+    let out = std.bytes.Bytes.with_capacity(1 + device_bytes(s, manifest.len()))
+    out.push_bytes([0])
     out.push_u32_le(manifest.len().to_u32())
     out.push_str(manifest)
     for item in s.custom {
@@ -115,10 +116,11 @@ priv fn promote_pair(mut files: DeviceFiles, pair: PendingPair, temp: str, data:
     true
 }
 
-pub fn install_device_files(root: str, manifest: str, data: [u8], kind: |str| -> std.sys.FileKind from { kind },
+pub fn receive_device_frame(root: str, manifest: str, frame: [u8], kind: |str| -> std.sys.FileKind from { kind },
     live: || -> bool from { live }) -> Option<DeviceFiles> needs { std.sys.Fs, std.sys.Random }
 {
-    if data.len() > DEVICE_PACKET_BYTES || !live() { return .None }
+    if frame.len() < 5 || frame.len() > DEVICE_PACKET_BYTES + 1 || frame[0] != 0 || !live() { return .None }
+    let data = frame[1..frame.len()]
     let .Some(s) = parse_device_setup(manifest) else { return .None }
     let start = 4 + manifest.len()
     if data.len() != device_bytes(s, manifest.len()) || std.bytes.load_u32_le(data, 0).to_u64() != manifest.len()

@@ -10,11 +10,11 @@ priv fn put_pair(root: str, id: str, color: u8) needs { std.sys.Fs } fails { std
 }
 
 priv fn encode_files(root: str, text: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
-    pack_device_files(root, text, |path: str| -> std.sys.FileKind { linux_kind(path) })
+    device_frame(root, text, |path: str| -> std.sys.FileKind { linux_kind(path) })
 }
 
 priv fn decode_files(root: str, text: str, data: [u8]) -> Option<DeviceFiles> needs { std.sys.Fs, std.sys.Random } {
-    install_device_files(root, text, data, |path: str| -> std.sys.FileKind { linux_kind(path) }, || -> bool { true })
+    receive_device_frame(root, text, data, |path: str| -> std.sys.FileKind { linux_kind(path) }, || -> bool { true })
 }
 
 priv fn swap_devices() needs { std.sys.Fs, std.sys.Random, std.r#test.Asserts } fails { std.sys.IoError, std.Malformed } {
@@ -31,7 +31,7 @@ priv fn swap_devices() needs { std.sys.Fs, std.sys.Random, std.r#test.Asserts } 
     let offered = device_setup(a)
     let text = std.json.encode(offered)
     let .Some(packet) = encode_files(desktop, text) else { return std.r#test.fail_msg("desktop read") }
-    assert packet.len() == 4 + text.len() + 16 + 20
+    assert packet.len() == 5 + text.len() + 16 + 20
     assert decode_files(phone, text, packet.view_of()).is_some()
     assert merge_device_setup(mut b, offered)
     assert b.custom.len() == 2 && b.character == DESKTOP_THEME && b.snapshot == "phone"
@@ -75,8 +75,8 @@ test "device sync checks every frame boundary and pose before creating files" {
         for n in 0..data.len() {
             assert decode_files("/b", text, data[0..n]).is_none()
         }
-        let start = 4 + text.len()
-        for i in [0u64, 4, start, start + 16, start + 36, start + 52] {
+        let start = 5 + text.len()
+        for i in [0u64, 1, 5, start, start + 16, start + 36, start + 52] {
             let bad = data.clone()
             bad[i] = 0xffu8
             assert decode_files("/b", text, bad.view_of()).is_none()
@@ -115,7 +115,7 @@ test "revocation after a directory rename rolls back the complete transfer and l
         let text = std.json.encode(device_setup(Prefs { custom: [sync_theme(DESKTOP_THEME), sync_theme(PHONE_THEME)] }))
         let .Some(data) = encode_files("/a", text) else { return std.r#test.fail_msg("source") }
         for stop in [DESKTOP_THEME, PHONE_THEME] {
-            let revoked = install_device_files("/b", text, data.view_of(), |path: str| -> std.sys.FileKind { linux_kind(path) },
+            let revoked = receive_device_frame("/b", text, data.view_of(), |path: str| -> std.sys.FileKind { linux_kind(path) },
                 || -> bool { !(std.sys.Fs.exists("/b/characters/$stop") ?? true) })
             assert revoked.is_none()
             assert std.sys.Fs.list("/b/characters")?.is_empty()
@@ -157,7 +157,7 @@ test "a setup using only built-ins needs no existing portrait directory" {
     provide { std.sys.MemFs, std.sys.Random.Fixed } {
         let text = std.json.encode(device_setup(Prefs { character: "roxy" }))
         let .Some(packet) = encode_files("/a", text) else { return std.r#test.fail_msg("source") }
-        assert packet.len() == 4 + text.len()
+        assert packet.len() == 5 + text.len()
         assert decode_files("/b", text, packet.view_of()).is_some()
         assert !std.sys.Fs.exists("/b")?
     }

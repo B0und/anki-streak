@@ -42,7 +42,7 @@ fn device_bytes(setup: DeviceSetup, manifest_bytes: u64) -> u64 {
     total
 }
 
-priv fn valid_setup(s: DeviceSetup, manifest_bytes: u64) -> bool {
+priv fn valid_setup(s: DeviceSetup, manifest_bytes: u64, packet: bool = true) -> bool {
     if s.version != 1 || manifest_bytes > DEVICE_MANIFEST_BYTES || s.custom.len() > DEVICE_CHARACTERS
         || one_of(s.appearance, APPEARANCES, "").is_empty() || one_of(s.milestone, MILESTONES, "").is_empty()
         || !valid_layout(s.compactLayout, false) || !valid_layout(s.tallLayout, true)
@@ -60,7 +60,7 @@ priv fn valid_setup(s: DeviceSetup, manifest_bytes: u64) -> bool {
         ids.push(item.id.clone())
         if item.id == s.character { selected = true }
     }
-    selected && device_bytes(s, manifest_bytes) <= DEVICE_PACKET_BYTES
+    selected && (!packet || device_bytes(s, manifest_bytes) <= DEVICE_PACKET_BYTES)
 }
 
 pub fn parse_device_setup(text: str) -> Option<DeviceSetup> {
@@ -85,7 +85,9 @@ pub fn merge_device_setup(mut p: Prefs, incoming: DeviceSetup) -> bool {
         if known_character(p, item.id) { return false }
         next.custom.push(item.clone())
     }
-    if !valid_setup(next, std.json.encode(next).len()) { return false }
+    // The local library need not fit a single transfer. Keep the bounded
+    // metadata and count checks even when adding one selected pair at a time.
+    if !valid_setup(next, std.json.encode(next).len(), false) { return false }
     p.appearance = move next.appearance
     p.compactLayout = move next.compactLayout
     p.tallLayout = move next.tallLayout

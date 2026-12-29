@@ -4,14 +4,14 @@
 namespace streak
 
 @derive(Copy, Eq)
-pub enum DeviceMsg { Start, Scan, Paste, Join, Copy, Confirm(u64), Send, KeepGoals, Apply(u64), Decline(u64), Stop }
+pub enum DeviceMsg { Start, Scan, Paste, Join, Copy, Confirm(u64), Send, OtherThemes, KeepGoals, Apply(u64), Decline(u64), Stop }
 
 @derive(Copy, Eq)
 enum DevicePhase { Off, Opening, Invite, Check, Waiting, Ready, Offered, Review, Receiving, Sending, Saving }
 
 @derive(Copy, Eq)
 enum DeviceNote { None, Ended, NoLan, BadLink, Camera, Permission, Lost, Expired, Busy, Unsupported, Conflict,
-    Changed, Declined, Kept, SaveFailed, Sent, Received, TooLarge, MediaFailed }
+    Library, Changed, Declined, Kept, SaveFailed, Sent, Received, TooLarge, MediaFailed }
 
 struct Device {
     id: u64 = 0
@@ -20,6 +20,7 @@ struct Device {
     url: str = ""
     qr: ui.ImageId = ui.ImageId.none()
     qr_side: f32 = 0.0
+    copied: bool = false
     code: str = ""
     confirmed: bool = false
     activity: i64 = 0
@@ -27,6 +28,7 @@ struct Device {
     local: str = ""
     manifest: str = ""
     keep_goals: bool = false
+    other_themes: bool = true
     transfer: u64 = 0
     review: u64 = 0
     save_id: u64 = 0
@@ -87,6 +89,7 @@ fn disconnect_device(mut s: Model, note: DeviceNote) {
 fn device_ready(mut s: Model, note: DeviceNote) {
     s.device = Device {
         id: s.device.id, phase: .Ready, note, activity: s.clock.at, last: s.device.last.clone()
+        other_themes: s.device.other_themes
     }
 }
 
@@ -144,6 +147,10 @@ fn device_action(mut s: Model, action: DeviceMsg) {
             else { s.device.phase = .Waiting }
         }
         .Send => if phase is .Ready { offer_setup(mut s) }
+        .OtherThemes => if phase is .Ready {
+            s.device.other_themes = !s.device.other_themes
+            s.device.note = .None
+        }
         .KeepGoals => if phase is .Review { s.device.keep_goals = !s.device.keep_goals }
         .Apply(review) => if phase is .Review && review == s.device.review { accept_setup(mut s) }
         .Decline(review) => if phase is .Review && review == s.device.review {
@@ -163,6 +170,7 @@ fn device_event(mut s: Model, op: str, body: str) {
             s.device.url = body.clone()
             s.device.phase = .Invite
         }
+        "copied" => if phase is .Invite { s.device.copied = true }
         "check" => if (phase is .Opening || phase is .Invite) && body.len() == 6 && deck_id(body) {
             s.device.code = body.clone()
             s.device.url = ""
@@ -189,9 +197,20 @@ fn agent_is_writing(s: Model) -> bool {
 
 fn setup_text(s: Model) -> str { std.json.encode(device_setup(s.prefs)) }
 
+fn outgoing_setup(s: Model) -> DeviceSetup {
+    let setup = device_setup(s.prefs)
+    if !s.device.other_themes {
+        setup.custom.clear()
+        for item in s.prefs.custom {
+            if item.id == setup.character { setup.custom.push(item.clone()) }
+        }
+    }
+    move setup
+}
+
 fn offer_setup(mut s: Model) {
     if agent_is_writing(s) { s.device.note = .Busy; return }
-    let manifest = setup_text(s)
+    let manifest = std.json.encode(outgoing_setup(s))
     if parse_device_setup(manifest).is_none() {
         s.device.note = .TooLarge
         return
@@ -201,6 +220,7 @@ fn offer_setup(mut s: Model) {
     s.device.activity = s.clock.at
     s.device.phase = .Offered
     s.device.note = .None
+    s.device.local = setup_text(s)
     tell_device(mut s, "offer", manifest)
     s.device.manifest = move manifest
 }
@@ -214,13 +234,13 @@ fn review_setup(mut s: Model, packet: Control) {
     if !(s.device.phase is .Ready) || packet.transfer == 0 { return disconnect_device(mut s, .Unsupported) }
     s.device.transfer = packet.transfer
     let .Some(setup) = parse_device_setup(packet.manifest) else {
-        tell_device(mut s, "reject")
+        tell_device(mut s, "unsupported")
         return device_ready(mut s, .Unsupported)
     }
     let next = s.prefs.clone()
     if !merge_device_setup(mut next, setup) {
-        tell_device(mut s, "reject")
-        return device_ready(mut s, .Conflict)
+        tell_device(mut s, "library")
+        return device_ready(mut s, .Library)
     }
     s.serial += 1
     s.device.review = s.serial
@@ -263,8 +283,10 @@ fn device_control(mut s: Model, raw: str) {
     if packet.transfer == 0 || packet.transfer != s.device.transfer { return disconnect_device(mut s, .Unsupported) }
     if phase is .Offered {
         if packet.kind == "decline" { return device_ready(mut s, .Declined) }
+        if packet.kind == "unsupported" { return device_ready(mut s, .Unsupported) }
+        if packet.kind == "library" { return device_ready(mut s, .Library) }
         if packet.kind == "accept" {
-            if s.device.manifest != setup_text(s) || agent_is_writing(s) {
+            if s.device.local != setup_text(s) || agent_is_writing(s) {
                 tell_device(mut s, "changed")
                 return device_ready(mut s, .Changed)
             }
@@ -275,11 +297,11 @@ fn device_control(mut s: Model, raw: str) {
         }
     }
     if phase is .Sending && packet.kind == "applied" {
-        s.device.last = s.device.manifest.clone()
+        s.device.last = s.device.local.clone()
         return device_ready(mut s, .Sent)
     }
     if (phase is .Sending || phase is .Offered) && packet.kind == "reject" { return device_ready(mut s, .SaveFailed) }
-    if (phase is .Receiving || phase is .Sending) && packet.kind == "changed" { return device_ready(mut s, .Conflict) }
+    if (phase is .Receiving || phase is .Sending) && packet.kind == "changed" { return device_ready(mut s, .Changed) }
     disconnect_device(mut s, .Unsupported)
 }
 
@@ -303,7 +325,7 @@ fn install_setup(mut s: Model) {
         tell_device(mut s, "changed")
         return device_ready(mut s, .Changed)
     }
-    let .Some(next) = received_prefs(s) else { return disconnect_device(mut s, .Conflict) }
+    let .Some(next) = received_prefs(s) else { return disconnect_device(mut s, .Library) }
     let commit = DeviceCommit { id: s.device.id, manifest: s.device.manifest.clone(), settings: std.json.encode(next) }
     s.device.phase = .Saving
     let ticket = request(mut s, "saveDevice", std.json.encode(commit))
@@ -331,5 +353,4 @@ fn device_saved(mut s: Model, ok: bool) {
         device_ready(mut s, if applied { .Received } else { .SaveFailed })
     }
     if dirty { save(mut s) }
-    if applied { refresh(mut s, false) }
 }

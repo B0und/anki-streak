@@ -419,3 +419,141 @@ test "a local notification reply during sync is saved with the winning settings"
         assert count == 1
     }
 }
+
+test "selected-only sync transfers both active images and never opens an unselected file" {
+    provide { std.sys.MemFs } {
+        let root = "/selected"
+        put_pair(root, DESKTOP_THEME, 201)?
+        // An unrelated theme is intentionally missing both local files.
+        let (a, b) = paired()
+        a.prefs.character = DESKTOP_THEME.clone()
+        a.prefs.custom = [sync_theme(PHONE_THEME), sync_theme(DESKTOP_THEME)]
+        app_step(mut a, .Device(.OtherThemes))
+        offer(mut a, mut b)
+        app_step(mut a, .Device(.OtherThemes))
+        assert !a.device.other_themes && !b.device.manifest.contains(PHONE_THEME)
+        accept(mut b, mut a)
+        let files = outgoing(mut a, "deviceFiles")
+        let .Some(packet) = encode_files(root, files.body) else { return std.r#test.fail_msg("selected image read failed") }
+        assert packet.len() == 5 + files.body.len() + 16 + 20
+        from_link(mut b, "data")
+        let save = outgoing(mut b, "saveDevice")
+        host_response(mut b, save.id)
+        wire(mut b, mut a)
+        assert !a.device.other_themes && a.device.note is .Sent
+        assert b.prefs.custom == [sync_theme(DESKTOP_THEME)] && b.prefs.character == DESKTOP_THEME
+        assert a.prefs.custom.len() == 2
+
+        // Selecting a built-in can send settings alone for this connection.
+        app_step(mut a, .Set(.Character(0)))
+        assert device_note(a) == "New edits are ready to send."
+        offer(mut a, mut b)
+        let .Some(setup) = parse_device_setup(b.device.manifest) else { return std.r#test.fail_msg("invalid settings") }
+        assert setup.custom.is_empty() && setup.character == "miku"
+        app_step(mut a, .Device(.Stop))
+        assert a.device.other_themes && a.device.last.is_empty()
+    }
+}
+
+test "a library collision explains why both devices kept their local setup before sending images" {
+    let (a, b) = paired()
+    let here = sync_theme(DESKTOP_THEME)
+    let there = here.clone()
+    there.name = "Other name"
+    a.prefs.custom = [here.clone()]
+    b.prefs.custom = [there.clone()]
+    app_step(mut a, .Device(.Send))
+    wire(mut a, mut b)
+    wire(mut b, mut a)
+    assert a.device.note is .Library && b.device.note is .Library
+    assert a.requests.is_empty() && b.requests.is_empty()
+    assert a.prefs.custom == [here] && b.prefs.custom == [there]
+    app_step(mut a, .Device(.OtherThemes))
+    offer(mut a, mut b)
+    assert !b.device.manifest.contains(DESKTOP_THEME)
+}
+
+test "Android permission grants resume only the invitation the user chose to connect" {
+    let phone = create(.Android)
+    app_step(mut phone, .Host("{\"event\":\"deviceLink\",\"trigger\":\"$SYNC_LINK\"}"))
+    app_step(mut phone, .Host(r#"{"event":"deviceGranted"}"#))
+    assert phone.requests.is_empty()
+    app_step(mut phone, .Device(.Join))
+    let open = outgoing(mut phone, "deviceOpen")
+    from_link(mut phone, "permission")
+    assert phone.device.note is .Permission && phone.device.url == SYNC_LINK
+    let _ = outgoing(mut phone, "deviceStop")
+    app_step(mut phone, .Host(r#"{"event":"pause"}"#))
+    app_step(mut phone, .Host(r#"{"event":"resume"}"#))
+    let _ = take_requests(mut phone)
+    app_step(mut phone, .Host(r#"{"event":"deviceGranted"}"#))
+    let next = outgoing(mut phone, "deviceOpen")
+    assert next.id != open.id && next.body == SYNC_LINK
+    from_link(mut phone, "permission")
+    let _ = outgoing(mut phone, "deviceStop")
+    app_step(mut phone, .Device(.Stop))
+    app_step(mut phone, .Host(r#"{"event":"deviceGranted"}"#))
+    assert phone.requests.is_empty() && phone.device.url.is_empty()
+}
+
+priv fn device_buttons(s: Model, width: f32) -> Vec<DeviceMsg> {
+    let view = ui.View.new<Msg>(512, width, 760.0)
+    view.begin()
+    ui.App.draw(s, mut view)
+    view.finish_build()
+    let actions: Vec<DeviceMsg> = []
+    for slot in view.decl.msg {
+        if slot is .Some(i) && view.msgs[i.to_u64()] is .Device(action) { actions.push(action) }
+    }
+    move actions
+}
+
+test "native controls follow the session and separate review from connecting in both languages" {
+    for russian in [false, true] {
+        for width in [320.0f32, 390.0f32, 830.0f32, 1440.0f32] {
+            let (a, b) = paired()
+            a.ru = russian
+            b.ru = russian
+            let android = create(.Android)
+            let linux = create(.Linux)
+            app_step(mut android, .Go(.Devices))
+            app_step(mut linux, .Go(.Devices))
+            assert device_buttons(android, width) == [.Scan, .Paste]
+            assert device_buttons(linux, width) == [.Start]
+            app_step(mut linux, .Device(.Start))
+            let _ = outgoing(mut linux, "deviceOpen")
+            from_link(mut linux, "invite", SYNC_LINK)
+            assert device_buttons(linux, width) == [.Copy, .Stop]
+            app_step(mut linux, .Device(.Copy))
+            assert outgoing(mut linux, "copy").body == SYNC_LINK
+            from_link(mut linux, "copied")
+            assert linux.device.copied
+            from_link(mut linux, "check", "123456")
+            assert device_buttons(linux, width) == [.Confirm(linux.device.id), .Stop]
+            a.prefs.reviewTarget = 42
+            a.prefs.custom = [sync_theme(DESKTOP_THEME)]
+            sync_portraits(mut a)
+            assert device_buttons(a, width) == [.OtherThemes, .Send, .Stop]
+            offer(mut a, mut b)
+            let review = b.device.review
+            assert device_buttons(b, width) == [.KeepGoals, .Apply(review), .Decline(review), .Stop]
+            assert device_buttons(a, width) == [.Stop]
+            app_step(mut b, .Go(.Widget))
+            assert device_buttons(b, width) == [.Stop]
+        }
+    }
+}
+
+test "applying private settings does not read Anki, report progress or touch another service" {
+    let (a, b) = paired()
+    b.prefs.automatic = false
+    b.friends.account = true
+    b.friends.social = true
+    b.prefs.sharedProfile = "phone-only"
+    a.prefs.reviewTarget = 44
+    offer(mut a, mut b)
+    let request = pending_save(mut a, mut b)
+    host_response(mut b, request.id)
+    assert b.requests.len() == 1 && b.requests[0].op == "deviceSend"
+    assert !b.prefs.automatic && b.prefs.sharedProfile == "phone-only" && b.prefs.reviewTarget == 44
+}

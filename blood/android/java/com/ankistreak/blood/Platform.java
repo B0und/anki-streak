@@ -203,7 +203,7 @@ final class Platform {
                         app.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
                     deviceEvent(id, "permission", "");
                     activity.open("devicePermission", "", null);
-                } else device.open(id, body);
+                } else device.open(id, new DeviceLink(body));
             }
             case "deviceSend", "deviceFiles" -> device.send(id, op.equals("deviceFiles"), data);
             case "deviceDrop" -> device.take(id);

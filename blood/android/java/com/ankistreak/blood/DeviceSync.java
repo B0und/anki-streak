@@ -58,14 +58,14 @@ final class DeviceSync {
         events.post(id, reason, "");
     }
 
-    synchronized void open(long id, String invitation) {
-        if (!foreground || !DeviceLink.valid(invitation)) {
+    synchronized void open(long id, DeviceLink link) {
+        if (!foreground) {
+            link.close();
             events.post(id, "lost", "");
             return;
         }
         stop(epoch);
         epoch = id;
-        DeviceLink link = new DeviceLink(invitation);
         peer = link;
         try { reads.execute(() -> listen(id, link)); }
         catch (RejectedExecutionException full) { failed(id, "lost"); }

@@ -1,0 +1,73 @@
+namespace streak
+
+// Inject the reply from a fixture Agent. The real platform save must finish
+// before the desktop is allowed to send the modified setup.
+pub fn agent_edit(mut s: Model) {
+    let deadline = s.clock.at + 60_000
+    s.agent = Agent { phase: .Active, images: true, session: "desktop-agent", activity: s.clock.at }
+    let theme = s.prefs.custom[0].id
+    agent_command(mut s, "{\"kind\":\"update\",\"requestId\":\"edit\",\"deadline\":$deadline,\"patch\":{\"theme\":\"$theme\",\"transparency\":30}}", 1)
+}
+
+fn advance(mut s: Model, move action: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    ui.App.on(mut s, action, mut cmds)
+}
+
+pub fn phone_step(mut s: Model, action: str, value: str) -> str {
+    let id = s.device.id
+    match action {
+        "open" => {
+            device_link(mut s, value)
+            advance(mut s, .Device(.Join))
+        }
+        "confirm" => advance(mut s, .Device(.Confirm(id)))
+        "apply" => {
+            let ticket = s.device.review
+            advance(mut s, .Device(.Apply(ticket)))
+        }
+        "saved" | "failed" => {
+            let save = s.device.save_id
+            let status: i64 = if action == "saved" { 200 } else { 500 }
+            advance(mut s, .Host("{\"event\":\"reply\",\"id\":$save,\"status\":$status}"))
+        }
+        "edit" => {
+            advance(mut s, .Set(.Character(0)))
+            advance(mut s, .Set(.Transparency(43)))
+            advance(mut s, .Device(.Send))
+        }
+        "stop" => advance(mut s, .Device(.Stop))
+        _ => advance(mut s, .Host("{\"event\":\"device\",\"id\":$id,\"op\":\"$action\",\"body\":${std.json.encode(value)}}"))
+    }
+    for r in take_requests(mut s) {
+        if device_request(r.op) { return "${r.op}\n${r.id}\n${r.body}" }
+        if r.op == "saveDevice" {
+            let .Ok(commit) = try std.json.decode<DeviceCommit>(r.body) else { return "error" }
+            return "saveDevice\n${commit.manifest}\n${commit.settings}"
+        }
+    }
+    match s.device.phase {
+        .Check => s.device.code.clone()
+        .Ready => if s.device.note is .Sent { "sent" } else { "ready" }
+        .Review => "review"
+        _ => "error"
+    }
+}
+
+pub fn phase_check(s: Model) -> str {
+    match s.device.phase {
+        .Off => "off"
+        .Invite => "invite"
+        .Check => "check"
+        .Ready => if s.device.note is .SaveFailed { "retry" } else if s.device.note is .Received { "received" }
+            else if s.device.note is .Sent { "sent" } else { "ready" }
+        .Review => "review"
+        _ => "wait"
+    }
+}
+pub fn pair_code(s: Model) -> str { s.device.code.clone() }
+
+pub fn approve(s: Model) -> Msg {
+    if s.device.phase is .Check { return .Device(.Confirm(s.device.id)) }
+    .Device(.Apply(s.device.review))
+}

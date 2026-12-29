@@ -24,9 +24,10 @@ for i in {1..140}; do grep -q 'attach(wl_buffer' widget.log && break; sleep .05;
 grep -q 'attach(wl_buffer' widget.log || { tail -15 widget.log; exit 1; }
 
 index=0
+bindings() { grep -Ec 'wl_seat#[0-9]+\.get_pointer\(' widget.log || true; }
 locations() { grep -Ec 'wl_pointer#[0-9]+\.(enter|motion)\(' widget.log || true; }
 while (( $# )); do
-    before=$(locations)
+    bound=$(bindings)
     extra=()
     case $1 in
         --regrab|--nudge) extra=("$1" "$2"); shift 2 ;;
@@ -34,6 +35,12 @@ while (( $# )); do
     esac
     coproc { ./pointer "$1" "$2" "$3" "$4" "${extra[@]}"; }
     pid=$COPROC_PID
+    # The new seat can announce pointer support after its first motion.
+    # Wait until Blood has bound it before sending the gesture's start.
+    for i in {1..100}; do (( $(bindings) > bound )) && break; sleep .02; done
+    (( $(bindings) > bound )) || { echo "Gesture $index has no Wayland pointer" >&2; exit 1; }
+    before=$(locations)
+    printf '\n' >&"${COPROC[1]}"
     read -rt 3 -u "${COPROC[0]}" state
     [[ $state == positioned ]]
     # Each fake device adds a new pointer to the virtual seat. KWin can

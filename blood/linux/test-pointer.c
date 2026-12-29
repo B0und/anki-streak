@@ -26,16 +26,13 @@ int main(int argc, char **argv) {
     wl_registry_add_listener(globals, &registry, NULL);
     if (wl_display_roundtrip(d) < 0 || !input) return 1;
     org_kde_kwin_fake_input_authenticate(input, "Anki Streak test", "Drag the widget on a private virtual output");
+    // Bind the virtual seat over the empty desktop before targeting the widget.
+    org_kde_kwin_fake_input_pointer_motion_absolute(input, wl_fixed_from_int(4), wl_fixed_from_int(4));
+    if (wl_display_roundtrip(d) < 0 || getchar() == EOF) return 1;
     int x = atoi(argv[1]), y = atoi(argv[2]), dx = atoi(argv[3]), dy = atoi(argv[4]);
     int repeat = argc == 7;
     int nudge = repeat && !strcmp(argv[5], "--nudge");
     int timeout = argc == 6 && !strcmp(argv[5], "--timeout");
-    // A replacement fake pointer can enter with the previous device's
-    // last local position. Move explicitly before starting a new gesture.
-    if (repeat || timeout) {
-        org_kde_kwin_fake_input_pointer_motion_absolute(input, wl_fixed_from_int(x + 1), wl_fixed_from_int(y + 1));
-        if (wl_display_roundtrip(d) < 0) return 1;
-    }
     for (int i = 0; i <= (repeat || timeout ? 0 : 32); ++i) {
         org_kde_kwin_fake_input_pointer_motion_absolute(input, wl_fixed_from_int(x + dx*i/32), wl_fixed_from_int(y + dy*i/32));
         if (wl_display_roundtrip(d) < 0) return 1;

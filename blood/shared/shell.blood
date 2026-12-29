@@ -33,7 +33,8 @@ fn frame_for(s: Model, width: f32, height: f32) -> Frame {
         .Profile => 640.0f32
         .Goals => 800.0f32
         .Interval | .Sync | .Decks | .Language | .Appearance | .Celebrations => if area >= 1180.0 { 944.0f32 } else { 760.0f32 }
-        .Friends | .Leaders | .Agent | .Invite => 888.0f32
+        .Invite => if s.friends.receiving || !s.friends.preview.is_empty() { 608.0f32 } else { 888.0f32 }
+        .Friends | .Leaders | .Agent => 888.0f32
         .Home | .Widget | .Characters | .Layouts | .Progress | .Inspect => APP_WIDTH
         _ => 944.0f32
     }
@@ -52,7 +53,7 @@ fn frame_for(s: Model, width: f32, height: f32) -> Frame {
 }
 
 priv fn alerts(s: Model) -> bool {
-    s.storage_error || !s.notice.is_empty() || s.celebrated || !s.award.is_empty()
+    s.storage_error || !s.notice.is_empty() || reward_visible(s)
 }
 
 priv fn toolbar_notice(s: Model, f: Frame) -> bool {
@@ -66,7 +67,8 @@ fn body_height(s: Model, p: Theme, f: Frame) -> f32 {
     let title = if notice { 56.0 * p.scale } else { f.header }
     let strips = (if agent { p.hit * p.scale + 12.0 } else { 0.0f32 }) +
         (if !notice && alerts(s) { 72.0 * p.scale } else { 0.0f32 })
-    f.height - title - strips - if f.tabs { 68.0f32 } else { 0.0f32 }
+    let tabs = if !f.tabs { 0.0f32 } else if stacked_navigation(s, p, f.width + f.pad * 2.0) { 104.0f32 } else { 68.0f32 }
+    f.height - title - strips - tabs
 }
 
 fn page_icon(page: Page) -> Icon {
@@ -219,56 +221,65 @@ priv fn phone_sidebar(mut v: ui.View<Msg>, s: Model, p: Theme) {
     }
 }
 
+priv fn stacked_navigation(s: Model, p: Theme, width: f32) -> bool {
+    let single = if russian(s) { 304.0f32 } else { 280.0f32 }
+    width < single * p.scale
+}
+
+// Use two rows of names instead of dropping four captions at large text
+// sizes. The standard bar keeps both its glyphs and its labels.
 fn bottom_tabs(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let bg = surface(mut v, p.surface)
-    // Keep every label as long as all five fit. At increased text sizes
-    // reserve the extra space for the selected destination and keep the
-    // other four icons at least one touch target wide.
     let captions = type_style(p, .Caption)
+    let current = current_tab(s, false)
+    let sizes = [0.0f32; 5]
     let widest = 0.0f32
     let total = 0.0f32
-    let current = current_tab(s, false)
-    let current_width = 0.0f32
-    for page in PHONE_NAV {
-        let title = nav_title(s, page, false)
-        let label = std.num.max<f32>(48.0, std.f32.ceil(v.measure_text(title, captions)) + 6.0)
-        total += label
-        widest = std.num.max(widest, label)
-        if page == current { current_width = label }
+    for i in 0..PHONE_NAV.len() {
+        let title = nav_title(s, PHONE_NAV[i], false)
+        sizes[i] = std.num.max(p.hit, std.f32.ceil(v.measure_text(title, captions)) + 6.0)
+        total += sizes[i]
+        widest = std.num.max(widest, sizes[i])
     }
-    let labels = total <= width
-    let chosen = std.num.min(std.num.max(current_width, width / 5.0), width - 192.0)
-    let show = labels || chosen >= current_width
+    let stacked = total > width || stacked_navigation(s, p, width)
+    let rows = if stacked { 2u64 } else { 1u64 }
     rule(mut v, p, "divider")
-    v.row("tabs", ui.Box { style: bg, align: .Center, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
-        for page in PHONE_NAV {
-            let selected = current == page
-            let title = nav_title(s, page, false)
-            let label = std.num.max<f32>(48.0, std.f32.ceil(v.measure_text(title, captions)) + 6.0)
-            let w: ui.Sizing = if widest * 5.0 <= width || !show { .Fill }
-                else if labels { .Fixed(label + (width - total) / 5.0) }
-                else if selected { .Fixed(chosen) } else { .Fill }
-            let ink = if selected { p.accent } else { p.muted }
-            let style = row_style(mut v, p, false, p.control)
-            v.col("nav-${page_id(page)}", ui.Box {
-                style, w, min_h: if show { 60.0 } else { 48.0 }, gap: 4.0, align: .Center, justify: .Center
-            }) { mut v =>
-                let active = v.style(ui.Style {
-                    radius: p.control, bg: .Some(if selected { rgb(p.subtle) } else { ui.Color.clear() })
-                    transition: if p.motion { .Curve(motion.SNAP.enter) } else { .Snap }
-                })
-                v.row("marker", ui.Box {
-                    style: active, w: .Fixed(48.0), h: .Fixed(30.0), align: .Center, justify: .Center
-                }) { mut v =>
-                    icon(mut v, "icon", page_icon(page), ink, 22.0)
-                }
-                v.decorative()
-                if labels || (selected && show) {
-                    copy(mut v, p, "title", title, .Caption, ink, .Center)
-                    v.decorative()
+    v.col("tabs", ui.Box { style: bg, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+        for row in 0..rows {
+            let first = if row == 0 { 0u64 } else { 3u64 }
+            let end = if row == 0 && stacked { 3u64 } else { 5u64 }
+            let used = 0.0f32
+            for i in first..end { used += sizes[i] }
+            let extra = (width - used) / (end - first).to_f32()
+            v.row_ix(row, ui.Box { align: .Center }) { mut v =>
+                for i in first..end {
+                    let page = PHONE_NAV[i]
+                    let selected = current == page
+                    let title = nav_title(s, page, false)
+                    let w: ui.Sizing = if widest * (end - first).to_f32() <= width { .Fill } else { .Fixed(sizes[i] + extra) }
+                    let ink = if selected { p.accent } else if stacked { p.text } else { p.muted }
+                    let style = row_style(mut v, p, stacked && selected, p.control)
+                    v.col("nav-${page_id(page)}", ui.Box {
+                        style, w, min_h: if stacked { p.hit } else { 60.0 }, gap: 4.0, align: .Center, justify: .Center
+                    }) { mut v =>
+                        if !stacked {
+                            let active = v.style(ui.Style {
+                                radius: p.control, bg: .Some(if selected { rgb(p.subtle) } else { ui.Color.clear() })
+                                transition: if p.motion { .Curve(motion.SNAP.enter) } else { .Snap }
+                            })
+                            v.row("marker", ui.Box {
+                                style: active, w: .Fixed(48.0), h: .Fixed(30.0), align: .Center, justify: .Center
+                            }) { mut v =>
+                                icon(mut v, "icon", page_icon(page), ink, 22.0)
+                            }
+                            v.decorative()
+                        }
+                        copy(mut v, p, "title", title, .Caption, ink, .Center)
+                        v.decorative()
+                    }
+                    nav_action(mut v, page, selected, title)
                 }
             }
-            nav_action(mut v, page, selected, title)
         }
     }
 }
@@ -367,6 +378,8 @@ fn toolbar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
     } else if s.page is .Agent && s.agent.phase is .Approval &&
         v.measure_text(page_title(s, s.page), type_style(p, role)) + p.hit + 8.0 > f.width {
         tr(s, "Agent", "Агент")
+    } else if s.page is .Invite && !s.friends.preview.is_empty() {
+        tr(s, "New friend", "Новый друг")
     } else if s.page is .Invite && tight {
         tr(s, "Invite", if s.friends.receiving { "Код друга" } else { "Пригласить" })
     } else if s.page is .Invite && s.friends.receiving {
@@ -387,7 +400,8 @@ fn toolbar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
             notices(mut v, s, p, true)
         } else {
             heading(mut v, "title", title, p, role)
-            if s.friends.confirm is .None && !(s.page is .Agent && s.agent.phase is .Approval) && !s.friends.invalid_field {
+            if s.friends.confirm is .None && !(s.page is .Agent && s.agent.phase is .Approval) &&
+                !(s.page is .Invite && !s.friends.preview.is_empty()) && !s.friends.invalid_field {
                 v.request_a11y_focus(s.pane)
             }
         }
@@ -420,7 +434,7 @@ fn notices(mut v: ui.View<Msg>, s: Model, p: Theme, in_toolbar: bool = false) {
     if s.storage_error {
         feedback(mut v, p, "storage", tr(s, "Couldn’t save changes on this device.", "Не удалось сохранить изменения."), .Error)
     }
-    if s.notice.is_empty() && s.award.is_empty() && !s.celebrated { return }
+    if s.notice.is_empty() && !reward_visible(s) { return }
     let style = surface(mut v, p.surface, p.radius)
     v.row("notice", ui.Box { style, min_h: 56.0, align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 4.0) }) { mut v =>
         let message = if !s.notice.is_empty() { s.notice.clone() } else if !s.award.is_empty() {
@@ -545,7 +559,8 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
                     session_strip(mut v, s, p, f)
                 }
                 let agent = s.page is .Agent && s.agent.phase is .Approval
-                let scroll_id = "page-${page_id(s.page)}-${s.discard.is_some()}-${s.friends.confirm is .None}-$agent"
+                let preview = s.page is .Invite && !s.friends.preview.is_empty()
+                let scroll_id = "page-${page_id(s.page)}-${s.discard.is_some()}-${s.friends.confirm is .None}-$agent-$preview"
                 let editing = s.insets.bottom >= 160.0 && s.discard.is_none() &&
                     (s.page is .Goals || s.page is .Interval || s.page is .Profile || s.page is .Invite)
                 v.scroll(scroll_id, ui.Box { h: .Fill, style: clip }) { mut v =>

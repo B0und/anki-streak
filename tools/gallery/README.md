@@ -64,7 +64,8 @@ their accessible names. `friends-settings` opens Friends through Settings,
 while `friends-refresh` and `friends-clearing` capture in-flight requests.
 `widget-inspect` and `widget-inspect-tall` show the two zoomed widget
 previews. `agent-approval-notice` starts with a pending achievement while
-the app asks for permission. Baseline comparisons omit these eight cases.
+the app asks for permission. `invite-code-out` opens code entry before
+sign-in. Baseline comparisons omit these nine cases.
 
 ## Reading the results
 

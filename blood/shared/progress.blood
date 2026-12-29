@@ -2,7 +2,7 @@ namespace streak
 
 fn quest_name(s: Model, index: u64) -> str {
     match index {
-        0 => tr(s, "First review of the day", "Первая карта за день")
+        0 => tr(s, "First review of the day", "Первая карточка дня")
         1 => goal_name(s, 0)
         2 => goal_name(s, 1)
         _ => tr(s, "Clear Anki’s queue", "Разобрать очередь Anki")
@@ -11,7 +11,7 @@ fn quest_name(s: Model, index: u64) -> str {
 
 fn award_description(s: Model, i: u64) -> str {
     match i {
-        0 => tr(s, "Review your first card.", "Повторить первую карту.")
+        0 => tr(s, "Review your first card.", "Повторить первую карточку.")
         1 => tr(s, "Finish a day’s due reviews.", "Завершить все повторения за день.")
         2 => tr(s, "Review for 7 days in a row.", "Заниматься 7 дней подряд.")
         _ => tr(s, "Review for 30 days in a row.", "Заниматься 30 дней подряд.")
@@ -37,7 +37,7 @@ priv fn progress_title(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, ques
 priv fn quest_detail(s: Model, a: streak.core.Snapshot, index: u64, n: i64, target: i64, done: bool) -> str {
     if done { return tr(s, "Done", "Готово") }
     if index == 3 {
-        if a.due_reviews == 0 { return tr(s, "Nothing due", "Нет карт") }
+        if a.due_reviews == 0 { return "" }
         return tr(s, "${a.due_reviews} due", "Ещё ${a.due_reviews}")
     }
     "$n / $target"
@@ -47,11 +47,11 @@ priv fn study_counts(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sna
     let cards = a.today
     let fresh = a.new_today
     if cards == 0 || fresh > cards {
-        let explanation = tr(s, "New cards count toward both goals.", "Новые карты идут в зачёт обеих целей.")
+        let explanation = tr(s, "New cards count toward both goals.", "Новые карточки идут в зачёт обеих целей.")
         return copy(mut v, p, "cards", explanation, .Note, p.muted)
     }
     let adjective = ru_form(fresh, "новая", "новых", "новых")
-    let total = tr(s, "$cards ${cards_today(s, cards)}", "$cards ${cards_ru(cards)} за день")
+    let total = tr(s, "$cards ${cards_today(s, cards)}", "$cards ${study_cards_ru(cards)} за день")
     let subset = tr(s, "including $fresh new", "из них $fresh $adjective")
     let full = "$total, $subset"
     let wrap = v.measure_text(full, type_style(p, .Note)) > width
@@ -88,13 +88,15 @@ priv fn quest_list(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snaps
                     v.col("detail", ui.Box { gap: 8.0 }) { mut v =>
                         adaptive(mut v, "text", inline, ui.Box { gap: 8.0, align: if inline { .Center } else { .Start } }) { mut v =>
                             copy(mut v, p, "name", name, .Label, p.text)
-                            copy(mut v, p, "state", text, .Note, if done { p.good } else { p.muted }, .Right, .Hug)
+                            if !text.is_empty() { copy(mut v, p, "state", text, .Note, if done { p.good } else { p.muted }, .Right, .Hug) }
                         }
                         if i == 3 && !done && a.due_reviews == 0 {
                             let hint = if a.active_exclusions.is_empty() {
-                                tr(s, "Requires a review today.", "Нужно повторить карту сегодня.")
+                                tr(s, "No reviews due. Learn one new card.",
+                                    "Повторений нет. Изучите одну новую карточку.")
                             } else {
-                                tr(s, "Review a card from an included deck today.", "Сегодня повторите карту из выбранной колоды.")
+                                tr(s, "Study a card from an included deck to finish this quest.",
+                                    "Для этого задания изучите карточку из выбранной колоды.")
                             }
                             copy(mut v, p, "condition", hint, .Note, p.muted)
                         }

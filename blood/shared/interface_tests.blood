@@ -135,6 +135,36 @@ fn spoken_action(scene: ui.Scene<Msg>, title: str) -> ui.Id {
     semantic_node(scene, title, .Button)
 }
 
+test "phone destinations keep a drawn caption and a full touch target at large text sizes" {
+    for ru in [true, false] {
+        for width in [320.0f32, 390.0f32] {
+            let s = create(.Android)
+            s.friends.social = true
+            s.ru = ru
+            s.insets = ui.Insets { top: 28.0, bottom: 24.0 }
+            let scene = ui.Scene.open<Msg>(1024, width, 680.0)
+            let window = ui.Window.headless(.Light)
+            scene.prefer(.Instant)
+            for scale in [1.0f32, 1.3f32, 2.0f32] {
+                s.font_scale = scale
+                scene.invalidate()
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                for page in PHONE_NAV {
+                    let name = nav_title(s, page, false)
+                    let id = spoken_action(scene, name)
+                    let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("No tab for $name") }
+                    let .Some(label) = scene.rect_of(id.child("title")) else { return std.r#test.fail_msg("No caption for $name") }
+                    assert box.w >= 48.0 && box.h >= 48.0 && box.y + box.h <= 656.5
+                    assert label.w > 0.0 && label.h > 0.0
+                    assert label.x >= box.x && label.x + label.w <= box.x + box.w + 0.5
+                    assert label.y >= box.y && label.y + label.h <= box.y + box.h + 0.5
+                    assert scene.pick(.Control, box.x + box.w * 0.5, box.y + box.h * 0.5) is .Some(pick) && pick.target.owner.key == id.bits
+                }
+            }
+        }
+    }
+}
+
 test "phone Friends opens Ranking and Back stays within Friends before returning home" {
     for ru in [true, false] {
         let s = create(.Android)

@@ -330,7 +330,8 @@ fn agent_status(s: Model) -> str {
         .Granting => tr(s, "Confirming access…", "Подтверждаем доступ…")
         .Active => tr(s, "Session active", "Сеанс активен")
         .Ending => tr(s, "Ending session…", "Завершаем сеанс…")
-        .Ended => tr(s, "Session ended", "Сеанс завершён")
+        .Ended => if s.agent.recent is .Conflict { tr(s, "Another session is active", "Уже есть активный сеанс") }
+            else { tr(s, "Session ended", "Сеанс завершён") }
     }
 }
 

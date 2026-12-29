@@ -54,11 +54,12 @@ fn feature(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, kind: Spot, body
 
 fn feature_text(mut v: ui.View<Msg>, p: Theme, width: f32, title: str, detail: str) {
     let wide = width >= 556.0 * p.scale
+    let narrow = width < 238.0 * p.scale
     let align = if wide { ui.TextAlign.Left } else { ui.TextAlign.Center }
     v.col("intro", ui.Box { gap: 8.0 }) { mut v =>
-        copy(mut v, p, "title", title, if wide { .Number } else { .Page }, p.text, align)
+        copy(mut v, p, "title", title, if wide { .Number } else if narrow { .Title } else { .Page }, p.text, align)
         v.describe_heading()
-        copy(mut v, p, "detail", detail, .Body, p.muted, align)
+        copy(mut v, p, "detail", detail, if narrow { .Note } else { .Body }, p.muted, align)
     }
 }
 
@@ -73,17 +74,30 @@ fn explanation(mut v: ui.View<Msg>, p: Theme, key: str, glyph: Icon, title: str,
     }
 }
 
+fn invite_alternative(mut v: ui.View<Msg>, s: Model, p: Theme) {
+    if s.friends.id != 0 || !(s.page is .Friends) { return }
+    if s.friends.pending.is_empty() {
+        press(mut v, p, "code", tr(s, "Use invite code", "Ввести код"), .Social(.UseCode), .Quiet, .Some(.Link))
+    } else {
+        press(mut v, p, "ignore", tr(s, "Dismiss invite", "Убрать приглашение"), .Social(.DismissInvite), .Quiet, .Some(.Close))
+    }
+}
+
 fn sign_in(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let pending = !s.friends.pending.is_empty()
     let agent = s.page is .Agent
     let leaders = s.page is .Leaders
+    let narrow = width < 238.0 * p.scale
     let kind = if agent { Spot.Plotter } else if leaders { Spot.Trophy } else { Spot.Invitation }
     feature(mut v, s, p, width, kind) { mut v =>
         let title = if agent { tr(s, "Design with an agent", "Дизайн с агентом") }
             else if pending { tr(s, "You have an invite", "Вас пригласили") }
             else if leaders { tr(s, "Compare streaks", "Сравните серии") }
             else { tr(s, "Study with friends", "Учитесь вместе") }
-        let detail = if agent { tr(s, "Use your Friends account to let an AI agent customize your widget.",
+        let detail = if narrow && agent { tr(s, "Sign in to customize the widget with AI.", "Войдите для настройки виджета с ИИ.") }
+            else if narrow && pending { tr(s, "Sign in to review the invite.", "Войдите, чтобы узнать имя друга.") }
+            else if narrow { tr(s, "Compare your Anki streaks.", "Сравните серии в Anki.") }
+            else if agent { tr(s, "Use your Friends account to let an AI agent customize your widget.",
                 "Войдите в аккаунт «Друзей», чтобы ИИ-агент мог настроить ваш виджет.") }
             else if pending { tr(s, "Sign in to see who invited you. You can decide whether to add them.",
                 "Войдите, чтобы узнать, кто вас пригласил, и решить, добавлять ли этого человека.") }
@@ -91,23 +105,30 @@ fn sign_in(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                 "Узнайте своё место среди друзей, которые делятся сериями в Anki.") }
             else { tr(s, "Invite a friend with a link, or enter a code you received to compare your Anki streaks.",
                 "Пригласите друга по ссылке или введите его код и сравните серии в Anki.") }
-        feature_text(mut v, p, width, title, detail)
+        let provider = s.friends.no_provider && p.touch && !s.friends.failure.is_empty()
+        if provider {
+            let label = tr(s, "Open account settings", "Открыть настройки аккаунтов")
+            feature_text(mut v, p, width, tr(s, "Google sign-in unavailable", "Вход недоступен"),
+                tr(s, "Add a Google account or check Play services.", "Проверьте аккаунт и сервисы Google Play."))
+            press(mut v, p, "accounts", if narrow { tr(s, "Accounts", "Аккаунты") } else { label.clone() },
+                .Social(.Accounts), .Primary, .Some(.External), .Hug, true, label)
+        } else { feature_text(mut v, p, width, title, detail) }
         // Keep the sign-in target out of the accessibility tree until local
         // sign-out has finished and an activation can actually start login.
         if s.friends.op is .Clear {
             feedback(mut v, p, "clearing", tr(s, "Signing out…", "Выход из аккаунта…"), .Working)
         } else {
-            social_status(mut v, s, p)
+            if !provider { social_status(mut v, s, p) }
             if s.friends.id == 0 {
                 press(mut v, p, "sign-in", tr(s, "Sign in with Google", "Войти через Google"),
-                    .Social(.SignIn), .Provider, .Some(.Google))
+                    .Social(.SignIn), .Provider, .Some(.Google), .Hug, true, "", if narrow { 8.0 } else { 16.0 })
             }
         }
         if agent {
             press(mut v, p, "friends", tr(s, "Open Friends", "Открыть «Друзья»"), .Go(.Friends), .Quiet, .Some(.Friends))
         } else if leaders && frame_for(s, v.width(), v.height()).rail > 0.0 {
             press(mut v, p, "invites", tr(s, "Friends and invitations", "Друзья и приглашения"), .Go(.Friends), .Quiet, .Some(.Mail))
-        }
+        } else { invite_alternative(mut v, s, p) }
     }
     let wide = width >= 532.0 * p.scale
     adaptive(mut v, "access", wide, ui.Box { gap: p.gap, pad: ui.Insets.xy(p.inset, 8.0) }) { mut v =>
@@ -115,7 +136,7 @@ fn sign_in(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             explanation(mut v, p, "access", .Lock, tr(s, "You approve each session", "Доступ по запросу"),
                 tr(s, "Check the client and its permissions before it can make changes.",
                     "Проверьте клиент и его права, прежде чем разрешить изменения."))
-            explanation(mut v, p, "privacy", .Decks, tr(s, "Your cards stay private", "Ваши карты защищены"),
+            explanation(mut v, p, "privacy", .Decks, tr(s, "Your cards stay private", "Ваши карточки защищены"),
                 tr(s, "Agents can’t read your study history, friends or account settings.",
                     "Агенту недоступны история занятий, друзья и настройки аккаунта."))
         } else {

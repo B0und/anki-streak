@@ -33,6 +33,7 @@ test "desktop history is one keyboard stop and every painted day accepts the poi
     let span = "${date_label(s, s.clock.study(), 116)} – Mar 1, 2024"
     let chart = semantic_node(scene, "Studied on 2 of 117 days, $span", .Image)
     assert scene.control(chart).is_some()
+    assert !semantic_node(scene, "Today", .Label).is_none()
     let edit = spoken_action(scene, "Edit goals")
     let browse = spoken_action(scene, "Browse days")
     scene.input(mut s, .Focus { id: edit })
@@ -91,7 +92,7 @@ test "Android opens today from the entire overview and changes dates with large 
     assert review_label(s, activity.today) == "1 card reviewed"
     s.prefs.language = "ru"
     assert date_label(s, activity.clock, 1) == "29.02.2024"
-    assert review_label(s, activity.history.counts[117]) == "3 карты"
+    assert review_label(s, activity.history.counts[117]) == "3 карточки"
     let scene = ui.Scene.open<Msg>(1024, 390.0, 844.0)
     let window = ui.Window.headless(.Dark)
     scene.prefer(.Instant)
@@ -99,9 +100,10 @@ test "Android opens today from the entire overview and changes dates with large 
     let span = "${date_label(s, activity.clock, 116)} – ${date_label(s, activity.clock, 0)}"
     let grid = semantic_node(scene, "Занятия в 2 из 117 дней, $span", .Image)
     assert !grid.is_none()
+    assert !semantic_node(scene, "Сегодня", .Label).is_none()
     assert spoken_action(scene, "Занятия в 2 из 117 дней, $span").is_none()
-    assert spoken_action(scene, "Сегодня, 1 карта").is_none()
-    assert spoken_action(scene, "Вчера, 3 карты").is_none()
+    assert spoken_action(scene, "Сегодня, 1 карточка").is_none()
+    assert spoken_action(scene, "Вчера, 3 карточки").is_none()
     let .Some(box) = scene.rect_of(grid) else { std.r#test.fail_msg("Missing overview"); return }
     assert scene.control(grid).is_some()
     for (dx, dy) in [(0.08f32, 0.12f32), (0.50f32, 0.57f32), (0.89f32, 0.93f32)] {
@@ -139,7 +141,8 @@ test "the new-card goal is part of the total even when both goals are complete" 
     let _ = scene.step(s, mut window, ui.OutlineText {})
     assert !semantic_node(scene, "Total cards", .Label).is_none()
     assert !semantic_node(scene, "New cards", .Label).is_none()
-    assert !semantic_node(scene, "Total includes new cards.", .Label).is_none()
+    assert !semantic_node(scene, "Both goals met.", .Label).is_none()
+    assert study_kind(s) is .Primary
     ui.dispatch(mut scene, mut s, .Go(.Progress))
     let _ = scene.step(s, mut window, ui.OutlineText {})
     assert !semantic_node(scene, "36 cards today, including 8 new", .Label).is_none()
@@ -147,7 +150,7 @@ test "the new-card goal is part of the total even when both goals are complete" 
     assert !semantic_node(scene, "New cards", .Label).is_none()
     ui.dispatch(mut scene, mut s, .Set(.Language(2)))
     let _ = scene.step(s, mut window, ui.OutlineText {})
-    assert !semantic_node(scene, "36 карт за день, из них 8 новых", .Label).is_none()
+    assert !semantic_node(scene, "36 карточек за день, из них 8 новых", .Label).is_none()
 }
 
 test "a saved check uses local midnight instead of the study rollover and never shows a future time" {
@@ -175,7 +178,51 @@ test "empty queues explain the first review requirement" {
     ui.dispatch(mut scene, mut morning, .Go(.Progress))
     let _ = scene.step(morning, mut window, ui.OutlineText {})
     assert !semantic_node(scene, "0 of 4 done", .Label).is_none()
-    assert !semantic_node(scene, "Requires a review today.", .Label).is_none()
+    assert !semantic_node(scene, "No reviews due. Learn one new card.", .Label).is_none()
+    assert semantic_node(scene, "Nothing due", .Label).is_none()
+}
+
+test "a clear queue softens the study action only after both goals are met" {
+    let s = reviewed(.Linux, 36, 0, 8)
+    let .Some(a) = s.activity else { return std.r#test.fail_msg("Missing activity") }
+    s.prefs.reviewTarget = 50
+    s.prefs.newTarget = 10
+    assert goal_next(s, a) == "14 more cards, including 2 new."
+    assert study_kind(s) is .Primary
+    s.prefs.reviewTarget = 35
+    assert goal_next(s, a) == "Learn 2 new cards."
+    assert study_kind(s) is .Primary
+    s.prefs.newTarget = 5
+    assert goal_next(s, a) == "Both goals met." && study_kind(s) is .Quiet
+    let scene = ui.Scene.open<Msg>(1024, 830.0, 635.0)
+    let window = ui.Window.headless(.Light)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "Today’s reviews complete", .Label).is_none()
+    assert !spoken_action(scene, "Study in Anki").is_none()
+}
+
+test "desktop with double size Russian type shows both goal labels and counts" {
+    let s = reviewed(.Linux, 36, 17, 8)
+    s.prefs.reviewTarget = 50
+    s.prefs.newTarget = 10
+    s.prefs.language = "ru"
+    s.font_scale = 2.0
+    let scene = ui.Scene.open<Msg>(1024, 830.0, 635.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    for label in ["Все карты", "36", "/ 50", "Новые карты", "8", "/ 10"] {
+        let id = semantic_node(scene, label, .Label)
+        assert scene.rect_of(id) is .Some(r) && r.y + r.h <= 635.0 && r.x + r.w <= 830.0
+    }
+    ui.dispatch(mut scene, mut s, .Day(1))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let before = spoken_action(scene, "Предыдущий день")
+    let .Some(box) = scene.rect_of(before) else { return std.r#test.fail_msg("Previous day missing") }
+    for label in ["36", "8"] {
+        let id = semantic_node(scene, label, .Label)
+        assert scene.rect_of(id) is .Some(r) && r.y + r.h <= box.y
+    }
 }
 
 test "completed queues open Anki and progress names the current milestone" {
@@ -242,7 +289,7 @@ test "desktop banners leave the history action and both goals in view" {
         let _ = scene.step(s, mut window, ui.OutlineText {})
         let .Some(a) = s.activity else { std.r#test.fail_msg("Missing activity"); return }
         let browse = spoken_action(scene, "Browse days")
-        let avg = semantic_node(scene, "30-day average, ${a.daily_learned} per day", .Label)
+        let avg = semantic_node(scene, "30-day average, ${a.daily_learned} new card per day", .Label)
         let limit = if agent { 635.0f32 } else { 563.0f32 }
         assert scene.rect_of(browse) is .Some(r) && r.h >= 40.0 && r.y + r.h <= limit
         assert scene.rect_of(avg) is .Some(r) && r.y + r.h <= limit
@@ -266,7 +313,7 @@ test "landscape keeps the study action and a scrollable dashboard with status ba
             let .Some(box) = scene.rect_of(action) else { return std.r#test.fail_msg("No study action") }
             assert box.h >= 48.0 && box.y + box.h <= 296.0 && box.x + box.w <= 640.0
             assert scene.scroll_range(box.x + 8.0, box.y + 8.0) is .Some(range) && range.most > 0.0
-            let queue = semantic_node(scene, "В Anki ещё 17 карт", .Label)
+            let queue = semantic_node(scene, "В Anki ещё 17 карточек", .Label)
             assert scene.rect_of(queue) is .Some(r) && r.y + r.h <= 296.0
             scene.input(mut s, .Activate { id: action })
             let requests = take_requests(mut s)
@@ -344,7 +391,7 @@ test "zoomed day readout and navigation remain on screen above the navigation ba
         let _ = scene.step(s, mut window, ui.OutlineText {})
         assert s.selected_day == .Some(age)
         let date = semantic_node(scene, date_label(s, s.clock.study(), age), .Heading)
-        let reviews = semantic_node(scene, if age == 1 { "3 карты" } else { "0 карт" }, .Label)
+        let reviews = semantic_node(scene, if age == 1 { "3 карточки" } else { "0 карточек" }, .Label)
         assert scene.rect_of(date) is .Some(box) && box.y > 200.0 && box.y + box.h < 600.0
         assert scene.rect_of(reviews) is .Some(box) && box.y > 200.0 && box.y + box.h < 600.0
         let button = spoken_action(scene, caption)
@@ -374,7 +421,7 @@ test "the queue is distinct from the daily goal even after it has been met" {
         assert !short.is_none() || !full.is_none()
         assert !semantic_node(scene, tr(s, "Streak secured", "Серия продлена"), .Label).is_none()
         assert !semantic_node(scene, tr(s, "Goal met", "Цель достигнута"), .Label).is_none()
-        assert !semantic_node(scene, tr(s, "5 due in Anki", "В Anki ещё 5 карт"), .Label).is_none()
+        assert !semantic_node(scene, tr(s, "5 due in Anki", "В Anki ещё 5 карточек"), .Label).is_none()
         let edit = spoken_action(scene, tr(s, "Edit goals", "Изменить цели"))
         assert scene.rect_of(edit) is .Some(r) && r.h >= 48.0 && r.w >= 48.0
         scene.input(mut s, .Activate { id: edit })

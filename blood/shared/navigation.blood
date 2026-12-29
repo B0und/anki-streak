@@ -37,6 +37,10 @@ fn page_title(s: Model, page: Page) -> str {
     }
 }
 
+fn reward_visible(s: Model) -> bool {
+    !(s.agent.phase is .Approval) && (s.celebrated || !s.award.is_empty())
+}
+
 fn dismiss(mut s: Model) {
     s.celebrated = false
     s.award = ""

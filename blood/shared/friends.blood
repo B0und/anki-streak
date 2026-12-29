@@ -26,6 +26,7 @@ fn start_social(mut s: Model, op: FriendsOp, method: str, path: str, body: str =
     s.friends.op = op
     s.friends.failure = ""
     s.friends.invalid_field = false
+    s.friends.no_provider = false
     s.friends.confirm = .None
 }
 
@@ -130,7 +131,17 @@ fn open_invitation(mut s: Model, url: str) {
 fn lookup_invite(mut s: Model, code: str, recover: bool) {
     if streak.core.invite_code(code) != code || code.is_empty() {
         s.friends.invalid_field = true
-        s.friends.failure = tr(s, "Check the invite link or code.", "Проверьте ссылку или код приглашения.")
+        s.friends.failure = tr(s, "Check the invite link or code.", "Проверьте код или ссылку.")
+        return
+    }
+    // Keep only the validated code in this Friends session. Sign-in and a
+    // new profile may both be needed before we can ask who sent the invite.
+    // The preview is never a request to add the sender.
+    if !s.friends.account || (s.friends.board is .Some(board) && board.me.is_none()) {
+        s.friends.pending = code.clone()
+        s.friends.failure = ""
+        s.friends.invalid_field = false
+        enter(mut s, .Friends)
         return
     }
     s.friends.code = code.clone()
@@ -162,15 +173,30 @@ fn confirm_social(mut s: Model) {
 
 fn social_action(mut s: Model, action: SocialMsg) {
     if !s.friends.social || s.friends.id != 0 || s.background { return }
+    if action is .UseCode && s.page is .Friends {
+        enter(mut s, .Invite)
+        s.friends.receiving = true
+        s.friends.failure = ""
+        return
+    }
+    if action is .DismissInvite && (s.page is .Friends || s.page is .Profile) {
+        s.friends.pending = ""
+        return
+    }
     if !s.friends.account {
         if action is .SignIn {
             s.friends.expired = false
             start_social(mut s, .Challenge, "POST", "/v1/auth/challenge")
+        } else if action is .Accounts && s.platform is .Android && s.friends.no_provider {
+            emit(mut s, "open", "accounts")
+        } else if action is .Preview && s.page is .Invite && s.friends.receiving {
+            let code = streak.core.invite_code(s.editor.value)
+            lookup_invite(mut s, code, false)
         }
         return
     }
     match action {
-        .SignIn => {}
+        .SignIn | .UseCode | .Accounts | .DismissInvite => {}
         .Reload => load_board(mut s)
         .Manage => if s.page is .Friends && s.friends.confirm is .None && s.friends.board is .Some(board)
             && !board.friends.is_empty() {
@@ -184,8 +210,10 @@ fn social_action(mut s: Model, action: SocialMsg) {
             s.friends.sharing = !s.friends.sharing
         }
         .Save => if s.page is .Profile { save_profile(mut s) }
-        .UseCode => if s.page is .Friends && s.friends.board is .Some(board) && board.me.is_some() {
-            enter(mut s, .Invite)
+        .EditInvite => if s.page is .Invite && !s.friends.preview.is_empty() {
+            s.friends.preview = ""
+            s.friends.code = ""
+            s.friends.failure = ""
             s.friends.receiving = true
         }
         .NewLink => start_social(mut s, .Create, "POST", "/v1/friends/invite")
@@ -241,7 +269,7 @@ fn service_error(s: Model, op: FriendsOp, status: i64, error: str) -> str {
     }
     if status == 404 && (op is .Preview || op is .Accept || op is .Recover) {
         return tr(s, "This invite is invalid or has expired. Ask your friend for a new link.",
-            "Приглашение недействительно или истекло. Попросите друга прислать новую ссылку.")
+            "Код неверен или истёк. Попросите новую ссылку.")
     }
     tr(s, "Couldn’t reach Friends. Try again.", "Не удалось связаться с сервисом. Повторите попытку.")
 }
@@ -324,6 +352,7 @@ fn social_reply(mut s: Model, data: std.json.Value) {
                 s.friends.invalid_field = true
             }
         }
+        s.friends.no_provider = op is .Credential && (error == "noProvider" || error == "noAccount")
         s.friends.failure = service_error(s, op, status, error)
         if op is .SignOut && s.page is .Friends { s.friends.tools = .Account }
         return

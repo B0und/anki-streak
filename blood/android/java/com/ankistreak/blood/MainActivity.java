@@ -101,6 +101,7 @@ public final class MainActivity extends Activity {
                                         Uri.parse("https://play.google.com/store/apps/details?id=" + Provider.ANKI)));
                                 }
                             }
+                            case "accounts" -> startActivity(new Intent(Settings.ACTION_SYNC_SETTINGS));
                             case "anki" -> {
                                 Intent intent = getPackageManager().getLaunchIntentForPackage(Provider.ANKI);
                                 if (intent != null) {

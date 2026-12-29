@@ -5,7 +5,8 @@ test "one Android tap above the IME submits exactly once through an intervening 
         let s = create(.Android)
         s.friends.account = true
         s.friends.social = true
-        s.friends.board = .Some(Board { asOf: 1000, me: .None, friends: [] })
+        let me: Option<Profile> = if page is .Invite { .Some(Profile { name: "Bob", sharing: false, report: .None }) } else { .None }
+        s.friends.board = .Some(Board { asOf: 1000, me, friends: [] })
         let surface = ui.android.Surface.new<Msg>(1024, .Light)
         let window = ui.FakeShell {}
         surface.inner.window.prefer(.Instant)

@@ -178,6 +178,110 @@ test "only the issuer of the current invite can be shown and explicitly accepted
     }
 }
 
+test "a signed-out invite waits for a profile and explicit consent and can be dismissed" {
+    for platform in [Platform.Android, .Linux] {
+        for typed in [true, false] {
+            let s = create(platform)
+            app_step(mut s, .Host(r#"{"event":"start","social":true,"clock":{"at":1000}}"#))
+            app_step(mut s, .Go(.Friends))
+            let _ = take_requests(mut s)
+            app_step(mut s, .Social(.UseCode))
+            assert s.page is .Invite && s.friends.receiving
+            app_step(mut s, .Text("bad"))
+            app_step(mut s, .Submit)
+            assert s.friends.invalid_field && s.friends.pending.is_empty() && s.requests.is_empty()
+            app_step(mut s, .Text(OTHER))
+            app_step(mut s, .Submit)
+            assert s.page is .Friends && s.friends.pending == OTHER && s.requests.is_empty()
+            app_step(mut s, .Social(.DismissInvite))
+            assert s.friends.pending.is_empty()
+            if typed {
+                app_step(mut s, .Social(.UseCode))
+                app_step(mut s, .Text(streak.core.invite_link(CODE)))
+                app_step(mut s, .Submit)
+            } else {
+                let link = streak.core.invite_link(CODE)
+                app_step(mut s, .Host("{\"event\":\"invite\",\"trigger\":\"$link\"}"))
+            }
+            assert s.friends.pending == CODE && s.requests.is_empty()
+            app_step(mut s, .Social(.SignIn))
+            let challenge = s.friends.id
+            host_response(mut s, challenge, r#"{"nonce":"ABCDEFGHIJKLMNOPQrstuvwxyzabcdefghijklmnopq","webClientId":"test"}"#)
+            let prompt = s.friends.id
+            host_response(mut s, prompt)
+            let board = s.friends.id
+            host_response(mut s, board, r#"{"asOf":1000,"me":null,"friends":[]}"#)
+            assert s.friends.pending == CODE && s.friends.op is .Idle
+            app_step(mut s, .Go(.Profile))
+            app_step(mut s, .Text("Alice"))
+            app_step(mut s, .Submit)
+            for req in take_requests(mut s) { assert !req.body.contains(CODE) }
+            let save = s.friends.id
+            host_response(mut s, save, ALICE)
+            assert s.page is .Invite && s.friends.op is .Preview && s.friends.code == CODE
+            let lookup = s.friends.id
+            let _ = take_requests(mut s)
+            host_response(mut s, lookup, BOB)
+            assert s.friends.preview == "Bob" && s.friends.op is .Idle && s.requests.is_empty()
+            app_step(mut s, .Social(.EditInvite))
+            assert s.friends.preview.is_empty() && s.editor.value == CODE && s.friends.code.is_empty()
+            app_step(mut s, .Social(.Accept))
+            assert s.requests.is_empty()
+        }
+    }
+}
+
+test "only Android missing-provider errors offer a route to account settings" {
+    for platform in [Platform.Android, .Linux] {
+        for missing in [true, false] {
+            let s = create(platform)
+            s.friends.social = true
+            app_step(mut s, .Go(.Friends))
+            app_step(mut s, .Social(.SignIn))
+            let challenge = s.friends.id
+            host_response(mut s, challenge, r#"{"nonce":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ","webClientId":"test"}"#)
+            let prompt = s.friends.id
+            let reason = if missing { "noProvider" } else { "cancelled" }
+            app_step(mut s, .Host("{\"event\":\"reply\",\"id\":$prompt,\"status\":0,\"error\":\"$reason\"}"))
+            let _ = take_requests(mut s)
+            app_step(mut s, .Social(.Accounts))
+            if missing && platform is .Android {
+                assert s.requests.len() == 1 && s.requests[0].op == "open" && s.requests[0].body == "accounts"
+            } else { assert s.requests.is_empty() }
+            app_step(mut s, .Social(.SignIn))
+            assert s.friends.op is .Challenge && !s.friends.no_provider
+        }
+    }
+}
+
+test "invite consent and sharing are grouped even with a keyboard and double text size" {
+    for platform in [Platform.Android, .Linux] {
+        let phone = platform is .Android
+        let s = signed_in(platform)
+        s.font_scale = 2.0
+        s.prefs.language = "ru"
+        if phone { s.insets = ui.Insets { top: 32.0, bottom: 314.0 } }
+        app_step(mut s, .Social(.UseCode))
+        app_step(mut s, .Text(CODE))
+        app_step(mut s, .Submit)
+        let lookup = s.friends.id
+        host_response(mut s, lookup, BOB)
+        let scene = ui.Scene.open<Msg>(512, if phone { 320.0 } else { 1440.0 }, if phone { 680.0 } else { 900.0 })
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let info = semantic_node(scene, "Серия будет видна.", .Label)
+        let .Some(summary) = scene.rect_of(info) else { return std.r#test.fail_msg("No invite privacy notice") }
+        let accept = spoken_action(scene, "Добавить в друзья")
+        let .Some(button) = scene.rect_of(accept) else { return std.r#test.fail_msg("No accept action") }
+        assert summary.y > s.insets.top && summary.y + summary.h <= button.y && button.y - summary.y - summary.h <= 20.0
+        assert button.y + button.h <= if phone { 366.0 } else { 900.0 }
+        let cancel = spoken_action(scene, "Отмена")
+        scene.input(mut s, .Activate { id: cancel })
+        assert s.page is .Friends && !(s.friends.op is .Accept)
+    }
+}
+
 test "a missing profile keeps an unused invitation for the profile setup path" {
     let s = signed_in(.Android)
     app_step(mut s, .Social(.UseCode))
@@ -241,6 +345,24 @@ priv fn agent_step(mut s: Model, step: u64) {
         5 => host_response(mut s, id, PATCH)
         _ => host_response(mut s, id)
     }
+}
+
+test "Agent approval defers earned achievements until there is time to read them" {
+    let s = signed_in(.Android)
+    app_step(mut s, .Go(.Agent))
+    for i in 0..3u64 { agent_step(mut s, i) }
+    s.award = AWARDS[0].clone()
+    let old = s.notice_id
+    app_step(mut s, .Expire(old))
+    assert !reward_visible(s) && !s.award.is_empty()
+    let ticket = s.agent.ticket
+    app_step(mut s, .Agent(.Decide(ticket, true)))
+    assert reward_visible(s) && s.notice_id != old
+    app_step(mut s, .Expire(old))
+    assert reward_visible(s)
+    let current = s.notice_id
+    app_step(mut s, .Expire(current))
+    assert !reward_visible(s) && s.award.is_empty()
 }
 
 test "Agent scope and both decisions remain visible on short Android screens during a notice" {

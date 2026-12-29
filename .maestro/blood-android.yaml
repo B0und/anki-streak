@@ -125,7 +125,9 @@ env:
 - assertVisible: Язык
 - tapOn: Виджет
 - tapOn: Высокий
-- assertVisible: "${STREAK} (день|дня|дней) подряд"
+# The Tall preview reads both metrics as one caption. The launcher
+# below has its own compact spelling and accessibility description.
+- assertVisible: "${TODAY}[ \u00A0](карточка|карточки|карточек) сегодня · ${STREAK} (день|дня|дней) подряд"
 - takeScreenshot: blood-widget-ru
 - pressKey: Home
 - extendedWaitUntil:

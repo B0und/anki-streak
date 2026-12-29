@@ -3,11 +3,13 @@ namespace streak
 @derive(Copy)
 enum StudyLayout { Stacked, Columns, Compact }
 
+fn study_cards_ru(n: i64) -> str { ru_form(n, "карточка", "карточки", "карточек") }
+
 /// Both providers count card IDs. The first rating of a new card
 /// contributes to today's reviewed total and to the new-card goal.
 fn card_counting(s: Model) -> str {
     tr(s, "Each card counts once. New cards count toward both goals.",
-        "Каждая карта учитывается один раз. Новые карты идут в зачёт обеих целей.")
+        "Каждую карточку считаем один раз. Новые идут в зачёт обеих целей.")
 }
 
 fn study_label(s: Model) -> str {
@@ -23,6 +25,14 @@ fn study_label(s: Model) -> str {
 priv fn study_action(s: Model) -> str {
     if s.status is .Ready || s.status is .Reading { return tr(s, "Study in Anki", "Учиться в Anki") }
     study_label(s)
+}
+
+/// When the queue and both personal goals are complete, opening Anki is
+/// still available without presenting more study as the next task.
+fn study_kind(s: Model) -> ActionKind {
+    if s.status is .Ready && s.activity is .Some(a) && a.queue_cleared
+        && a.today >= s.prefs.reviewTarget && a.new_today >= s.prefs.newTarget { return .Quiet }
+    .Primary
 }
 
 fn guide(s: Model) -> str {
@@ -71,7 +81,7 @@ fn saved_check(s: Model) -> str {
     tr(s, "Last checked $date", "Проверено $date")
 }
 
-priv fn study_cue(s: Model, a: streak.core.Snapshot) -> str {
+priv fn study_cue(s: Model, a: streak.core.Snapshot, compact: bool = false) -> str {
     if s.status is .Offline {
         let stamp = saved_check(s)
         if stamp.is_empty() { return tr(s, "Anki unavailable · Saved progress", "Нет связи с Anki · Сохранённые данные") }
@@ -81,18 +91,19 @@ priv fn study_cue(s: Model, a: streak.core.Snapshot) -> str {
     if a.queue_cleared { return complete_text(s) }
     if a.due_reviews > 0 {
         let n = a.due_reviews
-        return tr(s, "$n due in Anki", "В Anki ещё $n ${cards_ru(n)}")
+        let unit = if compact { cards_ru(n) } else { study_cards_ru(n) }
+        return tr(s, "$n due in Anki", "В Anki ещё $n $unit")
     }
     if a.today == 0 {
-        return tr(s, "No reviews due. Learn new cards.", "Нет повторений. Начните с новых карт.")
+        return tr(s, "No reviews due. Learn new cards.", "Повторений нет. Изучите новые карточки.")
     }
-    tr(s, "No reviews due", "Нет карт к повторению")
+    tr(s, "No reviews due", "Нет карточек к повторению")
 }
 
 fn streak_status(s: Model, a: streak.core.Snapshot) -> str {
     if !(s.status is .Ready) || a.streak == 0 { return "" }
     if streak.core.day_at(a.clock, 0) != streak.core.day_at(s.clock.study(), 0) { return "" }
-    if a.today == 0 { return tr(s, "1 review to keep it", "1 карта для серии") }
+    if a.today == 0 { return tr(s, "1 review to keep it", "1 карточка для серии") }
     tr(s, "Streak secured", if a.streak == 1 { "Серия начата" } else { "Серия продлена" })
 }
 
@@ -134,7 +145,7 @@ priv fn countdown(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     } else { study_week(mut v, s, p, width) }
 }
 
-priv fn queue_summary(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot) {
+priv fn queue_summary(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, compact: bool = false) {
     if !(s.status is .Ready) {
         v.row("status", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             if s.status is .Reading { refresh_mark(mut v, s, p) } else {
@@ -151,13 +162,14 @@ priv fn queue_summary(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sn
             copy(mut v, p, "cue", complete_text(s), .Body, p.text)
         }
     } else {
-        copy(mut v, p, "cue", study_cue(s, a), .Body, p.text)
+        copy(mut v, p, "cue", study_cue(s, a, compact), .Body, p.text)
+        if compact { v.describe_label(study_cue(s, a)) }
     }
 }
 
 priv fn study_controls(mut v: ui.View<Msg>, s: Model, p: Theme, title: str, width: f32) {
     if !(s.status is .Offline) {
-        return press(mut v, p, "study", title, .Study, .Primary, .Some(.External))
+        return press(mut v, p, "study", title, .Study, study_kind(s), .Some(.External))
     }
     let retry = tr(s, "Try again", "Повторить")
     let total = press_width(mut v, p, retry, .Some(.Refresh)) + 8.0 + press_width(mut v, p, title, .Some(.External))
@@ -181,14 +193,16 @@ priv fn low_summary(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snap
     // At large sizes let a two-line count share the action row. Leave
     // longer instructions and connection errors the whole line.
     let room = inner - action - 12.0
+    let compact = russian(s) && s.status is .Ready && a.due_reviews > 0 && room < cue
     let wrap = priority && s.status is .Ready && a.due_reviews > 0 && room >= 100.0 * p.scale
-    let pair = !(s.status is .Offline) && (room >= cue || wrap)
+    let pair = !(s.status is .Offline) && (room >= cue || wrap ||
+        (compact && room >= v.measure_text(study_cue(s, a, true), type_style(p, .Body))))
     let cue_first = pair || (!priority && !(s.status is .Offline))
     v.row("study-card", ui.Box { style, align: .End }) { mut v =>
         v.col("summary", ui.Box { gap: 8.0, pad: ui.Insets.xy(p.inset, 12.0), justify: .Center }) { mut v =>
             if !priority { streak_heading(mut v, s, p, a, headline, inner, phase) }
             adaptive(mut v, "queue", pair, ui.Box { gap: 8.0, align: if pair { .Center } else { .Start } }) { mut v =>
-                if cue_first { queue_summary(mut v, s, p, a) }
+                if cue_first { queue_summary(mut v, s, p, a, compact && pair) }
                 study_controls(mut v, s, p, title, inner)
                 if !cue_first { queue_summary(mut v, s, p, a) }
             }
@@ -212,20 +226,29 @@ priv fn study_summary(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sn
     }
     let inset = p.inset
     let ratio = if dense { 0.36f32 } else if width < 336.0 { 0.38f32 } else { 0.43f32 }
-    let art = std.num.min<f32>(460.0, std.f32.round(width * ratio))
+    // At large type reserve one complete heading line before sizing the
+    // portrait. This keeps both goal values above the fold at 830×635.
+    let head = v.measure_text(headline, type_style(p, .Headline)) + type_size(p, .Headline) + 12.0
+    let constrained = height_budget < 352.0 * p.scale && width >= 244.0 * p.scale && p.scale > 1.3
+    let allowed = if constrained { std.num.min<f32>(width * 0.30, width - inset - head) } else { 460.0f32 }
+    let art = if allowed < 112.0 { 0.0f32 } else { std.num.min<f32>(allowed, std.f32.round(width * ratio)) }
     let left = width - art - inset
     let flow = left < 128.0 * p.scale
-    let across = !flow && left < v.measure_text(headline, type_style(p, .Headline)) + type_size(p, .Headline) + 12.0
+    let across = !flow && art > 0.0 && left + 0.5 < head
     let title = study_action(s)
     let action = press_width(mut v, p, title, .Some(.External))
     let inner = width - 2.0 * inset
-    let cue = v.measure_text(study_cue(s, a), type_style(p, .Body)) +
-        if a.queue_cleared || !(s.status is .Ready) { 26.0f32 } else { 0.0f32 }
     let inside = !flow && left >= std.num.max<f32>(244.0 * p.scale, action)
-    let footer_cue = !inside && !(s.status is .Offline) && cue + 12.0 + action <= inner
+    let share = if inside { left } else { inner }
+    let compact = russian(s) && s.status is .Ready && a.due_reviews > 0 &&
+        share < v.measure_text(study_cue(s, a), type_style(p, .Body)) + action + 12.0
+    let cue = v.measure_text(study_cue(s, a, compact), type_style(p, .Body)) +
+        if a.queue_cleared || !(s.status is .Ready) { 26.0f32 } else { 0.0f32 }
+    let wrap = constrained && s.status is .Ready && a.due_reviews > 0 && inner - action - 12.0 >= 100.0 * p.scale
+    let footer_cue = !inside && !(s.status is .Offline) && (cue + 12.0 + action <= inner || wrap)
     let pair = dense && inside && s.status is .Ready && !(s.platform is .Web) && left >= cue + action + 12.0
     let height = if dense { 148.0f32 } else { std.num.clamp<f32>(art * 0.73, if across { 104.0 } else { 128.0 }, 272.0) }
-    let no_art = flow && height_budget < 256.0 * p.scale + height
+    let no_art = art == 0.0 || (flow && height_budget < 256.0 * p.scale + height)
     v.col("study-card", ui.Box { style }) { mut v =>
         if flow || across {
             let pad = ui.Insets { left: inset, top: inset, right: inset, bottom: if no_art { inset } else { 0.0 } }
@@ -239,16 +262,16 @@ priv fn study_summary(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sn
         }
         v.row("story", ui.Box { align: .End, justify: .Center }) { mut v =>
             if !flow {
-                let edge = if dense || width < 800.0 { 12.0f32 } else { inset }
+                let edge = if constrained { 8.0f32 } else if dense || width < 800.0 { 12.0f32 } else { inset }
                 v.col("intro", ui.Box { gap: if width < 800.0 || dense { 8.0 } else { 12.0 }, min_h: height, justify: .Center,
                     pad: ui.Insets { left: inset, top: edge, bottom: edge } }) { mut v =>
                     if !across { streak_heading(mut v, s, p, a, headline, left, phase) }
                     countdown(mut v, s, p, left)
-                    if !footer_cue && !pair { queue_summary(mut v, s, p, a) }
+                    if !footer_cue && !pair { queue_summary(mut v, s, p, a, compact && left < 200.0 * p.scale) }
                     if pair {
                         v.row("action", ui.Box { gap: 12.0, align: .Center }) { mut v =>
                             study_controls(mut v, s, p, title, left)
-                            queue_summary(mut v, s, p, a)
+                            queue_summary(mut v, s, p, a, compact)
                         }
                     } else if inside && !(s.platform is .Web) {
                         study_controls(mut v, s, p, title, left)
@@ -260,7 +283,7 @@ priv fn study_summary(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sn
         if !inside && !(s.platform is .Web) {
             let foot = surface(mut v, p.surface)
             v.row("footer", ui.Box { style: foot, pad: ui.Insets.xy(inset, 8.0), align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
-                if footer_cue { queue_summary(mut v, s, p, a) }
+                if footer_cue { queue_summary(mut v, s, p, a, compact) }
                 study_controls(mut v, s, p, title, inner)
             }
         }
@@ -295,7 +318,30 @@ priv fn goal_fit(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapsho
     fit
 }
 
-priv fn daily_metric(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, learned: bool, width: f32, fit: GoalFit) {
+priv fn average_formats(s: Model, n: i64) -> [str; 4] {
+    let cards = if n == 1 { "1 card" } else { "$n cards" }
+    [
+        tr(s, "30-day avg. · $cards", "Сред. за 30 дн. · $n ${cards_ru(n)}"),
+        tr(s, "30-day average $n", "Среднее за 30 дней — $n"),
+        tr(s, "30-day avg. $n", "Сред. за 30 дн. $n"),
+        tr(s, "30d avg. $n", "За 30 дн. $n")
+    ]
+}
+
+priv fn average_pair(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, width: f32) -> (str, str) {
+    let total = average_formats(s, a.daily_reviewed)
+    let fresh = average_formats(s, a.daily_learned)
+    let note = type_style(p, .Note)
+    for i in 0..3u64 {
+        if v.measure_text(total[i], note) <= width && v.measure_text(fresh[i], note) <= width {
+            return (total[i].clone(), fresh[i].clone())
+        }
+    }
+    (total[3].clone(), fresh[3].clone())
+}
+
+priv fn daily_metric(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, learned: bool,
+    width: f32, fit: GoalFit, avg: str) {
     let name = goal_name(s, if learned { 1 } else { 0 })
     let count = if learned { a.new_today } else { a.today }
     let target = if learned { s.prefs.newTarget } else { s.prefs.reviewTarget }
@@ -320,18 +366,39 @@ priv fn daily_metric(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sna
         }
         bar(mut v, "target", count, target, fill, width, 6.0)
         if !inline { copy(mut v, p, "remaining", note, .Note, ink) }
-        let detailed = tr(s, "30-day average $average", "Среднее за 30 дней — $average")
-        let daily = tr(s, "30-day avg. $average", "Сред. за 30 дн. $average")
-        let brief = tr(s, "30d avg. $average", "За 30 дн. $average")
-        let avg = if v.measure_text(detailed, type_style(p, .Note)) <= width { detailed }
-            else if v.measure_text(daily, type_style(p, .Note)) <= width { daily }
-            else { brief }
+        let unit = if learned {
+            if average == 1 { "new card" } else { "new cards" }
+        } else if average == 1 { "card" } else { "cards" }
+        let russian_unit = if learned { ru_form(average, "новая карточка", "новые карточки", "новых карточек") }
+            else { study_cards_ru(average) }
         copy(mut v, p, "daily", avg, .Note, p.muted)
-        v.describe_label(tr(s, "30-day average, $average per day", "В среднем за 30 дней — $average в день"))
+        v.describe_label(tr(s, "30-day average, $average $unit per day", "В среднем за 30 дней — $average $russian_unit в день"))
     }
 }
 
-priv fn goal_heading(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+/// The due queue comes from Anki. Goal counts are distinct cards studied
+/// today, and the first rating of a new card advances both goals.
+fn goal_next(s: Model, a: streak.core.Snapshot, compact: bool = false) -> str {
+    if !(s.status is .Ready) || a.today == 0 || a.new_today > a.today {
+        return if compact { tr(s, "Includes new cards", "С учётом новых") }
+            else { tr(s, "Total includes new cards.", "Новые входят в общее число.") }
+    }
+    let total = std.num.max<i64>(s.prefs.reviewTarget - a.today, 0)
+    let fresh = std.num.max<i64>(s.prefs.newTarget - a.new_today, 0)
+    if total == 0 && fresh == 0 { return tr(s, "Both goals met.", "Обе цели достигнуты.") }
+    if fresh >= total {
+        let adjective = ru_form(fresh, "новая карточка", "новые карточки", "новых карточек")
+        return tr(s, if fresh == 1 { "Learn 1 new card." } else { "Learn $fresh new cards." }, "Ещё $fresh $adjective.")
+    }
+    if fresh == 0 {
+        return tr(s, if total == 1 { "Study 1 more card." } else { "Study $total more cards." }, "Ещё $total ${study_cards_ru(total)} до цели.")
+    }
+    let kind = ru_form(fresh, "новая", "новые", "новых")
+    if compact { return tr(s, "$total more, $fresh of them new", "Ещё $total, из них $fresh $kind") }
+    tr(s, "$total more cards, including $fresh new.", "Ещё $total ${study_cards_ru(total)}, из них $fresh $kind.")
+}
+
+priv fn goal_heading(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, width: f32) {
     let full = tr(s, "Daily goals", "Цели на день")
     let short = tr(s, "Goals", "Цели")
     let edit = tr(s, "Edit", "Изменить")
@@ -339,7 +406,7 @@ priv fn goal_heading(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let space = width - v.measure_text(edit, type_style(p, .Action)) - 40.0
     let title = if v.measure_text(full, type_style(p, .Title)) <= space { full } else { short }
     let side = v.measure_text(title, type_style(p, .Title)) <= space
-    let hint = tr(s, "Total includes new cards.", "Новые входят в общее число.")
+    let hint = goal_next(s, a)
     let measure = v.measure_text(hint, type_style(p, .Note))
     let inline = side && measure <= space
     adaptive(mut v, "head", side, ui.Box { gap: 4.0, align: if side { .Center } else { .Start } }) { mut v =>
@@ -359,7 +426,7 @@ priv fn goal_heading(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         v.describe_click_label(target)
     }
     if !inline {
-        let text = if measure <= width { hint } else { tr(s, "Includes new cards", "С учётом новых карт") }
+        let text = if measure <= width { hint } else { goal_next(s, a, true) }
         copy(mut v, p, "hint", text, .Note, p.muted)
         if text != hint { v.describe_label(hint) }
     }
@@ -369,19 +436,23 @@ priv fn daily_goals(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snap
     let beside = !(layout is .Stacked)
     let dense = layout is .Compact
     let inner = width - p.inset * 2.0
-    let paired = !beside && inner >= 228.0 * p.scale
-    let span = if paired { (inner - p.gap) / 2.0 } else { inner }
+    let half = (inner - p.gap) / 2.0
+    let labels = type_style(p, .Label)
+    let needed = std.num.max(v.measure_text(goal_name(s, 0), labels), v.measure_text(goal_name(s, 1), labels))
+    let paired = !beside && half >= 92.0 * p.scale && half >= needed
+    let span = if paired { half } else { inner }
     let fit = goal_fit(mut v, s, p, a, span)
+    let averages = average_pair(mut v, s, p, a, span)
     let panel_box = panel(mut v, p, p.inset, if beside && !dense { 8.0 } else { 4.0 })
     let h = if beside { ui.Sizing.Fill } else { ui.Sizing.Hug }
     let pad = if dense { ui.Insets.xy(p.inset, 8.0) } else if beside { panel_box.pad }
         else { ui.Insets { left: p.inset, right: p.inset, top: 4.0, bottom: p.inset } }
     v.col("goals", ui.Box { w: .Fixed(width), h, pad, ..panel_box }) { mut v =>
-        goal_heading(mut v, s, p, inner)
+        goal_heading(mut v, s, p, a, inner)
         adaptive(mut v, "metrics", paired, ui.Box { h, gap: if beside { 8.0 } else { p.gap }, justify: .SpaceAround }) { mut v =>
-            daily_metric(mut v, s, p, a, false, span, fit)
+            daily_metric(mut v, s, p, a, false, span, fit, averages.0)
             if beside { rule(mut v, p, "divider") }
-            daily_metric(mut v, s, p, a, true, span, fit)
+            daily_metric(mut v, s, p, a, true, span, fit, averages.1)
         }
     }
 }

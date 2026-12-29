@@ -134,6 +134,7 @@ fn friends_page(mut v: ui.View<Msg>, s: Model, p: Theme, board: Board, width: f3
                     "Создайте профиль, чтобы узнать, кто вас пригласил. Серию можно скрыть.") }
             feature_text(mut v, p, width, title, detail)
             press(mut v, p, "new", tr(s, "Create profile", "Создать профиль"), .Go(.Profile), .Primary, .Some(.Plus))
+            invite_alternative(mut v, s, p)
         }
         account_actions(mut v, s, p, width)
         return

@@ -5,11 +5,12 @@ priv fn profile_create(s: Model) -> bool {
 }
 
 priv fn form_footer(s: Model, p: Theme, f: Frame) -> bool {
-    if !s.friends.account || !s.friends.social || !(s.friends.confirm is .None) { return false }
-    if !(s.page is .Profile || s.page is .Invite) { return false }
+    if !s.friends.social || !(s.friends.confirm is .None) { return false }
+    let profile = s.page is .Profile && s.friends.account
+    let code = s.page is .Invite && s.friends.preview.is_empty() && (s.friends.receiving || s.friends.account)
+    if !profile && !code { return false }
     if s.insets.bottom >= 160.0 { return true }
-    if s.page is .Invite && s.friends.preview.is_empty() { return false }
-    body_height(s, p, f) < 420.0 * p.scale
+    profile && body_height(s, p, f) < 340.0 * p.scale
 }
 
 priv fn form_actions(mut v: ui.View<Msg>, s: Model, p: Theme, room: f32) {
@@ -17,7 +18,9 @@ priv fn form_actions(mut v: ui.View<Msg>, s: Model, p: Theme, room: f32) {
     let checking = !profile && s.friends.preview.is_empty()
     let idle = s.friends.id == 0
     let cancel = tr(s, "Cancel", "Отмена")
-    let (label, short) = if checking {
+    let (label, short) = if checking && (!s.friends.account || profile_create(s)) {
+        (tr(s, "Continue", "Продолжить"), tr(s, "Next", "Далее"))
+    } else if checking {
         (tr(s, "Check invite", "Проверить приглашение"), tr(s, "Check", "Проверить"))
     } else if !profile {
         (tr(s, "Add friend", "Добавить в друзья"), tr(s, "Add", "Добавить"))
@@ -26,20 +29,26 @@ priv fn form_actions(mut v: ui.View<Msg>, s: Model, p: Theme, room: f32) {
     } else {
         (tr(s, "Save profile", "Сохранить профиль"), tr(s, "Save", "Сохранить"))
     }
-    let space = room - if checking { 0.0f32 } else { press_width(mut v, p, cancel) + 8.0 }
-    let caption = if press_width(mut v, p, label) <= space { label }
-        else if press_width(mut v, p, short) <= space + 48.0 || !profile { short }
-        else { tr(s, "Done", "Готово") }
+    let pair = !checking || s.friends.receiving || s.insets.bottom >= 160.0
+    let space = room - if pair { press_width(mut v, p, cancel) + 8.0 } else { 0.0f32 }
+    let caption = if press_width(mut v, p, label) <= space { label } else { short }
     let spare = space - press_width(mut v, p, caption)
-    let inset = if checking { 16.0f32 } else { std.num.clamp<f32>(16.0 + spare / 4.0, 4.0, 16.0) }
+    let inset = std.num.clamp<f32>(16.0 + spare / 4.0, 8.0, 16.0)
+    let icon_cancel = pair && spare < -32.0
     // Both forms own a single editor. Use its registered identity so an
     // invalid submission can return focus from either action layout.
     let field = if v.fields.len() == 1 { v.fields[0].id } else { ui.Id.none() }
     let action: Msg = if profile || checking { .CheckField(field) } else { .Social(.Accept) }
-    adaptive(mut v, "actions", checking || spare >= -48.0, ui.Box { gap: 8.0, align: .Center }) { mut v =>
-        press(mut v, p, "apply", caption, action.clone(), if checking { .Secondary } else { .Primary },
-            .None, .Hug, idle, label, inset)
-        if !checking { press(mut v, p, "cancel", cancel, .Back, .Quiet, .None, .Hug, idle, cancel, inset) }
+    let consent = !profile && !checking
+    v.row("actions", ui.Box { gap: 8.0, align: .Center, justify: if consent { .Center } else if pair { .End } else { .Start } }) { mut v =>
+        if icon_cancel {
+            icon_button(mut v, p, "cancel", cancel, .Close, .Back, true)
+            if !idle { v.describe(ui.DISABLED, "") }
+        } else if pair {
+            press(mut v, p, "cancel", cancel, .Back, .Secondary, .None, .Hug, idle, cancel, inset)
+        }
+        press(mut v, p, "apply", caption, action.clone(), if pair { .Primary } else { .Secondary },
+            .None, .Hug, idle && !s.friends.invalid_field, label, inset)
     }
 }
 
@@ -55,15 +64,19 @@ fn social_footer(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
 
 fn profile_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let frame = frame_for(s, v.width(), v.height())
-    let box = panel(mut v, p, p.inset, 16.0)
+    let compact = p.touch && s.insets.bottom >= 160.0
+    let box = if compact { panel(mut v, p, 12.0, 8.0) } else { panel(mut v, p, p.inset, 16.0) }
     v.col("profile", box) { mut v =>
         let prompt = tr(s, "Display name", "Имя")
         v.col("name", ui.Box { gap: 8.0, max_w: 448.0 }) { mut v =>
-            heading(mut v, "title", prompt, p)
+            if !compact { heading(mut v, "title", prompt, p) }
             entry(mut v, s, p, "display", prompt)
             let error = !s.friends.failure.is_empty()
-            let guidance = tr(s, "Friends see this name on invites and in the ranking.",
-                "Это имя будет видно друзьям в приглашениях и рейтинге.")
+            let guidance = if compact {
+                if s.friends.sharing { tr(s, "Streak shared with friends", "Серия видна друзьям") }
+                else { tr(s, "Streak stays private", "Серия скрыта") }
+            } else { tr(s, "Friends see this name on invites and in the ranking.",
+                "Это имя будет видно друзьям в приглашениях и рейтинге.") }
             let message = if error { s.friends.failure.clone() }
                 else if s.friends.id != 0 { tr(s, "Saving profile…", "Сохранение профиля…") }
                 else { guidance.clone() }
@@ -88,34 +101,70 @@ fn profile_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                     "Для публикации подключите Anki. Пока можно сохранить закрытый профиль."), .Note, p.warm)
             }
             let privacy = tr(s, "Sharing sends your streak length and the time it was checked. Your cards aren’t sent.",
-                "Сервису передаются длина серии и время проверки. Сами карты не отправляются.")
+                "Сервис получает длину серии и время проверки. Карточки не отправляются.")
             copy(mut v, p, "privacy", privacy, .Note, p.muted)
         }
         if !form_footer(s, p, frame) { form_actions(mut v, s, p, width - p.inset * 2.0) }
     }
 }
 
+priv fn confirm_invite(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let name = s.friends.preview
+    let title = tr(s, "Add $name as a friend?", "Добавить $name в друзья?")
+    let short = tr(s, "Add $name?", "Добавить $name?")
+    let frame = frame_for(s, v.width(), v.height())
+    let compact = width < 360.0 * p.scale || frame.height < 400.0
+    let inset = if compact { 12.0f32 } else { p.inset }
+    let inner = width - inset * 2.0
+    let box = panel(mut v, p, inset, if compact { 8.0 } else { 16.0 })
+    v.col("confirmation", ui.Box { max_w: width, align: .Center, ..box }) { mut v =>
+        if body_height(s, p, frame) >= 436.0 * p.scale {
+            spot(mut v, s, p, .Invitation, if p.touch { 120.0 } else { 144.0 })
+        }
+        let role = if compact { TypeRole.Label } else { TypeRole.Headline }
+        let prompt = if v.measure_text(title, type_style(p, role)) <= inner { title.clone() } else { short }
+        copy(mut v, p, "request", prompt, role, p.text, .Center)
+        v.describe_heading()
+        v.describe_label(title)
+        v.describe_live_polite()
+        v.request_a11y_focus(s.pane)
+        if s.friends.board is .Some(board) && board.me is .Some(me) {
+            let info = if me.sharing {
+                if compact { tr(s, "They’ll see your streak.", "Серия будет видна.") }
+                else { tr(s, "This friend will see your shared streak.", "Друг увидит вашу серию занятий.") }
+            } else { tr(s, "Your streak stays private.", "Серия останется скрытой.") }
+            copy(mut v, p, "visibility", info, .Note, p.muted, .Center)
+        }
+        social_status(mut v, s, p)
+        // Keep consent with the sender and privacy notice, even when a
+        // long name makes the whole group taller than the viewport.
+        form_actions(mut v, s, p, inner)
+    }
+    v.row("alternate", ui.Box { justify: .Center }) { mut v =>
+        press(mut v, p, "edit", tr(s, "Edit invite code", "Изменить код"), .Social(.EditInvite), .Quiet,
+            .Some(.Link), .Hug, s.friends.id == 0)
+    }
+}
+
 priv fn receive_invite(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let fixed = form_footer(s, p, frame_for(s, v.width(), v.height()))
-    let box = panel(mut v, p)
+    let box = if fixed { panel(mut v, p, 12.0, 8.0) } else { panel(mut v, p) }
     v.col("receive", ui.Box { max_w: width, ..box }) { mut v =>
-        if !fixed { heading(mut v, "title", tr(s, "Have an invite?", "Вас пригласили?"), p) }
+        if !fixed && !s.friends.receiving { heading(mut v, "title", tr(s, "Have an invite?", "Вас пригласили?"), p) }
         entry(mut v, s, p, "link", tr(s, "Invite code or link", "Код или ссылка"))
-        if s.friends.receiving { social_status(mut v, s, p) }
-        if !s.friends.preview.is_empty() {
-            let name = s.friends.preview
-            let title = tr(s, "Add $name as a friend?", "Добавить $name в друзья?")
-            if v.measure_text(title, type_style(p, .Title)) > width - p.inset * 2.0 {
-                copy(mut v, p, "request", tr(s, "Add a friend?", "Добавить в друзья?"), .Title, p.text)
-                copy(mut v, p, "sender", name, .Label, p.text)
-            } else { copy(mut v, p, "request", title, .Title, p.text) }
+        if s.friends.receiving && !s.friends.failure.is_empty() {
+            copy(mut v, p, "error", s.friends.failure, .Note, p.danger)
             v.describe_live_polite()
-            if s.friends.board is .Some(board) && board.me is .Some(me) {
-                let info = if me.sharing {
-                    tr(s, "They’ll be able to see your shared streak.", "Вашу серию будет видно новому другу.")
-                } else { tr(s, "Your streak will stay private.", "Ваша серия останется скрытой.") }
-                copy(mut v, p, "visibility", info, .Note, p.muted)
-            }
+        } else if s.friends.receiving && s.friends.id != 0 {
+            social_status(mut v, s, p)
+        } else if !s.friends.account || profile_create(s) {
+            let note = if fixed && !s.friends.account {
+                tr(s, "Sign in next to see their name.", "После входа вы увидите имя друга.")
+            } else if !s.friends.account {
+                tr(s, "Sign in next to see who invited you. You decide whether to add them.",
+                    "После входа вы увидите имя и решите, добавлять ли друга.")
+            } else { tr(s, "Create a profile next to check this invite.", "Затем создайте профиль, чтобы проверить код.") }
+            copy(mut v, p, "next", note, .Note, p.muted)
         }
         if !fixed { form_actions(mut v, s, p, width - p.inset * 2.0) }
     }
@@ -129,7 +178,9 @@ priv fn send_invite(mut v: ui.View<Msg>, s: Model, p: Theme, wide: bool, width: 
         gradient: .Some(ui.Gradient { from: rgb(p.hero), to: rgb(p.surface), vertical: true })
     })
     v.col("send", ui.Box { style, pad: ui.Insets.all(p.inset), gap: 12.0 }) { mut v =>
-        if wide { spot(mut v, s, p, .Invitation, 104.0) }
+        if wide && frame_for(s, v.width(), v.height()).height >= 480.0 * p.scale {
+            spot(mut v, s, p, .Invitation, 104.0)
+        }
         heading(mut v, "title", tr(s, "Invite link", "Ссылка для друга"), p)
         let hint = if fresh {
             tr(s, "Each link works once and expires in 24 hours.", "Ссылка действует 24 часа. Ей можно воспользоваться один раз.")
@@ -163,6 +214,7 @@ priv fn send_invite(mut v: ui.View<Msg>, s: Model, p: Theme, wide: bool, width: 
 }
 
 fn invite_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    if !s.friends.preview.is_empty() { return confirm_invite(mut v, s, p, width) }
     let incoming = s.friends.receiving || !s.friends.preview.is_empty() || s.friends.op is .Preview
         || s.friends.op is .Recover || (!s.friends.failure.is_empty() && !s.editor.value.is_empty())
     let send = !incoming && s.insets.bottom < 160.0
@@ -298,7 +350,10 @@ fn social_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         if s.page is .Friends && s.friends.id == 0 { account_actions(mut v, s, p, width) }
         return
     }
-    if !s.friends.account { return sign_in(mut v, s, p, width) }
+    if !s.friends.account {
+        if s.page is .Invite && s.friends.receiving { return receive_invite(mut v, s, p, width) }
+        return sign_in(mut v, s, p, width)
+    }
     let inline = s.page is .Profile || (s.page is .Invite && s.friends.receiving)
     if !inline && !(s.friends.op is .Board && s.friends.board.is_some() && (s.page is .Friends || s.page is .Leaders)) {
         social_status(mut v, s, p)

@@ -236,6 +236,41 @@ test "Android accessibility can set and adjust only the active transparency slid
     assert s.prefs.transparency == 47
 }
 
+test "single-column desktop widget placement precedes inspection even at double text size" {
+    for language in ["ru", "en"] {
+        let s = preferences_phone()
+        s.platform = .Linux
+        s.prefs.language = language.clone()
+        s.insets = ui.Insets.zero()
+        s.font_scale = 2.0
+        let scene = ui.Scene.open<Msg>(512, 830.0, 635.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Widget))
+        for tall in [false, true] {
+            ui.dispatch(mut scene, mut s, .Set(.Tall(tall)))
+            for pinned in [false, true] {
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                assert s.prefs.pinned == pinned
+                let name = if pinned { tr(s, "Hide from desktop", "Скрыть с рабочего стола") }
+                    else { tr(s, "Show on desktop", "Показать на рабочем столе") }
+                let place = spoken_action(scene, name)
+                assert place == preference_control(scene, { msg => msg is .Pin })
+                let .Some(box) = scene.rect_of(place) else { return std.r#test.fail_msg("No placement action") }
+                assert box.y >= 0.0 && box.y + box.h <= 635.0 && box.x >= 0.0 && box.x + box.w <= 830.0
+                let inspect = spoken_action(scene, tr(s, "Inspect widget", "Увеличить виджет"))
+                let flip = preference_control(scene, { msg => msg is .Flip })
+                for action in [inspect, flip] {
+                    let .Some(button) = scene.rect_of(action) else { return std.r#test.fail_msg("Missing preview control") }
+                    assert box.y + box.h <= button.y
+                }
+                scene.input(mut s, .Activate { id: place })
+            }
+        }
+        assert !s.prefs.pinned
+    }
+}
+
 test "desktop widget placement actions follow visibility and preserve a saved lock" {
     let s = create(.Linux)
     let scene = ui.Scene.open<Msg>(512, 830.0, 635.0)
@@ -310,9 +345,11 @@ test "small Russian phones keep goal presets, Defaults and Save reachable above 
     assert !semantic_node(scene, "Все карты", .TextField).is_none()
     assert !semantic_node(scene, "Новые карты", .TextField).is_none()
     let .Some(nav) = scene.rect_of(tab) else { return std.r#test.fail_msg("No bottom navigation") }
-    for action in [reset, save] {
+    let .Some(primary) = scene.rect_of(save) else { return std.r#test.fail_msg("Missing Save") }
+    for action in [reset, spoken_action(scene, "Отмена"), save] {
         let .Some(button) = scene.rect_of(action) else { return std.r#test.fail_msg("Missing goal action") }
         assert button.y >= 28.0 && button.y + button.h + 8.0 <= nav.y && button.h >= 48.0
+        assert button.y == primary.y
     }
     scene.input(mut s, .Activate { id: reset })
     let _ = scene.step(s, mut window, ui.OutlineText {})
@@ -545,9 +582,14 @@ test "inspecting a widget pans its real content, restores cancelled drags and ne
         for zoom in [1u64, 2u64, 3u64] {
             let option = preference_control(scene, { msg => msg is .Inspect(view) && view.zoom == zoom })
             assert scene.a11y.node(option) is .Some(n) && n.role is .RadioButton
+            if zoom == 1 { assert option == semantic_node(scene, "Исходный размер, 100%", .RadioButton) }
             scene.input(mut s, .Activate { id: option })
             let _ = scene.step(s, mut window, ui.OutlineText {})
             assert s.inspection.zoom == zoom && s.inspection.origin.is_none()
+            let bounds = selected_bounds(s, candidates(s))
+            let unit = if platform is .Android { " dp" } else { "" }
+            let extent = "${bounds.width.to_i64()} × ${bounds.height.to_i64()}$unit · ${zoom * 100}%"
+            assert !semantic_node(scene, extent, .Label).is_none()
         }
         let last = 0.0f32
         for (name, blocked) in [("Сдвинуть влево", true), ("Сдвинуть вправо", false), ("Сдвинуть вверх", true), ("Сдвинуть вниз", false)] {
@@ -663,6 +705,8 @@ test "the keyboard keeps all three focused goal editors and actions visible thro
                 let reset = preference_control(scene, { msg => msg is .Defaults })
                 let .Some(first) = scene.rect_of(input) else { return std.r#test.fail_msg("Keyboard dropped the field") }
                 let .Some(button) = scene.rect_of(save) else { return std.r#test.fail_msg("No sticky Save") }
+                let .Some(secondary) = scene.rect_of(cancel) else { return std.r#test.fail_msg("No Cancel") }
+                let .Some(defaults) = scene.rect_of(reset) else { return std.r#test.fail_msg("No Reset") }
                 for text in ["", "0", "9999"] {
                     ui.dispatch(mut scene, mut s, .Text(text.clone()))
                     let _ = scene.step(s, mut window, ui.OutlineText {})
@@ -673,18 +717,44 @@ test "the keyboard keeps all three focused goal editors and actions visible thro
                     assert semantic_node(scene, spoken, .TextField) == input
                     let .Some(now) = scene.rect_of(input) else { return std.r#test.fail_msg("No focused editor") }
                     assert now.y == first.y && now.y >= 80.0 && now.y + now.h <= button.y
-                    let .Some(current) = scene.rect_of(save) else { return std.r#test.fail_msg("No Save") }
-                    assert current.x == button.x && current.y == button.y
+                    if text != "9999" {
+                        let helper = semantic_node(scene, reason, .Label)
+                        let .Some(error) = scene.rect_of(helper) else { return std.r#test.fail_msg("No inline error") }
+                        let mid = error.y + error.h * 0.5
+                        assert error.x + error.w <= now.x && mid >= now.y && mid <= now.y + now.h
+                    }
                     let .Some(node) = scene.a11y.node(save) else { return std.r#test.fail_msg("No accessible Save") }
                     assert ((node.flags & ui.DISABLED) != 0) == (text != "9999")
-                    for id in [save, cancel, reset] {
+                    for (id, before) in [(save, button), (cancel, secondary), (reset, defaults)] {
                         let .Some(r) = scene.rect_of(id) else { return std.r#test.fail_msg("No action") }
+                        assert r.x == before.x && r.y == before.y && r.w == before.w && r.h == before.h
                         assert r.h >= 48.0 && r.y + r.h <= 366.0 && r.x >= 0.0 && r.x + r.w <= 320.0
                     }
                 }
                 scene.input(mut s, .Activate { id: save })
                 assert goal_value(targets(s.prefs), index) == "9999"
             }
+        }
+    }
+}
+
+test "phone validation stays next to the invalid field before the keyboard opens" {
+    for zoom in [1.0f32, 2.0f32] {
+        for index in 0..3u64 {
+            let s = preferences_phone()
+            s.font_scale = zoom
+            let scene = ui.Scene.open<Msg>(512, 320.0, 680.0)
+            let window = ui.Window.headless(.Dark)
+            scene.prefer(.Instant)
+            ui.dispatch(mut scene, mut s, .Go(.Settings))
+            ui.dispatch(mut scene, mut s, .Go(if index == 2 { .Interval } else { .Goals }))
+            ui.dispatch(mut scene, mut s, .GoalText(index, "0"))
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let input = scene.slab.v.fields[if index == 1 { 1u64 } else { 0u64 }].id
+            let helper = semantic_node(scene, "Введите число от 1 до 9999.", .Label)
+            let .Some(field) = scene.rect_of(input) else { return std.r#test.fail_msg("Missing target") }
+            let .Some(error) = scene.rect_of(helper) else { return std.r#test.fail_msg("Missing range") }
+            assert error.y - (field.y + field.h) <= 12.0 && field.y - (error.y + error.h) <= 12.0
         }
     }
 }

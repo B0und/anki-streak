@@ -8,7 +8,7 @@ fn date_label(s: Model, clock: streak.core.Clock, ago: u64) -> str {
 }
 
 fn review_label(s: Model, n: i64) -> str {
-    tr(s, if n == 1 { "1 card reviewed" } else { "$n cards reviewed" }, "$n ${cards_ru(n)}")
+    tr(s, if n == 1 { "1 card reviewed" } else { "$n cards reviewed" }, "$n ${study_cards_ru(n)}")
 }
 
 priv fn month_name(s: Model, month: i64) -> str {
@@ -242,10 +242,10 @@ priv fn calendar_grid(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sn
     }
 }
 
-priv fn heat_legend(mut v: ui.View<Msg>, s: Model, p: Theme, palette: [u32; 5]) {
+priv fn heat_legend(mut v: ui.View<Msg>, s: Model, p: Theme, palette: [u32; 5], compact: bool) {
     v.row("legend", ui.Box { align: .Center, gap: 4.0, w: .Hug }) { mut v =>
         if p.touch { v.decorative() }
-        copy(mut v, p, "less", tr(s, "Less", "Меньше"), .Note, p.muted, .Left, .Hug)
+        copy(mut v, p, "less", if compact { "0" } else { tr(s, "Less", "Меньше") }, .Note, p.muted, .Left, .Hug)
         for i in 0..5u64 {
             let style = surface(mut v, palette[i], 2.5)
             v.rect("step-$i", ui.Box { style, w: .Fixed(10.0), h: .Fixed(10.0) })
@@ -343,7 +343,7 @@ priv fn pin_inspector(s: Model, p: Theme, f: Frame) -> bool {
     let agent = if s.agent.phase is .Off || s.agent.phase is .Ended || s.agent.phase is .Ending { 0.0f32 }
         else { 24.0 + p.hit * p.scale }
     let available = f.height - f.header - toolbar - agent - if f.tabs { 68.0f32 } else { 0.0f32 }
-    let rows = std.num.min<f32>(520.0, f.width) < (p.hit + 8.0) * 3.0 + 40.0 + 208.0 * p.scale
+    let rows = std.num.min<f32>(520.0 * p.scale, f.width) < (p.hit + 8.0) * 3.0 + 40.0 + 208.0 * p.scale
     let need = 56.0 * p.scale + 24.0 + if rows { p.hit + 8.0 } else { 0.0f32 }
     available < 440.0 * p.scale && available >= need + p.hit * 2.0
 }
@@ -357,7 +357,7 @@ fn pinned_day(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
     let style = surface(mut v, p.surface)
     rule(mut v, p, "inspector-rule")
     v.col("day-inspector", ui.Box { style, pad: ui.Insets.xy(f.pad, 8.0), align: .Center }) { mut v =>
-        let width = std.num.min<f32>(f.width, 520.0)
+        let width = std.num.min<f32>(f.width, 520.0 * p.scale)
         v.col("controls", ui.Box { max_w: width }) { mut v =>
             inspect_day(mut v, s, p, a, limit, width, ago, true)
         }
@@ -389,15 +389,29 @@ priv fn chart_footer(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sna
         }
         return
     }
-    let spread = width >= (if russian(s) { 92.0f32 } else { 64.0f32 }) * p.scale + 90.0 + aside
-    adaptive(mut v, "legend-row", spread, ui.Box { align: .Center, gap: 8.0, min_h: p.hit }) { mut v =>
-        if spread && over is .Some(day) {
+    let today = tr(s, "Today", "Сегодня")
+    let empty = tr(s, "No reviews yet", "Повторений пока нет")
+    let note = type_style(p, .Note)
+    let key = v.measure_text(today, note) + 18.0
+    // Five 10-point swatches with six 4-point gaps. Keep the two keys
+    // beside the action on phones, splitting the keys over two lines first.
+    let steps = 74.0 + v.measure_text(tr(s, "More", "Больше"), note)
+    let narrow = if scale.studied == 0 { v.measure_text(empty, note) } else { steps + v.measure_text("0", note) }
+    let full = if scale.studied == 0 { narrow } else { steps + v.measure_text(tr(s, "Less", "Меньше"), note) }
+    let spread = width >= std.num.max<f32>(narrow, key) + 12.0 + aside
+    let available = if spread { width - 12.0 - aside } else { width }
+    let horizontal = available >= full + 12.0 + key
+    adaptive(mut v, "legend-row", spread, ui.Box { align: .Center, gap: 12.0, min_h: p.hit }) { mut v =>
+        if over is .Some(day) {
             day_details(mut v, s, p, a, day)
-        } else if scale.studied == 0 {
-            copy(mut v, p, "empty", tr(s, "No reviews yet", "Повторений пока нет"), .Note, p.muted)
         } else {
-            heat_legend(mut v, s, p, scale.palette)
-            if spread { v.space() }
+            adaptive(mut v, "keys", horizontal, ui.Box { gap: if horizontal { 12.0 } else { 4.0 },
+                align: if horizontal || !spread { .Center } else { .Start }, justify: if spread { .Start } else { .Center } }) { mut v =>
+                if scale.studied == 0 {
+                    copy(mut v, p, "empty", empty, .Note, p.muted, .Left, .Hug)
+                } else { heat_legend(mut v, s, p, scale.palette, available < full) }
+                day_key(mut v, p, "today", today, p.warm, false)
+            }
         }
         press(mut v, p, "explore", label, if p.touch { .Day(0) } else { .InspectDay(.Some(0), grid.id) }, .Secondary)
     }

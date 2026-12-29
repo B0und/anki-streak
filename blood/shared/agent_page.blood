@@ -54,8 +54,10 @@ priv fn agent_invitation(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         v.col("offer", ui.Box { gap: 12.0, max_w: 472.0 }) { mut v =>
             heading(mut v, "title", agent_status(s), p, .Headline)
             v.describe_live_polite()
-            copy(mut v, p, "purpose", tr(s, "Pair your MCP client to customize your widget. You’ll approve its request before it can make changes.",
-                "Подключите клиент MCP для настройки виджета. Прежде чем внести изменения, он запросит у вас доступ."), .Body, p.muted)
+            if !(s.agent.recent is .Conflict) {
+                copy(mut v, p, "purpose", tr(s, "Pair your MCP client to customize your widget. You’ll approve its request before it can make changes.",
+                    "Подключите клиент MCP для настройки виджета. Прежде чем внести изменения, он запросит у вас доступ."), .Body, p.muted)
+            }
             agent_recent(mut v, s, p)
             press(mut v, p, "enable", tr(s, "Enable agent mode", "Включить режим агента"), .Agent(.Connect), .Primary, .Some(.Sparkles))
         }

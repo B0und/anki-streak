@@ -157,7 +157,7 @@ priv fn setup_hint(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             "В настройках Android проверьте, есть ли у Anki Streak доступ к данным AnkiDroid.")
     } else if android {
         tr(s, "Anki Streak reads study counts without editing your cards. You can track your streak without signing in.",
-            "Anki Streak читает статистику и не меняет карты. Следить за серией можно без входа в аккаунт.")
+            "Anki Streak читает статистику и не меняет карточки. Следить за серией можно без входа в аккаунт.")
     } else {
         tr(s, "This connection reads study counts from Anki on this computer.",
             "Данные о занятиях загружаются из Anki на этом компьютере.")

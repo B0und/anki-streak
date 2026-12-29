@@ -148,7 +148,7 @@ fn studio_kind(path: str) -> std.sys.FileKind needs { std.sys.Fs } {
 }
 
 fn studio_io(r: streak.Request, png: [u8], config: str, tools: StudioTools = StudioTools {}) -> ResultBody
-    needs { std.sys.Process, std.sys.Fs, std.sys.Random }
+    needs { std.sys.Process, std.sys.Fs }
 {
     let id = r.id
     let invalid = ResultBody { id, error: "invalid" }

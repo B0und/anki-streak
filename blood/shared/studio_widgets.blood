@@ -38,7 +38,7 @@ fn print_scenes(model: Model, p: Print) -> Vec<WidgetScene> {
         let name = design_source(model.prefs, b)
         let .Some(d) = resolve_design(model.prefs, b, name) else { return [] }
         let data = print_stats(p.figures, i == 0 && p.picture is .Moods)
-        scenes.push(scene_for(model, b, d, WidgetDisplay { figures: .Some(data) }))
+        scenes.push(scene_for(model, b, d, WidgetDisplay {}, .Some(data)))
     }
     move scenes
 }

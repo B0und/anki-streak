@@ -14,7 +14,9 @@ fn device_status(s: Model) -> str {
         .Preview => tr(s, "Review the widget", "Проверьте виджет")
         .Receiving | .Inspect => tr(s, "Receiving setup…", "Получаем настройки…")
         .Saving => tr(s, "Saving changes…", "Сохраняем изменения…")
-        .Sending => tr(s, "Sending setup…", "Отправляем настройки…")
+        .Sending => if s.device.proposed is .Some(setup) && setup.version == 2 {
+            tr(s, "Waiting for preview approval", "Ждём подтверждения макета")
+        } else { tr(s, "Sending setup…", "Отправляем настройки…") }
     }
 }
 
@@ -36,13 +38,13 @@ fn device_note(s: Model) -> str {
         .Lost => tr(s, "Connection lost. Check Wi-Fi and pair again with a new code.",
             "Связь потеряна. Проверьте Wi-Fi и подключитесь заново по новому коду.")
         .Expired => tr(s, "Session expired. Pair again to continue.", "Время сеанса истекло. Подключитесь заново.")
-        .Busy => tr(s, "Agent is still saving. Try again in a moment.", "Агент сохраняет изменения. Попробуйте ещё раз чуть позже.")
+        .Busy => tr(s, "A save is in progress. Try again in a moment.", "Изменения сохраняются. Попробуйте ещё раз чуть позже.")
         .Unsupported => tr(s, "Incompatible setup. Update both apps and try again.",
             "Несовместимые настройки. Обновите оба приложения и повторите попытку.")
         .Conflict => tr(s, "Both devices tried to send. Pick one to send from and try again.",
             "Оба устройства начали отправку. Повторите отправку только с одного из них.")
-        .Library => tr(s, "The theme libraries conflict or exceed the limit. Try sending only the active theme.",
-            "Темы несовместимы или превышен лимит. Попробуйте отправить только текущую тему.")
+        .Library => tr(s, "Layouts or themes conflict or exceed the limit. Check your library or send fewer themes.",
+            "Макеты или темы несовместимы или превышен лимит. Проверьте библиотеку или отправьте меньше тем.")
         .Changed => if s.device.phase is .Review {
             tr(s, "This device has new edits. Check them before applying.", "Здесь есть новые правки. Сверьте их перед заменой.")
         } else { tr(s, "Settings changed during sync. Send the latest version again.",
@@ -68,8 +70,8 @@ fn device_note(s: Model) -> str {
         .Received => tr(s, "Settings saved on this device.", "Настройки сохранены на этом устройстве.")
         .TooLarge => tr(s, "A transfer can include up to 32 themes and 16 MiB. Try sending only the active theme.",
             "За раз можно передать до 32 тем и 16 МиБ данных. Попробуйте отправить только текущую тему.")
-        .MediaFailed => tr(s, "A portrait is missing or damaged. Check both images and pair again.",
-            "Портрет отсутствует или повреждён. Проверьте оба изображения и подключитесь заново.")
+        .MediaFailed => tr(s, "Missing, damaged or oversized artwork or fonts. Check the original and pair again.",
+            "Рисунки или шрифты отсутствуют, повреждены или слишком велики. Проверьте оригинал и подключитесь заново.")
     }
 }
 
@@ -112,9 +114,12 @@ fn device_summary(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
         }
         let line = surface(mut v, p.line)
         v.rect("rule", ui.Box { style: line, h: .Fixed(1.0) })
+        let automatic = s.prefs.library.sizes.is_empty() && s.prefs.library.fallback.is_empty()
         v.row("layouts", ui.Box { gap: 12.0 }) { mut v =>
-            summary_layout(mut v, p, "compact", tr(s, "Compact", "Компактный"), setup_layout(s, s.prefs.compactLayout))
-            summary_layout(mut v, p, "tall", tr(s, "Tall", "Высокий"), setup_layout(s, s.prefs.tallLayout))
+            let compact = if automatic { tr(s, "Compact", "Компактный") } else { tr(s, "Auto compact", "Авто · малый") }
+            let tall = if automatic { tr(s, "Tall", "Высокий") } else { tr(s, "Auto tall", "Авто · высокий") }
+            summary_layout(mut v, p, "compact", compact, setup_layout(s, s.prefs.compactLayout))
+            summary_layout(mut v, p, "tall", tall, setup_layout(s, s.prefs.tallLayout))
         }
         if active_library(s.prefs.library) is .Some(lib) { label(mut v, "layouts-summary", layout_summary(s, lib), p.text, 14.0, true) }
         label(mut v, "settings", tr(s, "Includes appearance, transparency, goals and celebrations.",
@@ -291,7 +296,9 @@ fn device_review(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     if !b.custom.is_empty() {
         let images = b.custom.len() * 2
         let kb = (device_bytes(b, s.device.manifest.len()) + 999) / 1000
-        let library = tr(s, "New themes · $adding     Images · $images     $kb KB", "Новых тем · $adding     Изображений · $images     $kb КБ")
+        let library = if b.version == 2 {
+            tr(s, "New themes · $adding    Portraits · $images", "Новых тем · $adding    Портретов · $images")
+        } else { tr(s, "New themes · $adding     Images · $images     $kb KB", "Новых тем · $adding     Изображений · $images     $kb КБ") }
         label(mut v, "files", library, p.muted, 14.0)
         label(mut v, "details", tr(s, "Both poses transfer after you approve. Your own themes stay in the library.",
             "Оба портрета загрузятся после подтверждения. Ваши темы останутся в библиотеке."), p.text, 14.0)
@@ -315,9 +322,12 @@ fn device_review(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
         let value = if current == next { tr(s, "$next (different theme)", "$next (другая тема)") } else { next.clone() }
         change_row(mut v, p, "theme", tr(s, "Character", "Персонаж"), Comparison { before: current, after: value }, wide)
     }
-    change_row(mut v, p, "compact", tr(s, "Compact", "Компактный"),
+    let auto = a.library.is_some() || b.library.is_some()
+    let compact = if auto { tr(s, "Auto compact", "Авто · малый") } else { tr(s, "Compact", "Компактный") }
+    let tall = if auto { tr(s, "Auto tall", "Авто · высокий") } else { tr(s, "Tall", "Высокий") }
+    change_row(mut v, p, "compact", compact,
         Comparison { before: setup_layout(s, a.compactLayout), after: setup_layout(s, b.compactLayout) }, wide)
-    change_row(mut v, p, "tall", tr(s, "Tall", "Высокий"),
+    change_row(mut v, p, "tall", tall,
         Comparison { before: setup_layout(s, a.tallLayout), after: setup_layout(s, b.tallLayout) }, wide)
     change_row(mut v, p, "alpha", tr(s, "Transparency", "Прозрачность"),
         Comparison { before: "${a.transparency}%", after: "${b.transparency}%" }, wide)
@@ -361,7 +371,7 @@ fn device_connected(mut v: ui.View<Msg>, s: Model, p: Colors) {
             label(mut v, "how", tr(s, "Send from either device. Review the changes on the receiving device before you save.",
                 "Отправьте настройки с любого устройства. На втором вы сможете проверить изменения перед сохранением."), p.text)
         }
-        let active = if builtin(s.prefs.character) { 0u64 } else { 1u64 }
+        let active = export_style(s.prefs).custom.len()
         if s.prefs.custom.len() > active {
             toggle(mut v, p, "others", tr(s, "Include other custom themes", "Включить остальные свои темы"),
                 s.device.other_themes, .Device(.OtherThemes))

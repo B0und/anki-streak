@@ -389,3 +389,93 @@ test "both maximum-size poses fit the native reply and confirmation envelopes" {
     assert req.digest == document_digest(raw.view_of()) && !m.requests[0].body.contains("ANKISTYLE")
     assert raw.len() == DESIGN_LIMIT && m.requests[0].body.len() < 8192
 }
+
+priv fn choose_document(mut s: Model, raw: [u8]) {
+    app_step(mut s, .Studio(.Designs))
+    app_step(mut s, .Studio(.OpenDesign))
+    let _ = take_requests(mut s)
+    let id = s.studio.id
+    host_response(mut s, id, "document")
+    supply_bytes(mut s, IncomingBytes { id, file: true }, raw)
+}
+
+test "file review cannot save a stale ticket, a different size or anything before durable confirmation" {
+    let raw = provide { std.sys.MemFs } {
+        portable_store("/a")?
+        let p = portable_settings()
+        p.library.fallback = ""
+        export_document(p, "/a", linux_kind) ?? []
+    }
+    assert !raw.is_empty()
+    for platform in [Platform.Android, .Linux] {
+        let s = sharing(platform)
+        let before = std.json.encode(s.prefs)
+        choose_document(mut s, raw.view_of())
+        assert s.studio.page is .Import && !session(s).contains("Layout 1")
+        let ticket = transfer_ticket(s)
+        accept_import(mut s)
+        assert s.requests.is_empty()
+        app_step(mut s, .Studio(.Next(ticket)))
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        let alternate = transfer_ticket(s)
+        app_step(mut s, .Studio(.Apply(ticket)))
+        app_step(mut s, .Studio(.Adapt(alternate)))
+        assert transfer_ticket(s) != alternate
+        accept_import(mut s)
+        assert s.requests.is_empty()
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        let adapt = transfer_ticket(s)
+        app_step(mut s, .Studio(.Adapt(adapt)))
+        assert transfer_ticket(s) != adapt
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        let current = transfer_ticket(s)
+        app_step(mut s, .Studio(.Next(current)))
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        accept_import(mut s)
+        let jobs = take_requests(mut s)
+        assert jobs.len() == 1 && jobs[0].op == "saveImport"
+        let commit = std.json.decode<StyleCommit>(jobs[0].body)?
+        assert commit.digest == document_digest(raw.view_of()) && !jobs[0].body.contains("ANKISTYLE")
+        let after = load_prefs("", commit.settings)
+        assert after.library.sizes.len() == 2 && after.library.fallback.is_empty()
+        assert after.reviewTarget == 433 && after.newTarget == 51 && after.profile == "PRIVATE_PROFILE"
+        assert std.json.encode(s.prefs) == before
+        host_response(mut s, jobs[0].id, "", 500)
+        assert s.storage_error && s.studio.incoming.is_none() && std.json.encode(s.prefs) == before
+        choose_document(mut s, raw.view_of())
+        app_step(mut s, .Studio(.Apply(current)))
+        assert s.requests.is_empty()
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        s.prefs.transparency = 26
+        accept_import(mut s)
+        assert s.requests.len() == 1 && s.requests[0].op == "dropDocument"
+        assert s.prefs.transparency == 26 && s.prefs.library.sizes.is_empty()
+    }
+}
+
+test "active layouts cannot leak a stock remix code and expire a previous personal post when assignments change" {
+    let s = sharing(.Linux)
+    s.prefs.library = portable_settings().library.clone()
+    s.prefs.custom = [portable_theme()]
+    sync_portraits(mut s)
+    app_step(mut s, .Studio(.Designs))
+    app_step(mut s, .Studio(.CopyCode))
+    assert s.requests.is_empty() && remix_code(studio_frame(s)).is_empty()
+    app_step(mut s, .Studio(.SaveDesign))
+    let jobs = take_requests(mut s)
+    let req = std.json.decode<StudioRequest>(jobs[0].body)?
+    let projected = std.json.decode<Prefs>(req.style)?
+    assert !req.style.contains("PRIVATE_PROFILE") && !req.style.contains("PRIVATE_HISTORY") && !req.style.contains("Private layout 2")
+    assert projected.library.saved.len() == 2 && projected.custom.len() == 1
+    host_response(mut s, jobs[0].id)
+    app_step(mut s, .Studio(.Images))
+    app_step(mut s, .Studio(.Personal))
+    app_step(mut s, .Studio(.Review))
+    app_step(mut s, .Studio(.Remix))
+    assert studio_frame(s).personal && !s.studio.remix && !caption(s, studio_frame(s)).contains("AS1-")
+    s.prefs.library.fallback = ""
+    app_step(mut s, .Host(r#"{"event":"tick"}"#))
+    assert !studio_frame(s).personal && s.studio.page is .Images
+    app_step(mut s, .Studio(.PostX))
+    assert s.requests.is_empty()
+}

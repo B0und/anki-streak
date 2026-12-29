@@ -4,7 +4,7 @@ namespace streak
 pub enum StudioMsg {
     Images, Designs, Choose(Picture), Size(Format), Duration(i64), Personal, Link, Remix, Alt(bool), Review,
     CopyImage, SaveImage, PostX, SendImage, CopyText, CopyCode, CheckCode, SaveDesign, SendDesign,
-    OpenDesign, Next(u64), Apply(u64), Cancel
+    OpenDesign, Next(u64), Adapt(u64), Apply(u64), Cancel
 }
 
 @derive(Copy, Eq)
@@ -36,6 +36,9 @@ fn studio_clear(mut s: Model) {
     // even if the user switches tabs. Discard all unconfirmed work.
     if s.studio.operation == "saving" { return }
     if s.studio.document != 0 { emit(mut s, "dropDocument", "${s.studio.document}") }
+    else if s.studio.operation == "openDesign" || s.studio.operation == "reading" {
+        emit(mut s, "dropDocument", "${s.studio.id}")
+    }
     s.studio = Studio {}
     sync_portraits(mut s)
 }
@@ -133,11 +136,17 @@ fn studio_do_image(mut s: Model, action: str) {
 
 fn studio_action(mut s: Model, msg: StudioMsg) {
     if !(s.page is .Studio) || s.platform is .Web || s.widget_only || s.background || s.studio.id != 0 { return }
+    // The host can report a new scale or allocation between the last draw
+    // and this click. Do not send an expired draft to the platform.
+    let had_reference = s.studio.reference.is_some()
+    studio_expire(mut s)
+    if had_reference && s.studio.reference.is_none() { return }
     dismiss(mut s)
     let page = s.studio.page
     if page is .Import {
         if msg is .Cancel { let _ = studio_back(mut s) }
-        if msg is .Next(id) && s.studio.incoming is .Some(pending) && id == pending.ticket {
+        if msg is .Adapt(id) { return copy_choice(mut s, id, true) }
+        if msg is .Next(id) && s.studio.incoming is .Some(pending) && pending.extra.is_none() && id == pending.ticket {
             s.serial += 1
             next_preview(mut s.studio.incoming, s.serial)
         }

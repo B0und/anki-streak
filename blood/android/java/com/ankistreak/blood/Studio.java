@@ -32,7 +32,7 @@ final class Studio {
     volatile boolean resumed;
 
     private record Pending(long id, byte[] output, Account.Reply reply) {}
-    private long review;
+    private long review, dropped;
     private byte[] document;
 
     private static native int limit();
@@ -40,14 +40,17 @@ final class Studio {
     private static native byte[] exportDesign(byte[] root, byte[] style);
     private static native long installDesign(byte[] root, byte[] file, byte[] digest);
 
-    private synchronized void retain(long id, byte[] bytes) {
+    private synchronized boolean retain(long id, byte[] bytes) {
+        if (id <= dropped || id < review) return false;
         review = id;
         document = bytes;
+        return true;
     }
 
     synchronized byte[] peek(long id) { return review == id ? document : null; }
 
     synchronized void drop(long id) {
+        dropped = Math.max(dropped, id);
         if (review == id) { review = 0; document = null; }
     }
 
@@ -194,8 +197,8 @@ final class Studio {
                     raw = StudioFiles.read(stream, limit());
                 }
                 if (!valid(raw)) throw new IllegalArgumentException();
-                retain(job.id, raw);
-                job.reply.send(200, "document", "");
+                if (retain(job.id, raw)) job.reply.send(200, "document", "");
+                else job.reply.send(0, "", "cancelled");
             } else {
                 try (OutputStream stream = resolver.openOutputStream(uri, "wt")) {
                     if (stream == null) throw new IOException();

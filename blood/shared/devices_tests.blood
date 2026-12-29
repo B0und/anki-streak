@@ -559,3 +559,106 @@ test "applying private settings does not read Anki, report progress or touch ano
     assert b.requests.len() == 1 && b.requests[0].op == "deviceSend"
     assert !b.prefs.automatic && b.prefs.sharedProfile == "phone-only" && b.prefs.reviewTarget == 44
 }
+
+priv fn staged_offer(mut a: Model, mut b: Model) -> Vec<u8>
+    needs { std.r#test.Asserts, std.sys.Fs } fails { std.sys.IoError, std.NotFound }
+{
+    a.prefs = portable_settings()
+    a.prefs.library.fallback = ""
+    a.device.other_themes = false
+    offer(mut a, mut b)
+    let old = b.device.review
+    app_step(mut b, .Device(.KeepGoals))
+    accept(mut b, mut a)
+    let req = outgoing(mut a, "deviceFiles")
+    portable_store("/a")?
+    let .Some(raw) = device_frame("/a", req.body, linux_kind) else { fail NotFound {} }
+    from_link(mut b, "data")
+    let .Some(source) = pending_bytes(b) else { fail NotFound {} }
+    supply_bytes(mut b, IncomingBytes { id: source.id + 1, file: false }, raw.view_of())
+    assert b.device.phase is .Inspect && b.requests.is_empty()
+    supply_bytes(mut b, source, raw.view_of())
+    assert b.device.phase is .Preview && b.device.review != old && b.requests.is_empty()
+    app_step(mut b, .Device(.Apply(old)))
+    let new_id = b.device.review
+    app_step(mut b, .Device(.Apply(new_id)))
+    assert b.requests.is_empty() && b.prefs.library.saved.is_empty()
+    move raw
+}
+
+test "an exact-only offer can add one local pin after a second visible review without remapping any other size" {
+    let (a, b) = paired()
+    let target = WidgetBounds { id: 11, width: 332, height: 141, density: 2750, budget: 255_555 }
+    b.widgets = [target]
+    b.prefs.profile = "phone-only"
+    b.prefs.reviewTarget = 715
+    let before = std.json.encode(b.prefs)
+    let raw = provide { std.sys.MemFs } { staged_offer(mut a, mut b)? }
+    let one = transfer_ticket(b)
+    provide { std.sys.SystemFs } { assert mount_transfer(mut b) }
+    app_step(mut b, .Device(.Next(one)))
+    let preview = transfer_ticket(b)
+    assert preview != one
+    app_step(mut b, .Device(.Apply(preview)))
+    assert b.requests.is_empty()
+    provide { std.sys.SystemFs } { assert mount_transfer(mut b) }
+    assert b.designer.visuals[0].bounds == .Some(WidgetBounds { width: 350, height: 212 })
+    app_step(mut b, .Device(.Adapt(preview)))
+    let copy = transfer_ticket(b)
+    assert copy != preview
+    app_step(mut b, .Device(.Apply(preview)))
+    app_step(mut b, .Device(.Apply(copy)))
+    assert b.requests.is_empty()
+    provide { std.sys.SystemFs } { assert mount_transfer(mut b) }
+    assert b.designer.visuals[0].bounds == .Some(target)
+    b.widgets[0].budget = 115_000
+    app_step(mut b, .Device(.Apply(copy)))
+    assert b.requests.is_empty()
+    b.widgets[0] = target
+    app_step(mut b, .Device(.Apply(copy)))
+    let save = outgoing(mut b, "saveDevice")
+    let commit = std.json.decode<DeviceCommit>(save.body)?
+    assert commit.digest == document_digest(raw.view_of()) && std.json.encode(b.prefs) == before
+    let next = load_prefs("", commit.settings)
+    let source = a.prefs.library.exact(350, 212)
+    assert next.library.sizes.len() == 3 && next.library.fallback.is_empty()
+    assert next.library.exact(350, 212) == source && next.library.exact(332, 141) == source
+    assert next.library.exact(280, 94) == "studyPulse" && next.reviewTarget == 715 && next.profile == "phone-only"
+    host_response(mut b, save.id)
+    wire(mut b, mut a)
+    assert a.device.note is .Sent && b.device.note is .Received
+    assert b.widgets == [target] && b.prefs.library == next.library && a.prefs.library.sizes.len() == 2
+}
+
+test "decline, new local changes, pause and missing frames never commit a prepared v2 transfer" {
+    for attempt in 0..4 {
+        let (a, b) = paired()
+        let _ = provide { std.sys.MemFs } { staged_offer(mut a, mut b)? }
+        let ticket = transfer_ticket(b)
+        provide { std.sys.SystemFs } { assert mount_transfer(mut b) }
+        match attempt {
+            0 => app_step(mut b, .Device(.Decline(ticket)))
+            1 => {
+                b.prefs.library.saved.push(a.prefs.library.saved[2].clone())
+                app_step(mut b, .Device(.Apply(ticket)))
+            }
+            2 => app_step(mut b, .Host(r#"{"event":"pause"}"#))
+            _ => {
+                b.designer.visuals[0].missing = true
+                app_step(mut b, .Device(.Apply(ticket)))
+                assert b.requests.is_empty()
+                app_step(mut b, .Device(.Stop))
+            }
+        }
+        let dropped = false
+        for req in take_requests(mut b) {
+            if req.op == "deviceSend" { from_link(mut a, "frame", req.body) }
+            else { assert req.op == "deviceDrop" || req.op == "deviceStop"; dropped = true }
+        }
+        assert dropped && b.device.incoming.is_none() && b.prefs.library.sizes.is_empty()
+        if attempt == 0 { assert a.device.note is .Declined }
+        if attempt == 1 { assert a.device.note is .Changed && b.prefs.library.saved.len() == 1 }
+        app_step(mut b, .Device(.Apply(ticket)))
+        assert b.requests.is_empty()
+    }
+}

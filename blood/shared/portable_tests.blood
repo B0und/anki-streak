@@ -110,3 +110,142 @@ test "portable file strips unselected data, names and identifiers, installs and 
         assert export_document(Prefs {}, "/target", linux_kind) == .Some(std.bytes.of_str("ANKISTYLE1000000000000000000000000D19F934F"))
     }
 }
+
+priv fn sealed(data: [u8]) -> Vec<u8> {
+    let bytes = std.bytes.Bytes.with_capacity(data.len() + 4)
+    bytes.push_bytes(data)
+    bytes.push_u32_le(std.hash.crc32(data))
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+priv fn replace_header(raw: [u8], start: u64, header: str) -> Vec<u8> {
+    let data = std.bytes.Bytes.new()
+    data.push_str(STYLE_PREFIX)
+    data.push_u32_le(header.len().to_u32())
+    data.push_str(header)
+    data.push_bytes(raw[start..(raw.len() - 4)])
+    sealed(data.view_of())
+}
+
+test "file and peer reject bad checksums, malformed masks, hidden bytes and extensions even under a new checksum" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        portable_store("/a")?
+        std.sys.Fs.create_dir("/b")?
+        let prefs = portable_settings()
+        let manifest = std.json.encode(device_setup(prefs))
+        let .Some(file) = export_document(prefs, "/a", linux_kind) else { fail NotFound {} }
+        let .Some(packet) = device_frame("/a", manifest, linux_kind) else { fail NotFound {} }
+        for kind in [0u64, 1u64] {
+            let from_file = kind == 0
+            let raw = if from_file { file.view_of() } else { packet.view_of() }
+            let start = if from_file { 14 + std.bytes.load_u32_le(raw, 10).to_u64() } else { 5 + manifest.len() }
+            let end = raw.len() - 4
+            let photo = start + 24
+            let face = photo + 4 + 16
+            assert face + 4 + portable_face().len() == end
+            for cut in [0u64, 1, 4, 10, 14, start - 1, start, photo, photo + 1, face, face + 4, end - 1, end, end + 3] {
+                assert !valid_document(raw[0..cut])
+                assert receive_device_frame("/b", manifest, raw[0..cut], linux_kind, || -> bool { true }).is_none()
+            }
+            for at in [0u64, start, start + 12, photo, photo + 4, face, face + 4, face + 9, end - 1] {
+                let bytes = raw[0..end].to_vec()
+                bytes[at] = bytes[at] ^ 255u8
+                let corrupted = sealed(bytes.view_of())
+                assert !valid_document(corrupted.view_of())
+                assert receive_device_frame("/b", manifest, corrupted.view_of(), linux_kind, || -> bool { true }).is_none()
+            }
+            let extra = raw[0..end].to_vec()
+            extra.push(0)
+            let extended = sealed(extra.view_of())
+            assert !valid_document(extended.view_of())
+            assert receive_device_frame("/b", manifest, extended.view_of(), linux_kind, || -> bool { true }).is_none()
+            let bad = raw.to_vec()
+            bad[end] = bad[end] ^ 1u8
+            assert !valid_document(bad.view_of())
+            assert receive_device_frame("/b", manifest, bad.view_of(), linux_kind, || -> bool { true }).is_none()
+            if from_file {
+                let text = std.text.from_utf8_slice(raw[14..start])?
+                for header in [text.replace("Layout 1", "PRIVATE_NAME"), text.replace("Artwork 1", "Alice"),
+                    text.replace("layer1", "Hidden"), text.replace("\"compact\":", "\"stats\":123,\"compact\":"),
+                    text.replace("\"compact\":", "\"compact\":\"focus\",\"compact\":"),
+                    text.replace("font-", ".././"), text.replace("image-", "https:"), text.replace("today", "script"),
+                    text.replace("\"version\":1", "\"version\":2"), "[]", "{\"deep\":[[[[[[[42]]]]]]]}"] {
+                    assert header != text && !valid_document(replace_header(raw, start, header).view_of())
+                }
+                let hidden = raw[0..end].to_vec()
+                hidden[photo + 4 + 12] = 9
+                assert !valid_document(sealed(hidden.view_of()).view_of())
+            }
+        }
+        let wrong = manifest.replace("Private layout 0", "Private layout X")
+        assert receive_device_frame("/b", wrong, packet.view_of(), linux_kind, || -> bool { true }).is_none()
+        assert std.sys.Fs.list("/b")?.is_empty()
+    }
+}
+
+test "strict assignments reject orphan layouts, unsupported versions, mismatched IDs, missing characters and overflow" {
+    let prefs = portable_settings()
+    let wire = std.json.encode(device_setup(prefs))
+    for bad in [wire.replace("\"version\":2", "\"version\":1"), wire.replace("\"version\":2", "\"version\":3"),
+        wire.replace("\"version\":2", "\"version\":2,\"account\":\"x\""), wire.replace("\"saved\":", "\"saved\":[],\"saved\":"),
+        wire.replace("Private layout 1", "Private layout X"), wire.replace("image-LOCAL", "file:/LOCAL"), wire.replace("font-LOCAL", "http:LOCAL"),
+        wire.replace("\"width\":280", "\"width\":0"), wire.replace("\"height\":94", "\"height\":90000")] {
+        assert bad != wire && parse_device_setup(bad).is_none()
+    }
+    let missing = device_setup(prefs)
+    missing.custom.clear()
+    assert parse_device_setup(std.json.encode(missing)).is_none()
+    let orphan = device_setup(prefs)
+    orphan.library = .Some(prefs.library.clone())
+    assert parse_device_setup(std.json.encode(orphan)).is_none()
+    let double = prefs.library.clone()
+    double.sizes.push(double.sizes[0].clone())
+    assert parse_device_setup(std.json.encode(device_setup(Prefs { library: double, ..prefs.clone() }))).is_none()
+    let empty = device_setup(Prefs {})
+    empty.version = 2
+    assert parse_device_setup(std.json.encode(empty)).is_none()
+    assert !valid_document(Vec.filled<u8>(DOCUMENT_LIMIT + 1, 0).view_of())
+    assert parse_device_setup("x".repeat(STYLE_MANIFEST_BYTES + 1)).is_none()
+    let local = Prefs {}
+    for i in 0..MAX_DESIGNS {
+        let design = prefs.library.saved[0].design.clone()
+        design.name = "Mine $i"
+        local.library.saved.push(SavedDesign { id: design_id(design), design })
+    }
+    let before = std.json.encode(local)
+    assert !merge_device_setup(mut local, device_setup(prefs))
+    assert std.json.encode(local) == before
+}
+
+test "missing assets refuse export, collisions preserve private files, cancellation and rollback preserve prior installs" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let prefs = portable_settings()
+        let manifest = std.json.encode(device_setup(prefs))
+        portable_store("/a")?
+        let .Some(raw) = device_frame("/a", manifest, linux_kind) else { fail NotFound {} }
+        for key in [LAYER_ART, MASK_FONT] {
+            let source = "/a/widget-assets/$key"
+            let prior = std.sys.Fs.read(source)?
+            std.sys.Fs.remove(source)?
+            assert export_document(prefs, "/a", linux_kind).is_none() && device_frame("/a", manifest, linux_kind).is_none()
+            std.sys.Fs.write(source, [1,2,3])?
+            assert export_document(prefs, "/a", linux_kind).is_none() && device_frame("/a", manifest, linux_kind).is_none()
+            std.sys.Fs.write(source, prior)?
+        }
+        std.sys.Fs.make_dir_all("/b/widget-assets")?
+        std.sys.Fs.write("/b/widget-assets/$MASK_FONT", [1,2,3])?
+        assert receive_device_frame("/b", manifest, raw.view_of(), linux_kind, || -> bool { true }).is_none()
+        assert !std.sys.Fs.exists("/b/characters")? && !std.sys.Fs.exists("/b/widget-assets/$LAYER_ART")?
+        assert std.sys.Fs.read("/b/widget-assets/$MASK_FONT")? == [1,2,3]
+        std.sys.Fs.write("/b/widget-assets/$MASK_FONT", portable_face())?
+        assert receive_device_frame("/b", manifest, raw.view_of(), linux_kind, || -> bool {
+            !(std.sys.Fs.exists("/b/widget-assets/$LAYER_ART") ?? true)
+        }).is_none()
+        assert !std.sys.Fs.exists("/b/characters/$LAYER_POSE")? && !std.sys.Fs.exists("/b/widget-assets/$LAYER_ART")?
+        let .Some(files) = receive_device_frame("/b", manifest, raw.view_of(), linux_kind, || -> bool { true }) else { fail NotFound {} }
+        assert device_frame("/b", manifest, linux_kind) == .Some(raw.clone())
+        DeviceFiles.rollback(move files)
+        assert !std.sys.Fs.exists("/b/characters/$LAYER_POSE")? && !std.sys.Fs.exists("/b/widget-assets/$LAYER_ART")?
+        assert std.sys.Fs.read("/b/widget-assets/$MASK_FONT")? == portable_face()
+    }
+}

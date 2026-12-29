@@ -4,7 +4,7 @@
 namespace streak
 
 @derive(Copy, Eq)
-pub enum DeviceMsg { Start, Scan, Paste, Join, Copy, Confirm(u64), Send, OtherThemes, KeepGoals, Next(u64), Apply(u64), Decline(u64), Stop }
+pub enum DeviceMsg { Start, Scan, Paste, Join, Copy, Confirm(u64), Send, OtherThemes, KeepGoals, Next(u64), Adapt(u64), Apply(u64), Decline(u64), Stop }
 
 @derive(Copy, Eq)
 enum DevicePhase { Off, Opening, Invite, Check, Waiting, Ready, Offered, Review, Receiving, Inspect, Preview, Sending, Saving }
@@ -156,7 +156,8 @@ fn device_action(mut s: Model, action: DeviceMsg) {
             s.device.note = .None
         }
         .KeepGoals => if phase is .Review { s.device.keep_goals = !s.device.keep_goals }
-        .Next(review) => if phase is .Preview && s.device.incoming is .Some(p) && review == p.ticket {
+        .Adapt(review) => if phase is .Preview { copy_choice(mut s, review, false) }
+        .Next(review) => if phase is .Preview && s.device.incoming is .Some(p) && p.extra.is_none() && review == p.ticket {
             s.serial += 1
             s.device.review = s.serial
             next_preview(mut s.device.incoming, s.serial)
@@ -207,10 +208,16 @@ fn device_event(mut s: Model, op: str, body: str) {
 }
 
 fn agent_is_writing(s: Model) -> bool {
-    if s.studio.operation == "saving" || s.writing.is_some() || s.agent.write.is_some()
-        || s.agent.transfer is .Create || s.agent.transfer is .Saving || s.agent.transfer is .Asset { return true }
+    s.studio.operation == "saving" || s.writing.is_some() || s.agent.write.is_some()
+        || s.agent.transfer is .Create || s.agent.transfer is .Saving || s.agent.transfer is .Asset
+}
+
+// A staged Agent upload is owned by that session until an approved
+// layout references it. A receive may never depend on its future cleanup.
+fn staged_conflict(s: Model, incoming: DesignLibrary) -> bool {
     for key in s.agent.assets {
-        if !s.prefs.library.assets(key.starts_with("font-")).contains(key) { return true }
+        let font = key.starts_with("font-")
+        if incoming.assets(font).contains(key) && !s.prefs.library.assets(font).contains(key) { return true }
     }
     false
 }
@@ -289,6 +296,7 @@ fn accept_setup(mut s: Model) {
         return
     }
     s.device.phase = .Receiving
+    s.device.note = .None
     s.device.activity = s.clock.at
     tell_device(mut s, "accept")
 }
@@ -344,15 +352,24 @@ fn received_prefs(s: Model) -> Option<Prefs> {
     }
     let next = s.prefs.clone()
     if !merge_device_setup(mut next, setup) { return .None }
+    if s.device.incoming is .Some(pending) && pending.extra.is_some() { next.library = pending.prefs.library.clone() }
     .Some(move next)
 }
 
+fn receiving_current(s: Model) -> bool {
+    if s.device.local != setup_text(s) || agent_is_writing(s) || s.page is .Goals || s.page is .Interval { return false }
+    if s.device.proposed is .Some(p) && p.library is .Some(active) && staged_conflict(s, active) { return false }
+    true
+}
+
+fn reject_changed(mut s: Model) {
+    device_command(mut s, "deviceDrop")
+    tell_device(mut s, "changed")
+    device_ready(mut s, .Changed)
+}
+
 fn install_setup(mut s: Model) {
-    if s.device.local != setup_text(s) || agent_is_writing(s) || s.page is .Goals || s.page is .Interval {
-        device_command(mut s, "deviceDrop")
-        tell_device(mut s, "changed")
-        return device_ready(mut s, .Changed)
-    }
+    if !receiving_current(s) { return reject_changed(mut s) }
     let .Some(next) = received_prefs(s) else { return disconnect_device(mut s, .Library) }
     let digest = if s.device.incoming is .Some(preview) { preview.digest.clone() } else { "" }
     let commit = DeviceCommit { id: s.device.id, manifest: s.device.manifest.clone(), settings: std.json.encode(next), digest }

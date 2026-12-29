@@ -109,6 +109,7 @@ fn confirm_design(mut s: Model) {
         return discard_import(mut s, "changed")
     }
     let .Some(pending) = s.studio.incoming else { return }
+    if staged_conflict(s, pending.prefs.library) { return discard_import(mut s, "changed") }
     let next = s.prefs.clone()
     apply_style(mut next, pending.prefs)
     let id = s.studio.document

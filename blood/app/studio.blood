@@ -45,7 +45,7 @@ fn Desktop.studio_request(mut d: Desktop, r: streak.Request, studio: std.sync.Ch
 // Dialogs can remain open for a while. A dedicated queue keeps card reads,
 // native input and widget refresh independent from a pending file choice.
 fn studio_worker(jobs: std.sync.Channel<StudioJob>, results: std.sync.Channel<ResultBody>, dir: str, tools: StudioTools)
-    needs { std.sys.Process, std.sys.Fs, std.sys.Random }
+    needs { std.sys.Process, std.sys.Fs }
 {
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed {} => return }

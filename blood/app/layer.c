@@ -36,7 +36,7 @@ uint64_t streak_layer_capture(uint64_t opening) {
 // zwlr_layer_surface_v1 v1 requests. Blood leaves both axes stretched, so
 // its automatic size requests stay disabled after the initial configure.
 enum { SET_SIZE = 0, SET_ANCHOR = 1, SET_MARGIN = 3, TOP_LEFT = 1 | 4 };
-void streak_layer_place(int32_t x, int32_t y, uint32_t w, uint32_t h, uint64_t resize) {
+void streak_layer_place(int32_t x, int32_t y, uint32_t w, uint32_t h, uint64_t resize, uint64_t commit) {
     struct wl_proxy *role = widget.layer;
     uint32_t v = wl_proxy_get_version(role);
     if (resize) {
@@ -44,8 +44,7 @@ void streak_layer_place(int32_t x, int32_t y, uint32_t w, uint32_t h, uint64_t r
         wl_proxy_marshal_flags(role, SET_SIZE, NULL, v, 0, w, h);
     }
     wl_proxy_marshal_flags(role, SET_MARGIN, NULL, v, 0, y, 0, 0, x);
-    // Window.present commits a resize with its new buffer; a move needs no redraw.
-    if (!resize) wl_surface_commit(widget.surface);
+    if (commit) wl_surface_commit(widget.surface);
 }
 
 // Pointer motions queued before this acknowledgement still refer to the

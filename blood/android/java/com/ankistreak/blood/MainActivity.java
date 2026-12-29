@@ -117,18 +117,21 @@ public final class MainActivity extends Activity {
     private void primeSnapshot(byte[] existing) {
         if (initialEvent == null || initialEvent.length == 0) return;
         try {
-            JSONObject saved;
-            try {
-                saved = existing == null ? new JSONObject() : new JSONObject(new String(existing, StandardCharsets.UTF_8));
-            } catch (Exception ignored) {
-                saved = new JSONObject();
+            String raw = existing == null ? "{}" : new String(existing, StandardCharsets.UTF_8).trim();
+            if (!raw.startsWith("{") || !raw.endsWith("}")) raw = "{}";
+            byte[] primed;
+            // Preserve raw field digits exactly (u64 ids can exceed Java long).
+            if (raw.contains("\"initial\":")) {
+                primed = raw.getBytes(StandardCharsets.UTF_8);
+            } else {
+                String body = raw.substring(0, raw.length() - 1);
+                String separator = body.trim().equals("{") ? "" : ",";
+                String initial = JSONObject.quote(new String(initialEvent, StandardCharsets.UTF_8));
+                primed = (body + separator + "\"initial\":" + initial + "}").getBytes(StandardCharsets.UTF_8);
             }
-            if (!saved.has("session")) saved.put("session", "");
-            if (!saved.has("field")) saved.put("field", 0L);
-            saved.put("initial", new String(initialEvent, StandardCharsets.UTF_8));
             Field restored = BloodView.class.getDeclaredField("restored");
             restored.setAccessible(true);
-            restored.set(surface, saved.toString().getBytes(StandardCharsets.UTF_8));
+            restored.set(surface, primed);
         } catch (Exception failure) {
             Log.w("AnkiStreak", "Initial snapshot unavailable", failure);
         }

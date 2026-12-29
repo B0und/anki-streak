@@ -20,7 +20,7 @@ pub fn load(vm: u64, _reserved: u64) -> i32 needs { Android } {
 struct Saved {
     session: str
     field: u64
-    initial: str = ""
+    @std.Json(omit_empty: true) initial: str = ""
 }
 
 @derive(Copy)

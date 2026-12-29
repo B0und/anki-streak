@@ -77,10 +77,8 @@ final class Platform {
 
     byte[] primeEvent() {
         try {
-            JSONObject data = new JSONObject(new String(facts(true, false), StandardCharsets.UTF_8));
-            data.put("event", "start").put("background", false);
-            return bytes(data.toString());
-        } catch (JSONException | RuntimeException failure) {
+            return signal(bytes("start"), null);
+        } catch (RuntimeException failure) {
             Log.w("AnkiStreak", "Initial state unavailable", failure);
             return null;
         }
@@ -230,7 +228,7 @@ final class Platform {
                         }
                     }
                 }
-                if (reason != null && !delivered) {
+                if (reason != null && !delivered && attached == null) {
                     host = new Platform(context.getApplicationContext());
                     host.background(bytes(reason));
                 }

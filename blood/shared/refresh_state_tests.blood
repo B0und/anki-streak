@@ -460,6 +460,47 @@ test "profile change preserves cached display until the new profile read finishe
     assert s.prefs.profile == "Other" && s.activity is .Some(a) && a.today == 2
 }
 
+test "rollover during an in-flight read keeps urgency after that read fails" {
+    for platform in [Platform.Android, .Linux] {
+        let s = create(platform)
+        s.clock.at = MORNING - 1
+        app_step(mut s, .Refresh)
+        finish_read(mut s)
+        app_step(mut s, .Refresh)
+        let id = s.read.id
+        app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":$MORNING}}"))
+        assert s.last_attempt == -1 && s.activity is .Some(_)
+        app_step(mut s, .Host("{\"event\":\"reply\",\"id\":$id,\"error\":\"unavailable\"}"))
+        assert s.read.phase is .Idle && s.last_attempt == -1 && s.activity is .Some(_)
+        app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":$MORNING}}"))
+        assert s.status is .Reading && s.read.phase is .Decks && s.read.force
+    }
+}
+
+test "deck membership drift forces fresh history while cached display stays" {
+    for platform in [Platform.Android, .Linux] {
+        let s = create(platform)
+        s.clock.at = MORNING
+        s.prefs.excluded = ["7"]
+        app_step(mut s, .Refresh)
+        finish_read(mut s)
+        app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":${MORNING + 900_000}}}"))
+        assert s.read.phase is .Decks && !s.read.force && s.activity is .Some(_)
+        let id = s.read.id
+        if platform is .Android {
+            host_response(mut s, id, "[]")
+        } else {
+            host_response(mut s, id, multi_reply([std.json.encode("Main"), "{}"]))
+        }
+        assert s.read.force && s.activity is .Some(a) && a.today == 2
+        for _ in 0..8 {
+            if s.read.phase is .History { break }
+            advance_read(mut s)
+        }
+        assert s.read.phase is .History && !s.read.queries.is_empty()
+    }
+}
+
 test "home and sync recovery keep cached data visible when access is lost" {
     let app = create(.Android)
     app.clock.at = MORNING

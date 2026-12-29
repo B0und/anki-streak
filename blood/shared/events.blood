@@ -50,10 +50,10 @@ fn expire_activity(mut s: Model) {
     // urgency marker change so the next tick refreshes immediately.
     if s.read.phase is .Idle {
         s.status = .Offline
-        // Expiry can arrive on a non-study reply. Keep the next tick due
-        // until a new read records a valid (nonnegative) attempt time.
-        s.last_attempt = -1
     }
+    // Expiry can arrive on a non-study reply or mid-read. Keep the next tick
+    // due even if the in-flight read subsequently fails.
+    s.last_attempt = -1
 }
 
 /// Populate the first Android frame from persisted state before `start`

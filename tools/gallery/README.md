@@ -52,13 +52,19 @@ Enter on Language, then semantic focus and activation of Goals. A failed
 route saves its last frame as `*-smoke.png` and exits nonzero.
 `--bottom` sends a wheel event to the page body.
 `--tabs N` then sends N Tab presses before the screenshot.
+`--traverse` follows the screenshot with a complete forward and reverse
+keyboard cycle. Each enabled action in the semantic tree must have a named,
+visible focus stop that the pointer can reach. The checks include clipped
+lists and scroll to controls below the fold. Each row of `diagnostics.json`
+records its number of stops. A failed cycle names the affected frame.
 The `friends-long` and `leaders-long` cases use the 40-character name limit
 with spaces, Cyrillic, accents, and an unbroken identifier. The current
 app's `friends-manage` and `friends-account` cases activate controls by
 their accessible names. `friends-settings` opens Friends through Settings,
 while `friends-refresh` and `friends-clearing` capture in-flight requests.
 `widget-inspect` and `widget-inspect-tall` show the two zoomed widget
-previews. These seven cases are omitted from baseline comparisons.
+previews. `agent-approval-notice` starts with a pending achievement while
+the app asks for permission. Baseline comparisons omit these eight cases.
 
 ## Reading the results
 

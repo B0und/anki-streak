@@ -15,6 +15,7 @@ struct Capture {
     inset_bottom: u32 = 0
     bottom: bool = false
     tabs: u64 = 0
+    traverse: bool = false
 }
 
 @derive(std.Json)
@@ -59,6 +60,7 @@ struct Report {
     status: str
     scroll: f32 = 0.0
     max_scroll: f32 = 0.0
+    stops: u64 = 0
     nodes: Vec<Element> = []
     issues: Vec<Issue> = []
     runs: Vec<TextRun> = []
@@ -175,6 +177,57 @@ fn reveal(mut surface: streak.app.Surface, mut s: streak.Model, id: ui.Id) -> bo
     true
 }
 
+fn tab(mut surface: streak.app.Surface, mut s: streak.Model, reverse: bool = false) -> ui.Id needs { ui.WindowHost } {
+    let event = ui.engine.HostEvent {
+        kind: ui.engine.EV_KEY, mods: if reverse { 2u32 } else { 0u32 }
+        a: ui.engine.HOST_KEY_TAB, b: 0, t_ns: surface.scene.now_ns
+    }
+    if !surface.route(mut s, event) { return ui.Id.none() }
+    surface.frame(s)
+    surface.scene.focused()
+}
+
+// Use the full semantic tree as an independent count. Only visible controls
+// appear in Blood's hit list, so the hit list cannot expose skipped rows.
+fn traverse(mut surface: streak.app.Surface, mut s: streak.Model, mut report: Report) -> str needs { ui.WindowHost } {
+    let expected = 0u64
+    for node in report.nodes {
+        if (node.flags & ui.DISABLED) != 0u8 { continue }
+        if node.role == "Role.Button" || node.role == "Role.Switch" || node.role == "Role.RadioButton" ||
+            node.role == "Role.TextField" || !node.click.is_empty() { expected += 1 }
+    }
+    let order: Vec<ui.Id> = []
+    for i in 0..expected {
+        let id = tab(mut surface, mut s)
+        if id.is_none() || order.contains(id) { return "missing control at $i / $expected" }
+        let scene = surface.scene
+        let .Some(sem) = scene.a11y.node(id) else { return "hidden control at $i" }
+        if sem.label_len == 0 || !scene.focus_visible() { return "missing name or focus ring at $i" }
+        let .Some(box) = scene.rect_of(id) else { return "missing bounds at $i" }
+        let .Some(index) = scene.slab.v.decl.find(id) else { return "missing declaration at $i" }
+        let clip = scene.slab.shown.clip[index.to_u64()]
+        let hit = ui.engine.clip_to(clip, box)
+        // A grouped row shares one logical point of border at each edge.
+        if hit.h + 2.0 < std.num.min(clip.h, box.h) {
+            return "clipped keyboard target at $i, visible ${hit.h} of ${box.h} starting at ${box.y} in ${clip.y} + ${clip.h}"
+        }
+        let x = hit.x + hit.w * 0.5
+        let y = hit.y + hit.h * 0.5
+        if !(scene.pick(.Control, x, y) is .Some(pick) && pick.target.owner.key == id.bits) {
+            return "keyboard target unreachable by pointer at $i"
+        }
+        order.push(id)
+    }
+    let wrap = tab(mut surface, mut s)
+    if expected == 0 { return if wrap.is_none() { "" } else { "unexpected keyboard stop" } }
+    if wrap != order[0] { return "Tab failed to cycle" }
+    for i in 0..expected {
+        if tab(mut surface, mut s, true) != order[expected - i - 1] { return "Shift+Tab order at $i" }
+    }
+    report.stops = expected
+    ""
+}
+
 /// Exercise delivered input against registered controls, independent of
 /// translated labels and the position of the rail, toolbar and page body.
 fn smoke(mut surface: streak.app.Surface, mut s: streak.Model) -> str needs { ui.WindowHost } {
@@ -206,9 +259,7 @@ fn smoke(mut surface: streak.app.Surface, mut s: streak.Model) -> str needs { ui
     let language = route(surface.scene, .Language)
     if language.is_none() { return "language control" }
     for _ in 0..surface.scene.node_count() {
-        surface.scene.input(mut s, .Key { key: .Tab })
-        surface.frame(s)
-        if surface.scene.focused() == language { break }
+        if tab(mut surface, mut s) == language { break }
     }
     if surface.scene.focused() != language || !surface.scene.focus_visible() { return "tab traversal" }
     surface.scene.input(mut s, .Key { key: .Enter })
@@ -278,11 +329,17 @@ fn render(shot: Capture) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdi
     }
     let tabs = if shot.name == "smoke" { 0u64 } else { shot.tabs }
     for _ in 0..tabs {
-        surface.scene.input(mut s, .Key { key: .Tab })
-        surface.frame(s)
+        let _ = tab(mut surface, mut s)
     }
     let details = inspect(surface, s, shot)
     if details.nodes.is_empty() || !surface.window.screenshot("${shot.file}.png") { return false }
+    if shot.traverse {
+        let failure = traverse(mut surface, mut s, mut details)
+        if !failure.is_empty() {
+            std.sys.Stdio.eprintln("Keyboard check failed on ${shot.file}: $failure")
+            return false
+        }
+    }
     std.sys.write_text("${shot.file}.json", std.json.encode(details))?
     shot.name != "smoke"
 }

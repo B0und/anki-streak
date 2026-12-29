@@ -34,7 +34,7 @@ const { values } = parseArgs({
     theme: { type: "string" }, portrait: { type: "string" }, out: { type: "string" },
     baseline: { type: "boolean" }, defaults: { type: "boolean" }, bottom: { type: "boolean" }, tabs: { type: "string" },
     "font-scale": { type: "string" }, platform: { type: "string" }, insets: { type: "string" },
-    smoke: { type: "boolean" }, guides: { type: "boolean" }, compare: { type: "string" },
+    smoke: { type: "boolean" }, traverse: { type: "boolean" }, guides: { type: "boolean" }, compare: { type: "string" },
     "no-sheet": { type: "boolean" }, help: { type: "boolean" },
   },
 })
@@ -48,7 +48,7 @@ if (values.help) {
   [--sizes 830,390,1440,320 | WIDTHxHEIGHT] [--language en | ru]
   [--theme light | dark] [--portrait NAME] [--defaults] [--font-scale 130] [--bottom] [--tabs N]
   [--platform android | linux] [--insets TOP,BOTTOM]
-  [--guides] [--smoke] [--compare NAME] [--no-sheet]
+  [--guides] [--smoke] [--traverse] [--compare NAME] [--no-sheet]
 
 Outputs 2× native PNGs, accessibility bounds, Blood layout diagnostics
 and contact sheets under target/gallery/NAME. Defaults to the first
@@ -113,6 +113,7 @@ function run(cmd: string[], cwd = stage, env: NodeJS.ProcessEnv = process.env, s
 function build() {
   if (values.baseline) {
     run(["tar", "-xf", "-"], stage, process.env, run(["git", "archive", baseline, ...scope], root))
+    copyFileSync(join(root, "tools/gallery/baseline_input.blood"), join(stage, "blood/app/baseline_input.blood"))
   } else {
     const files = run(["git", "ls-files", "-co", "--exclude-standard", "-z", "--", ...scope], root)
     for (const file of files.toString().split("\0")) {
@@ -185,6 +186,7 @@ function compare(previous: string, file: string, portrait: boolean) {
 
 type Rect = [number, number, number, number]
 interface Report {
+  stops: number
   nodes: { role: string, bounds: Rect }[]
   runs: { text: string, face: number, bounds: Rect, align: number, advance: number }[]
   icons: Rect[]
@@ -280,7 +282,7 @@ try {
       if (!android && ["missing", "unsupported", "pin-error", "sync-permission", "sync-missing"].includes(name)) continue
       const file = join(output, `${tag}-${name}`)
       const start = startEvent(name, android, dark, language, portrait)
-      const plan = { name, file, start, width, height, android, dark, tabs, bottom: !!values.bottom,
+      const plan = { name, file, start, width, height, android, dark, tabs, bottom: !!values.bottom, traverse: !!values.traverse,
         inset_top: android ? top : 0, inset_bottom: android ? bottom : 0 }
       writeFileSync(join(stage, "plan.json"), JSON.stringify(plan))
       run(["bwrap", "--unshare-net", "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev",
@@ -290,7 +292,7 @@ try {
       if (values.compare) compare(values.compare, file, height > width)
       if (values.guides) guides(file, report, width, height)
       const glyphs = values.guides && name === "decks" ? deckGlyphs(file, report, height) : undefined
-      reports.push({ file: basename(file), issues: report.issues, glyphs })
+      reports.push({ file: basename(file), issues: report.issues, stops: values.traverse ? report.stops : undefined, glyphs })
       files.push(file + ".png")
     }
     console.log(`${tag}  ${files.length} frames${values.smoke ? ", input checks passed" : ""}`)

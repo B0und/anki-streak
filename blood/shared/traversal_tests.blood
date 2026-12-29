@@ -1,0 +1,54 @@
+namespace streak
+
+test "Tab and Shift Tab cross the viewport boundary and Enter opens a revealed row" {
+    for platform in [Platform.Android, .Linux] {
+        let s = create(platform)
+        s.font_scale = 2.0
+        s.friends.social = true
+        if platform is .Android { s.insets = ui.Insets { top: 28.0, bottom: 24.0 } }
+        let scene = ui.Scene.open<Msg>(1024, 640.0, 320.0)
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Settings))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let first = spoken_action(scene, "Study goals")
+        let last = spoken_action(scene, "Agent mode")
+        let tab = ui.engine.HostEvent {
+            kind: ui.engine.EV_KEY, mods: 0, a: ui.engine.HOST_KEY_TAB, b: 0, t_ns: 1
+        }
+        assert !first.is_none() && !last.is_none() && scene.control(last).is_none()
+        let forward: Vec<ui.Id> = []
+        for reverse in [false, true] {
+            for _ in 0..scene.node_count() {
+                let key = ui.engine.HostEvent { mods: if reverse { 2u32 } else { 0u32 }, ..tab }
+                assert reveal_tab(mut scene, ui.engine.HostEvent { mods: 1, ..key }).is_none()
+                if reveal_tab(mut scene, key) is .Some(id) {
+                    let _ = scene.step(s, mut window, ui.OutlineText {})
+                    assert scene.control(id).is_some()
+                    scene.input(mut s, .Focus { id })
+                } else { android_input(mut scene, mut s, key) }
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                let id = scene.focused()
+                let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("No focus target") }
+                assert scene.focus_visible() && scene.a11y.node(id).is_some()
+                assert scene.pick(.Control, box.x + box.w * 0.5, box.y + box.h * 0.5) is .Some(hit) &&
+                    hit.target.owner.key == id.bits
+                if !reverse {
+                    assert !forward.contains(id)
+                    forward.push(id)
+                    if id == last { break }
+                } else {
+                    assert forward.pop()? == id
+                    if id == first { break }
+                }
+            }
+            if !reverse {
+                assert scene.focused() == last && scene.control(first).is_none()
+                let _ = forward.pop()?
+            }
+        }
+        assert scene.focused() == first
+        scene.input(mut s, .Key { key: .Enter })
+        assert s.page is .Goals
+    }
+}

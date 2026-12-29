@@ -1,0 +1,7 @@
+/// The comparison revision predates Surface.route. Its unmodified keyboard
+/// path uses Blood's normal window event routing.
+namespace streak.app
+
+fn Surface.route(mut surface: Surface, mut s: streak.Model, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+    surface.window.route_event(ev, mut surface.scene, mut s)
+}

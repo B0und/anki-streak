@@ -10,7 +10,7 @@ v29 SDK containing `include/` and `lib/libwgpu_native.so`. The default is
 bun tools/gallery.ts --help
 bun tools/gallery.ts --pages friends-out,home,settings --sizes 830,390 --out quick
 bun tools/gallery.ts --baseline --pages all --smoke
-bun tools/gallery.ts --pages all --smoke
+bun tools/gallery.ts --pages all --smoke --journeys --traverse
 bun tools/gallery.ts --compare before --pages friends-out,home --sizes 830,390 --out highlights
 bun tools/gallery.ts --sizes 320 --language ru --font-scale 130 --bottom \
   --pages decks,goals,settings --guides --out large-type
@@ -50,6 +50,20 @@ using the same model inputs as system bars and the on-screen keyboard.
 when the page scrolls, pointer activation of Appearance, Escape, Tab and
 Enter on Language, then semantic focus and activation of Goals. A failed
 route saves its last frame as `*-smoke.png` and exits nonzero.
+
+`--journeys` starts seven separate app sessions for each requested size.
+It delivers pointer movement, press, release and Escape through the Linux
+event path. The same events exercise the Android model when selected.
+The journeys cover date navigation, studying and editing goals from
+Progress, changing and undoing both goals, zooming a widget, entering
+an invite before sign-in, declining Agent access and canceling a friend
+request. They check the app state after each action. The Anki launch
+check inspects the outgoing request without starting Anki. No worker
+handles requests and no session changes a screenshot's initial state.
+The manifest lists the completed journeys. A failure saves the last frame
+as `*-journey-*.png` and exits nonzero. The comparison app predates these
+controls, so use this option on the current app only.
+
 `--bottom` sends a wheel event to the page body.
 `--tabs N` then sends N Tab presses before the screenshot.
 `--traverse` follows the screenshot with a complete forward and reverse

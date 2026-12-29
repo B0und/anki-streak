@@ -16,6 +16,7 @@ struct Capture {
     bottom: bool = false
     tabs: u64 = 0
     traverse: bool = false
+    journey: bool = false
 }
 
 @derive(std.Json)
@@ -346,6 +347,13 @@ fn render(shot: Capture) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdi
     if !streak.gallery_fixture(mut surface.scene, mut s, name, shot.start) { return false }
     surface.bind(mut s, ".")
     surface.frame(s)
+    if shot.journey {
+        let failure = surface.journey(mut s, name)
+        if failure.is_empty() { return true }
+        std.sys.Stdio.eprintln("Pointer journey failed on ${shot.file}: $failure")
+        let _ = surface.window.screenshot("${shot.file}.png")
+        return false
+    }
     if shot.name == "invite-code-out" {
         let id = named_button(surface.scene, "Use invite code", "Ввести код")
         if id.is_none() || !reveal(mut surface, mut s, id) { return false }

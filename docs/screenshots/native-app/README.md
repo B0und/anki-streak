@@ -3,7 +3,7 @@
 The [Blood gallery](../../../tools/gallery/README.md) runs the production
 view and model with deterministic replies from a test host. The two
 comparisons use the same language, theme, character, study day and window
-size at `0c76ef7` and `58a28c7`. Phone images here use the Android model
+size at `0c76ef7` and `7809e7f`. Phone images here use the Android model
 with Linux font rendering. The multi-screen phone images reserve 28 and
 24 logical points for the top and bottom system insets.
 
@@ -32,7 +32,7 @@ account identifiers, generated invitations and server addresses out of the image
 ```sh
 bun tools/gallery.ts --baseline --out before --pages friends-out,home --sizes 830,390
 bun tools/gallery.ts --out pairs --compare before --pages friends-out,home --sizes 830,390
-bun tools/gallery.ts --pages all --out after --smoke --traverse --insets 28,24
+bun tools/gallery.ts --pages all --out after --smoke --journeys --traverse --insets 28,24
 bun tools/gallery.ts --out large --sizes 830 --language ru --font-scale 200 --traverse \
   --pages day,widget,goals,agent-approval-notice
 bun tools/gallery.ts --out landscape --sizes 640x320 --platform android --language ru --insets 28,24 \
@@ -75,13 +75,15 @@ Tab and Shift+Tab reveal controls as you move through a list. A group of
 goal presets takes one Tab stop. Use the arrow keys to select a value or
 Home and End for the first and last choices. Leaving an edited form
 shows the saved and draft values together before you discard changes.
-The study action shows Anki's due queue. **Daily goals** shows the
+On Today and Progress, **Study in Anki** sits next to the due count.
+When Anki is offline, Today labels the saved data. **Daily goals** shows the
 remaining personal target and how many of those cards should be new.
 The two segmented meters show progress. The streak milestone is separate.
 Within history, arrow keys move between days and weeks. On a phone,
-tap the calendar or **Browse days** to open the same details with larger
-previous and next controls. The outlined keys identify today and the
-selected day. When viewing an older date, use the separate **Today**
+tap a cell for its date or open **Browse days** for larger controls.
+Step one day at a time or use **−7d** and **+7d** to move by a week.
+An outline marks today and a dot marks the selected day. When viewing
+an older date, use the separate **Today**
 button to return. Tap **Done** or outside the controls to close.
 
 On phones, open **Friends** and choose **Ranking**. Back returns to Friends.
@@ -89,7 +91,9 @@ Entering through **Settings → Friends account** keeps Friends selected and
 returns to Settings when you leave. On Linux, Ranking and Friends each
 have a dedicated navigation item. **Use invite code** also works before
 sign-in. An invitation can be dismissed. Adding a friend requires a
-separate confirmation after signing in and completing a profile. If Android
+separate confirmation after signing in and completing a profile. Check
+the sharing details at confirmation. Friends see your name and, if you
+share your streak, its length and last check time. If Android
 recreates the screen during confirmation, the app checks the sender again.
 The [signed-out invite journey](../../../.maestro/blood-preauth.yaml)
 uses the disposable Friends fixture and the test APK. It rotates to
@@ -103,5 +107,14 @@ size. **Layout** presents five compact designs or four tall designs.
 start at 1:1. After you zoom or pan, rotation preserves your choice. Choose
 **1:1** for actual size or **Fit** for the entire widget. Drag, use the
 on-screen pan buttons or move with the arrow keys to inspect details.
+If the Android launcher rejects a pin request, the manual steps identify
+the exact launcher entry, **Compact (4×1)** or **Tall (4×2)**.
+
+Run the [rotation journey](../../../.maestro/blood-rotation.yaml) on
+the English test AVD with goals of 20 total cards and 5 new cards. Set
+`MAESTRO_REVIEWED` and `MAESTRO_YESTERDAY` to the known counts for the two
+study days. It rotates while viewing yesterday, inspecting the widget at
+300% and 1:1, and editing goals. It discards the draft at the end.
+
 The four stationery illustrations belong to app screens and occupy
 a separate image slot from widget and character textures.

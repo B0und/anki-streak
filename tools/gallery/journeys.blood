@@ -1,0 +1,103 @@
+/// Only staged in the headless gallery. Select controls by their native action
+/// or accessible name, then deliver pointer and key events through Surface.route.
+/// No worker consumes the app's requests, including the Anki launch request.
+namespace streak.app
+
+priv fn chosen(scene: ui.Scene<streak.Msg>, matches: |streak.Msg| -> bool) -> ui.Id {
+    let .Some(block) = scene.routing.displayed.block else { return ui.Id.none() }
+    let bindings = scene.bindings[block]
+    for action in bindings.actions {
+        if matches(bindings.msgs[action.msg.to_u64()]) { return ui.Id { bits: action.key } }
+    }
+    ui.Id.none()
+}
+
+priv fn press_through(mut surface: Surface, mut s: streak.Model, id: ui.Id) -> bool needs { ui.WindowHost } {
+    if id.is_none() { return false }
+    for i in 0..2 {
+        let .Some(row) = surface.scene.rect_of(id) else { return false }
+        let x = row.x + row.w * 0.5
+        let y = row.y + row.h * 0.5
+        let control = surface.scene.control(id)
+        if control.is_some() && surface.scene.pick(.Control, x, y) == control {
+            for kind in [ui.engine.EV_MOVE, ui.engine.EV_DOWN, ui.engine.EV_UP] {
+                let event = ui.engine.HostEvent {
+                    kind, mods: 0u32, t_ns: surface.scene.now_ns + 20_000_000
+                    a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32()
+                }
+                if !surface.route(mut s, event) { return false }
+                surface.frame(s)
+            }
+            return true
+        }
+        if i > 0 || !streak.app.gallery.reveal(mut surface, mut s, id) { return false }
+    }
+    false
+}
+
+priv fn exit_through(mut surface: Surface, mut s: streak.Model) -> bool needs { ui.WindowHost } {
+    let event = ui.engine.HostEvent {
+        kind: ui.engine.EV_KEY, mods: 0u32, a: ui.engine.HOST_KEY_ESCAPE, b: 0, t_ns: surface.scene.now_ns + 20_000_000
+    }
+    if !surface.route(mut s, event) { return false }
+    surface.frame(s)
+    true
+}
+
+fn Surface.journey(mut surface: Surface, mut s: streak.Model, name: str) -> str needs { ui.WindowHost } {
+    if name == "goals" {
+        let saved = (s.prefs.reviewTarget, s.prefs.newTarget)
+        for (index, value) in [(0u64, 30i64), (1u64, 15i64)] {
+            let action = chosen(surface.scene, { m => m is .Preset(k, v) && k == index && v == value })
+            if !press_through(mut surface, mut s, action) { return "select $index" }
+            let .Some(item) = surface.scene.a11y.node(action) else { return "missing $index" }
+            if (item.flags & ui.CHECKED) == 0 { return "missed selection $index" }
+        }
+        let save = chosen(surface.scene, { m => m is .Submit })
+        if !press_through(mut surface, mut s, save) || s.prefs.reviewTarget != 30 || s.prefs.newTarget != 15 { return "save 30 and 15" }
+        let undo = chosen(surface.scene, { m => m is .Undo })
+        if !press_through(mut surface, mut s, undo) || (s.prefs.reviewTarget, s.prefs.newTarget) != saved { return "undo" }
+    } else if name == "home" {
+        let browse = streak.app.gallery.named_button(surface.scene, "Browse days", "По дням")
+        if !press_through(mut surface, mut s, browse) || s.selected_day != .Some(0) { return "browse" }
+        let older = streak.app.gallery.named_button(surface.scene, "Previous day", "Предыдущий день")
+        if !press_through(mut surface, mut s, older) || s.selected_day != .Some(1) { return "earlier" }
+        if s.platform is .Android {
+            let week = chosen(surface.scene, { m => m is .Day(8) })
+            if !press_through(mut surface, mut s, week) || s.selected_day != .Some(8) { return "week jump" }
+        }
+        let jump = streak.app.gallery.named_button(surface.scene, "Today · Jump to today", "Сегодня · Перейти к сегодняшнему дню")
+        if !press_through(mut surface, mut s, jump) || s.selected_day != .Some(0) { return "today" }
+        let done = streak.app.gallery.named_button(surface.scene, "Done", "Готово")
+        if !press_through(mut surface, mut s, done) || s.selected_day.is_some() { return "close" }
+    } else if name == "widget" {
+        let open = streak.app.gallery.route(surface.scene, .Inspect)
+        if !press_through(mut surface, mut s, open) || !(s.page is .Inspect) { return "inspect" }
+        let zoom = streak.app.gallery.named_button(surface.scene, "300%", "300%")
+        if !press_through(mut surface, mut s, zoom) || s.inspection.zoom != 3 || s.inspection.automatic { return "zoom" }
+        if !exit_through(mut surface, mut s) || !(s.page is .Widget) { return "close inspection" }
+    } else if name == "friends-out" {
+        let code = chosen(surface.scene, { m => m is .Social(.UseCode) })
+        if !press_through(mut surface, mut s, code) || !(s.page is .Invite) { return "signed-out invitation" }
+        let submit = chosen(surface.scene, { m => m is .CheckField(_) })
+        let .Some(item) = surface.scene.a11y.node(submit) else { return "no continue" }
+        if (item.flags & ui.DISABLED) == 0 { return "blank enabled" }
+        if !exit_through(mut surface, mut s) || !(s.page is .Friends) { return "close empty code" }
+    } else if name == "agent-approval" {
+        let deny = chosen(surface.scene, { m => m is .Agent(.Decide(_, false)) })
+        if !press_through(mut surface, mut s, deny) || !(s.agent.phase is .Ending) || !(s.agent.recent is .Denied) { return "deny agent" }
+    } else if name == "invite-preview" {
+        let cancel = streak.app.gallery.named_button(surface.scene, "Cancel", "Отмена")
+        if !press_through(mut surface, mut s, cancel) || !(s.page is .Friends) { return "cancel consent" }
+    } else if name == "progress" {
+        let _ = streak.take_requests(mut s)
+        let study = chosen(surface.scene, { m => m is .Study })
+        if !press_through(mut surface, mut s, study) { return "study action" }
+        let requests = streak.take_requests(mut s)
+        if requests.len() != 1 || requests[0].op != "open" || requests[0].body != "anki" { return "study from Progress" }
+        let edit = streak.app.gallery.route(surface.scene, .Goals)
+        if !press_through(mut surface, mut s, edit) || !(s.page is .Goals) { return "edit from Progress" }
+        if !exit_through(mut surface, mut s) || !(s.page is .Progress) { return "close goals" }
+    } else { return "unknown journey $name" }
+    ""
+}

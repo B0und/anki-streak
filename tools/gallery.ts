@@ -34,7 +34,8 @@ const { values } = parseArgs({
     theme: { type: "string" }, portrait: { type: "string" }, out: { type: "string" },
     baseline: { type: "boolean" }, defaults: { type: "boolean" }, bottom: { type: "boolean" }, tabs: { type: "string" },
     "font-scale": { type: "string" }, platform: { type: "string" }, insets: { type: "string" },
-    smoke: { type: "boolean" }, traverse: { type: "boolean" }, guides: { type: "boolean" }, compare: { type: "string" },
+    smoke: { type: "boolean" }, traverse: { type: "boolean" }, journeys: { type: "boolean" },
+    guides: { type: "boolean" }, compare: { type: "string" },
     "no-sheet": { type: "boolean" }, help: { type: "boolean" },
   },
 })
@@ -48,7 +49,7 @@ if (values.help) {
   [--sizes 830,390,1440,320 | WIDTHxHEIGHT] [--language en | ru]
   [--theme light | dark] [--portrait NAME] [--defaults] [--font-scale 130] [--bottom] [--tabs N]
   [--platform android | linux] [--insets TOP,BOTTOM]
-  [--guides] [--smoke] [--traverse] [--compare NAME] [--no-sheet]
+  [--guides] [--smoke] [--traverse] [--journeys] [--compare NAME] [--no-sheet]
 
 Outputs 2× native PNGs, accessibility bounds, Blood layout diagnostics
 and contact sheets under target/gallery/NAME. Defaults to the first
@@ -86,6 +87,7 @@ validate(!values.language || ["en", "ru"].includes(values.language), "Invalid la
 validate(!values.theme || ["dark", "light"].includes(values.theme), "Invalid theme")
 validate(!values.portrait || portraits.includes(values.portrait), "Unknown portrait")
 validate(!values.platform || ["android", "linux"].includes(values.platform), "Invalid platform")
+validate(!values.journeys || !values.baseline, "--journeys uses the redesigned app's controls")
 const tabs = Number(values.tabs ?? 0)
 validate(Number.isInteger(tabs) && tabs >= 0 && tabs <= 500, "Invalid tab count")
 const fontScale = Number(values["font-scale"] ?? 100)
@@ -121,6 +123,7 @@ function build() {
       mkdirSync(dirname(join(stage, file)), { recursive: true })
       copyFileSync(join(root, file), join(stage, file))
     }
+    copyFileSync(join(root, "tools/gallery/journeys.blood"), join(stage, "blood/app/gallery_journeys.blood"))
   }
   copyFileSync(join(root, "tools/gallery/fixture.blood"), join(stage, "blood/shared/gallery.blood"))
   copyFileSync(join(root, "tools/gallery/capture.blood"), join(stage, "blood/app/gallery.blood"))
@@ -267,6 +270,11 @@ try {
   const overview: string[] = []
   const reports = []
   const profiles = []
+  const journeys = values.journeys ? ["home", "progress", "goals", "widget", "friends-out", "agent-approval", "invite-preview"] : []
+  const plans = [
+    ...journeys.map(name => ({ name, journey: true })),
+    ...(values.smoke ? ["smoke", ...pages] : pages).map(name => ({ name, journey: false })),
+  ]
   for (const size of sizes) {
     const { width, height } = size
     const android = isAndroid(size)
@@ -277,17 +285,17 @@ try {
     const tag = `${width}x${height}-${language}-${theme}-${portrait}`
     profiles.push({ tag, platform: android ? "android" : "linux" })
     const files: string[] = []
-    for (const name of values.smoke ? ["smoke", ...pages] : pages) {
+    for (const { name, journey } of plans) {
       if (android && ["widget-lock", "launch-error", "sync-offline"].includes(name)) continue
       if (!android && ["missing", "unsupported", "pin-error", "sync-permission", "sync-missing"].includes(name)) continue
-      const file = join(output, `${tag}-${name}`)
+      const file = join(output, `${tag}-${journey ? "journey-" : ""}${name}`)
       const start = startEvent(name, android, dark, language, portrait)
-      const plan = { name, file, start, width, height, android, dark, tabs, bottom: !!values.bottom, traverse: !!values.traverse,
+      const plan = { name, file, start, width, height, android, dark, journey, tabs, bottom: !!values.bottom, traverse: !!values.traverse,
         inset_top: android ? top : 0, inset_bottom: android ? bottom : 0 }
       writeFileSync(join(stage, "plan.json"), JSON.stringify(plan))
       run(["bwrap", "--unshare-net", "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev",
         "--bind", stage, stage, "--bind", output, output, "--", "./capture", "plan.json"], stage, runtime)
-      if (name === "smoke") continue
+      if (name === "smoke" || journey) continue
       const report: Report = JSON.parse(readFileSync(file + ".json", "utf8"))
       if (values.compare) compare(values.compare, file, height > width)
       if (values.guides) guides(file, report, width, height)
@@ -295,7 +303,8 @@ try {
       reports.push({ file: basename(file), issues: report.issues, stops: values.traverse ? report.stops : undefined, glyphs })
       files.push(file + ".png")
     }
-    console.log(`${tag}  ${files.length} frames${values.smoke ? ", input checks passed" : ""}`)
+    const checked = journeys.length ? `, ${journeys.length} pointer journeys passed` : ""
+    console.log(`${tag}  ${files.length} frames${values.smoke ? ", input checks passed" : ""}${checked}`)
     overview.push(...files.slice(0, 10))
     if (files.length && !values["no-sheet"]) {
       for (let i = 0; i < files.length; i += 15) {
@@ -304,7 +313,7 @@ try {
     }
   }
   validate(overview.length > 0, "No applicable screens for the selected sizes")
-  const manifest = { revision, modified, command: Bun.argv.slice(2), profiles, fontScale, frameCount: reports.length }
+  const manifest = { revision, modified, command: Bun.argv.slice(2), profiles, fontScale, frameCount: reports.length, journeys }
   writeFileSync(join(output, "manifest.json"), JSON.stringify(manifest, null, 2))
   writeFileSync(join(output, "diagnostics.json"), JSON.stringify(reports, null, 2))
   if (!values["no-sheet"]) sheet(overview, join(output, "contact.png"))

@@ -26,6 +26,11 @@ fn palette(key: str) -> bool {
 
 fn valid_theme(key: str) -> bool { palette(key) || streak.core.custom_id(key) }
 
+// Show the same client name on the signed consent page and on the device.
+fn agent_client_name(name: str) -> str {
+    if streak.core.safe_label(name) { name.trim() } else { "MCP client" }
+}
+
 fn has_field(v: std.json.Value, key: str) -> bool { v.get_view(key).is_some() }
 
 fn valid_transparency(v: std.json.Value) -> bool {
@@ -42,6 +47,11 @@ fn tool_kind(name: str) -> Operation {
         "begin_character_upload" => .Stage
         "preview_widget" => .Preview
         "create_character" => .Create
+        "get_widget_design" => .Inspect
+        "begin_widget_image_upload" => .StageImage
+        "begin_widget_font_upload" => .StageFont
+        "preview_widget_design" => .DesignPreview
+        "apply_widget_design" => .DesignApply
         _ => .None
     }
 }
@@ -55,7 +65,10 @@ fn parameters(kind: Operation, data: std.json.Value) -> Option<str> {
             if !has_only(data, ["sessionId"]) { return .None }
             .Some("")
         }
-        .Stage => {
+        .Inspect => inspect_parameters(data)
+        .DesignPreview => design_preview_parameters(data)
+        .DesignApply => design_apply_parameters(data)
+        .Stage | .StageImage | .StageFont => {
             if !has_only(data, ["sessionId", "readinessToken", "requestId"]) { return .None }
             .Some("")
         }

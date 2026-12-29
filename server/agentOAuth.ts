@@ -28,9 +28,10 @@ function isLoopback(value: string) {
     && !url.username && !url.password && !url.hash && !/[\s\p{Cc}]/u.test(value);
 }
 
-async function authorizePage(call: Call, request: AuthorizeRequest | null, error?: string) {
-  const page = await call({ kind: 'consent', body: JSON.stringify({ ...request, error }) });
-  const formAction = request ? `'self' ${new URL(request.redirectUri).origin}` : "'self'";
+async function authorizePage(call: Call, request: Request, view: AuthorizeRequest | null, error?: 'request' | 'code' | 'decision') {
+  const languages = request.headers.get('accept-language')?.slice(0, 256);
+  const page = await call({ kind: 'consent', body: JSON.stringify({ ...view, languages, error }) });
+  const formAction = view ? `'self' ${new URL(view.redirectUri).origin}` : "'self'";
   return new Response(page.body, {
     status: page.status,
     headers: {
@@ -147,16 +148,16 @@ export async function makeAgentOAuth(db: Database, origin: string, secret: strin
     for (const session of sessions) await endGrant(session.id);
   }
 
-  async function consent(query: string, form?: URLSearchParams) {
+  async function consent(request: Request, query: string, form?: URLSearchParams) {
     const params = new URLSearchParams(query);
     const clientId = params.get('client_id');
     const redirectUri = params.get('redirect_uri');
-    if (!clientId || !redirectUri || !isLoopback(redirectUri)) return authorizePage(call, null, 'Invalid authorization request.');
+    if (!clientId || !redirectUri || !isLoopback(redirectUri)) return authorizePage(call, request, null, 'request');
     const client = await auth.api.getOAuthClientPublicPrelogin({
       body: { client_id: clientId, oauth_query: query },
     });
     const view = { query, clientName: client.client_name ?? 'MCP client', redirectUri, scope: params.get('scope') ?? '' };
-    if (!form) return authorizePage(call, view);
+    if (!form) return authorizePage(call, request, view);
     const decision = form.get('decision');
     if (decision === 'deny') {
       const url = new URL(redirectUri);
@@ -166,9 +167,9 @@ export async function makeAgentOAuth(db: Database, origin: string, secret: strin
       if (state !== null) url.searchParams.set('state', state);
       return new Response(null, { status: 302, headers: { ...noStore, location: url.href } });
     }
-    if (decision !== 'approve') return authorizePage(call, view, 'Choose whether to approve or deny access.');
+    if (decision !== 'approve') return authorizePage(call, request, view, 'decision');
     const ticket = await call({ kind: 'pair', body: form.get('pairing_code') ?? '' });
-    if (ticket.status !== 200) return authorizePage(call, view, 'This code is invalid, expired or already used. Try a new code from Agent mode.');
+    if (ticket.status !== 200) return authorizePage(call, request, view, 'code');
     const { accountId, sessionId }: { accountId: string; sessionId: string } = JSON.parse(ticket.body);
     const session = await context.internalAdapter.createSession(accountId);
     try {
@@ -227,9 +228,9 @@ export async function makeAgentOAuth(db: Database, origin: string, secret: strin
       const location = response.headers.get('location');
       if (!location) return response;
       const next = new URL(location, origin);
-      if (next.origin === origin && next.pathname === '/oauth/consent') return await consent(next.search.slice(1));
+      if (next.origin === origin && next.pathname === '/oauth/consent') return await consent(request, next.search.slice(1));
       if (isLoopback(next.href)) return response;
-      return authorizePage(call, null, 'Invalid authorization request.');
+      return authorizePage(call, request, null, 'request');
     }
     if (request.method !== 'POST') return new Response(null, { status: 405 });
     const mediaType = request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
@@ -241,7 +242,7 @@ export async function makeAgentOAuth(db: Database, origin: string, secret: strin
     const form = new URLSearchParams(body);
     if (path === '/oauth/authorize') {
       if (request.headers.has('origin') && request.headers.get('origin') !== origin) return new Response(null, { status: 403 });
-      return await consent(form.get('oauth_query') ?? '', form);
+      return await consent(request, form.get('oauth_query') ?? '', form);
     }
     if (path === '/oauth/register') {
       const decoded = registration.safeParse(JSON.parse(body));
@@ -281,7 +282,7 @@ export async function makeAgentOAuth(db: Database, origin: string, secret: strin
       try { return await handle(request); }
       catch (cause) {
         if (cause instanceof SyntaxError) return Response.json({ error: 'invalid_client_metadata' }, { status: 400, headers: noStore });
-        if (isAPIError(cause) && cause.statusCode < 500) return authorizePage(call, null, 'Invalid or expired authorization request.');
+        if (isAPIError(cause) && cause.statusCode < 500) return authorizePage(call, request, null, 'request');
         throw cause;
       }
     },

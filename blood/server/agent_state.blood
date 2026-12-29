@@ -1,7 +1,10 @@
 namespace streak.server
 
 @derive(Copy, Eq)
-enum Operation { None, Approval, Probe, Read, Update, Create, Stage, Preview }
+enum Operation {
+    None, Approval, Probe, Read, Update, Create, Stage, Preview
+    Inspect, StageImage, StageFont, DesignPreview, DesignApply
+}
 
 struct Job {
     kind: Operation = .None
@@ -15,12 +18,14 @@ struct Job {
     waiting: str = ""
     happy: str = ""
     asset: str = ""
+    preview_id: str = ""
+    scope: str = ""
 }
 
 struct Record {
     kind: Operation
     key: str
-    fields: str
+    fingerprint: str
     result: str = ""
     done: bool = false
 }
@@ -30,7 +35,7 @@ struct Device {
     account: str
     login: str
     name: str
-    modern: bool
+    version: i64
     images: bool
     seen: i64
     active: i64
@@ -45,6 +50,9 @@ struct Device {
     job: Job = Job {}
     records: Vec<Record> = []
     stages: u64 = 0
+    design_stages: u64 = 0
+    preview_id: str = ""
+    last_design: str = ""
     assets: Vec<str> = []
     transfer: Transfer = Transfer {}
     last: str = ""
@@ -56,7 +64,35 @@ struct Relay {
     devices: Vec<Device> = []
 }
 
-fn transferring(kind: Operation) -> bool { kind is .Stage || kind is .Preview }
+fn reads(kind: Operation) -> bool { kind is .Read || kind is .Inspect }
+
+fn design_upload(kind: Operation) -> bool { kind is .StageImage || kind is .StageFont }
+
+fn previewing(kind: Operation) -> bool { kind is .Preview || kind is .DesignPreview }
+
+fn transferring(kind: Operation) -> bool { kind is .Stage || design_upload(kind) || previewing(kind) }
+
+fn design_operation(kind: Operation) -> bool {
+    kind is .Inspect || kind is .DesignPreview || kind is .DesignApply || design_upload(kind)
+}
+
+fn command_name(kind: Operation) -> str {
+    match kind {
+        .None => ""
+        .Approval => "approve"
+        .Probe => "probe"
+        .Read => "read"
+        .Update => "update"
+        .Create => "create"
+        .Stage => "stage"
+        .Preview => "preview"
+        .Inspect => "inspect"
+        .StageImage => "stageImage"
+        .StageFont => "stageFont"
+        .DesignPreview => "designPreview"
+        .DesignApply => "designApply"
+    }
+}
 
 fn ready(device: Device) -> str {
     let tools: Vec<str> = ["get_widget_settings", "update_widget_settings"]
@@ -66,7 +102,16 @@ fn ready(device: Device) -> str {
         tools.push("create_character")
         tools.push("preview_widget")
     }
+    if device.version == 3 {
+        tools.push("get_widget_design_requirements")
+        tools.push("get_widget_design")
+        tools.push("begin_widget_image_upload")
+        tools.push("begin_widget_font_upload")
+        tools.push("preview_widget_design")
+        tools.push("apply_widget_design")
+    }
     let suffix = if device.last.is_empty() { "" } else { ",\"lastTransfer\":${device.last}" }
+    if !device.last_design.is_empty() { suffix.push(",\"lastDesign\":${device.last_design}") }
     "{\"status\":\"ready\",\"sessionId\":${quote(device.id)},\"capabilities\":${std.json.encode(tools)},\"device\":${quote(device.name)},\"readinessToken\":${quote(device.ready)}$suffix}"
 }
 
@@ -90,20 +135,45 @@ fn disconnect(mut device: Device, mut out: Vec<Answer>) {
     notify_callers(mut device, mut out, outcome)
 }
 
+fn remember(mut device: Device, body: str) {
+    for record in mut device.records {
+        if record.key == device.job.key {
+            record.done = true
+            record.result = body.clone()
+            return
+        }
+    }
+}
+
+fn finish_design(mut device: Device, status: str, now: i64) {
+    let id = quote(device.job.preview_id)
+    let scope = quote(device.job.scope)
+    let body = "{\"status\":${quote(status)},\"previewId\":$id,\"scope\":$scope}"
+    remember(mut device, body)
+    device.last_design = move body
+    device.job = Job {}
+    device.seen = now
+    if status != "expired" { device.active = now }
+}
+
 fn finish_media(mut device: Device, mut out: Vec<Answer>, ok: bool, message: str) {
-    let what = if device.job.kind is .Preview { "preview" } else { "portrait" }
+    let what = match device.job.kind {
+        .Preview => "preview"
+        .DesignPreview => "designPreview"
+        .StageImage => "image"
+        .StageFont => "font"
+        _ => "portrait"
+    }
     let status = if ok { "ok" } else { "failed" }
     let asset = quote(device.job.asset)
     let detail = if message.is_empty() { "" } else { ",\"message\":${quote(message)}" }
+    if device.job.kind is .DesignPreview {
+        detail.push(",\"previewId\":${quote(device.job.key)}")
+        if ok { device.preview_id = device.job.key.clone() }
+    }
     device.last = "{\"asset\":$asset,\"kind\":\"$what\",\"ok\":$ok$detail}"
     if ok && device.job.kind is .Stage { device.assets.push(device.job.asset.clone()) }
-    for i in 0..device.records.len() {
-        if device.records[i].key == device.job.key {
-            device.records[i].done = true
-            device.records[i].result = "{\"status\":\"$status\",\"asset\":$asset$detail}"
-            break
-        }
-    }
+    remember(mut device, "{\"status\":\"$status\",\"asset\":$asset$detail}")
     end_transfer(mut device.transfer, mut out, ok)
     device.job = Job {}
 }
@@ -116,9 +186,15 @@ fn expire(mut device: Device, mut out: Vec<Answer>, now: i64) {
         finish_media(mut device, mut out, false, "The device did not finish the transfer in time.")
         device.seen = now
     }
+    // Review can outlast the normal poll timeout. Close this proposal at its
+    // deadline without ending the session or authorizing a late acceptance.
+    if device.job.kind is .DesignApply && now >= device.job.deadline {
+        finish_design(mut device, "expired", now)
+    }
+    let deciding = (device.job.kind is .Approval || device.job.kind is .DesignApply) && device.job.delivered
     if (!(device.job.kind is .None) && now >= device.job.deadline)
         || now - device.active >= streak.core.AGENT_IDLE_MS || now < device.active
-        || (now - device.seen > 45_000 && !(device.job.kind is .Approval && device.job.delivered)) {
+        || (now - device.seen > 45_000 && !deciding) {
         disconnect(mut device, mut out)
     }
 }
@@ -137,11 +213,14 @@ fn deliver(mut device: Device, mut out: Vec<Answer>) needs { std.sys.Random } fa
     if device.job.kind is .None || device.job.delivered { return }
     device.paired = false
     device.job.delivered = true
-    let data = device.job.command.clone()
+    // The device now owns the only live copy of the proposed design. The
+    // replay table keeps a digest, never the document or any artwork.
+    let data = std.mem.replace(mut device.job.command, "")
     finish_poll(mut device, mut out, 200, data)
 }
 
-fn start_job(kind: Operation, name: str, key: str, fields: str, until: i64, caller: u64) -> Job {
+fn start_job(kind: Operation, key: str, fields: str, until: i64, caller: u64) -> Job {
+    let name = command_name(kind)
     let job = Job {
         kind, key: key.clone(), deadline: until
         command: "{\"kind\":\"$name\",\"requestId\":${quote(key)},\"deadline\":$until$fields}"

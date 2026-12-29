@@ -1,0 +1,123 @@
+/// The relay handles design documents as data. It shares the decoder with
+/// the app, and never needs the private assets or live values behind a layer.
+namespace streak.server
+
+const DESIGN_REVIEW_MS: i64 = 5 * 60_000
+
+fn design_requirements() -> str {
+    """
+    {
+      "format":${streak.core.design_requirements()},
+      "sources":["current","dailyProgress","focus","first","dailyQuests","studyPulse"],
+      "instructions":"Call get_connection_status before every operation. Use a fresh requestId for each upload, preview or apply.",
+      "inspect":"Call get_widget_design. Omit source for the active design or pass a built-in or saved ID. Omit both dimensions for the current target. Supply both to inspect any other size, including an unpinned one.",
+      "edit":"Copy the returned design and edit only the requested fields, or start with a new layer array. Keep live data bindings.",
+      "preview":{
+        "format":"PNG",
+        "maxBytes":${streak.core.PREVIEW_BYTES},
+        "maxPixels":${streak.core.DESIGN_PREVIEW_PIXELS},
+        "sizing":"Use logical target dimensions. The device renders at target density, scaled down if needed to fit the pixel budget.",
+        "data":"Set happy true for the completed sample or false for the waiting sample. The PNG includes widget art and custom text. No live study statistics are included.",
+        "instructions":"Call preview_widget_design. GET the single-use downloadUrl immediately. Check lastTransfer.ok for its previewId. If it failed, correct the design and preview again."
+      },
+      "apply":"After user permission, call apply_widget_design with the latest successful previewId. The user must confirm on the device. Check lastDesign for the outcome and inspect again before claiming it was saved.",
+      "reviewMs":$DESIGN_REVIEW_MS,
+      "scope":{
+        "size":"Exact width and height only",
+        "default":"Use on the previewed size and all sizes without an override. Clears the previewed size's override and preserves every other override."
+      },
+      "uploads":{
+        "instructions":"PUT raw data with Content-Length immediately to the single-use uploadUrl. Confirm lastTransfer.ok for its asset. Use image- followed by the returned asset for art, or font- followed by the asset for a font.",
+        "maxPerSession":${streak.core.MAX_DESIGN_UPLOADS},
+        "maxBytes":${streak.core.PORTRAIT_BYTES},
+        "expiresMs":${streak.core.TRANSFER_MS},
+        "images":["PNG","JPEG","WebP"],
+        "edgePixels":[${streak.core.MIN_EDGE},${streak.core.MAX_EDGE}],
+        "storedImageMaxEdge":${streak.core.PORTRAIT_EDGE},
+        "fonts":"Convert a licensed local font offline with tools/font/pack.sh input.ttf output.asfont [weight] [additional-characters]. Upload only the .asfont atlas.",
+        "privacy":"Never send paths, URLs, scripts, HTML, original font binaries or embedded bytes in a design. The relay streams the transfers. The device keeps the saved assets."
+      }
+    }
+    """
+}
+
+priv fn saved_id(value: str) -> bool {
+    value.starts_with("design-") && value.len() > 7 && streak.core.url_token(value)
+}
+
+priv fn source_id(value: str) -> bool {
+    match value {
+        "current" | "dailyProgress" | "focus" | "first" | "dailyQuests" | "studyPulse" => true
+        _ => saved_id(value)
+    }
+}
+
+priv fn dimensions(v: std.json.Value) -> bool {
+    let w = member(v, "width").as_u64() ?? 0
+    let h = member(v, "height").as_u64() ?? 0
+    streak.core.design_size(w, h)
+}
+
+fn inspect_parameters(v: std.json.Value) -> Option<str> {
+    if !has_only(v, ["sessionId", "source", "width", "height"]) { return .None }
+    let source = if has_field(v, "source") { text_field(v, "source") } else { "current" }
+    if !source_id(source) { return .None }
+    let fields = ",\"source\":${quote(source)}"
+    if has_field(v, "width") || has_field(v, "height") {
+        if !dimensions(v) { return .None }
+        fields.push(",\"width\":${number_field(v, "width")},\"height\":${number_field(v, "height")}")
+    }
+    .Some(move fields)
+}
+
+fn design_preview_parameters(v: std.json.Value) -> Option<str> {
+    if !has_only(v, ["sessionId", "readinessToken", "requestId", "width", "height", "design", "happy"]) || !dimensions(v) {
+        return .None
+    }
+    let .Some(happy) = member(v, "happy").as_bool() else { return .None }
+    let .Some(design) = streak.core.parse_design(member(v, "design")) else { return .None }
+    let w = number_field(v, "width")
+    let h = number_field(v, "height")
+    .Some(",\"width\":$w,\"height\":$h,\"happy\":$happy,\"design\":${streak.core.encode_design(design)}")
+}
+
+fn design_apply_parameters(v: std.json.Value) -> Option<str> {
+    if !has_only(v, ["sessionId", "readinessToken", "requestId", "previewId", "scope"]) { return .None }
+    let id = text_field(v, "previewId")
+    let scope = text_field(v, "scope")
+    if !streak.core.url_token(id) || !(scope == "size" || scope == "default") { return .None }
+    .Some(",\"previewId\":${quote(id)},\"scope\":${quote(scope)}")
+}
+
+priv fn asset_inventory(v: std.json.Value, key: str, prefix: str) -> bool {
+    let .List { items } = member(v, key) else { return false }
+    if items.len() > 24 { return false }
+    for i in 0..items.len() {
+        if !streak.core.design_asset_id(items[i].as_str() ?? "", prefix) { return false }
+    }
+    true
+}
+
+// Read-back is intentionally narrower than a preferences snapshot. Reject
+// unexpected fields at every depth, including platform IDs and study counts.
+fn valid_inventory(v: std.json.Value) -> bool {
+    if !has_only(v, ["status", "width", "height", "source", "design", "targets", "saved",
+        "images", "fonts", "theme", "transparency"]) || !dimensions(v)
+        || !valid_theme(text_field(v, "theme")) || !valid_transparency(v)
+        || !source_id(text_field(v, "source")) || streak.core.parse_design(member(v, "design")).is_none() {
+        return false
+    }
+    let .List { items: targets } = member(v, "targets") else { return false }
+    if targets.len() > 32 { return false }
+    for i in 0..targets.len() {
+        if !has_only(targets[i], ["width", "height", "pinned"]) || !dimensions(targets[i])
+            || member(targets[i], "pinned").as_bool().is_none() { return false }
+    }
+    let .List { items: saved } = member(v, "saved") else { return false }
+    if saved.len() > 12 { return false }
+    for i in 0..saved.len() {
+        if !has_only(saved[i], ["id", "name"]) || !saved_id(text_field(saved[i], "id"))
+            || !streak.core.valid_design_name(text_field(saved[i], "name")) { return false }
+    }
+    asset_inventory(v, "images", "image-") && asset_inventory(v, "fonts", "font-")
+}

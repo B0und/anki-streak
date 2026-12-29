@@ -46,7 +46,7 @@ test "invitation ownership survives every four-step accept, remove and expiry or
 priv fn online(id: str, request: u64) -> Device {
     Device {
         id: id.clone(), account: id.clone(), login: "login-$id", grant: "grant-$id"
-        name: "test", modern: true, images: false, pairing: "", pair_until: 0
+        name: "test", version: 2, images: false, pairing: "", pair_until: 0
         active: 100, seen: 100, poll: request, until: 30_100
     }
 }

@@ -36,6 +36,17 @@ export function fixtureGoogleToken(sub: string, nonce: string, audience = fixtur
   return `${unsigned}.${sign('sha256', Buffer.from(unsigned), keys.privateKey).toString('base64url')}`;
 }
 
+// Both app fixtures use the normal challenge exchange. Only a fixture's
+// placeholder credential is replaced, and only on its own loopback server.
+export async function fixtureSignIn(request: Request, account: FixtureIdentity) {
+  const data = await request.clone().json() as { token: string; nonce: string };
+  if (data.token !== 'fixture') return;
+  const headers = new Headers(request.headers);
+  headers.delete('content-length');
+  const body = JSON.stringify({ nonce: data.nonce, token: fixtureGoogleToken(account, data.nonce) });
+  return new Request(request.url, { method: 'POST', headers, body });
+}
+
 export function installGoogleFixtureFetch() {
   const plainFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(async (request: RequestInfo | URL, options?: RequestInit) => {
@@ -56,6 +67,7 @@ export async function createFriendsBackend(url = 'http://127.0.0.1:8787') {
   const app = await makeBackend({ ...fixtureConfig(url), databasePath: join(dir, 'friends.db') })
     .catch(async (error) => { await cleanup(); throw error; });
   return {
+    directory: dir,
     handler: (request: Request) => new URL(request.url).pathname.startsWith('/v1/transfer/')
       ? app.transfer(request) : app.handler(request),
     async close() { try { await app.close(); } finally { await cleanup(); } },
@@ -125,6 +137,9 @@ async function runFixture(maestro: boolean) {
       if (action === 'unfinished') return Response.json(await harness.beginUnfinishedUpload());
       if (action === 'disconnected') return Response.json(await harness.verifyDisconnected());
       if (action === 'portrait') return Response.json(await harness.importPortrait());
+      if (action === 'design') return Response.json(await harness.design.begin());
+      if (action === 'design-result') return Response.json(await harness.design.verify('applied'));
+      if (action === 'design-denied') return Response.json(await harness.design.verify('denied'));
       return Response.json(action === 'edit' ? await harness.edit() : await harness.status());
     }
     if (post && path === '/fixture/identity') {
@@ -146,13 +161,10 @@ async function runFixture(maestro: boolean) {
       if (!expired.ok) throw new Error('Could not expire the test session');
     }
     if (post && plan.action === 'sign') {
-      const data = await request.clone().json() as { token: string; nonce: string };
-      if (data.token !== 'fixture') return backend.handler(request);
       const account = plan.body as FixtureIdentity;
-      const headers = new Headers(request.headers);
-      headers.delete('content-length');
-      const body = JSON.stringify({ nonce: data.nonce, token: fixtureGoogleToken(account, data.nonce) });
-      const response = await backend.handler(new Request(request.url, { method: 'POST', headers, body }));
+      const signed = await fixtureSignIn(request, account);
+      if (!signed) return backend.handler(request);
+      const response = await backend.handler(signed);
       if (response.ok) {
         const { token } = await response.clone().json() as { token: string };
         await control.call({ kind: 'login', login: token, account });

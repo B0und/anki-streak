@@ -49,6 +49,7 @@ fn has_only(value: std.json.Value, names: [str]) -> bool {
     let .Object { keys, .. } = value else { return false }
     if keys.len() > names.len { return false }
     for i in 0..keys.len() {
+        for j in 0..i { if keys[j] == keys[i] { return false } }
         for key in names { if key == keys[i] { break } }
         else { return false }
     }

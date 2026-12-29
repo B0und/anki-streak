@@ -1,6 +1,6 @@
 namespace streak.server
 
-priv fn agent_turn(mut service: Service, r: Request, now: i64 = 100) -> Vec<Answer>
+fn agent_turn(mut service: Service, r: Request, now: i64 = 100) -> Vec<Answer>
     needs { sql.Db, std.sys.Random } fails { sql.Error, std.sys.IoError }
 {
     let out: Vec<Answer> = []
@@ -12,28 +12,28 @@ priv fn agent_service() -> Service {
     Service { client_id: "relay-test", relay: Relay { origin: "http://localhost" } }
 }
 
-priv fn active_agent() -> Service {
+fn active_agent() -> Service {
     let service = agent_service()
     service.relay.devices.push(Device {
-        id: "session", account: "alice", login: "login", name: "Linux", modern: true, images: true,
+        id: "session", account: "alice", login: "login", name: "Linux", version: 2, images: true,
         seen: 100, active: 100, pairing: "", pair_until: 0, grant: "grant",
         poll: 91, until: 30_100, ready: "token"
     })
     move service
 }
 
-priv fn agent_phone(id: u64, session: str = "session", login: str = "login") -> Request {
+fn agent_phone(id: u64, session: str = "session", login: str = "login") -> Request {
     Request { id, account: "alice", login: login.clone(), method: "GET", path: "/v1/agent/next", session: session.clone() }
 }
 
-priv fn agent_result(id: u64, key: str, status: str, session: str = "session") -> Request {
+fn agent_result(id: u64, key: str, status: str, session: str = "session") -> Request {
     Request {
         id, account: "alice", login: "login", session: session.clone(), method: "POST", path: "/v1/agent/result",
         body: "{\"requestId\":\"$key\",\"result\":{\"status\":\"$status\"}}"
     }
 }
 
-priv fn agent_call(id: u64, path: str = "get_connection_status", body: str = "{}", grant: str = "grant") -> Request {
+fn agent_call(id: u64, path: str = "get_connection_status", body: str = "{}", grant: str = "grant") -> Request {
     Request {
         id, kind: "tool", path: path.clone(), body: body.clone(), account: "alice",
         scope: "widget:read widget:write", grant: grant.clone(), client: "Blood"

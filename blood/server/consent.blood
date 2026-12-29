@@ -1,61 +1,138 @@
 namespace streak.server
 
+priv fn russian(languages: str) -> bool {
+    let best = 0.0
+    let ru = false
+    for part in std.text.ascii_lower_str(languages).split(",") {
+        let options = part.split(";")
+        let code = options[0].trim().split("-")[0]
+        if code != "ru" && code != "en" { continue }
+        let weight = 1.0
+        if options.len() > 1 {
+            let value = std.text.strip_prefix(options[1].trim(), "q=") ?? ""
+            weight = std.num.parse_f64(value) ?? 0.0
+        }
+        if weight > best && weight <= 1.0 {
+            best = weight
+            ru = code == "ru"
+        }
+    }
+    ru
+}
+
+priv fn tr(ru: bool, english: str, translated: str) -> str {
+    if ru { translated.clone() } else { english.clone() }
+}
+
+priv fn consent_error(ru: bool, reason: str) -> str {
+    match reason {
+        "" => ""
+        "decision" => tr(ru, "Choose whether to allow or deny access.", "Разрешите или отклоните запрос.")
+        "code" => tr(ru,
+            "The code is incorrect, expired or already used. Get a new code in Agent mode.",
+            "Код неверный, просрочен или уже использован. Получите новый код в режиме агента.")
+        _ => tr(ru,
+            "This request is invalid or has expired. Start a new connection from your agent.",
+            "Запрос недействителен или устарел. Подключитесь заново через агента.")
+    }
+}
+
 fn consent(r: Request) -> Answer {
     let v = as_object(r.body)
     let query = html.escape_attr(text_field(v, "query"))
-    let client = html.escape_text(text_field(v, "clientName"))
+    let client = html.escape_text(agent_client_name(text_field(v, "clientName")))
     let redirect = html.escape_text(text_field(v, "redirectUri"))
-    let error = html.escape_text(text_field(v, "error"))
+    let ru = russian(text_field(v, "languages"))
+    let lang = if ru { "ru" } else { "en" }
+    let reason = text_field(v, "error")
+    let error = consent_error(ru, reason)
     let scopes = text_field(v, "scope").split(" ")
-    let title = if query.is_empty() { "Authorization error" } else { "Authorize Agent access" }
+    let title = if query.is_empty() { tr(ru, "Couldn’t connect", "Не удалось подключиться") }
+        else { tr(ru, "Connect an agent?", "Подключить агента?") }
     let page = """
         <!doctype html>
-        <html lang="en">
+        <html lang="$lang">
         <head>
           <meta charset="utf-8">
           <meta name="viewport" content="width=device-width, initial-scale=1">
-          <title>$title</title>
+          <title>$title · Anki Streak</title>
           <style>
-            body { margin: 0; background: #f5f5f4; color: #1c1917; font: 16px/1.5 system-ui,sans-serif; }
-            main { max-width: 32rem; margin: 3rem auto; padding: 1.5rem; background: #fff; border: 1px solid #d6d3d1; border-radius: 12px; }
-            h1 { font-size: 1.3rem; margin-top: 0; }
-            label { display: block; font-weight: 600; margin: 1rem 0 .35rem; }
-            input[type=text] { box-sizing: border-box; width: 100%; padding: .65rem; border: 1px solid #a8a29e; border-radius: 8px; font: inherit; }
-            .actions { display: flex; gap: .75rem; margin-top: 1.25rem; }
-            button { padding: .65rem 1rem; border-radius: 8px; border: 1px solid #57534e; background: #fff; font: inherit; cursor: pointer; }
-            button[value=approve] { background: #1c1917; color: #fff; }
+            body { margin: 0; background: #f5f5f4; color: #1c1917; font: 16px/1.45 system-ui,sans-serif; }
+            main { max-width: 32rem; margin: 2rem auto; padding: 1.5rem; background: #fff; border: 1px solid #d6d3d1; border-radius: 12px; overflow-wrap: anywhere; }
+            h1 { font-size: 1.4rem; margin: 0; }
+            p, ul { margin: .5rem 0 0; }
+            h2, label { display: block; font-size: 1rem; font-weight: 700; margin: 1.25rem 0 0; }
+            ul { padding-inline-start: 1.25rem; }
+            li + li { margin-top: .5rem; }
+            input[type=text], button { box-sizing: border-box; padding: .6rem .75rem; min-height: 46px; border: 1px solid #78716c; border-radius: 8px; background: #fff; color: inherit; font: inherit; }
+            input[type=text] { width: 100%; margin-top: .625rem; font-variant-numeric: tabular-nums; }
+            .actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: .75rem; margin-top: 1rem; }
+            button { cursor: pointer; font-weight: 600; }
+            button:hover { background: #f5f5f4; }
+            button[value=approve] { background: #1c1917; color: #fff; border-color: #1c1917; }
+            button[value=approve]:hover { background: #44403c; }
+            :focus-visible { outline: 3px solid #1d4ed8; outline-offset: 3px; }
             .error { padding: .75rem; border-radius: 8px; background: #fef2f2; color: #991b1b; }
-            .detail { overflow-wrap: anywhere; color: #44403c; }
-            ul { padding-left: 1.25rem; }
+            .detail, li span { color: #57534e; font-size: .9rem; }
+            @media (max-width: 36rem) {
+              body { background: #fff; }
+              main { margin: 0; border: 0; padding: 1.25rem; }
+            }
           </style>
         </head>
         <body>
           <main>
             <h1>$title</h1>
         """
-    if !error.is_empty() { page.push("<p class=\"error\" role=\"alert\">$error</p>") }
+    if !error.is_empty() { page.push("<p id=\"error\" class=\"error\" role=\"alert\">$error</p>") }
     if !query.is_empty() {
+        let wants = tr(ru, "wants to connect to your Anki Streak account.", "запрашивает доступ к вашему аккаунту Anki Streak.")
+        let back = tr(ru, "After approval you’ll return to", "После подтверждения вы вернётесь на")
+        let heading = tr(ru, "Requested access", "Что сможет агент")
         let access = ""
-        if scopes.contains("widget:read") { access.push("<li>View widget settings and previews with sample statistics (widget:read)</li>") }
-        if scopes.contains("widget:write") { access.push("<li>Change widget appearance and import portraits (widget:write)</li>") }
-        if scopes.contains("offline_access") { access.push("<li>Refresh access without another browser sign-in (offline_access)</li>") }
+        if scopes.contains("widget:read") {
+            let read = tr(ru,
+                "Read layouts, text and sizes. Preview your widget art with sample statistics.",
+                "Читать макеты, текст и размеры. Видеть ваши изображения в превью с тестовыми данными.")
+            access.push("<li>$read <span>(widget:read)</span></li>")
+        }
+        if scopes.contains("widget:write") {
+            let edit = tr(ru,
+                "Change the character and transparency, import images and fonts, and propose new designs.",
+                "Менять персонажа и прозрачность, загружать изображения и шрифты, предлагать новые макеты.")
+            access.push("<li>$edit <span>(widget:write)</span></li>")
+        }
+        if scopes.contains("offline_access") {
+            let refresh = tr(ru, "Renew access without signing in again.", "Продлевать доступ без повторного входа.")
+            access.push("<li>$refresh <span>(offline_access)</span></li>")
+        }
+        let confirm = tr(ru, "Confirm this agent in Anki Streak.", "Подтвердите доступ в Anki Streak.")
+        if scopes.contains("widget:write") {
+            confirm.push(tr(ru, " You’ll approve each design separately.", " Каждый макет нужно одобрить отдельно."))
+        }
+        confirm.push(tr(ru, " Turn off Agent mode to end the session.", " Чтобы завершить сеанс, выключите режим агента."))
+        let label = tr(ru, "Pairing code", "Код подключения")
+        let hint = tr(ru,
+            "Enter the code from Agent mode within five minutes. Never send it in chat.",
+            "Введите код из режима агента в течение пяти минут. Никому не отправляйте его в чате.")
+        let invalid = if reason == "code" { "aria-invalid=\"true\" aria-errormessage=\"error\"" } else { "" }
+        let approve = tr(ru, "Allow access", "Разрешить")
+        let deny = tr(ru, "Deny", "Отклонить")
         page.push("""
             <section>
-              <p><strong id="client">$client</strong> wants to connect to your Anki Streak account.</p>
-              <p class="detail">After approval, your browser will return to <span id="redirect">$redirect</span>.</p>
-              <p>Requested access</p>
-              <ul>
-                $access
-              </ul>
-              <p>Open <strong>Agent mode</strong> in Anki Streak on Linux or under <strong>Settings</strong> on Android. Enter the one-time code here within five minutes. Never paste it into a chat.</p>
-              <p>You’ll approve this client in Anki Streak before it can read or change your widget. Close the app to end the session.</p>
+              <p><strong id="client" dir="auto">$client</strong> $wants</p>
+              <p class="detail">$back <bdi id="redirect" dir="ltr">$redirect</bdi>.</p>
+              <h2>$heading</h2>
+              <ul>$access</ul>
+              <p>$confirm</p>
               <form method="post" action="/oauth/authorize">
                 <input type="hidden" name="oauth_query" value="$query">
-                <label for="pairing_code">Pairing code from Agent mode</label>
-                <input id="pairing_code" name="pairing_code" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="256">
+                <label for="pairing_code">$label</label>
+                <p class="detail" id="hint">$hint</p>
+                <input id="pairing_code" name="pairing_code" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="256" aria-describedby="hint" $invalid required>
                 <div class="actions">
-                  <button type="submit" name="decision" value="approve">Approve access</button>
-                  <button type="submit" name="decision" value="deny">Deny</button>
+                  <button type="submit" name="decision" value="approve">$approve</button>
+                  <button type="submit" name="decision" value="deny" formnovalidate>$deny</button>
                 </div>
               </form>
             </section>

@@ -508,3 +508,78 @@ test "a saved layout can show marked examples without ever publishing sample stu
         assert visible_scenes(s, .None) == [publication_scene(s, b)]
     }
 }
+
+priv fn styled_pixels(key: str) -> Vec<u8> needs { std.sys.Fs } {
+    if key == LAYER_ART { return [1,0,0,0,1,0,0,0,34,65,123,255] }
+    if key == MASK_FONT { return portable_face() }
+    if key.starts_with("$LAYER_POSE/") { return [1,0,0,0,1,0,0,0,77,122,5,255] }
+    studio_asset(key)
+}
+
+test "personal widget PNG uses the placement renderer for a custom image, named portrait and glyph masks" {
+    provide { std.sys.SystemFs } {
+        for platform in [Platform.Linux, .Android] {
+            for b in [WidgetBounds { id: 8, width: 350, height: 212, density: 2625, budget: 240_100 },
+                WidgetBounds { id: 11, width: 301, height: 125, density: 1875, budget: 420_000 }] {
+                let s = sharing(platform)
+                s.prefs = portable_settings()
+                s.widgets = [b]
+                sync_portraits(mut s)
+                app_step(mut s, .Studio(.Personal))
+                app_step(mut s, .Studio(.CopyImage))
+                let request = std.json.decode<StudioRequest>(s.requests[0].body)?
+                assert request.widget && !request.frame.contains("PRIVATE_PROFILE") && !request.frame.contains("Private layout 2")
+                let .Some(image) = print_model(platform, request.frame) else { fail NotFound {} }
+                let scene = publication_scene(s, b)
+                let resources = WidgetResources {}
+                let .Some(frame) = render_widget(mut resources, scene, styled_pixels) else { fail NotFound {} }
+                assert scene.description.contains("106") && !frame.missing && frame.visible()
+                assert print_widget_png(image, styled_pixels) == frame.png()?
+                for missing in [LAYER_ART, MASK_FONT, "$LAYER_POSE/happy"] {
+                    assert print_widget_png(image, |key: str| -> Vec<u8> {
+                        if key == missing { return [] }
+                        styled_pixels(key)
+                    }).is_empty()
+                }
+            }
+        }
+    }
+}
+
+priv fn cached_style(mut cache: WidgetCache, mut s: Model, placed: Option<WidgetBounds>) -> Vec<u8> needs { std.sys.Fs } {
+    let uploads = cache.prepare(s, placed, styled_pixels)
+    if uploads.len() != 1 { return [] }
+    let .Some(frame) = uploads[0].frame else { return [] }
+    if !frame.visible() || frame.missing { return [] }
+    cache.uploaded(0, ui.ImageId { raw: 7 })
+    cache.attach(mut s)
+    frame.png() ?? []
+}
+
+test "unconfirmed media with a colliding key cannot reuse or poison a cached live bitmap" {
+    provide { std.sys.SystemFs } {
+        let s = sharing(.Linux)
+        s.prefs = portable_settings()
+        s.page = .Widget
+        let b = target_bounds(s)
+        let cache = WidgetCache {}
+        let live = cached_style(mut cache, mut s, .None)
+        assert !live.is_empty()
+        let media = WidgetMedia {}
+        assert media.add(LAYER_ART, [1,0,0,0,1,0,0,0,255,1,2,255])
+        assert media.add(MASK_FONT, portable_face())
+        assert media.add("$LAYER_POSE/happy", styled_pixels("$LAYER_POSE/happy"))
+        s.page = .Devices
+        s.device.phase = .Preview
+        s.device.incoming = .Some(PendingStyle { prefs: s.prefs.clone(), media, ticket: 89, digest: "" })
+        let review = cached_style(mut cache, mut s, .None)
+        assert !review.is_empty() && review != live
+        // A placed widget never reads the pending package, even at matching
+        // size, before the device has finished processing the review.
+        assert cached_style(mut cache, mut s, .Some(b)) == live
+        assert cached_style(mut cache, mut s, .None) == review
+        s.device = Device {}
+        s.page = .Widget
+        assert cached_style(mut cache, mut s, .None) == live
+    }
+}

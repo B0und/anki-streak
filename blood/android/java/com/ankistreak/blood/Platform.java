@@ -15,6 +15,7 @@ import android.util.Log;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
@@ -33,12 +34,14 @@ final class Platform {
     private final Context app;
     private final MainActivity activity;
     private final Account account;
+    private final Updates updates;
     private final SharedPreferences store;
 
     Platform(Context context) {
         app = context.getApplicationContext();
         activity = context instanceof MainActivity main ? main : null;
         account = new Account(app);
+        updates = new Updates(app);
         store = app.getSharedPreferences("blood", Context.MODE_PRIVATE);
     }
 
@@ -62,6 +65,7 @@ final class Platform {
         Configuration config = app.getResources().getConfiguration();
         JSONObject data = new JSONObject().put("clock", time()).put("access", Provider.access(app))
             .put("ru", "ru".equals(config.getLocales().get(0).getLanguage()))
+            .put("version", BuildConfig.VERSION_NAME)
             .put("dark", (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
         if (state) data.put("settings", store.getString("state", "")).put("background", activity == null)
             .put("account", account.present()).put("origin", Endpoint.ORIGIN);
@@ -180,6 +184,57 @@ final class Platform {
                 if (activity != null) redraw(app, () -> {});
             }
             case "schedule" -> RefreshJob.schedule(app, body.equals("on"));
+            case "updateConfig" -> updates.setAutomatic(body.equals("on"));
+            case "updateCheck" -> {
+                boolean requested = new JSONObject(body).optBoolean("auto", true);
+                updates.tasks.execute(() -> {
+                    try {
+                        JSONObject release = updates.checkRelease();
+                        if (release == null) callback.send(200, "current", "");
+                        else {
+                            release.put("auto", requested && updates.allowDownload());
+                            callback.send(200, release.toString(), "");
+                        }
+                    } catch (Exception failure) {
+                        callback.send(0, "", "unavailable");
+                    }
+                });
+            }
+            case "updatePrepare", "updateInstall" -> {
+                JSONObject request = new JSONObject(body);
+                String version = request.getString("version");
+                String digest = request.getString("digest");
+                long size = request.getLong("size");
+                boolean prepareOnly = op.equals("updatePrepare");
+                updates.tasks.execute(() -> {
+                    try {
+                        File apk = updates.prepare(version, digest, size, prepareOnly, sample -> {
+                            if (active != this || activity == null) return;
+                            try {
+                                sample.put("id", id);
+                                activity.deliver(signal(bytes("updateProgress"), bytes(sample.toString())));
+                            } catch (JSONException ignored) {}
+                        });
+                        if (prepareOnly) {
+                            callback.send(200, "prepared", "");
+                            return;
+                        }
+                        if (activity == null) {
+                            callback.send(0, "", "unavailable");
+                            return;
+                        }
+                        if (!app.getPackageManager().canRequestPackageInstalls()) {
+                            activity.requestInstallPermission();
+                            callback.send(200, "permission", "");
+                            return;
+                        }
+                        activity.launchInstaller(apk, ok -> callback.send(
+                            ok ? 200 : 0, ok ? "ready" : "", ok ? "" : "unavailable"));
+                    } catch (Exception failure) {
+                        callback.send(0, "", "unavailable");
+                    }
+                });
+            }
             case "notify" -> { return bytes(notify(body) ? "posted" : "blocked"); }
             case "pin" -> {
                 JSONObject pin = new JSONObject(body);

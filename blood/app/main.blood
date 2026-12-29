@@ -403,7 +403,10 @@ pub fn main() -> u8 {
         let poll_epoch = std.sync.Atomic.new(0u64)
         let fixture = (std.sys.Env.var("ANKI_STREAK_DESKTOP_FIXTURE") ?? "") == "1"
         let port = std.num.parse_u16(std.sys.Env.var("FRIENDS_E2E_PORT") ?? "8787") ?? 8787
-        let origin = if fixture { "http://127.0.0.1:$port" } else { "https://192.145.45.73" }
+        let raw_origin = std.text.trim(std.sys.Env.var_non_empty("LEADERBOARD_URL") ?? "")
+        let origin = if fixture { "http://127.0.0.1:$port" }
+            else if raw_origin.ends_with("/") { raw_origin[0..(raw_origin.len() - 1)].clone() }
+            else { raw_origin }
         let memory_only = fixture || has_flag("--headless-render")
         let ready = std.sync.Channel.new<bool>(1)
         defer std.sync.Channel.release(move ready)
@@ -412,7 +415,10 @@ pub fn main() -> u8 {
             let api = fork { social_worker(memory_only, origin, ready, social, polls, results, epoch, poll_epoch) }
             let poll = fork { poll_worker(polls, results, poll_epoch) }
             let images = fork { media_worker(media, results, origin, dir) }
-            let start = Event { event: "start", account: ready.recv() ?? false, origin: origin.clone() }
+            let start = Event {
+                event: "start", social: fixture || !origin.is_empty(),
+                account: ready.recv() ?? false, origin: origin.clone()
+            }
             let code = run(dir, action, move start, jobs, results, social, epoch, media)
             media.cancel()
             media.jobs.close()

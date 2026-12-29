@@ -48,13 +48,15 @@ priv fn image_preview(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print, w:
     }
 }
 
-priv fn studio_poses(mut v: ui.View<Msg>, model: Model, width: f32) {
+priv fn studio_poses(mut v: ui.View<Msg>, model: Model, p: Colors, width: f32) {
     // Never rely on a cropped design alone when consenting to share art.
     let c = selected_character(model)
     v.row("art", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         for happy in [false, true] {
             v.col(if happy { "happy" } else { "waiting" }, ui.Box { align: .Center }) { mut v =>
                 portrait(mut v, model, c, happy, (width - 12.0) * 0.5, 92.0)
+                let pose = if happy { tr(model, "Happy", "Радость") } else { tr(model, "Waiting", "Ожидание") }
+                label(mut v, "pose", pose, p.muted, 14.0, false, .Center)
             }
         }
     }
@@ -64,7 +66,7 @@ priv fn design_preview(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print, w
     if s.studio.incoming is .Some(pending) {
         preview_style(mut v, s, p, pending, width, true)
         if frame.portrait.is_some() && studio_art_ready(s, frame) {
-            studio_poses(mut v, studio_preview(s, frame), width)
+            studio_poses(mut v, studio_preview(s, frame), p, width)
         }
         return
     }
@@ -74,7 +76,7 @@ priv fn design_preview(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print, w
     let scale = std.num.min<f32>(space / 344.0, if wide { 0.95f32 } else { 0.64f32 })
     label(mut v, "source", tr(s, "Preview with sample stats", "Пример с условными данными"), p.muted, 14.0, true)
     v.col("examples", ui.Box { style: bg, align: .Center, gap: 12.0, pad: ui.Insets.all(12.0) }) { mut v =>
-        if frame.portrait.is_some() { studio_poses(mut v, model, space) }
+        if frame.portrait.is_some() { studio_poses(mut v, model, p, space) }
         v.col("small", ui.Box { align: .Center }) { mut v =>
             print_widget(mut v, model, frame, 0, 344.0 * scale, 142.0 * scale)
         }
@@ -204,9 +206,10 @@ priv fn design_actions(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print) {
     let art = frame.portrait.is_some() || active_library(s.prefs.library).is_some()
     if s.studio.page is .Import {
         heading(mut v, "heading", tr(s, "Use this design?", "Применить дизайн?"), p)
-        let note = if frame.portrait.is_some() { tr(s, "Includes both character images.", "Включает оба изображения персонажа.") }
-            else { tr(s, "Uses a built-in character.", "Используется встроенный персонаж.") }
-        label(mut v, "art", note, p.text)
+        if s.studio.incoming is .Some(pending) {
+            let style = active_style(pending.prefs)
+            label(mut v, "art", portrait_notice(s, style.library, style.character, style.custom), p.text)
+        }
         label(mut v, "scope", tr(s, "Applies the character, layouts and transparency. Your reviews and goals stay here.",
             "Изменятся персонаж, макеты и прозрачность. История и цели сохранятся."), p.muted)
         if s.studio.incoming is .Some(pending) && pending.ready(s) {
@@ -216,11 +219,15 @@ priv fn design_actions(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print) {
         return
     }
     heading(mut v, "share", tr(s, "Share this design", "Поделиться дизайном"), p)
-    let note = if art { tr(s, "Includes active layouts, original artwork, text and font masks. Check for private details before sharing. No study history.",
-        "В файле активные макеты, рисунки, текст и шрифты. Проверьте личные данные перед отправкой. Без истории занятий.") }
+    let note = if art { tr(s, "Includes full images, even outside the crop, text and font masks. Check for private details. No study history.",
+        "В файле полные рисунки, включая обрезанные части, текст и шрифты. Проверьте личные данные. Без истории занятий.") }
         else { tr(s, "Send the file or paste the code in a message. Neither includes your stats.",
             "Отправьте файл или вставьте код в сообщение. Оба без ваших данных об учёбе.") }
     label(mut v, "note", note, p.muted, 14.0)
+    if art {
+        let style = active_style(s.prefs)
+        label(mut v, "art", portrait_notice(s, style.library, style.character, style.custom), p.text, 14.0)
+    }
     if !art {
         let code = remix_code(frame)
         label(mut v, "code", code, p.text, 16.0, true, .Center)

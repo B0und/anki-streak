@@ -4,6 +4,7 @@ appId: com.ankistreak.blood
 # Pass the real two-layout fixture via SYNC_PACKET to device-link/maestro.sh.
 # Both devices must approve the offer before any artwork can cross.
 - assertVisible: "Default · Night sky.*Fonts · 1"
+- assertVisible: "Character colors only[.] No portrait files[.]"
 - assertNotVisible: Apply changes
 - takeScreenshot: blood-portable-offer
 - scrollUntilVisible:
@@ -63,4 +64,7 @@ appId: com.ankistreak.blood
     element: Save .ankistyle
     direction: DOWN
 - assertNotVisible: Copy design code
+- assertVisible: "Character colors only[.] No portrait files[.]"
+- assertNotVisible: Waiting
+- assertNotVisible: Happy
 - takeScreenshot: blood-portable-export

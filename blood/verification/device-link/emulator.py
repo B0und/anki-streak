@@ -87,8 +87,8 @@ def trial():
     end = 5 + struct.unpack_from("<I", raw, 1)[0]
     setup = json.loads(raw[5:end])
     if (end > 5 + 256 * 1024 or setup.get("version") != 2 or text(setup).encode() != raw[5:end]
-            or setup.get("character") != fixture()["character"]
-            or [item["name"] for item in setup["custom"]] != ["Orbit", "Orbit 1"]
+            or setup.get("character") != fixture()["custom"][0]["palette"]
+            or setup.get("custom") != []
             or [entry["design"]["name"] for entry in setup["library"]["saved"]] != ["Night sky"] * 2):
         raise ValueError("Use trial.packet from the isolated native peer journey")
     return setup, raw[end:]

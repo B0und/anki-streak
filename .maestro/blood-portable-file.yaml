@@ -42,6 +42,9 @@ env:
       - scrollUntilVisible:
           element: Apply design
           direction: DOWN
+      - assertVisible: "Character colors only[.] No portrait files[.]"
+      - assertNotVisible: Waiting
+      - assertNotVisible: Happy
       - runFlow:
           when:
             true: ${!output.cancelled}

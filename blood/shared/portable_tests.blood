@@ -61,7 +61,7 @@ test "v1 stays byte compatible and expanded setups carry only active placements 
     assert parse_device_setup(text) == .Some(v1)
     let s = create(.Linux)
     s.prefs = portable_settings()
-    s.device.other_themes = false
+    s.device.other_themes = .Some(false)
     let outgoing = outgoing_setup(s)
     let wire = std.json.encode(outgoing)
     assert outgoing.version == 2 && outgoing.custom.len() == 1 && outgoing.custom[0].id == LAYER_POSE
@@ -303,6 +303,127 @@ test "the whole media budget applies to both an Agent collection and a portable 
                 // two more poses take both complete envelopes over 16 MiB.
                 assert packet.is_none() && file.is_none()
             }
+        }
+    }
+}
+
+priv fn palette_layout(layers: Vec<streak.core.WidgetLayer>) -> Prefs {
+    let d = streak.core.WidgetDesign { name: "Custom palette", width: 380, height: 165, layers: layers.clone() }
+    let id = design_id(d)
+    Prefs {
+        character: LAYER_POSE.clone(), custom: [portable_theme()]
+        library: DesignLibrary { fallback: id.clone(), saved: [SavedDesign { id, design: d }] }
+    }
+}
+
+test "a custom palette without a pose layer or automatic size transfers no character files or names" {
+    let s = create(.Linux)
+    s.prefs = palette_layout([streak.core.WidgetLayer { id: "background", kind: "rect", color: "card" }])
+    sync_portraits(mut s)
+    let selected = active_style(s.prefs)
+    let offer = outgoing_setup(s)
+    let manifest = std.json.encode(offer)
+    assert !send_gallery(s) && offer.version == 2 && offer.custom.is_empty() && offer.character == "roxy"
+    assert !manifest.contains(LAYER_POSE) && !manifest.contains("Private Portrait")
+    assert selected.custom.is_empty() && selected.character == "roxy" && selected.library == s.prefs.library
+    assert portrait_notice(s, selected.library, selected.character, selected.custom).contains("No portrait files")
+    // Even a missing selected pair must not block a self-contained layout.
+    set_image(mut s, ART_COUNT, ui.ImageId.none())
+    app_step(mut s, .Go(.Widget))
+    app_step(mut s, .Go(.Studio))
+    app_step(mut s, .Studio(.Designs))
+    let print = design_frame(s)
+    assert print.portrait.is_none() && print.character == "roxy" && studio_art_ready(s, print)
+    app_step(mut s, .Studio(.SaveDesign))
+    let req = std.json.decode<StudioRequest>(s.requests[0].body)?
+    assert !req.style.contains(LAYER_POSE) && !req.style.contains("Private Portrait")
+    host_response(mut s, s.studio.id)
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/palette")?
+        let .Some(packet) = device_frame("/palette", manifest, linux_kind) else { fail NotFound {} }
+        let .Some(media) = device_media(packet.view_of(), manifest, offer) else { fail NotFound {} }
+        assert media.items.is_empty() && packet.len() == manifest.len() + 9
+        let .Some(file) = export_document(s.prefs, "/palette", linux_kind) else { fail NotFound {} }
+        let .Some(doc) = parse_document(file.view_of()) else { fail NotFound {} }
+        assert doc.setup.character == "roxy" && doc.setup.custom.is_empty() && doc.media.items.is_empty()
+        let receiver = create(.Android)
+        assert merge_device_setup(mut receiver.prefs, doc.setup)
+        let size = WidgetBounds { width: 318, height: 122, density: 2625 }
+        // AnkiStyle replaces the private gallery title and layer IDs.
+        // The palette-bound pixels themselves must be identical.
+        let resources = WidgetResources {}
+        let .Some(before) = render_widget(mut resources, publication_scene(s, size), |_: str| -> Vec<u8> { [] }) else { fail NotFound {} }
+        let .Some(after) = render_widget(mut resources, publication_scene(receiver, size), |_: str| -> Vec<u8> { [] }) else { fail NotFound {} }
+        assert before.visible() && !before.missing && before.pixels == after.pixels
+        assert !std.sys.Fs.exists("/palette/characters")?
+    }
+    // A user may deliberately send the extra gallery over a paired link.
+    // The local AnkiStyle file always stays restricted to the design.
+    s.page = .Devices
+    s.device.phase = .Ready
+    app_step(mut s, .Device(.OtherThemes))
+    assert send_gallery(s) && outgoing_setup(s).custom == s.prefs.custom
+    assert export_style(s.prefs).custom.is_empty()
+    let extra = outgoing_setup(s)
+    assert portrait_notice(s, s.prefs.library, extra.character, extra.custom).contains("Extra theme")
+    device_ready(mut s, .Received)
+    assert !send_gallery(s) && outgoing_setup(s).custom.is_empty()
+}
+
+test "responsive coverage includes even a one-cell automatic fallback and accounts for exact overrides" {
+    let p = palette_layout([
+        streak.core.WidgetLayer { id: "left", kind: "rect", maxWidth: 431 }
+        streak.core.WidgetLayer { id: "right", kind: "rect", minWidth: 434 }
+        streak.core.WidgetLayer { id: "above", kind: "rect", maxHeight: 122 }
+        streak.core.WidgetLayer { id: "below", kind: "rect", minHeight: 124 }
+        streak.core.WidgetLayer { id: "hidden", kind: "rect", opacity: 0 }
+    ])
+    let fill = palette_layout([streak.core.WidgetLayer { id: "fill", kind: "rect" }])
+    p.library.saved.push(fill.library.saved[0].clone())
+    for i in 0..2u64 {
+        // The only holes are (432, 123) and (433, 123).
+        assert p.library.builtin_sizes() && export_style(p).custom.len() == 1
+        assert p.library.assign(432 + i, 123, fill.library.fallback, false)
+    }
+    assert !p.library.builtin_sizes() && active_style(p).custom.is_empty()
+    assert p.library.assign(433, 123, "dailyProgress", false)
+    assert p.library.builtin_sizes() && active_style(p).custom.len() == 1
+    assert portrait_notice(create(.Linux), p.library, p.character, p.custom).contains("Built-in layouts")
+    // Two adjacent responsive ranges can cover the entire grid together.
+    let split = palette_layout([
+        streak.core.WidgetLayer { id: "short", kind: "rect", maxHeight: 120 }
+        streak.core.WidgetLayer { id: "tall", kind: "rect", minHeight: 121 }
+    ])
+    assert !split.library.builtin_sizes() && active_style(split).custom.is_empty()
+}
+
+test "both original poses travel for selected and named character layers as well as exact-only layouts" {
+    provide { std.sys.MemFs } {
+        portable_store("/a")?
+        for key in ["character", LAYER_POSE, ""] {
+            let item = if key.is_empty() { streak.core.WidgetLayer { id: "base", kind: "rect" } }
+                else { streak.core.WidgetLayer { id: "avatar", kind: "image", image: key.clone() } }
+            let s = create(.Android)
+            s.prefs = palette_layout([item])
+            if key.is_empty() {
+                let name = s.prefs.library.fallback.clone()
+                assert s.prefs.library.assign(380, 165, name, false)
+                s.prefs.library.fallback = ""
+            }
+            let setup = outgoing_setup(s)
+            let note = portrait_notice(s, s.prefs.library, setup.character, setup.custom)
+            assert note.contains("Private Portrait") && note.contains("Both original poses")
+            assert note.contains(if key.is_empty() { "Built-in layouts" } else { "Character layers" })
+            assert !send_gallery(s) && setup.custom == s.prefs.custom && setup.character == LAYER_POSE
+            let manifest = std.json.encode(setup)
+            let .Some(frame) = device_frame("/a", manifest, linux_kind) else { fail NotFound {} }
+            let .Some(media) = device_media(frame.view_of(), manifest, setup) else { fail NotFound {} }
+            assert media.items.len() == 2 && media.items[0].data != media.items[1].data
+            let .Some(file) = export_document(s.prefs, "/a", linux_kind) else { fail NotFound {} }
+            let .Some(doc) = parse_document(file.view_of()) else { fail NotFound {} }
+            assert doc.setup.custom.len() == 1 && doc.media.items.len() == 2
+            assert doc.setup.custom[0].name == "Artwork 1" && doc.setup.custom[0].id != LAYER_POSE
+            for i in 0..2u64 { assert doc.media.items[i].data == media.items[i].data }
         }
     }
 }

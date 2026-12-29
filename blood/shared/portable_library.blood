@@ -21,6 +21,67 @@ fn DesignLibrary.characters(library: DesignLibrary) -> Vec<str> {
     move ids
 }
 
+// Find an uncovered logical size without enumerating the entire launcher
+// grid. The first uncovered cell in each dimension is either the minimum
+// or one step past a visible layer's edge or an exact assignment.
+priv fn leaves_gap(library: DesignLibrary, d: streak.core.WidgetDesign) -> bool {
+    let widths: Vec<u64> = [80]
+    let heights: Vec<u64> = [50]
+    for layer in d.layers {
+        if layer.opacity == 0 { continue }
+        if streak.core.layer_visible(layer, 80, 50) && streak.core.layer_visible(layer, 4096, 4096) { return false }
+        if layer.maxWidth < 4096 && !widths.contains(layer.maxWidth + 1) { widths.push(layer.maxWidth + 1) }
+        if layer.maxHeight < 4096 && !heights.contains(layer.maxHeight + 1) { heights.push(layer.maxHeight + 1) }
+    }
+    for rule in library.sizes {
+        if rule.width < 4096 && !widths.contains(rule.width + 1) { widths.push(rule.width + 1) }
+        if rule.height < 4096 && !heights.contains(rule.height + 1) { heights.push(rule.height + 1) }
+    }
+    for w in widths {
+        for h in heights {
+            if !design_visible(d, WidgetBounds { width: w, height: h }) && library.exact(w, h).is_empty() { return true }
+        }
+    }
+    false
+}
+
+// All built-in layouts use the selected character. So do automatic sizes
+// where the default has no visible layer and no exact rule takes over.
+fn DesignLibrary.builtin_sizes(library: DesignLibrary) -> bool {
+    if library.fallback.is_empty() || built_in_design(library.fallback) { return true }
+    for rule in library.sizes { if built_in_design(rule.source) { return true } }
+    for saved in library.saved { if saved.id == library.fallback { return leaves_gap(library, saved.design) } }
+    true
+}
+
+fn DesignLibrary.character_layers(library: DesignLibrary) -> bool {
+    for saved in library.saved {
+        if !library.in_use(saved.id) { continue }
+        for layer in saved.design.layers { if layer.opacity > 0 && layer.image == "character" { return true } }
+    }
+    false
+}
+
+// Use the same projection for local files and normal v2 offers. A custom
+// character inherits all its ink colors from its built-in palette. Carry
+// the palette alone when no assignment needs either of its portrait files.
+fn active_style(p: Prefs) -> Prefs {
+    let library = active_library(p.library) ?? DesignLibrary {}
+    let names = library.characters()
+    let selected = !custom_id(p.character) || names.contains(p.character)
+        || library.character_layers() || library.builtin_sizes()
+    let style = Prefs {
+        character: p.character.clone(), transparency: p.transparency
+        compactLayout: p.compactLayout.clone(), tallLayout: p.tallLayout.clone()
+        library: move library
+    }
+    for item in p.custom {
+        if item.id == p.character && !selected { style.character = item.palette.clone() }
+        else if item.id == p.character || names.contains(item.id) { style.custom.push(item.clone()) }
+    }
+    move style
+}
+
 fn valid_active_library(library: DesignLibrary, characters: [str]) -> bool {
     if !library.within_limits() || (library.fallback.is_empty() && library.sizes.is_empty()) { return false }
     // Local recovery may salvage valid entries. At an interchange boundary
@@ -59,9 +120,10 @@ fn merged_library(local: DesignLibrary, incoming: Option<DesignLibrary>) -> Opti
 }
 
 fn DeviceSetup.referenced(s: DeviceSetup, key: str) -> bool {
-    if key == s.character { return true }
-    if s.library is .Some(active) { return active.characters().contains(key) }
-    false
+    if s.library is .Some(active) {
+        return active.characters().contains(key) || (key == s.character && (active.character_layers() || active.builtin_sizes()))
+    }
+    key == s.character
 }
 
 fn DeviceSetup.asset_keys(s: DeviceSetup) -> Vec<str> {

@@ -433,7 +433,7 @@ test "selected-only sync transfers both active images and never opens an unselec
         app_step(mut a, .Device(.OtherThemes))
         offer(mut a, mut b)
         app_step(mut a, .Device(.OtherThemes))
-        assert !a.device.other_themes && !b.device.manifest.contains(PHONE_THEME)
+        assert !send_gallery(a) && !b.device.manifest.contains(PHONE_THEME)
         accept(mut b, mut a)
         let files = outgoing(mut a, "deviceFiles")
         let .Some(packet) = encode_files(root, files.body) else { return std.r#test.fail_msg("selected image read failed") }
@@ -442,7 +442,7 @@ test "selected-only sync transfers both active images and never opens an unselec
         let save = outgoing(mut b, "saveDevice")
         host_response(mut b, save.id)
         wire(mut b, mut a)
-        assert !a.device.other_themes && a.device.note is .Sent
+        assert !send_gallery(a) && a.device.note is .Sent
         assert b.prefs.custom == [sync_theme(DESKTOP_THEME)] && b.prefs.character == DESKTOP_THEME
         assert a.prefs.custom.len() == 2
 
@@ -453,7 +453,7 @@ test "selected-only sync transfers both active images and never opens an unselec
         let .Some(setup) = parse_device_setup(b.device.manifest) else { return std.r#test.fail_msg("invalid settings") }
         assert setup.custom.is_empty() && setup.character == "miku"
         app_step(mut a, .Device(.Stop))
-        assert a.device.other_themes && a.device.last.is_empty()
+        assert send_gallery(a) && a.device.last.is_empty()
     }
 }
 
@@ -565,7 +565,7 @@ priv fn staged_offer(mut a: Model, mut b: Model) -> Vec<u8>
 {
     a.prefs = portable_settings()
     a.prefs.library.fallback = ""
-    a.device.other_themes = false
+    a.device.other_themes = .Some(false)
     offer(mut a, mut b)
     let old = b.device.review
     app_step(mut b, .Device(.KeepGoals))

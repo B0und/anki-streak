@@ -24,18 +24,8 @@ struct WidgetDocument {
 // The host needs local keys to locate files, never a copy of the user's
 // account, collection or other designs. This projection stays on-device.
 fn export_style(p: Prefs) -> Prefs {
-    let active = active_library(p.library) ?? DesignLibrary {}
-    let ids = active.characters()
-    let style = Prefs {
-        character: p.character.clone(), transparency: p.transparency
-        compactLayout: p.compactLayout.clone(), tallLayout: p.tallLayout.clone()
-        library: move active
-    }
-    for item in p.custom {
-        if item.id == p.character || ids.contains(item.id) {
-            style.custom.push(CustomCharacter { name: "Artwork", ..item.clone() })
-        }
-    }
+    let style = active_style(p)
+    for item in mut style.custom { item.name = "Artwork" }
     move style
 }
 

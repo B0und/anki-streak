@@ -186,7 +186,7 @@ fn studio_action(mut s: Model, msg: StudioMsg) {
             .OpenDesign => studio_issue(mut s, StudioRequest { action: "openDesign", text: tr(s, "Open widget design", "Открыть оформление") })
             .SaveDesign | .SendDesign => {
                 if msg is .SendDesign && !(s.platform is .Android) { return }
-                if !studio_art_ready(s, studio_frame(s)) { return studio_failure(mut s, "artwork") }
+                if !studio_art_ready(s, design_frame(s)) { return studio_failure(mut s, "artwork") }
                 let action = if msg is .SendDesign { "sendDesign" } else { "saveDesign" }
                 let style = std.json.encode(export_style(s.prefs))
                 let text = tr(s, "Save widget design", "Сохранить оформление")

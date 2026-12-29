@@ -45,12 +45,20 @@ pub fn studio_pixels(s: Model, index: u64) -> Vec<u8> {
 fn design_frame(s: Model) -> Print {
     let .Some(d) = s.studio.incoming else {
         let p = studio_frame(s)
-        if s.studio.page is .Designs { p.picture = .Sizes }
+        if s.studio.page is .Designs {
+            p.picture = .Sizes
+            let style = active_style(s.prefs)
+            if style.character != p.character {
+                p.character = move style.character
+                p.portrait = .None
+            }
+        }
         return move p
     }
     let p = Print {
         character: d.prefs.character.clone(), compact: d.prefs.compactLayout.clone(), large: d.prefs.tallLayout.clone()
         transparency: d.prefs.transparency, ru: russian(s)
+        library: active_library(d.prefs.library) ?? DesignLibrary {}
     }
     for item in d.prefs.custom {
         if item.id == p.character { p.portrait = .Some(item.clone()) }
@@ -64,6 +72,10 @@ fn preview_start(s: Model, p: Print) -> u64 {
 }
 
 fn studio_art_ready(s: Model, p: Print) -> bool {
+    // The renderer validates the actual image layers. An unused selected
+    // portrait texture must not prevent a design-only transfer.
+    if (s.studio.page is .Designs || s.studio.page is .Import) && p.portrait.is_none()
+        && !p.library.character_layers() && !p.library.builtin_sizes() { return true }
     let first = preview_start(s, p)
     first + 1 < s.images.len() && !s.images[first].is_none() && !s.images[first + 1].is_none()
 }

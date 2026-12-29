@@ -87,10 +87,9 @@ final class Journey {
             long receipt = Studio.installDesign(destination, file, digest);
             assert receipt != 0;
             DeviceSync.finish(receipt, confirm);
-            for (String folder : new String[]{"widget-assets", "characters"}) {
-                try (var entries = Files.list(friend.resolve(folder))) {
-                    assert entries.count() == (confirm ? (folder.equals("characters") ? 1 : 2) : 0);
-                }
+            assert Files.notExists(friend.resolve("characters")) : "Unused character files in imported design";
+            try (var entries = Files.list(friend.resolve("widget-assets"))) {
+                assert entries.count() == (confirm ? 2 : 0);
             }
         }
         byte[] settings = Files.readAllBytes(scratch.resolve("recipient/settings.json"));
@@ -125,7 +124,13 @@ final class Journey {
             }
             String[] save = reply;
             assert save[0].equals("saveDevice");
-            assert save[2].contains("phone-only") && !save[2].contains("desktop-only") && save[2].contains("Orbit");
+            assert save[2].contains("phone-only") && !save[2].contains("desktop-only");
+            if (themes == 2) {
+                // Night sky covers every size with its own image. Keep the
+                // palette, but neither synthetic custom theme can travel.
+                assert save[1].contains("\"character\":\"roxy\"") && save[1].contains("\"custom\":[]");
+                assert !save[2].contains("Orbit") && !save[1].contains("custom-");
+            } else assert save[2].contains("Orbit");
             assert save[1].contains("\"transparency\":30") && !save[1].contains("desktop-agent");
             boolean saved = phone.commit(epoch, save[1].getBytes(UTF_8), digest, () -> {
                 if (!commit) return false;
@@ -133,7 +138,7 @@ final class Journey {
                 catch (IOException failure) { throw new AssertionError(failure); }
             });
             assert saved == commit;
-            verifyFiles(commit ? themes : 0);
+            verifyFiles(commit && themes != 2 ? themes : 0);
             send(act(saved ? "saved" : "failed", ""), "deviceSend");
             if (themes == 2) {
                 if (!saved) assert emptyGallery() : "Failed commit left private art";
@@ -161,8 +166,9 @@ final class Journey {
         assert !phone.current(epoch);
         String stored = waitFile("desktop-blood.json");
         assert stored.contains("desktop-only") && !stored.contains("phone-only") && stored.contains("\"transparency\":43");
-        System.out.println("PASS: matching check, failed commit rolled back, fresh review, " + (themes * 2)
-            + " byte-exact files, competing Linux edit retained, approved Android retry saved, revoked.");
+        String media = themes == 2 ? "two byte-exact design assets, zero unused portrait files" : (themes * 2) + " byte-exact portrait files";
+        System.out.println("PASS: matching check, failed commit rolled back, fresh review, " + media
+            + ", competing Linux edit retained, approved Android retry saved, revoked.");
     }
     public static void main(String[] args) throws Exception {
         System.load(args[0]);

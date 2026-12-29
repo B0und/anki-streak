@@ -165,6 +165,31 @@ fn layout_summary(s: Model, gallery: DesignLibrary) -> str {
         "По умолчанию · $name   Размеры · $sizes   Рисунки · $art   Шрифты · $fonts")
 }
 
+// Labels are local to the review. AnkiStyle replaces the gallery names
+// before encoding, and the receiving device sees only those neutral names.
+fn portrait_notice(s: Model, library: DesignLibrary, character: str, custom: Vec<CustomCharacter>) -> str {
+    let layers = library.character_layers()
+    let automatic = library.builtin_sizes()
+    if custom.is_empty() {
+        if !layers && !automatic {
+            return tr(s, "Character colors only. No portrait files.", "Только цвета персонажа. Файлов с портретами нет.")
+        }
+        return tr(s, "Built-in character. No portrait files.", "Встроенный персонаж. Файлов с портретами нет.")
+    }
+    let names = library.characters()
+    let note = tr(s, "Both original poses are included, waiting and happy.", "Включены оба исходных портрета, ожидание и радость.")
+    for item in custom {
+        let drawn = names.contains(item.id) || (item.id == character && layers)
+        let fallback = item.id == character && automatic
+        let reason = if drawn && fallback { tr(s, "Character layers and built-in layouts", "Слои с персонажем и встроенные макеты") }
+            else if drawn { tr(s, "Character layers", "Слои с персонажем") }
+            else if fallback { tr(s, "Built-in layouts and automatic sizes", "Встроенные макеты и автоматический выбор размера") }
+            else { tr(s, "Extra theme for the library", "Дополнительная тема для библиотеки") }
+        note.push("\n${item.name} · $reason")
+    }
+    move note
+}
+
 fn preview_style(mut v: ui.View<Msg>, s: Model, p: Colors, pending: PendingStyle, width: f32, file: bool) {
     let b = pending.bounds(s)
     let lib = pending.prefs.library

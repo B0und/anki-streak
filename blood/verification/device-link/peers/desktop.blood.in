@@ -44,17 +44,16 @@ fn trial_file(root: str) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, s
         d.reply(ResultBody { id: save[0].id, status: if ok { 200 } else { 500 } })
         if i == 0 {
             if !d.model.prefs.library.saved.is_empty() || !d.model.prefs.custom.is_empty() { return 28 }
-            for name in ["characters", "widget-assets"] {
-                let .Ok(entries) = try std.sys.Fs.list("$dir/$name") else { return 29 }
-                if !entries.is_empty() { return 30 }
-            }
+            let .Ok(entries) = try std.sys.Fs.list("$dir/widget-assets") else { return 29 }
+            if !entries.is_empty() || (std.sys.Fs.exists("$dir/characters") ?? true) { return 30 }
             if !(try std.sys.Fs.remove_tree(settings)).is_ok() { return 31 }
             d.main.bind(mut d.model, dir)
         }
     }
     let loaded = streak.load_prefs("", std.sys.Fs.read_text(settings) ?? "")
     if loaded.profile != "friend-only" || loaded.reviewTarget != 131 ||
-        loaded.library.saved.len() != 2 || loaded.library != d.model.prefs.library { return 32 }
+        loaded.library.saved.len() != 2 || loaded.library != d.model.prefs.library ||
+        !loaded.custom.is_empty() || loaded.character != "roxy" { return 32 }
     let .Some(file) = read_design_file(source) else { return 33 }
     if streak.export_document(loaded, dir, studio_kind) != .Some(file.clone()) { return 34 }
     d.dispatch(.Designer(.Example))

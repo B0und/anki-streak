@@ -28,7 +28,7 @@ struct Device {
     local: str = ""
     manifest: str = ""
     keep_goals: bool = false
-    other_themes: bool = true
+    other_themes: Option<bool> = .None
     transfer: u64 = 0
     review: u64 = 0
     proposed: Option<DeviceSetup> = .None
@@ -92,7 +92,7 @@ fn disconnect_device(mut s: Model, note: DeviceNote) {
 fn device_ready(mut s: Model, note: DeviceNote) {
     s.device = Device {
         id: s.device.id, phase: .Ready, note, activity: s.clock.at, last: s.device.last.clone()
-        other_themes: s.device.other_themes
+        other_themes: if note is .Received { .None } else { s.device.other_themes }
     }
 }
 
@@ -152,7 +152,7 @@ fn device_action(mut s: Model, action: DeviceMsg) {
         }
         .Send => if phase is .Ready { offer_setup(mut s) }
         .OtherThemes => if phase is .Ready {
-            s.device.other_themes = !s.device.other_themes
+            s.device.other_themes = .Some(!send_gallery(s))
             s.device.note = .None
         }
         .KeepGoals => if phase is .Review { s.device.keep_goals = !s.device.keep_goals }
@@ -229,13 +229,18 @@ fn setup_text(s: Model) -> str {
     std.json.encode(setup)
 }
 
+// Preserve the v1 theme-library workflow. With a saved default or exact
+// rules, sending any additional gallery entries needs an explicit opt-in.
+fn send_gallery(s: Model) -> bool {
+    s.device.other_themes ?? (s.prefs.library.sizes.is_empty() && s.prefs.library.fallback.is_empty())
+}
+
 fn outgoing_setup(s: Model) -> DeviceSetup {
     let setup = device_setup(s.prefs)
-    if !s.device.other_themes {
-        setup.custom.clear()
-        for item in s.prefs.custom {
-            if setup.referenced(item.id) { setup.custom.push(item.clone()) }
-        }
+    if !send_gallery(s) {
+        let style = active_style(s.prefs)
+        setup.character = move style.character
+        setup.custom = move style.custom
     }
     move setup
 }

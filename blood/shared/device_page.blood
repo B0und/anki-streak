@@ -97,19 +97,25 @@ fn summary_layout(mut v: ui.View<Msg>, p: Colors, key: str, title: str, value: s
 
 fn device_summary(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     let c = selected_character(s)
+    let setup = outgoing_setup(s)
     let box = panel(mut v, p)
     v.col("setup", box) { mut v =>
-        let edge = if width >= 380.0 { 68.0f32 } else { 52.0f32 }
-        let bg = surface(mut v, p.subtle, 12.0)
-        v.row("theme", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            for i in 0..2u64 {
-                v.col_ix(i, ui.Box { style: bg, align: .Center, justify: .End, w: .Fixed(edge), h: .Fixed(edge) }) { mut v =>
-                    portrait(mut v, s, c, i == 1, edge, edge - 4.0)
+        if setup.library is .Some(lib) && builtin(setup.character) && !lib.builtin_sizes() && !lib.character_layers() {
+            let name = setup_name(setup)
+            heading(mut v, "palette", tr(s, "Palette · $name", "Палитра · $name"), p)
+        } else {
+            let edge = if width >= 380.0 { 68.0f32 } else { 52.0f32 }
+            let bg = surface(mut v, p.subtle, 12.0)
+            v.row("theme", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                for i in 0..2u64 {
+                    v.col_ix(i, ui.Box { style: bg, align: .Center, justify: .End, w: .Fixed(edge), h: .Fixed(edge) }) { mut v =>
+                        portrait(mut v, s, c, i == 1, edge, edge - 4.0)
+                    }
                 }
-            }
-            v.col("active", ui.Box { gap: 4.0, pad: ui.Insets { left: 6.0 } }) { mut v =>
-                heading(mut v, "name", c.name, p)
-                label(mut v, "moods", tr(s, "Waiting and happy", "Ожидание и радость"), p.muted, 14.0)
+                v.col("active", ui.Box { gap: 4.0, pad: ui.Insets { left: 6.0 } }) { mut v =>
+                    heading(mut v, "name", c.name, p)
+                    label(mut v, "moods", tr(s, "Waiting and happy", "Ожидание и радость"), p.muted, 14.0)
+                }
             }
         }
         let line = surface(mut v, p.line)
@@ -124,7 +130,7 @@ fn device_summary(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
         if !automatic { label(mut v, "layouts-summary", layout_summary(s, s.prefs.library), p.text, 14.0, true) }
         label(mut v, "settings", tr(s, "Includes appearance, transparency, goals and celebrations.",
             "Также передаются оформление, прозрачность, цели и награды."), p.text)
-        let n = outgoing_setup(s).custom.len()
+        let n = setup.custom.len()
         if n > 0 {
             let themes = if n == 1 { "1 custom theme" } else { "$n custom themes" }
             let ru = ru_form(n.to_i64(), "своя тема", "свои темы", "своих тем")
@@ -300,11 +306,14 @@ fn device_review(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
             tr(s, "New themes · $adding    Portraits · $images", "Новых тем · $adding    Портретов · $images")
         } else { tr(s, "New themes · $adding     Images · $images     $kb KB", "Новых тем · $adding     Изображений · $images     $kb КБ") }
         label(mut v, "files", library, p.muted, 14.0)
-        label(mut v, "details", tr(s, "Both poses transfer after you approve. Your own themes stay in the library.",
-            "Оба портрета загрузятся после подтверждения. Ваши темы останутся в библиотеке."), p.text, 14.0)
+        if b.version == 1 {
+            label(mut v, "details", tr(s, "Both poses transfer after you approve. Your own themes stay in the library.",
+                "Оба портрета загрузятся после подтверждения. Ваши темы останутся в библиотеке."), p.text, 14.0)
+        }
     }
     if b.library is .Some(lib) {
         label(mut v, "layouts", layout_summary(s, lib), p.text, 15.0, true)
+        label(mut v, "portraits", portrait_notice(s, lib, b.character, b.custom), p.text, 14.0)
         label(mut v, "preview", tr(s, "Receive up to 16 MiB for a preview. Nothing changes until you approve it.",
             "Загрузить до 16 МиБ для просмотра. Изменения вступят в силу после подтверждения."), p.muted, 14.0)
     } else if a.library.is_some() {
@@ -371,10 +380,18 @@ fn device_connected(mut v: ui.View<Msg>, s: Model, p: Colors) {
             label(mut v, "how", tr(s, "Send from either device. Review the changes on the receiving device before you save.",
                 "Отправьте настройки с любого устройства. На втором вы сможете проверить изменения перед сохранением."), p.text)
         }
-        let active = export_style(s.prefs).custom.len()
+        let active = active_style(s.prefs).custom.len()
         if s.prefs.custom.len() > active {
             toggle(mut v, p, "others", tr(s, "Include other custom themes", "Включить остальные свои темы"),
-                s.device.other_themes, .Device(.OtherThemes))
+                send_gallery(s), .Device(.OtherThemes))
+        }
+        let offer = outgoing_setup(s)
+        if offer.library is .Some(lib) {
+            label(mut v, "portraits", portrait_notice(s, lib, offer.character, offer.custom), p.text, 14.0)
+            if !lib.assets(false).is_empty() {
+                label(mut v, "originals", tr(s, "Every linked image travels in full, including anything outside the crop.",
+                    "Передаются полные изображения, включая обрезанные части."), p.muted, 14.0)
+            }
         }
         let title = if s.platform is .Android { tr(s, "Send to computer", "Отправить на компьютер") }
             else { tr(s, "Send to phone", "Отправить на телефон") }

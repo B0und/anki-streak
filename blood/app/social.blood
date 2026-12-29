@@ -20,7 +20,6 @@ struct Account {
 
 struct Operation {
     request: streak.Request
-    sample: str = ""
     generation: u64
 }
 

@@ -27,6 +27,10 @@ struct CompareArgs {
     scale_for_review: bool
     @cli.Command(help: "Fail if a 30px tile's RGBA mean or standard deviation changes by more than 1", conflicts: "scale_for_review")
     golden: bool
+    @cli.Command(help: "Fail if even one RGBA sample differs, without resizing", conflicts: "scale_for_review")
+    exact: bool
+    @cli.Command(help: "With --exact, compare opaque reference pixels against a composited screenshot")
+    opaque: bool
 }
 
 @derive(cli.Command)

@@ -99,12 +99,13 @@ priv fn has_contrast(frame: image.Image) -> bool {
     false
 }
 
-priv fn capture(d: Desktop, name: str, width: u32, height: u32, flag: str) -> image.Image
+priv fn capture(d: Desktop, name: str, width: u32, height: u32, flag: str, viewport: str = "") -> image.Image
     needs { std.sys.Fs, std.sys.Process }
     fails { std.sys.IoError, image.Error, Failure } {
     let path = "${d.dir}/$name.png"
     let args: Vec<str> = ["--headless-render", path.clone(), "--frames", "4"]
     if !flag.is_empty() { args.push(flag.clone()) }
+    if !viewport.is_empty() { args.push("--viewport"); args.push(viewport.clone()) }
     run(application(d, args, 30))?
     let frame = image.decode(std.sys.Fs.read(path)?, image.Caps.default())?
     verify(frame.w == 2 * width && frame.h == 2 * height, "$name rendered at ${frame.w} × ${frame.h}")?
@@ -200,7 +201,7 @@ priv fn daily_captions(d: Desktop) needs { std.sys.Fs, std.sys.Process }
     }
 }
 
-// OutlineText in the shared scene tests cannot predict pixel rounding in FreeType.
+// Check the final image after texture upload and GPU compositing.
 // At 2x scale the smallest desktop widget has 82 pixels above the footer.
 priv fn compact_caption(d: Desktop) needs { std.sys.Fs, std.sys.Process }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
@@ -326,6 +327,40 @@ priv fn wait_for(d: Desktop, mut app: std.sys.IoChild, change: Change)
     fail Failure { reason: "Timed out waiting for $change" }
 }
 
+// Select 1:1 preview sizes and integer grid anchors so the setting screen
+// and the actual widget can be compared without resizing or interpolation.
+// Only the anti-aliased corner mask sees a different backdrop. The shared
+// raster tests compare the complete RGBA buffer, including those edges.
+priv fn parity(d: Desktop) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { std.sys.IoError, image.Error, Failure } {
+    let before = std.sys.Fs.read(d.prefs)?
+    study(d.dir, 12)?
+    for (lang, width, height, x, y, viewport, w, h) in [
+        ("en", 321u32, 120u32, 208u64, 366u64, "830x635", 830u32, 635u32),
+        ("ru", 318, 166, 72, 280, "390x844", 390, 844)
+    ] {
+        let prefs = "{\"pinned\":true,\"language\":\"$lang\",\"compactWidth\":$width,\"compactHeight\":$height,\"animate\":\"off\"}"
+        std.sys.Fs.write_atomic(d.prefs, std.bytes.of_str(prefs))?
+        let widget = capture(d, "layer-$lang", width, height, "--widget")?
+        let page = capture(d, "editor-$lang", w, h, "--widget-page", viewport)?
+        let matched = 0u64
+        let mismatched = 0u64
+        for row in 0..widget.h.to_u64() {
+            for col in 0..widget.w.to_u64() {
+                let i = (row * widget.w.to_u64() + col) * 4
+                if widget.pixels[i + 3] != 255 { continue }
+                let j = ((y + row) * page.w.to_u64() + x + col) * 4
+                if std.bytes.load_u32_le(widget.pixels.view_of(), i) == std.bytes.load_u32_le(page.pixels.view_of(), j) {
+                    matched += 1
+                } else { mismatched += 1 }
+            }
+        }
+        std.sys.Stdio.write_out("Widget $lang at ${widget.w}x${widget.h}, $matched opaque pixels identical, $mismatched different.\n")?
+        verify(matched > width.to_u64() * height.to_u64() * 3 && mismatched == 0, "Preview differs from the $lang placement")?
+    }
+    std.sys.Fs.write_atomic(d.prefs, before.view_of())?
+}
+
 priv fn launch(d: Desktop, background: bool)
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
     fails { std.sys.IoError, std.json.Bad, Failure } {
@@ -400,6 +435,7 @@ priv fn journey(d: Desktop, wayland: bool)
     narrow_layouts(d)?
     daily_captions(d)?
     compact_caption(d)?
+    parity(d)?
     if wayland {
         launch(d, false)?
         launch(d, true)?

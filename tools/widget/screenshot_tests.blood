@@ -65,3 +65,27 @@ test "scaling is restricted to review and matching aspect ratios" {
     let scaled = align(a, move b, true)?
     assert scaled.w == a.w && scaled.h == a.h && scaled.pixels == a.pixels
 }
+test "exact parity checks RGBA, rejects resize and excludes only translucent reference pixels on request" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let src = image.Image { w: 2, h: 1, pixels: [1, 2, 3, 0, 4, 5, 6, 255] }
+        std.sys.Fs.write("/ref.png", image.png_encode(src)?)?
+        std.sys.Fs.write("/actual.png", image.png_encode(src)?)?
+        let .Compare(args) = cli.parse<Command>([
+            "compare", "/ref.png", "/actual.png", "--output", "/sheet.png", "--exact",
+        ])? else { assert false; return }
+        assert compare(args)? == 0
+        src.pixels[3] = 255
+        std.sys.Fs.write("/actual.png", image.png_encode(src)?)?
+        assert compare(args)? == 1
+        args.opaque = true
+        assert compare(args)? == 0
+        src.pixels[4] = 3
+        std.sys.Fs.write("/actual.png", image.png_encode(src)?)?
+        assert compare(args)? == 1
+        args.reference_crop = .Some("0,0,1,1")
+        args.actual_crop = .Some("0,0,1,1")
+        let empty: Option<u8> = try compare(args)
+        assert empty.is_none()
+        assert (try cli.parse<Command>(["compare", "a", "b", "--output", "c", "--scale-for-review", "--exact"])).is_err()
+    }
+}

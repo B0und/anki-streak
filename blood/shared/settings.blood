@@ -121,6 +121,7 @@ fn read_prefs(mut p: Prefs, text: str, legacy: bool) {
         return
     }
     p.access = string(v, "access", p.access)
+    p.library = read_library(field(v, "library"))
     p.connect = flag(v, "connect", false)
     p.pinned = flag(v, "pinned", false)
     p.revision = string(v, "revision")
@@ -141,6 +142,25 @@ fn load_prefs(legacy: str, settings: str) -> Prefs {
     move p
 }
 
+// Older desktop installs chose a slot independently of the actual aspect
+// ratio. Keep each customized layout at its saved dimensions on first load.
+fn desktop_prefs(legacy: str, settings: str) -> Prefs {
+    let p = load_prefs(legacy, settings)
+    if (try std.json.Value.parse(settings)) is .Ok(v) && v.get_view("library").is_some() { return p }
+    for tall in [p.tall, !p.tall] {
+        let w = if tall { p.tallWidth } else { p.compactWidth }
+        let h = if tall { p.tallHeight } else { p.compactHeight }
+        let b = WidgetBounds { width: w.to_u64(), height: h.to_u64() }
+        if tall == b.tall() || (tall != p.tall && (w, h) == widget_size(p)) { continue }
+        let previous = if tall { p.tallLayout } else { p.compactLayout }
+        let source = if previous == "current" { "dailyProgress" } else { previous.clone() }
+        if design_source(p, b) != source {
+            let _ = p.library.assign(b.width, b.height, source, false)
+        }
+    }
+    move p
+}
+
 pub fn russian(s: Model) -> bool {
     s.prefs.language == "ru" || (s.prefs.language == "system" && s.ru)
 }
@@ -153,7 +173,10 @@ fn emit(mut s: Model, op: str, body: str = "") {
     s.requests.push(Request { op: op.clone(), body: body.clone() })
 }
 
-fn save(mut s: Model) { emit(mut s, "save", std.json.encode(s.prefs)) }
+fn save(mut s: Model) {
+    if s.writing.is_some() { s.save_pending = true; return }
+    emit(mut s, "save", std.json.encode(s.prefs))
+}
 
 fn schedule(mut s: Model) {
     if s.platform is .Android { emit(mut s, "schedule", enabled(s.prefs.automatic)) }
@@ -175,11 +198,11 @@ fn policy(p: Prefs) -> streak.core.PrefsMap {
 fn pin_widget(mut s: Model) {
     match s.platform {
         .Android => {
-            let size = if s.prefs.tall { "tall" } else { "compact" }
-            let bounds = selected_bounds(s, candidates(s))
-            let w = std.f32.round(bounds.width).to_i64()
-            let h = std.f32.round(bounds.height).to_i64()
-            emit(mut s, "pin", "{\"size\":\"$size\",\"width\":$w,\"height\":$h,\"budget\":800000}")
+            let bounds = target_bounds(s)
+            let size = if bounds.tall() { "tall" } else { "compact" }
+            let w = bounds.width
+            let h = bounds.height
+            emit(mut s, "pin", "{\"size\":\"$size\",\"width\":$w,\"height\":$h,\"budget\":${bounds.budget},\"density\":${bounds.density}}")
         }
         .Linux => {
             s.prefs.pinned = !s.prefs.pinned
@@ -193,6 +216,7 @@ fn place_widget(mut s: Model, x: i64, y: i64, width: i64, height: i64) {
     if !(s.platform is .Linux) || s.prefs.positionLocked { return }
     s.prefs.left = std.num.clamp<i64>(x, -1, 100_000)
     s.prefs.top = std.num.clamp<i64>(y, 0, 100_000)
+    s.prefs.tall = tall_size(width.to_f32(), height.to_f32())
     if s.prefs.tall {
         s.prefs.tallWidth = std.num.clamp<i64>(width, 140, MAX_WIDGET_SIDE)
         s.prefs.tallHeight = std.num.clamp<i64>(height, 150, MAX_WIDGET_SIDE)

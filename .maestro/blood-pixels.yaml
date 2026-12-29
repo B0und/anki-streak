@@ -1,0 +1,23 @@
+appId: com.ankistreak.blood
+---
+# Use the disposable English fixture with a debug widget already pinned.
+# The same launch salt must be used for both frames, so keep this activity alive.
+- launchApp:
+    stopApp: true
+    permissions:
+      com.ichi2.anki.permission.READ_WRITE_DATABASE: allow
+    arguments:
+      bloodJourney: pixels
+- extendedWaitUntil:
+    visible: Cards today
+    timeout: 30000
+- tapOn: Widget
+- extendedWaitUntil:
+    visible: "On home screen|[0-9]+ widgets"
+    timeout: 15000
+- assertVisible: "[0-9]+ × [0-9]+|Choose size"
+- waitForAnimationToEnd
+- takeScreenshot: blood-pixels-preview
+- runFlow: blood-launcher.yaml
+- waitForAnimationToEnd
+- takeScreenshot: blood-pixels-launcher

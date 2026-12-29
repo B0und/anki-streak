@@ -3,19 +3,20 @@
 namespace streak
 
 @derive(Copy, Eq)
-pub enum AgentMsg { Connect, Decide(u64, bool), End, CopyCode, CopyUrl }
+pub enum AgentMsg { Connect, Decide(u64, bool), Review(u64, bool), End, CopyCode, CopyUrl }
 
 @derive(Copy, Eq)
-enum AgentPhase { Off, Connecting, Waiting, Approval, Granting, Active, Ending, Ended }
+enum AgentPhase { Off, Connecting, Waiting, Approval, Granting, Active, Review, Ending, Ended }
 
 @derive(Copy, Eq)
-enum AgentCall { Idle, Connect, Next, Save, Media, Result }
+enum AgentCall { Idle, Connect, Next, Save, DesignSave, Media, Result }
 
 @derive(Copy, Eq)
-enum AgentProtocol { Current, LegacyImages, Legacy }
+enum AgentProtocol { Current, ImagesV2, LegacyImages, Legacy }
 
 @derive(Copy, Eq)
-enum AgentNotice { None, Conflict, Lost, Denied, Expired, Inactive, Read, Applied, Failed, Staged, Created, Previewed }
+enum AgentNotice { None, Conflict, Lost, Denied, Expired, Inactive, Read, Applied, Failed, Staged, Created, Previewed,
+    Received, Declined, DesignApplied }
 
 struct Agent {
     origin: str = "https://192.145.45.73"
@@ -27,6 +28,9 @@ struct Agent {
     images: bool = false
     uploads: u64 = 0
     staged: Vec<Staged> = []
+    assets: Vec<str> = []
+    design_uploads: u64 = 0
+    preview: Option<Proposal> = .None
     transfer: Transfer = .Idle
     session: str = ""
     code: str = ""
@@ -58,6 +62,7 @@ fn agent_close(mut s: Model, reason: AgentNotice) {
     // A connect already sent can still allocate a session. Consume that one
     // response to release it, without ever showing its code or polling it.
     if s.agent.images { emit(mut s, "dropMedia") }
+    discard_uploads(mut s)
     let old = std.mem.replace(mut s.agent, Agent {})
     s.agent.origin = old.origin
     s.agent.recent = reason
@@ -86,8 +91,9 @@ fn end_agent_account(mut s: Model) {
 
 fn agent_connect(mut s: Model, protocol: AgentProtocol) {
     let device = match s.platform { .Web => "web", .Linux => "linux", .Android => "android" }
-    let version = if protocol is .Current { 2i64 } else { 1i64 }
     let images = s.image_support && !(protocol is .Legacy)
+    let version = if protocol is .Current && images && !(s.platform is .Web) { 3i64 }
+        else if protocol is .Current || protocol is .ImagesV2 { 2i64 } else { 1i64 }
     let extra = if images { ",\"images\":true" } else { "" }
     let body = "{\"version\":$version,\"device\":\"$device\"$extra}"
     let id = api(mut s, HttpRequest { method: "POST", path: "/v1/agent/connect", body })
@@ -114,15 +120,33 @@ fn agent_result(mut s: Model, result: str) {
     s.agent.deadline = 0
 }
 
-fn agent_tick(mut s: Model) {
+fn agent_tick(mut s: Model) { agent_tick_at(mut s, s.clock.at) }
+
+// The general study tick is 15 seconds apart. A click at the end of that
+// interval must not accept a request which has already expired.
+pub fn expire_consent(mut s: Model, wait_ms: u64 = 0) -> bool needs { std.sys.Clock } {
+    if !(s.agent.phase is .Review || s.agent.phase is .Approval) { return false }
+    let now = std.sys.Clock.wall().ns / 1_000_000
+    let horizon = now + std.num.min<u64>(wait_ms, 250).to_i64()
+    if now >= s.agent.activity && horizon < s.agent.deadline && horizon - s.agent.activity < streak.core.AGENT_IDLE_MS { return false }
+    agent_tick_at(mut s, if now < s.agent.activity { now } else { horizon })
+    true
+}
+
+priv fn agent_tick_at(mut s: Model, now: i64) {
     let a = s.agent.phase
     if a is .Off || a is .Ended || a is .Ending { return }
-    let now = s.clock.at
     if now < s.agent.activity || now - s.agent.activity >= streak.core.AGENT_IDLE_MS {
         agent_close(mut s, .Inactive)
         return
     }
     if now >= s.agent.code_until { s.agent.code = "" }
+    if a is .Review && now >= s.agent.deadline {
+        s.agent.phase = .Active
+        s.agent.preview = .None
+        s.agent.recent = .Expired
+        return agent_result(mut s, "{\"status\":\"failed\",\"message\":\"Design review expired\"}")
+    }
     if a is .Approval && now >= s.agent.deadline {
         s.agent.phase = .Ending
         s.agent.recent = .Expired
@@ -134,8 +158,9 @@ fn agent_action(mut s: Model, action: AgentMsg) {
     if !s.friends.account || !s.friends.social { return }
     agent_tick(mut s)
     match action {
-        .Connect => if s.agent.phase is .Off || s.agent.phase is .Ended { agent_connect(mut s, .Current) }
+        .Connect => if s.writing.is_none() && (s.agent.phase is .Off || s.agent.phase is .Ended) { agent_connect(mut s, .Current) }
         .End => end_agent(mut s)
+        .Review(ticket, allow) => review_design(mut s, ticket, allow)
         .CopyCode => if s.agent.phase is .Waiting && !s.agent.code.is_empty() {
             let code = s.agent.code.clone()
             emit(mut s, "copy", code)
@@ -272,6 +297,16 @@ fn agent_command(mut s: Model, body: str, ticket: u64) {
         "stage" => agent_transfer(mut s, kind, data)
         "preview" => agent_transfer(mut s, kind, data)
         "create" => agent_transfer(mut s, kind, data)
+        "inspect" | "stageImage" | "stageFont" | "designPreview" | "designApply" => {
+            if !design_access(s) || !(s.agent.phase is .Active) { return agent_close(mut s, .Lost) }
+            if !design_fields(data, kind) { return design_failure(mut s, "Invalid layout request") }
+            s.agent.activity = s.clock.at
+            match kind {
+                "inspect" => agent_inspect(mut s, data)
+                "designApply" => start_review(mut s, data, ticket)
+                _ => agent_transfer(mut s, kind, data)
+            }
+        }
         _ => agent_close(mut s, .Lost)
     }
 }
@@ -289,11 +324,13 @@ fn agent_reply(mut s: Model, data: std.json.Value) {
     if call is .Media { return finish_transfer(mut s, ok, string(data, "body")) }
     if status == 401 {
         if s.agent.images { emit(mut s, "dropMedia") }
+        discard_uploads(mut s)
         s.agent = Agent { origin: s.agent.origin.clone(), phase: .Ended }
         return expire_account(mut s)
     }
     if call is .Connect && s.agent.phase is .Connecting && status == 400 {
-        if s.agent.protocol is .Current && s.agent.images { return agent_connect(mut s, .LegacyImages) }
+        if s.agent.protocol is .Current && s.agent.images && !(s.platform is .Web) { return agent_connect(mut s, .ImagesV2) }
+        if s.agent.protocol is .ImagesV2 || (s.agent.protocol is .Current && s.agent.images) { return agent_connect(mut s, .LegacyImages) }
         if !(s.agent.protocol is .Legacy) { return agent_connect(mut s, .Legacy) }
     }
     if !ok {
@@ -329,6 +366,7 @@ fn agent_status(s: Model) -> str {
         .Approval => tr(s, "Approve this agent?", "Разрешить доступ агенту?")
         .Granting => tr(s, "Confirming access…", "Подтверждаем доступ…")
         .Active => tr(s, "Session active", "Сеанс активен")
+        .Review => tr(s, "Review layout", "Проверка макета")
         .Ending => tr(s, "Ending session…", "Завершаем сеанс…")
         .Ended => tr(s, "Session ended", "Сеанс завершён")
     }
@@ -346,6 +384,9 @@ fn agent_note(s: Model) -> str {
         .Staged => tr(s, "Portrait received.", "Портрет получен.")
         .Created => tr(s, "Character saved. The widget is unchanged.", "Персонаж сохранён. Виджет без изменений.")
         .Previewed => tr(s, "Sample preview sent.", "Пример виджета отправлен.")
+        .Received => tr(s, "Widget asset received.", "Получен файл для виджета.")
+        .Declined => tr(s, "Layout declined. Your widget is unchanged.", "Макет отклонён. Виджет не изменился.")
+        .DesignApplied => tr(s, "Layout saved and applied.", "Макет сохранён и применён.")
         .Failed => tr(s, "Couldn’t apply the change.", "Не удалось применить изменения.")
         .None => ""
     }
@@ -363,10 +404,14 @@ fn agent_scope(mut v: ui.View<Msg>, p: Colors, key: str, glyph: Icon, text: str,
     }
 }
 
-fn agent_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
+fn agent_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     let top = if v.width() >= 640.0 { 6.0f32 } else { 0.0f32 }
     v.col("agent", ui.Box { gap: 12.0, pad: ui.Insets { top } }) { mut v =>
-        agent_content(mut v, s, p)
+        if s.agent.phase is .Review && s.agent.preview is .Some(proposal) {
+            review_page(mut v, s, p, width, proposal)
+        } else {
+            agent_content(mut v, s, p)
+        }
     }
 }
 
@@ -412,8 +457,12 @@ fn agent_content(mut v: ui.View<Msg>, s: Model, p: Colors) {
             label(mut v, "permission", tr(s, "This client can read and change your widget character and transparency.",
                 "Клиент сможет читать и менять персонажа и прозрачность виджета."), p.text)
             if a.images {
-                label(mut v, "portraits", tr(s, "It can also add portraits and request previews with sample numbers.",
-                    "Также он сможет добавлять портреты и запрашивать примеры с вымышленными данными."), p.text)
+                let info = if design_access(s) {
+                    tr(s, "It can read layouts, text and sizes, add art and fonts, and request previews with sample numbers. You approve each layout here.",
+                        "Агент сможет читать макеты, текст и размеры, добавлять графику и шрифты, получать примеры с вымышленными данными. Каждый макет вы подтверждаете здесь.")
+                } else { tr(s, "It can also add portraits and request previews with sample numbers.",
+                    "Также он сможет добавлять портреты и запрашивать примеры с вымышленными данными.") }
+                label(mut v, "portraits", info, p.text)
             }
             label(mut v, "warning", tr(s, "Approve only if you started this request. Denying ends the session.",
                 "Подтверждайте только свои запросы. Отказ завершит сеанс."), p.muted, 14.0)
@@ -441,8 +490,16 @@ fn agent_content(mut v: ui.View<Msg>, s: Model, p: Colors) {
             v.describe_live_polite()
         }
         if a.phase is .Off || a.phase is .Ended {
+            label(mut v, "start", tr(s, "Ask an agent to adjust your current layout or create a new one. You’ll see the result here before applying it.",
+                "Попросите агента изменить текущий макет или создать новый. Перед применением вы увидите результат здесь."), p.text)
             action_button(mut v, p, "enable", tr(s, "Enable agent mode", "Включить режим агента"), .Agent(.Connect), true)
         } else if !(a.phase is .Ending) {
+            if a.phase is .Active && design_access(s) {
+                let b = target_bounds(s)
+                let name = source_name(s, design_source(s.prefs, b))
+                label(mut v, "target", "$name  ·  ${b.label()}", p.text, 16.0, true)
+                action_button(mut v, p, "widget", tr(s, "View widget", "Открыть виджет"), .Go(.Widget))
+            }
             action_button(mut v, p, "end", tr(s, "End session", "Завершить сеанс"), .Agent(.End))
         }
     }
@@ -457,6 +514,9 @@ fn agent_content(mut v: ui.View<Msg>, s: Model, p: Colors) {
         heading(mut v, "title", tr(s, "Access in this session", "Доступ в этом сеансе"), p)
         agent_scope(mut v, p, "scope", .Palette, tr(s, "Widget characters", "Персонажи виджета"))
         if a.images || (s.image_support && (a.phase is .Off || a.phase is .Ended)) {
+            if design_access(s) || a.phase is .Off || a.phase is .Ended {
+                agent_scope(mut v, p, "layouts", .Layers, tr(s, "Layout text, sizes, images and fonts", "Текст, размеры, графика и шрифты"))
+            }
             agent_scope(mut v, p, "portraits", .Smile, tr(s, "Add portraits and preview widgets", "Добавление портретов и просмотр виджетов"))
         }
         agent_scope(mut v, p, "background", .Widget, tr(s, "Background transparency", "Прозрачность фона"))

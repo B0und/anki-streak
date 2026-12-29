@@ -8,12 +8,12 @@ env:
 - extendedWaitUntil:
     visible:
       id: "com.ankistreak.blood:id/card"
-      text: "${TODAY} cards? today 1-day streak.*"
+      text: "${TODAY} cards?( today)? 1-day streak.*"
     timeout: 30000
 - takeScreenshot: blood-launcher-reviewed
 - tapOn:
     id: "com.ankistreak.blood:id/card"
-    text: "${TODAY} cards? today 1-day streak.*"
+    text: "${TODAY} cards?( today)? 1-day streak.*"
 # A warm activity can resume on the accessibility settings page.
 - tapOn: Home
 - extendedWaitUntil:

@@ -9,6 +9,7 @@ extern service Android {
     fn bytes(data: [u8]) -> u64 = "streak_bytes"
     fn post(activity: u64, request: [u8], read: bool) = "streak_post"
     fn icons(activity: u64, dark: bool) = "streak_icons"
+    fn pixel_report(text: [u8]) = "streak_pixel_report"
 }
 
 @export("JNI_OnLoad")
@@ -31,6 +32,7 @@ struct Texture {
 struct Activity {
     activity: u64
     textures: Vec<Texture> = []
+    frames: streak.WidgetCache = streak.WidgetCache {}
     check_images: bool = true
     dark_icons: Option<bool> = .None
     model: streak.Model
@@ -188,6 +190,23 @@ priv fn sync_images(mut s: Activity, handle: u64) needs { Android, Artwork, ui.W
         streak.set_image(mut s.model, i, ui.ImageId { raw })
     }
     for slot in spare { let _ = ui.WindowHost.release_image(handle, slot.to_u64()) }
+    let activity = s.activity
+    let uploads = s.frames.prepare(s.model, .None,
+        |key: str| -> Vec<u8> { read_widget_asset(activity, false, key) })
+    for update in uploads {
+        let previous = update.previous.raw.to_u64()
+        let raw = 0u32
+        if update.frame is .Some(frame) {
+            raw = ui.WindowHost.image(handle, previous, frame.pixels.view_of(), frame.width, frame.height).to_u32()
+            if raw != 0 && streak.preview_check(s.model) is .Some(b) {
+                pixel_report("preview", s.model.pixel_check, b, frame)
+            }
+        }
+        if raw == 0 && previous != 0 { let _ = ui.WindowHost.release_image(handle, previous) }
+        s.frames.uploaded(update.slot, ui.ImageId { raw })
+        changed = true
+    }
+    s.frames.attach(mut s.model)
     // A click can already have populated the retained declaration with the old
     // image IDs. Rebuild before this tick's surface step, even with no new input.
     if changed { s.surface.inner.window.invalidate() }
@@ -199,6 +218,9 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, t_ns: u64, reduc
     let .Some(s) = std.hot.try_box_take<Activity>(handle) else { return 0 }
     defer { std.hot.box_put<Activity>(handle, move s) }
     s.surface.inner.window.prefer(if reduced { .Instant } else { .Full })
+    provide { std.sys.Host } {
+        if streak.expire_consent(mut s.model) { s.surface.inner.window.invalidate(); s.check_images = true }
+    }
     route(mut s, ui.engine.HostEvent { kind, mods, a, b, t_ns }, data)
     provide { Android } {
         let requests = streak.take_requests(mut s.model)

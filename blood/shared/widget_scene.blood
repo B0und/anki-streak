@@ -1,0 +1,207 @@
+/// All native consumers resolve the same ordered layers at the destination's
+/// logical size. Data and localized copy are bound here, never in the document.
+namespace streak
+
+@derive(Eq)
+struct PaintLayer {
+    item: streak.core.WidgetLayer
+    ink: u32
+    alpha: u8
+    value: u64 = 0
+    target: u64 = 1
+}
+
+@derive(Eq)
+pub struct WidgetScene {
+    pub bounds: WidgetBounds
+    width: u64
+    height: u64
+    radius: u64
+    layers: Vec<PaintLayer> = []
+    pub description: str = ""
+}
+
+fn sample_stats() -> WidgetStats {
+    WidgetStats {
+        today: 12, new_today: 3, streak: 5, daily_reviewed: 12, daily_learned: 3
+        row: 3, week: [true, true, true, true, false, false, false]
+    }
+}
+
+fn widget_ink(c: Character, color: str) -> u32 {
+    match color {
+        "card" => c.card
+        "shade" => c.shade
+        "pulseSurface" => c.pulse_surface
+        "pulseFooter" => c.pulse_footer
+        "ivory" => IVORY
+        "muted" => WARM_GRAY
+        _ => {
+            if color.len() != 7 || !color.starts_with("#") { return c.ink }
+            let n = 0u32
+            for i in 1..7u64 {
+                let b = color.byte(i).to_u32()
+                n = (n << 4) | if b <= 57 { b - 48 } else { (b | 32) - 87 }
+            }
+            n
+        }
+    }
+}
+
+priv fn bound_text(s: Model, item: streak.core.WidgetLayer, a: WidgetStats, reviews: i64, new_cards: i64, done: i64) -> str {
+    match item.binding {
+        "today" => "${a.today}"
+        "newToday" => "${a.new_today}"
+        "streak" => "${a.streak}"
+        "dailyReviewed" => "${a.daily_reviewed}"
+        "dailyLearned" => "${a.daily_learned}"
+        "reviewTarget" => "$reviews"
+        "newTarget" => "$new_cards"
+        "quests" => "$done"
+        "questCount" => "$done/4"
+        "questLabel" => tr(s, "daily quests", "заданий")
+        "cardsLabel" => cards_today(s, a.today)
+        "cardsShort" => tr(s, if a.today == 1 { "card" } else { "cards" }, cards_ru(a.today))
+        "streakLabel" => streak_label(s, a.streak)
+        "streakCaption" => tr(s, "day streak", "${days_ru(a.streak)} подряд")
+        "todayLabel" => "${a.today} ${cards_today(s, a.today)}"
+        "reviewGoal" => "${tr(s, "Cards", "Карт")} ${std.num.min(reviews, a.today)}/$reviews"
+        "newGoal" => "${tr(s, "New", "Новых")} ${std.num.min(new_cards, a.new_today)}/$new_cards"
+        "avgReviewsLabel" => tr(s, "avg. reviews", "ср. карт")
+        "avgNewLabel" => tr(s, "avg. new", "ср. новых")
+        "streakTitle" => tr(s, "streak", "серия")
+        _ => item.text.clone()
+    }
+}
+
+priv fn image_key(s: Model, name: str, happy: bool) -> str {
+    if name.starts_with("image-") { return name.clone() }
+    let key = if name == "character" { s.prefs.character.clone() } else { name.clone() }
+    if custom_id(key) { return if happy { "$key/happy" } else { "$key/waiting" } }
+    asset(character_index(key) * 2 + if happy { 1u64 } else { 0u64 })
+}
+
+priv fn WidgetScene.add(mut scene: WidgetScene, move item: streak.core.WidgetLayer, ink: u32, opacity: u64 = 100,
+    value: u64 = 0, target: u64 = 1) {
+    if item.kind == "text" {
+        if !scene.description.is_empty() { scene.description.push(" ") }
+        scene.description.push(item.text)
+    }
+    let alpha = ((item.opacity * opacity * 255 + 5000) / 10_000).to_u8()
+    scene.layers.push(PaintLayer { item, ink, alpha, value, target })
+}
+
+priv fn week_layers(mut scene: WidgetScene, s: Model, layer: streak.core.WidgetLayer, a: WidgetStats, ink: u32) {
+    let narrow = scene.bounds.width < 240
+    let gap = layer.w / 54
+    let bar = layer.h / 6
+    for i in 0..7u64 {
+        let start = layer.x + layer.w * i / 7
+        let w = layer.w * (i + 1) / 7 - layer.w * i / 7
+        let x = if i == 0 { start } else { start + gap / 2 }
+        let width = if i == 0 || i == 6 { w - gap / 2 } else { w - gap }
+        let active = i == a.row
+        let opacity = if active || a.week[i] { 100u64 } else if i > a.row { 10u64 } else { 27u64 }
+        let block = streak.core.WidgetLayer {
+            id: ".${layer.id}.day-$i", kind: "rect", x, y: layer.y, w: width, h: bar, opacity: layer.opacity
+        }
+        if active && !a.week[i] { block.kind = "outline" }
+        scene.add(move block, ink, opacity)
+        scene.add(streak.core.WidgetLayer {
+            id: ".${layer.id}.name-$i", kind: "text", x, y: layer.y + bar, w: width, h: layer.h - bar
+            align: "center", size: if narrow { 9 } else { 11 }, weight: if active { 700 } else { 400 }
+            text: weekday(s, i, narrow), opacity: layer.opacity
+        }, if active { IVORY } else { WARM_GRAY })
+    }
+}
+
+priv fn unavailable_scene(s: Model, b: WidgetBounds, opacity: u64) -> WidgetScene {
+    let c = selected_character(s)
+    let scene = WidgetScene { bounds: b, width: b.width, height: b.height, radius: 20 }
+    scene.add(streak.core.WidgetLayer { id: "surface", kind: "rect" }, c.shade, opacity)
+    let small = b.width < 140
+    let start = if small { 450u64 } else if b.width < 240 { 4650u64 } else { 3100u64 }
+    if !small {
+        scene.add(streak.core.WidgetLayer {
+            id: "portrait", kind: "image", x: 400, y: 1200, w: start - 800, h: 7600, valign: "center"
+            image: image_key(s, "character", false)
+        }, c.ink)
+    }
+    let lines: Vec<str> = []
+    let cached = s.status is .Offline && s.fallback.is_some()
+    if s.fallback is .Some(n) { lines.push(if cached { day_count(s, n) } else { streak_label(s, n) }) }
+    if cached { lines.push(last_streak_title(s)) }
+    else if b.width < 240 {
+        let (first, last) = status_parts(s)
+        lines.push(move first)
+        if !last.is_empty() { lines.push(move last) }
+    } else { lines.push(status_label(s)) }
+    let line = std.num.min<u64>(8000 / lines.len(), 190_000 / b.height)
+    for i in 0..lines.len() {
+        let strong = i == 0 && s.fallback.is_some()
+        scene.add(streak.core.WidgetLayer {
+            id: "message-$i", kind: "text", text: lines[i].clone(), x: start, w: 9500 - start
+            y: (10_000 - line * lines.len()) / 2 + line * i, h: line, weight: if strong { 700 } else { 400 }
+            size: if strong { 14 } else { 11 }
+        }, if strong { c.ink } else { IVORY })
+    }
+    move scene
+}
+
+@derive(Copy)
+struct WidgetDisplay { preview: bool = false, sample: bool = false }
+
+fn scene_for(s: Model, b: WidgetBounds, d: streak.core.WidgetDesign, display: WidgetDisplay) -> WidgetScene {
+    let opacity = (100 - if display.preview { transparency(s) } else { s.prefs.transparency }).to_u64()
+    let example = display.sample || s.preview_face.is_some()
+    let live = widget_stats(s)
+    if !example && live.is_none() {
+        for layer in d.layers {
+            if !streak.core.layer_visible(layer, b.width, b.height) { continue }
+            if !layer.binding.is_empty() || layer.kind == "week" || layer.kind == "quests" {
+                return unavailable_scene(s, b, opacity)
+            }
+        }
+    }
+    let a = if example { sample_stats() } else { live ?? sample_stats() }
+    let happy = s.preview_face ?? ((a.today > 0) != (display.preview && s.flip))
+    let reviews = if example { 20i64 } else { s.prefs.reviewTarget }
+    let new_cards = if example { 5i64 } else { s.prefs.newTarget }
+    let done = if example { 2i64 } else if s.score is .Some(score) { score.completed } else { 0i64 }
+    let c = selected_character(s)
+    let scene = WidgetScene { bounds: b, width: d.width, height: d.height, radius: d.radius }
+    for layer in d.layers {
+        if !streak.core.layer_visible(layer, b.width, b.height) { continue }
+        let ink = widget_ink(c, layer.color)
+        if layer.kind == "week" {
+            week_layers(mut scene, s, layer, a, ink)
+            continue
+        }
+        let item = layer.clone()
+        let value = 0u64
+        let target = 1u64
+        match item.kind {
+            "text" => item.text = bound_text(s, layer, a, reviews, new_cards, done)
+            "image" => item.image = image_key(s, layer.image, happy)
+            "quests" => value = std.num.clamp<i64>(done, 0, 4).to_u64()
+            "bar" => {
+                let fresh = layer.binding == "newGoal"
+                let goal = if fresh { new_cards } else { reviews }
+                target = std.num.max<i64>(1, goal).to_u64()
+                value = std.num.clamp<i64>(if fresh { a.new_today } else { a.today }, 0, goal).to_u64()
+            }
+            _ => {}
+        }
+        scene.add(move item, ink, if layer.background { opacity } else { 100 }, value, target)
+    }
+    if scene.description.is_empty() { scene.description = d.name.clone() }
+    move scene
+}
+
+/// The destination resolves its own size override and then its fallback.
+/// A manual trial and a flipped mood are intentionally excluded from publication.
+pub fn publication_scene(s: Model, bounds: WidgetBounds) -> WidgetScene {
+    let source = design_source(s.prefs, bounds)
+    let design = resolve_design(s.prefs, bounds, source) ?? template("current", bounds.width, bounds.height, bounds.tall())
+    scene_for(s, bounds, design, WidgetDisplay {})
+}

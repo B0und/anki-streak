@@ -52,15 +52,18 @@ fn transfer(mut s: Transfers, host: u64, raw: u64) -> u64
             || -> bool { live(host, generation, deadline) }) else { return 0 }
         return java_output(reply)
     }
-    let preview = kind == "preview"
-    if !preview && kind != "stage" { return 0 }
+    let preview = kind == "preview" || kind == "designPreview"
+    let asset = kind == "stageImage" || kind == "stageFont"
+    if !preview && !asset && kind != "stage" { return 0 }
     let token = media_field(data, if preview { "uploadToken" } else { "downloadToken" })
     defer std.text.zeroize(mut token)
     if token.len() != 43 || !streak.url_token(token) { return 0 }
     let path = std.bytes.of_str("/v1/transfer/$token")
     defer path.zeroize()
     let png = if preview {
-        let bytes = Relay.preview(host, raw, streak.PREVIEW_WIDTH.to_u32(), streak.PREVIEW_HEIGHT.to_u32())
+        let width = (data.get("width") ?? .Null).as_u64() ?? streak.PREVIEW_WIDTH
+        let height = (data.get("height") ?? .Null).as_u64() ?? streak.PREVIEW_HEIGHT
+        let bytes = Relay.preview(host, raw, width.to_u32(), height.to_u32())
         if bytes == 0 || Android.length(bytes) == 0 || Android.length(bytes) > 1024 * 1024 { return 0 }
         bytes
     } else { 0u64 }
@@ -70,6 +73,12 @@ fn transfer(mut s: Transfers, host: u64, raw: u64) -> u64
     if preview { return java_output("") }
     let encoded = java_bytes(response)
     defer encoded.zeroize()
+    if asset {
+        let key = streak.upload_key(kind, media_field(data, "asset"))
+        if !streak.store_design_asset(s.root, key, encoded.view_of(), file_kind,
+            || -> bool { live(host, generation, deadline) }) { return 0 }
+        return java_output("")
+    }
     let .Some(reply) = s.staged.stage(media_field(data, "asset"), encoded.view_of()) else { return 0 }
     if !live(host, generation, deadline) { return 0 }
     java_output(reply)

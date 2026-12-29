@@ -44,7 +44,7 @@ fn headings(mut sheet: image.Image, width: u64) {
     }
 }
 
-fn review_sheet(reference: image.Image, actual: image.Image, tolerance: u8) -> (image.Image, u64) fails { image.Error } {
+fn review_sheet(reference: image.Image, actual: image.Image, args: CompareArgs) -> (image.Image, u64, u64) fails { image.Error } {
     let width = reference.w.to_u64()
     let height = reference.h.to_u64()
     let stride = width + GUTTER
@@ -55,11 +55,15 @@ fn review_sheet(reference: image.Image, actual: image.Image, tolerance: u8) -> (
     for i in 0..(size / 4) { sheet.pixels[i * 4 + 3] = 255 }
     headings(mut sheet, width)
     let changed = 0u64
+    let compared = 0u64
     for y in 0..height {
         for x in 0..width {
             let src = (y * width + x) * 4
             let dst = ((y + HEADER) * w.to_u64() + x) * 4
-            let peak = 0u8
+            let alpha = reference.pixels[src + 3]
+            let skip = args.opaque && alpha != 255
+            let alpha_error = if args.exact { delta(alpha, actual.pixels[src + 3]) } else { 0u8 }
+            let peak = alpha_error
             for c in 0..3 {
                 let a = reference.pixels[src + c]
                 let b = actual.pixels[src + c]
@@ -67,12 +71,15 @@ fn review_sheet(reference: image.Image, actual: image.Image, tolerance: u8) -> (
                 peak = std.num.max(peak, diff)
                 sheet.pixels[dst + c] = a
                 sheet.pixels[dst + stride * 4 + c] = b
-                sheet.pixels[dst + stride * 8 + c] = std.num.min(diff, 85u8) * 3
+                let error = std.num.max(diff, alpha_error)
+                sheet.pixels[dst + stride * 8 + c] = if skip { 0 } else { std.num.min(error, 85u8) * 3 }
             }
-            if peak > tolerance { changed += 1 }
+            if skip { continue }
+            compared += 1
+            if peak > (if args.exact { 0u8 } else { args.pixel_tolerance }) { changed += 1 }
         }
     }
-    (sheet, changed)
+    (sheet, changed, compared)
 }
 
 fn align(reference: image.Image, move capture: image.Image, scale: bool) -> image.Image fails { image.Error, cli.Usage } {
@@ -89,13 +96,20 @@ fn align(reference: image.Image, move capture: image.Image, scale: bool) -> imag
 }
 
 fn compare(args: CompareArgs) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { cli.Usage, std.sys.IoError, image.Error } {
+    if args.opaque && !args.exact { fail cli.refuse("Use --opaque with --exact.") }
+    if args.exact && args.golden { fail cli.refuse("Choose one of --exact and --golden.") }
     let reference = load(args.reference, args.reference_crop)?
     let actual = align(reference, load(args.capture, args.actual_crop)?, args.scale_for_review)?
-    let (sheet, changed) = review_sheet(reference, actual, args.pixel_tolerance)?
+    let (sheet, changed, pixels) = review_sheet(reference, actual, args)?
+    if pixels == 0 { fail cli.refuse("No opaque reference pixels to compare.") }
     let directory = std.path.parent_in(std.path.host_flavor(), args.output) ?? ""
     if !directory.is_empty() { std.sys.Fs.make_dir_all(directory)? }
     std.sys.Fs.write_atomic(args.output, image.png_encode(sheet)?.view_of())?
-    let pixels = reference.w.to_u64() * reference.h.to_u64()
+    if args.exact {
+        let scope = if args.opaque { "opaque" } else { "total" }
+        std.sys.Stdio.write_out("${reference.w} × ${reference.h} RGBA, $changed different of $pixels $scope pixels. ${args.output}\n")?
+        return if changed == 0 { 0 } else { 1 }
+    }
     let percent = (changed * 10000 + pixels / 2) / pixels
     let digits = "${percent / 100}.${percent / 10 % 10}${percent % 10}"
     std.sys.Stdio.write_out("$digits% of pixels exceed a channel difference of ${args.pixel_tolerance}. ${args.output}\n")?

@@ -1,0 +1,256 @@
+namespace streak
+
+// Exercise the real atlas, compositing and clip path without a native build.
+// Two conspicuous synthetic portraits make a missing or stale mood visible.
+priv fn template_asset(key: str) -> Vec<u8> needs { std.sys.Fs } {
+    if key == "Roboto-Bold.asfont" || key == "Roboto-Regular.asfont" {
+        let .Ok(data) = try std.sys.Fs.read("tools/font/$key") else { return [] }
+        return move data
+    }
+    if key == "emilia_happy" { return [1,0,0,0, 1,0,0,0, 0,228,252,255] }
+    if key == "emilia_waiting" { return [1,0,0,0, 1,0,0,0, 0,252,142,255] }
+    []
+}
+
+priv fn template_model(lang: str, today: i64) -> Model {
+    let s = create(.Linux)
+    s.prefs.language = lang.clone()
+    s.prefs.character = "emilia"
+    s.activity = .Some(streak.core.Snapshot {
+        kind: "ready", today, new_today: today, due_reviews: 0, streak: 4
+        clock: s.clock.study(), history: streak.core.History { counts: [1, 0, 2, today], today_row: 3 }
+        active_exclusions: [], configured_exclusions: [], older_days: .None
+        reward_day: "", expires_at: 1, queue_cleared: false
+        daily_reviewed: 32, daily_learned: 5, celebrate: false
+    })
+    move s
+}
+
+priv fn pixel_rgb(frame: WidgetFrame, x: u64, y: u64) -> u32 {
+    let at = (y * frame.width + x) * 4
+    (frame.pixels[at].to_u32() << 16) | (frame.pixels[at + 1].to_u32() << 8) | frame.pixels[at + 2].to_u32()
+}
+
+test "140 by 70 Russian Pulse keeps a clean two-color seam and aligned measured ink" {
+    provide { std.sys.SystemFs } {
+        let s = template_model("ru", 2)
+        s.prefs.compactLayout = "studyPulse"
+        let resources = WidgetResources {}
+        let b = WidgetBounds { width: 140, height: 70 }
+        let .Some(f) = render_widget(mut resources, publication_scene(s, b), template_asset) else { assert false; return }
+        assert f.width == 280 && f.height == 140 && !f.missing
+        assert f.lines.len() == 3 && f.lines[1].text == "карты сегодня" && f.lines[2].text == "4 дня подряд"
+        assert pixel_rgb(f, 104, 81) == 0x343037 && pixel_rgb(f, 104, 82) == 0x2b282e
+        let first = f.width
+        let last = 0u64
+        let left = f.width
+        let right = 0u64
+        let baseline = 0u64
+        let top = 82u64
+        let bottom = 0u64
+        let streak = f.width
+        for y in 0..f.height {
+            for x in 104..f.width {
+                let red = f.pixels[(y * f.width + x) * 4]
+                if red < 120 { continue }
+                if y >= 82 {
+                    assert y >= 96 && y <= 126
+                    streak = std.num.min(streak, x)
+                } else if red >= 220 {
+                    first = std.num.min(first, x)
+                    last = std.num.max(last, x)
+                    baseline = y
+                } else if x >= 144 {
+                    left = std.num.min(left, x)
+                    right = std.num.max(right, x)
+                    top = std.num.min(top, y)
+                    bottom = y
+                }
+            }
+        }
+        assert right >= 230 && bottom <= top + 20
+        assert first >= 110 && left >= last + 10
+        assert streak <= first + 2 && first <= streak + 2
+        assert baseline > 0 && bottom + 6 >= baseline && bottom <= baseline + 6
+    }
+}
+
+// Check the bottom row of actual glyph coverage, independently of metrics.
+// Centering the run correctly can still hide a descender if a mask is cut.
+priv fn template_descenders(f: WidgetFrame) needs { std.r#test.Asserts } {
+    let rows = [0u64; 48]
+    let last = 0u64
+    for x in 12..220u64 {
+        let bottom = 0u64
+        for y in 0..rows.len() {
+            let at = ((y + 130) * f.width + x) * 4
+            let red = f.pixels[at]
+            if red >= 110 && red <= 195 && f.pixels[at + 2] < red - 8u8 { bottom = y }
+        }
+        if bottom > 0 {
+            rows[bottom] += 1
+            last = std.num.max(last, bottom)
+        }
+    }
+    let baseline = 0u64
+    for y in 1..rows.len() { if rows[y] > rows[baseline] { baseline = y } }
+    assert rows[baseline] >= 10 && last >= baseline + 3
+}
+
+test "264 by 166 Daily Progress retains descenders and all seven weekday markers in both languages" {
+    provide { std.sys.SystemFs } {
+        let resources = WidgetResources {}
+        let b = WidgetBounds { width: 264, height: 166 }
+        for lang in ["ru", "en"] {
+            let s = template_model(lang, 0)
+            let .Some(f) = render_widget(mut resources, publication_scene(s, b), template_asset) else { assert false; return }
+            assert f.width == 528 && f.height == 332 && f.fits()
+            assert f.lines.len() == 10 && f.lines[1].text == cards_today(s, 0)
+            template_descenders(f)
+            let runs = 0u64
+            let inside = false
+            // Read the top edge so the outlined current day is one run.
+            for x in 12..516u64 {
+                let marker = pixel_rgb(f, x, 282) != 0x2b282d
+                if marker && !inside { runs += 1 }
+                inside = marker
+            }
+            assert runs == 7
+            for i in 0..7u64 {
+                let line = f.lines[i + 3]
+                assert line.text == weekday(s, i, false)
+                assert line.box.weight == if i == 3 { 700u64 } else { 400u64 }
+                assert line.ink.y >= 292.0 && line.ink.y + line.ink.h <= 321.0
+                let center = (line.ink.x + line.ink.w * 0.5).to_u64()
+                assert pixel_rgb(f, center, 282) != 0x2b282d
+                if i == 0 || i == 2 { assert pixel_rgb(f, center, 284) == 0xedd8ff }
+                if i == 3 { assert pixel_rgb(f, center, 284) == 0x2b282d }
+            }
+        }
+    }
+}
+
+
+priv fn assert_template_ink(f: WidgetFrame, context: str) needs { std.r#test.Asserts } {
+    if !f.fits() || f.lines.len() < 2 { return std.r#test.fail_msg("Missing or clipped content in $context") }
+    let lead = f.width
+    for i in 0..f.lines.len() {
+        let line = f.lines[i]
+        let a = line.ink
+        for j in 0..i {
+            let b = f.lines[j].ink
+            if a.x + a.w > b.x + 0.001 && b.x + b.w > a.x + 0.001
+                && a.y + a.h > b.y + 0.001 && b.y + b.h > a.y + 0.001 {
+                std.r#test.fail_msg("Overlapping ${line.id} and ${f.lines[j].id} in $context")
+            }
+        }
+        // Every foreground line has at least some coverage above the dark
+        // card's red channel, including the smallest auto-fitted counts.
+        let left = f.width
+        for x in a.x.to_u64()..std.f32.ceil(a.x + a.w).to_u64() {
+            for y in a.y.to_u64()..std.f32.ceil(a.y + a.h).to_u64() {
+                let at = (y * f.width + x) * 4
+                if f.pixels[at] >= 100 && f.pixels[at + 3] == 255 { left = x; break }
+            }
+            if left < f.width { break }
+        }
+        if left == f.width { std.r#test.fail_msg("No visible ${line.text} ink in $context") }
+        // Check rasterized edges, not just the boxes. The inline Pulse
+        // caption follows a number, so it shares the baseline instead.
+        if i == 0 { lead = left }
+        if (line.id == "caption" && line.box.baseline < 0.0) || line.id == "secondary"
+            || line.id == "reviewGoal" || line.id == "streakTitle" || line.id == "streak" {
+            if left > lead + 1 || lead > left + 1 {
+                std.r#test.fail_msg("${line.id} starts at $left instead of $lead in $context")
+            }
+        }
+    }
+}
+
+test "all built-ins render identical localized preview and publication pixels as pins grow and shrink" {
+    provide { std.sys.SystemFs } {
+        let preview = WidgetResources {}
+        let pins = WidgetResources {}
+        let desktop = WidgetResources {}
+        for lang in ["ru", "en"] {
+            for name in ["dailyProgress", "focus", "dailyQuests", "first", "studyPulse"] {
+                for (w, h, density, n) in [
+                    (80u64, 50u64, 2000u64, 2i64), (140, 68, 2750, 1), (140, 70, 2000, 99999)
+                    (140, 150, 2000, 99999), (141, 151, 2000, 9999), (264, 166, 2000, 0)
+                    (380, 225, 1250, 12), (360, 104, 2000, 1), (220, 92, 1750, 0), (219, 92, 1750, 2)
+                ] {
+                    let s = template_model(lang, n)
+                    s.page = .Widget
+                    s.platform = .Android
+                    s.prefs.reviewTarget = 9999
+                    s.prefs.newTarget = 9999
+                    s.prefs.library.fallback = name.clone()
+                    let b = WidgetBounds { id: 5, width: w, height: h, density }
+                    s.widgets = [b]
+                    let visible = visible_scenes(s, .None)
+                    assert visible.len() == 1
+                    let .Some(shown) = render_widget(mut preview, visible[0], template_asset) else { assert false; return }
+                    let .Some(pinned) = render_widget(mut pins, publication_scene(s, b), template_asset) else { assert false; return }
+                    s.platform = .Linux
+                    s.widgets.clear()
+                    let placed = visible_scenes(s, .Some(b))
+                    let .Some(window) = render_widget(mut desktop, placed[0], template_asset) else { assert false; return }
+                    let context = "$name $lang $w × $h at $density, count $n"
+                    assert (shown.width, shown.height) == b.pixels()
+                    if shown.pixels != pinned.pixels { std.r#test.fail_msg("Different preview pixels for $context") }
+                    if window.pixels != pinned.pixels { std.r#test.fail_msg("Different desktop pixels for $context") }
+                    assert_template_ink(pinned, context)
+                    let mood = if n > 0 { 0x00e4fcu32 } else { 0x00fc8eu32 }
+                    let portrait = for i in 0..(pinned.width * pinned.height) {
+                        if pinned.pixels[i * 4] == 0 && pixel_rgb(pinned, i % pinned.width, i / pinned.width) == mood { break true }
+                    } else { false }
+                    if !portrait { std.r#test.fail_msg("Missing portrait in $context") }
+                    if name == "studyPulse" {
+                        assert pinned.lines.len() == if w < 220 { 3u64 } else { 8u64 }
+                        assert pinned.lines[0].ink.baseline == pinned.lines[1].ink.baseline
+                        if w >= 140 { assert pinned.lines[1].text == cards_today(s, n) }
+                        if w == 80 { assert pinned.lines[1].ink.size >= 16.0 }
+                    }
+                    if b.tall() && name == "dailyProgress" { assert pinned.lines.len() == 10 }
+                    if b.tall() && name == "dailyQuests" { assert pinned.lines.len() == 4 }
+                }
+            }
+        }
+    }
+}
+
+test "changing one exported color only repaints the selected value and survives preference reload" {
+    provide { std.sys.SystemFs } {
+        let resources = WidgetResources {}
+        for layout in DESIGNS {
+            let s = template_model("ru", 12)
+            let b = WidgetBounds { width: 264, height: 166 }
+            s.prefs.tallLayout = layout.clone()
+            let .Some(before) = render_widget(mut resources, publication_scene(s, b), template_asset) else { assert false; return }
+            let .Some(original) = resolve_design(s.prefs, b, design_source(s.prefs, b)) else { assert false; return }
+            let wire = streak.core.encode_design(original)
+            let .Some(edit) = streak.core.parse_design(std.json.Value.parse(wire)?) else { assert false; return }
+            for item in mut edit.layers { if item.id == "value" { item.color = "#FF0088" } }
+            assert streak.core.valid_design(edit)
+            let id = design_id(edit)
+            s.prefs.library.saved.push(SavedDesign { id: id.clone(), design: move edit })
+            assert s.prefs.library.assign(b.width, b.height, id, false)
+            s.prefs = load_prefs("", std.json.encode(s.prefs))
+            assert design_source(s.prefs, b) == id
+            let .Some(after) = render_widget(mut resources, publication_scene(s, b), template_asset) else { assert false; return }
+            assert after.fits() && after.lines.len() == before.lines.len()
+            let box = before.lines[0].box
+            assert before.lines[0].id == "value" && after.lines[0].box.color == 0xff0088
+            let changed = 0u64
+            for y in 0..before.height {
+                for x in 0..before.width {
+                    if pixel_rgb(before, x, y) == pixel_rgb(after, x, y) { continue }
+                    assert x.to_f32() >= box.x && x.to_f32() < box.x + box.w
+                    assert y.to_f32() >= box.y && y.to_f32() < box.y + box.h
+                    changed += 1
+                }
+            }
+            assert changed > 100
+        }
+    }
+}

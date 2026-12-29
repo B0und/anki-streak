@@ -19,30 +19,7 @@ appId: com.ankistreak.blood.e2e
     element: Agent mode
     direction: DOWN
 - tapOn: Agent mode
-- tapOn: Sign in with Google
-- extendedWaitUntil:
-    visible: Enable agent mode
-    timeout: 20000
-- tapOn: Enable agent mode
-- extendedWaitUntil:
-    visible: Waiting for your agent
-    timeout: 15000
-- copyTextFrom: "[0-9A-F]{16}"
-- runScript:
-    file: friends/agent.js
-    env:
-      ACTION: pair
-- assertTrue: ${output.agentStatus === 'paired'}
-- assertNotVisible: Copy code
-- runScript:
-    file: friends/agent.js
-    env:
-      ACTION: status
-- assertTrue: ${output.agentStatus === 'awaiting_approval'}
-- assertVisible: Maestro MCP
-- assertVisible: "It can also add portraits and request previews with sample numbers."
-- tapOn: Approve
-- assertVisible: Session active
+- runFlow: agent-pair.yaml
 - runScript:
     file: friends/agent.js
     env:
@@ -50,7 +27,9 @@ appId: com.ankistreak.blood.e2e
 - assertTrue: ${output.agentStatus === 'applied'}
 - tapOn: Widget
 - assertVisible: Emilia
-- assertVisible: "50%"
+- scrollUntilVisible:
+    element: "50%"
+    direction: DOWN
 # The harness rejects an invalid portrait, uploads both WebP moods, creates
 # a library entry, validates two distinct PNG previews, then activates it.
 - runScript:
@@ -78,8 +57,14 @@ appId: com.ankistreak.blood.e2e
 - takeScreenshot: blood-images-home
 - tapOn: Widget
 - assertVisible: Maestro portrait
-- assertVisible: "50%"
+- scrollUntilVisible:
+    element: "50%"
+    direction: DOWN
+- scrollUntilVisible:
+    element: Flip preview mood
+    direction: UP
 - tapOn: Flip preview mood
+- assertVisible: "Mood changed in preview only[.]"
 - takeScreenshot: blood-images-other-mood
 - tapOn: Flip preview mood
 - tapOn: Character
@@ -99,7 +84,9 @@ appId: com.ankistreak.blood.e2e
 - tapOn: Maestro portrait
 - tapOn: Back
 - assertVisible: Maestro portrait
-- tapOn: Tall
+- tapOn: "[0-9]+ × [0-9]+|Choose size"
+- tapOn: "360 × 220"
+- assertVisible: "360 × 220"
 - assertVisible: Maestro portrait
 - takeScreenshot: blood-images-restored
 # Reuse an existing fixture widget. The launcher can place it on the next
@@ -120,7 +107,8 @@ appId: com.ankistreak.blood.e2e
     commands:
       - launchApp
       - tapOn: Widget
-      - tapOn: Tall
+      - tapOn: "[0-9]+ × [0-9]+|Choose size"
+      - tapOn: "360 × 220"
       - tapOn: Add widget
       - assertVisible: "(?i)Add to home screen"
       - takeScreenshot: blood-images-pin
@@ -137,7 +125,7 @@ appId: com.ankistreak.blood.e2e
 - extendedWaitUntil:
     visible:
       id: "com.ankistreak.blood.e2e:id/card"
-      text: "[0-9]+ cards? today.*"
+      text: "[0-9]+ cards?( today)? [0-9]+-day streak.*"
     timeout: 15000
 - takeScreenshot: blood-images-launcher
 - pressKey: Home

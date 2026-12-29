@@ -1,11 +1,11 @@
-/// Both pinned widgets and the in-app preview use this declaration. The host
-/// supplies the available rectangle, including launcher resizes.
+/// Native widgets display a bitmap from WidgetCache. The lightweight web
+/// client retains its declarative, asset-only version of the original layouts.
 namespace streak
 
 const IVORY: u32 = 0xfffdf8
 const WARM_GRAY: u32 = 0xbdb5ab
 
-@derive(Copy)
+@derive(Copy, Eq)
 struct WidgetStats {
     today: i64
     new_today: i64
@@ -18,7 +18,7 @@ struct WidgetStats {
 
 fn widget_stats(s: Model) -> Option<WidgetStats> {
     if s.preview_face.is_some() {
-        return .Some(WidgetStats { today: 12, new_today: 3, streak: 5, daily_reviewed: 12, daily_learned: 3 })
+        return .Some(sample_stats())
     }
     let .Some(a) = s.activity else { return .None }
     let row = a.history.today_row.to_u64()
@@ -274,8 +274,21 @@ fn handle_pair(mut v: ui.View<Msg>, style: ui.StyleId, key: str) {
 /// Choose the layout at the launcher's logical dimensions. Only previews
 /// apply a scale, so fitting the preview cannot change the layout class.
 pub fn draw_widget(mut v: ui.View<Msg>, s: Model, width: f32, height: f32, scale: f32 = 1.0) {
-    let tall = if s.widget_only && !(s.platform is .Linux) { tall_size(width, height) } else { s.prefs.tall }
-    let layout = if tall { s.prefs.tallLayout } else { s.prefs.compactLayout }
+    if !s.designer.visuals.is_empty() {
+        let frame = s.designer.visuals[0]
+        v.stack("widget", ui.Box.fixed(width * scale, height * scale)) { mut v =>
+            if !frame.image.is_none() {
+                v.image("bitmap", ui.Size { w: width * scale, h: height * scale }, frame.image)
+                v.describe_image(frame.description)
+            }
+            if s.widget_handles && !s.prefs.positionLocked { drag_handles(mut v) }
+        }
+        return
+    }
+    let b = WidgetBounds { width: std.f32.round(width).to_u64(), height: std.f32.round(height).to_u64() }
+    let tall = b.tall()
+    let source = design_source(s.prefs, b)
+    let layout = if source == "dailyProgress" { "current" } else { source.clone() }
     let amount = if s.widget_only { s.prefs.transparency } else { transparency(s) }
     widget_layout(mut v, s, width, height, tall, layout, (100 - amount).to_f32() / 100.0, scale)
 }
@@ -329,12 +342,14 @@ fn widget_layout(mut v: ui.View<Msg>, s: Model, logical_w: f32, logical_h: f32, 
         } else {
             unavailable_card(mut v, s, c, width, alpha, k)
         }
-        if s.widget_handles && !s.prefs.positionLocked {
-            let handle = v.style(ui.Style { bg: .Some(rgb(0xffffff)), border: .Some(rgb(0x0f6954)), radius: 6.0, border_w: 2.0 })
-            v.col("handles", ui.Box { h: .Fill, justify: .SpaceBetween }) { mut v =>
-                handle_pair(mut v, handle, "top")
-                handle_pair(mut v, handle, "bottom")
-            }
-        }
+        if s.widget_handles && !s.prefs.positionLocked { drag_handles(mut v) }
+    }
+}
+
+priv fn drag_handles(mut v: ui.View<Msg>) {
+    let handle = v.style(ui.Style { bg: .Some(rgb(0xffffff)), border: .Some(rgb(0x0f6954)), radius: 6.0, border_w: 2.0 })
+    v.col("handles", ui.Box { h: .Fill, justify: .SpaceBetween }) { mut v =>
+        handle_pair(mut v, handle, "top")
+        handle_pair(mut v, handle, "bottom")
     }
 }

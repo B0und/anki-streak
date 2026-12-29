@@ -2,11 +2,13 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
+fixture=false
 case "$#:${1-}" in
     0:) prefix="$root/target/blood/linux/desktop" ;;
+    1:--agent-fixture) prefix="$root/target/blood/linux/desktop"; fixture=true ;;
     2:--prefix) prefix=$(realpath -m -- "$2") ;;
     1:--prefix=*) prefix=$(realpath -m -- "${1#*=}") ;;
-    *) echo "Usage: $0 [--prefix DIR]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--prefix DIR | --agent-fixture]" >&2; exit 2 ;;
 esac
 wgpu=$(realpath -m -- "${WGPU_PREFIX:-/usr/local}")
 for path in include/webgpu/wgpu.h include/webgpu/webgpu.h lib/libwgpu_native.so; do
@@ -28,6 +30,11 @@ blood run streak.assets.main --frozen
 name=anki-streak-blood
 lib="$prefix/lib/$name"
 mkdir -p "$lib" "$prefix/bin"
+if $fixture; then
+    install -m644 "$wgpu/lib/libwgpu_native.so" "$lib/"
+    BLOOD_CC="$root/blood/linux/wgpu-cc.sh" "${sdk[@]}" blood build streak.app.fixture.main --frozen -o target/blood/agent-desktop-fixture
+    exit
+fi
 BLOOD_CC="$root/blood/linux/wgpu-cc.sh" "${sdk[@]}" blood build streak.app.main --frozen -o "$lib/$name"
 install -m644 "$wgpu/lib/libwgpu_native.so" "$lib/"
 cp -R target/blood/art "$lib/"

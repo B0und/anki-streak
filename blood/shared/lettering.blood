@@ -1,0 +1,310 @@
+/// A widget face is a sorted table of unhinted A8 masks. No TTF data, font
+/// paths, system font lookup or executable instructions cross this boundary.
+namespace streak
+
+pub const FACE_BYTES: u64 = 2 * 1024 * 1024
+priv const FACE_EM: f32 = 112.0
+
+@derive(Copy)
+struct Glyph {
+    code: u32
+    offset: u64
+    width: u64
+    height: u64
+    left: f32
+    top: f32
+    advance: f32
+}
+
+pub struct WidgetFace {
+    priv data: Vec<u8> = []
+    priv glyphs: Vec<Glyph> = []
+    priv weight: u64 = 400
+}
+
+/// See tools/font for the offline converter. Records contain their own
+/// pixels, never caller-controlled offsets. Reject trailing data in either
+/// the compressed stream or the decoded table.
+pub fn decode_face(src: [u8]) -> Option<WidgetFace> {
+    if src.len() < 5 || src.len() > FACE_BYTES || std.bytes.load_u32_le(src, 0) != 0x54465341 || src[4] != 1 { return .None }
+    let caps = std.compress.deflate.Options { max_out: FACE_BYTES, max_blocks: 1024 }
+    let .Ok(data) = try std.compress.deflate.inflate_zlib(src[5..src.len()], caps) else { return .None }
+    if data.len() < 4 { return .None }
+    let count = std.bytes.load_u16_le(data, 0).to_u64()
+    let weight = std.bytes.load_u16_le(data, 2).to_u64()
+    if count == 0 || count > 512 || weight < 100 || weight > 900 { return .None }
+    let glyphs: Vec<Glyph> = Vec.with_capacity(count)
+    let at = 4u64
+    let previous = 0u32
+    let visible = false
+    for _ in 0..count {
+        if at + 14 > data.len() { return .None }
+        let code = std.bytes.load_u32_le(data, at)
+        let advance = std.bytes.load_u16_le(data, at + 4).to_f32() / 64.0
+        let left = std.bytes.load_i16_le(data, at + 6).to_f32()
+        let top = std.bytes.load_i16_le(data, at + 8).to_f32()
+        let width = std.bytes.load_u16_le(data, at + 10).to_u64()
+        let height = std.bytes.load_u16_le(data, at + 12).to_u64()
+        at += 14
+        if code <= previous || code < 32 || (code >= 127 && code < 160)
+            || (code >= 0xd800 && code <= 0xdfff) || code > 0x10ffff
+            || advance <= 0.0 || advance > 224.0 || left < -112.0 || left > 112.0
+            || top < -112.0 || top > 224.0 || width > 224 || height > 224
+            || width.to_f32() > 4.0 * advance || at + width * height > data.len() { return .None }
+        let space = code == 32 || code == 160 || code == 0x202f
+        if space {
+            if width != 0 || height != 0 { return .None }
+        } else {
+            let ink = for i in at..(at + width * height) {
+                if data[i] != 0 { break true }
+            } else { false }
+            if !ink { return .None }
+            visible = true
+        }
+        glyphs.push(Glyph { code, offset: at, width, height, left, top, advance })
+        previous = code
+        at += width * height
+    }
+    if !visible || at != data.len() { return .None }
+    .Some(WidgetFace { data: move data, glyphs: move glyphs, weight })
+}
+
+fn WidgetFace.find(face: WidgetFace, code: u32) -> Option<Glyph> {
+    let low = 0u64
+    let high = face.glyphs.len()
+    while low < high {
+        let mid = (low + high) / 2
+        let g = face.glyphs[mid]
+        if g.code == code { return .Some(g) }
+        if g.code < code { low = mid + 1 } else { high = mid }
+    }
+    .None
+}
+
+@derive(Copy)
+pub struct LetterBox {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub size: f32
+    pub color: u32
+    pub alpha: u8 = 255
+    pub align: u8 = 0
+    pub baseline: f32 = -1.0
+    pub weight: u64 = 400
+}
+
+@derive(Copy)
+pub struct LetterMetrics {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub size: f32 = 0.0
+    pub baseline: f32 = 0.0
+}
+
+@derive(Copy)
+priv struct PlacedGlyph {
+    glyph: Glyph
+    x: f32
+    y: f32
+    extra: u64
+    fallback: bool
+}
+
+priv struct LetterLine {
+    items: Vec<PlacedGlyph> = []
+    left: f32 = 0.0
+    ink: LetterMetrics = LetterMetrics {}
+}
+
+// Fit and align actual ink, including negative bearings and descenders.
+// The optional baseline is absolute in the output, for mixed-size labels.
+priv fn shape_letters(face: WidgetFace, fallback: WidgetFace, text: str, box: LetterBox) -> LetterLine {
+    let line = LetterLine {}
+    if text.len() > 2048 || !(box.w > 0.0 && box.w <= 65536.0 && box.h > 0.0 && box.h <= 65536.0
+        && box.size > 0.0 && box.size <= 65536.0 && std.f32.abs(box.x) <= 65536.0
+        && std.f32.abs(box.y) <= 65536.0 && std.f32.is_finite(box.baseline)) { return move line }
+    let pen = 0.0f32
+    let right = 0.0f32
+    let top = 0.0f32
+    let bottom = 0.0f32
+    for code: u32 in text.chars() {
+        let own = face.find(code)
+        let found = if own.is_some() { own } else { fallback.find(code) }
+        let result = if found.is_some() { found } else { fallback.find(0xfffd) }
+        let .Some(g) = result else { return LetterLine {} }
+        let nominal = if own.is_some() { face.weight } else { fallback.weight }
+        let extra = if box.weight > nominal { std.num.min<u64>(5, (box.weight - nominal) / 100) } else { 0u64 }
+        let d = extra.to_f32()
+        if g.width > 0 && g.height > 0 {
+            let x = pen + g.left
+            let y = -g.top - d * 0.5
+            let end = x + g.width.to_f32() + d
+            let lower = y + g.height.to_f32() + d
+            if line.items.is_empty() {
+                line.left = x
+                right = end
+                top = y
+                bottom = lower
+            } else {
+                line.left = std.num.min(line.left, x)
+                right = std.num.max(right, end)
+                top = std.num.min(top, y)
+                bottom = std.num.max(bottom, lower)
+            }
+            line.items.push(PlacedGlyph { glyph: g, x, y, extra, fallback: own.is_none() })
+        }
+        pen += g.advance + d
+    }
+    if line.items.is_empty() { return move line }
+    let scale = std.num.min<f32>(box.size / FACE_EM, std.num.min(box.w / (right - line.left), box.h / (bottom - top)))
+    if box.baseline >= 0.0 {
+        if box.baseline < box.y || box.baseline > box.y + box.h { return LetterLine {} }
+        if top < 0.0 { scale = std.num.min(scale, (box.baseline - box.y) / -top) }
+        if bottom > 0.0 { scale = std.num.min(scale, (box.y + box.h - box.baseline) / bottom) }
+    }
+    if scale < 0.00001 { return LetterLine {} }
+    let w = (right - line.left) * scale
+    let h = (bottom - top) * scale
+    let x = box.x + (box.w - w) * match box.align { 1 => 0.5f32, 2 => 1.0f32, _ => 0.0f32 }
+    let baseline = if box.baseline >= 0.0 { box.baseline } else { box.y + (box.h - h) * 0.5 - top * scale }
+    line.ink = LetterMetrics { x, y: baseline + top * scale, w, h, size: FACE_EM * scale, baseline }
+    move line
+}
+
+pub fn measure_letters(face: WidgetFace, fallback: WidgetFace, text: str, box: LetterBox) -> LetterMetrics {
+    shape_letters(face, fallback, text, box).ink
+}
+
+// Intermediate weights expand the high-resolution mask before filtering.
+// The corresponding advance and bounds were already included in the fit.
+priv struct WeightMask {
+    code: u32
+    fallback: bool
+    data: Vec<u8>
+}
+
+priv fn weighted_mask(mut cache: Vec<WeightMask>, src: [u8], item: PlacedGlyph) -> u64 {
+    let g = item.glyph
+    let extra = item.extra
+    // Each line has one weight, but both faces may provide a replacement
+    // character with the same code and completely different metrics.
+    for i in 0..cache.len() {
+        if cache[i].code == g.code && cache[i].fallback == item.fallback { return i }
+    }
+    let w = g.width + extra
+    let h = g.height + extra
+    let out: Vec<u8> = Vec.with_capacity(w * h)
+    for y in 0..g.height {
+        let row = g.offset + y * g.width
+        for x in 0..w {
+            let first = if x < extra { 0u64 } else { x - extra }
+            let last = std.num.min(x + 1, g.width)
+            let a = 0u8
+            for i in first..last { a = std.num.max(a, src[row + i]) }
+            out.push(a)
+        }
+    }
+    out.resize_u8(w * h, 0)
+    // Work upward so the rows used to thicken a stroke are still original.
+    for dy in 0..h {
+        let y = h - dy - 1
+        let first = if y < extra { 0u64 } else { y - extra }
+        let last = std.num.min(y, g.height)
+        for j in first..last {
+            for x in 0..w { out[y * w + x] = std.num.max(out[y * w + x], out[j * w + x]) }
+        }
+    }
+    cache.push(WeightMask { code: g.code, fallback: item.fallback, data: move out })
+    cache.len() - 1
+}
+
+// Integrate the coverage of the source texels under one output pixel. The
+// one-texel minimum turns this into bilinear interpolation when magnifying.
+priv fn coverage(mask: [u8], width: u64, left: f32, top: f32, right: f32, bottom: f32) -> f32 {
+    let sum = 0.0f32
+    let first = left.to_u64()
+    let last = std.f32.ceil(right).to_u64()
+    for y in top.to_u64()..std.f32.ceil(bottom).to_u64() {
+        let offset = y * width
+        let fy = y.to_f32()
+        let v = std.num.min(bottom, fy + 1.0) - std.num.max(top, fy)
+        let line = 0.0f32
+        for x in first..last {
+            let fx = x.to_f32()
+            let u = std.num.min(right, fx + 1.0) - std.num.max(left, fx)
+            line += u * mask[offset + x].to_f32()
+        }
+        sum += v * line
+    }
+    sum
+}
+
+priv fn letter_over(mut rgba: [u8], i: u64, ink: [u32; 3], a: u32) {
+    let front = a * 255
+    let back = rgba[i + 3].to_u32() * (255 - a)
+    let total = front + back
+    for c in 0..3u64 {
+        rgba[i + c] = ((ink[c] * front + rgba[i + c].to_u32() * back + total / 2) / total).to_u8()
+    }
+    rgba[i + 3] = ((total + 127) / 255).to_u8()
+}
+
+priv fn draw_mask(mut rgba: [u8], width: u64, height: u64, mask: [u8], w: u64, h: u64,
+    left: f32, top: f32, scale: f32, box: LetterBox) {
+    // Floating point round-off at a fitted edge must never grant the
+    // magnification filter an extra pixel in a neighboring layer.
+    let min_x = std.f32.floor(std.num.max<f32>(0.0, std.num.max(left, box.x))).to_u64()
+    let min_y = std.f32.floor(std.num.max<f32>(0.0, std.num.max(top, box.y))).to_u64()
+    let right = std.num.min(left + w.to_f32() * scale, box.x + box.w)
+    let bottom = std.num.min(top + h.to_f32() * scale, box.y + box.h)
+    let max_x = std.f32.ceil(std.num.clamp<f32>(right, 0.0, width.to_f32())).to_u64()
+    let max_y = std.f32.ceil(std.num.clamp<f32>(bottom, 0.0, height.to_f32())).to_u64()
+    if max_x <= min_x || max_y <= min_y { return }
+    let ink = [(box.color >> 16) & 255, (box.color >> 8) & 255, box.color & 255]
+    let support = std.num.max<f32>(1.0, 1.0 / scale)
+    let alpha = box.alpha.to_f32() / (255.0 * support * support)
+    for y in min_y..max_y {
+        let v = (y.to_f32() + 0.5 - top) / scale - support * 0.5
+        let from_y = std.num.max<f32>(0.0, v)
+        let to_y = std.num.min(h.to_f32(), v + support)
+        if from_y >= to_y { continue }
+        for x in min_x..max_x {
+            let u = (x.to_f32() + 0.5 - left) / scale - support * 0.5
+            let from_x = std.num.max<f32>(0.0, u)
+            let to_x = std.num.min(w.to_f32(), u + support)
+            if from_x >= to_x { continue }
+            let value = coverage(mask, w, from_x, from_y, to_x, to_y)
+            let a = std.f32.round(std.num.min<f32>(255.0, value * alpha)).to_u32()
+            if a > 0 { letter_over(mut rgba, (y * width + x) * 4, ink, a) }
+        }
+    }
+}
+
+/// Draw one automatically fitted line in a straight-alpha RGBA framebuffer.
+/// The returned em size is in output pixels. Empty or invalid lines return 0.
+pub fn draw_letters(mut rgba: [u8], width: u64, height: u64, face: WidgetFace, fallback: WidgetFace,
+    text: str, box: LetterBox) -> f32 {
+    if width == 0 || height == 0 || width > 16384 || height > 16384 || rgba.len() != width * height * 4 { return 0.0 }
+    let line = shape_letters(face, fallback, text, box)
+    if line.ink.size <= 0.0 || box.alpha == 0 { return line.ink.size }
+    let scale = line.ink.size / FACE_EM
+    let expanded: Vec<WeightMask> = []
+    for item in line.items {
+        let g = item.glyph
+        let src = if item.fallback { fallback.data.view_of() } else { face.data.view_of() }
+        let left = line.ink.x + (item.x - line.left) * scale
+        let top = line.ink.baseline + item.y * scale
+        if item.extra > 0 {
+            let index = weighted_mask(mut expanded, src, item)
+            draw_mask(mut rgba, width, height, expanded[index].data.view_of(), g.width + item.extra, g.height + item.extra,
+                left, top, scale, box)
+        } else {
+            draw_mask(mut rgba, width, height, src[g.offset..(g.offset + g.width * g.height)], g.width, g.height, left, top, scale, box)
+        }
+    }
+    line.ink.size
+}

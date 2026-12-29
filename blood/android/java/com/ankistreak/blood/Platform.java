@@ -34,12 +34,16 @@ final class Platform {
     private final MainActivity activity;
     private final Account account;
     private final SharedPreferences store;
+    private final String pixelCheck;
 
     Platform(Context context) {
         app = context.getApplicationContext();
         activity = context instanceof MainActivity main ? main : null;
         account = new Account(app);
         store = app.getSharedPreferences("blood", Context.MODE_PRIVATE);
+        pixelCheck = BuildConfig.DEBUG && activity != null &&
+            "pixels".equals(activity.getIntent().getStringExtra("bloodJourney"))
+            ? java.util.UUID.randomUUID().toString() : "";
     }
 
     private native void background(byte[] reason);
@@ -65,6 +69,7 @@ final class Platform {
             .put("dark", (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
         if (state) data.put("settings", store.getString("state", "")).put("background", activity == null)
             .put("account", account.present()).put("origin", Endpoint.ORIGIN);
+        if (state && !pixelCheck.isEmpty()) data.put("pixelCheck", pixelCheck);
         if (state && !store.contains("state")) {
             SharedPreferences old = app.getSharedPreferences("anki-streak-settings", Context.MODE_PRIVATE);
             SharedPreferences widget = app.getSharedPreferences("anki-streak-widget", Context.MODE_PRIVATE);
@@ -82,7 +87,9 @@ final class Platform {
     void attach() {
         serial.execute(() -> {
             active = this;
+            if (!pixelCheck.isEmpty()) Log.i("BloodWidget", "begin");
             activity.deliver(message("start"));
+            if (!pixelCheck.isEmpty()) redraw(app, () -> {});
         });
     }
 
@@ -171,12 +178,18 @@ final class Platform {
             if (active == this) activity.deliver(reply(id, status, bytes(result), bytes(error)));
         };
         switch (op) {
+            case "assetRoot" -> { return bytes(app.getNoBackupFilesDir().getAbsolutePath()); }
             case "api", "poll", "disconnect" -> account.request(op, new JSONObject(body), callback);
             case "credential" -> account.credential(activity, body, callback);
             case "media" -> account.media.request(data, callback);
             case "clear" -> account.clear();
             case "save" -> {
-                if (!store.edit().putString("state", body).commit()) return null;
+                String previous = store.getString("state", null);
+                if (!store.edit().putString("state", body).commit()) {
+                    // A failed commit still changed SharedPreferences in memory.
+                    store.edit().putString("state", previous).apply();
+                    return null;
+                }
                 if (activity != null) redraw(app, () -> {});
             }
             case "schedule" -> RefreshJob.schedule(app, body.equals("on"));

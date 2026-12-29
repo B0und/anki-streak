@@ -1,22 +1,22 @@
 namespace streak.app
 
-priv fn drag_path(width: i64, height: i64, x: i64, y: i64, dx: i64, dy: i64, tall: bool) -> Placement {
+priv fn drag_path(width: i64, height: i64, x: i64, y: i64, dx: i64, dy: i64) -> Placement {
     let origin = Placement { x: 360, y: 180, w: width, h: height }
     let drag = press(x, y, origin)
     let moved = Drag { dx, dy, ..drag }
-    moved.location(Placement { w: 1280, h: 800 }, tall)
+    moved.location(Placement { w: 1280, h: 800 })
 }
 
 test "moving keeps compact, tall and imported small widget dimensions" {
-    for (width, height, tall) in [(380i64, 165i64, false), (497, 436, true), (140, 70, false), (240, 150, true)] {
-        let p = drag_path(width, height, width / 2, height / 2, -120, 45, tall)
+    for (width, height) in [(380i64, 165i64), (497, 436), (140, 70), (240, 150)] {
+        let p = drag_path(width, height, width / 2, height / 2, -120, 45)
         assert p == Placement { x: 240, y: 225, w: width, h: height }
     }
 }
 
 test "all four corners keep the opposite corner fixed" {
     for (x, y) in [(12i64, 12i64), (448, 12), (12, 248), (448, 248)] {
-        let p = drag_path(460, 260, x, y, -56, 32, true)
+        let p = drag_path(460, 260, x, y, -56, 32)
         assert p.x == if x == 12 { 304 } else { 360 }
         assert p.y == if y == 12 { 212 } else { 180 }
         assert p.x + p.w == if x == 12 { 820 } else { 764 }
@@ -25,11 +25,11 @@ test "all four corners keep the opposite corner fixed" {
 }
 
 test "moving snaps to work area margins and resizing respects size limits" {
-    assert drag_path(460, 260, 200, 80, -330, -150, false) == Placement { x: 20, y: 20, w: 460, h: 260 }
-    assert drag_path(460, 260, 200, 80, 9999, 9999, false) == Placement { x: 800, y: 520, w: 460, h: 260 }
-    assert drag_path(460, 260, 4, 4, 9999, 9999, true) == Placement { x: 516, y: 260, w: 304, h: 180 }
-    assert drag_path(460, 260, 456, 256, -9999, -9999, false) == Placement { x: 360, y: 180, w: 304, h: 132 }
-    assert drag_path(460, 260, 4, 4, -9999, -9999, true) == Placement { x: 20, y: 20, w: 800, h: 420 }
+    assert drag_path(460, 260, 200, 80, -330, -150) == Placement { x: 20, y: 20, w: 460, h: 260 }
+    assert drag_path(460, 260, 200, 80, 9999, 9999) == Placement { x: 800, y: 520, w: 460, h: 260 }
+    assert drag_path(460, 260, 4, 4, 9999, 9999) == Placement { x: 680, y: 370, w: 140, h: 70 }
+    assert drag_path(460, 260, 456, 256, -9999, -9999) == Placement { x: 360, y: 180, w: 140, h: 70 }
+    assert drag_path(460, 260, 4, 4, -9999, -9999) == Placement { x: 20, y: 20, w: 800, h: 420 }
 }
 
 test "motions on either side of a Wayland commit use their own coordinate origin" {
@@ -41,9 +41,9 @@ test "motions on either side of a Wayland commit use their own coordinate origin
     let queued = drag.motion(next, old, 400, 399, -44, -44)
     let fresh = drag.motion(next, old, 400, 401, 0, 0)
     let expected = Placement { x: 112, y: 188, w: 636, h: 388 }
-    assert queued.location(bounds, true) == expected
-    assert fresh.location(bounds, true) == expected
-    assert drag.motion(next, old, 0, 399, -44, -44).location(bounds, true) == expected
+    assert queued.location(bounds) == expected
+    assert fresh.location(bounds) == expected
+    assert drag.motion(next, old, 0, 399, -44, -44).location(bounds) == expected
 }
 
 test "a click tolerates jitter and a drag returning home stays a drag" {
@@ -66,7 +66,7 @@ test "generated drag previews keep their bounds and opposite corner after saving
         let y = if moving { h / 2 } else if t.bool() { 8 } else { h - 8 }
         let down = press(x, y, origin)
         let drag = down.motion(origin, origin, 1, 2, t.int_span(-7680, 7680), t.int_span(-4320, 4320))
-        let p = drag.location(bounds, tall)
+        let p = drag.location(bounds)
         t.show("width", p.w)
         t.show("height", p.h)
         if p.x < 20 || p.y < 20 || p.x + p.w > bounds.w - 20 || p.y + p.h > bounds.h - 20 { return false }

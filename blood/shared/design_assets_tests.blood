@@ -1,0 +1,136 @@
+namespace streak
+
+priv const PHOTO_KEY: str = "image-11234567890123456789012345678901"
+priv const FONT_KEY: str = "font-21234567890123456789012345678901"
+priv const UNUSED_KEY: str = "font-31234567890123456789012345678901"
+
+priv fn asset_kind(path: str) -> std.sys.FileKind needs { std.sys.Fs } {
+    let .Ok(info) = try std.sys.Fs.lstat(path) else { return .Other }
+    info.kind
+}
+
+priv fn photo() -> Vec<u8> fails { image.Error } {
+    image.png_encode(image.Image { w: 128, h: 64, pixels: Vec.filled<u8>(128 * 64 * 4, 223) })?
+}
+
+test "private widget art is normalized once, never overwritten and removed only by valid keys" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/app")?
+        let png = photo()?
+        assert store_design_asset("/app", PHOTO_KEY, png, asset_kind, || -> bool { true })
+        let data = read_design_asset("/app", PHOTO_KEY, asset_kind)
+        assert data.len() == 8 + 128 * 64 * 4
+        assert std.bytes.load_u32_le(data, 0) == 128 && std.bytes.load_u32_le(data, 4) == 64
+        assert data[8] == 223 && data[11] == 223
+        assert !store_design_asset("/app", PHOTO_KEY, png, asset_kind, || -> bool { true })
+        assert read_design_asset("/app", PHOTO_KEY, asset_kind) == data
+        assert !store_design_asset("/app", FONT_KEY, png, asset_kind, || -> bool { true })
+        assert !store_design_asset("/app", "../$PHOTO_KEY", png, asset_kind, || -> bool { true })
+        assert !store_design_asset("/app", FONT_KEY, [], asset_kind, || -> bool { true })
+        assert !store_design_asset("/app", UNUSED_KEY, [], asset_kind, || -> bool { false })
+        assert std.sys.Fs.list("/app/widget-assets")?.len() == 1
+        remove_design_assets("/app", ["../$PHOTO_KEY", "not-an-asset"], asset_kind)
+        assert read_design_asset("/app", PHOTO_KEY, asset_kind) == data
+        remove_design_assets("/app", [PHOTO_KEY], asset_kind)
+        assert read_design_asset("/app", PHOTO_KEY, asset_kind).is_empty()
+    }
+}
+
+test "cancel before writing, before linking or after publication leaves no asset" {
+    provide { std.sys.MemFs } {
+        let dir = "/app/widget-assets"
+        std.sys.Fs.make_dir_all(dir)?
+        let png = photo()?
+        for cancel_at in [dir.clone(), "$dir/.part-$PHOTO_KEY", "$dir/$PHOTO_KEY"] {
+            assert !store_design_asset("/app", PHOTO_KEY, png, asset_kind,
+                || -> bool { !(std.sys.Fs.exists(cancel_at) ?? true) })
+            assert std.sys.Fs.list(dir)?.is_empty()
+        }
+    }
+}
+
+test "host storage preserves the uploaded font and prunes only scoped orphans" {
+    provide { std.sys.SystemFs } {
+        let scratch = std.r#test.TempDir.new_in("/tmp", "streak-glyphs")?
+        defer std.r#test.TempDir.close(move scratch)?
+        let root = std.r#test.TempDir.path(scratch)
+        let dir = "$root/widget-assets"
+        let font = std.sys.Fs.read("tools/font/Roboto-Bold.asfont")?
+        assert store_design_asset(root, FONT_KEY, font, asset_kind, || -> bool { true })
+        assert read_design_asset(root, FONT_KEY, asset_kind) == font
+        assert (std.sys.Fs.lstat(dir)?.mode & 0o077) == 0
+        assert (std.sys.Fs.lstat("$dir/$FONT_KEY")?.mode & 0o077) == 0
+        assert !store_design_asset(root, PHOTO_KEY, font, asset_kind, || -> bool { true })
+        assert store_design_asset(root, PHOTO_KEY, photo()?, asset_kind, || -> bool { true })
+        std.sys.write_text("$dir/.part-$UNUSED_KEY", "partial")?
+        std.sys.write_text("$dir/.part-unrelated", "leave")?
+        std.sys.Fs.make_dir_all("$dir/$UNUSED_KEY")?
+        prune_design_assets(root, [FONT_KEY], asset_kind)
+        assert std.sys.Fs.list(dir)?.len() == 3
+        assert read_design_asset(root, FONT_KEY, asset_kind) == font
+        assert read_design_asset(root, PHOTO_KEY, asset_kind).is_empty()
+        assert std.sys.Fs.read_text("$dir/.part-unrelated")? == "leave"
+        assert asset_kind("$dir/$UNUSED_KEY") is .Dir
+        std.sys.write_text("$dir/$FONT_KEY", "not a font")?
+        assert read_design_asset(root, FONT_KEY, asset_kind).is_empty()
+    }
+}
+
+test "symlinked directories and files are neither used nor cleaned up" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/app")?
+        std.sys.Fs.make_dir_all("/other")?
+        let png = photo()?
+        assert store_design_asset("/other", PHOTO_KEY, png, asset_kind, || -> bool { true })
+        std.sys.Fs.symlink("/other", "/alias")?
+        std.sys.Fs.symlink("/other/widget-assets", "/app/widget-assets")?
+        for root in ["/alias", "/app"] {
+            assert read_design_asset(root, PHOTO_KEY, asset_kind).is_empty()
+            assert !store_design_asset(root, PHOTO_KEY, png, asset_kind, || -> bool { true })
+            remove_design_assets(root, [PHOTO_KEY], asset_kind)
+            prune_design_assets(root, [], asset_kind)
+        }
+        std.sys.Fs.remove("/app/widget-assets")?
+        std.sys.Fs.make_dir_all("/app/widget-assets")?
+        let path = "/app/widget-assets/$PHOTO_KEY"
+        std.sys.Fs.symlink("/other/widget-assets/$PHOTO_KEY", path)?
+        assert !store_design_asset("/app", PHOTO_KEY, png, asset_kind, || -> bool { true })
+        assert read_design_asset("/app", PHOTO_KEY, asset_kind).is_empty()
+        remove_design_assets("/app", [PHOTO_KEY], asset_kind)
+        prune_design_assets("/app", [], asset_kind)
+        assert asset_kind(path) is .Symlink
+        assert !read_design_asset("/other", PHOTO_KEY, asset_kind).is_empty()
+    }
+}
+
+test "bounded reads reject oversized and truncated pixels after a storage fault" {
+    provide { std.sys.MemFs } {
+        let dir = "/app/widget-assets"
+        let path = "$dir/$PHOTO_KEY"
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write(path, Vec.filled<u8>(8 + 4 * PORTRAIT_EDGE * PORTRAIT_EDGE + 1, 0))?
+        assert read_design_asset("/app", PHOTO_KEY, asset_kind).is_empty()
+        std.sys.Fs.write(path, [2,0,0,0,1,0,0,0,255,255,255,255])?
+        assert read_design_asset("/app", PHOTO_KEY, asset_kind).is_empty()
+        std.sys.Fs.write(path, Vec.filled<u8>(8, 255))?
+        assert read_design_asset("/app", PHOTO_KEY, asset_kind).is_empty()
+    }
+}
+
+test "character mood lookup is restricted to regular committed portrait files" {
+    provide { std.sys.MemFs } {
+        let id = "custom-00112233445566778899aabbccddeeff"
+        let dir = "/app/characters/$id"
+        std.sys.Fs.make_dir_all(dir)?
+        let .Some(image) = decode_portrait(photo()?) else { assert false; return }
+        std.sys.Fs.write("$dir/happy.rgba", image.data)?
+        assert read_stored_character("/app", "$id/happy", asset_kind) == image.data
+        std.sys.Fs.symlink("$dir/happy.rgba", "$dir/waiting.rgba")?
+        for key in ["$id/waiting", "$id/happy.rgba", "$id/../$id/happy", "../$id/happy", "$id/sad"] {
+            assert read_stored_character("/app", key, asset_kind).is_empty()
+        }
+        std.sys.Fs.make_dir_all("/other/characters")?
+        std.sys.Fs.symlink(dir, "/other/characters/$id")?
+        assert read_stored_character("/other", "$id/happy", asset_kind).is_empty()
+    }
+}

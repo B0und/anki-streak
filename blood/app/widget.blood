@@ -142,10 +142,10 @@ fn axis(pos: i64, length: i64, delta: i64, side: i64, limit: i64, minimum: i64) 
     }
 }
 
-fn Drag.location(d: Drag, bounds: Placement, tall: bool) -> Placement {
+fn Drag.location(d: Drag, bounds: Placement) -> Placement {
     let p = d.origin
-    let (x, w) = axis(p.x, p.w, d.dx, d.side_x, bounds.w, 304)
-    let (y, h) = axis(p.y, p.h, d.dy, d.side_y, bounds.h, if tall { 180 } else { 132 })
+    let (x, w) = axis(p.x, p.w, d.dx, d.side_x, bounds.w, 140)
+    let (y, h) = axis(p.y, p.h, d.dy, d.side_y, bounds.h, 70)
     Placement { x, y, w, h }
 }
 
@@ -154,7 +154,7 @@ fn Widget.dragging(w: Widget) -> bool { w.drag is .Some(_) }
 fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str) needs { std.sys.Fs, ui.WindowHost, WidgetLayer } {
     let p = fit(model.prefs, w.viewport)
     if w.drag is .Some(d) && d.active && !model.prefs.positionLocked {
-        p = d.location(w.viewport, model.prefs.tall)
+        p = d.location(w.viewport)
     }
     let changed = w.presented != 0 && w.placement != p
     if changed {
@@ -212,7 +212,7 @@ fn Widget.poll(mut w: Widget, wait: u64, mut events: [ui.engine.HostEvent], mut 
             if event.kind == ui.engine.EV_UP && ui.engine.button_from_mods(event.mods) is .Left {
                 let action = if !d.active { Gesture.Open }
                     else if model.prefs.positionLocked { Gesture.None }
-                    else { Gesture.Place(d.location(w.viewport, model.prefs.tall)) }
+                    else { Gesture.Place(d.location(w.viewport)) }
                 w.drag = .None
                 w.surface.scene.invalidate()
                 return action

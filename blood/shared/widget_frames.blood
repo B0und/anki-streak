@@ -1,0 +1,103 @@
+namespace streak
+
+struct FaceSlot { key: str, face: WidgetFace }
+struct PortraitSlot { key: str, rgba: Vec<u8> }
+
+/// Hold atlas and portrait bytes per surface. Never share GPU handles
+/// between a desktop widget, settings window or background worker.
+pub struct WidgetResources {
+    fonts: Vec<FaceSlot> = []
+    portraits: Vec<PortraitSlot> = []
+}
+
+priv fn WidgetResources.face(mut store: WidgetResources, key: str, read: |str| -> Vec<u8> from { read }) -> Option<u64> {
+    for i in 0..store.fonts.len() { if store.fonts[i].key == key { return .Some(i) } }
+    let bytes = read(key)
+    let .Some(face) = decode_face(bytes.view_of()) else { return .None }
+    store.fonts.push(FaceSlot { key: key.clone(), face })
+    .Some(store.fonts.len() - 1)
+}
+
+priv fn WidgetResources.portrait(mut store: WidgetResources, key: str, read: |str| -> Vec<u8> from { read }) -> u64 {
+    for i in 0..store.portraits.len() { if store.portraits[i].key == key { return i } }
+    if store.portraits.len() == 6 { let _ = store.portraits.remove(0) ?? PortraitSlot { key: "", rgba: [] } }
+    store.portraits.push(PortraitSlot { key: key.clone(), rgba: read(key) })
+    store.portraits.len() - 1
+}
+
+priv fn paint_line(mut frame: WidgetFrame, b: PixelBox, layer: PaintLayer, k: f32, face: WidgetFace, fallback: WidgetFace) {
+    let item = layer.item
+    let x = b.x.to_f32()
+    if !item.after.is_empty() {
+        for line in frame.lines {
+            if line.id == item.after { x = std.num.max(x, line.ink.x + line.ink.w + streak.core.DESIGN_TEXT_GAP.to_f32() * k); break }
+        }
+    }
+    let box = LetterBox {
+        x, y: b.y.to_f32(), w: (b.x + b.w).to_f32() - x, h: b.h.to_f32()
+        size: item.size.to_f32() * k, weight: item.weight, color: layer.ink, alpha: layer.alpha
+        baseline: if item.baseline > 0 { ((item.baseline * frame.height + 5000) / 10000).to_f32() } else { -1.0 }
+        align: match item.align { "right" => 2, "center" => 1, _ => 0 }
+    }
+    let n = frame.pixels.len()
+    let ink = measure_letters(face, fallback, item.text, box)
+    let _ = draw_letters(mut frame.pixels[0..n], frame.width, frame.height, face, fallback, item.text, box)
+    frame.lines.push(WidgetLine { id: item.id.clone(), text: item.text.clone(), ink, box })
+}
+
+pub fn render_widget(mut resources: WidgetResources, scene: WidgetScene,
+    read: |str| -> Vec<u8> from { read }) -> Option<WidgetFrame> {
+    let (width, height) = scene.bounds.pixels()
+    if width == 0 || height == 0 || scene.width == 0 || scene.height == 0 { return .None }
+    let k = std.num.min(width.to_f32() / scene.width.to_f32(), height.to_f32() / scene.height.to_f32())
+    let frame = WidgetFrame { width, height, pixels: Vec.filled<u8>(4 * width * height, 0) }
+    resources.fonts.retain({ entry =>
+        if !entry.key.starts_with("font-") { return true }
+        for layer in scene.layers { if layer.item.font == entry.key { return true } }
+        false
+    })
+    for layer in scene.layers {
+        let item = layer.item
+        let box = pixel_box(item, width, height)
+        if box.w == 0 || box.h == 0 || layer.alpha == 0 { continue }
+        match item.kind {
+            "text" => {
+                let key = if item.weight >= 700 { "Roboto-Bold.asfont" } else { "Roboto-Regular.asfont" }
+                let .Some(base) = resources.face(key, read) else { return .None }
+                let chosen = base
+                if item.font != "roboto" {
+                    if resources.face(item.font, read) is .Some(i) { chosen = i }
+                    else { frame.missing = true }
+                }
+                paint_line(mut frame, box, layer, k, resources.fonts[chosen].face, resources.fonts[base].face)
+            }
+            "image" => {
+                let index = resources.portrait(item.image, read)
+                paint_image(mut frame, box, layer, resources.portraits[index].rgba.view_of(), item.radius.to_f32() * k)
+            }
+            _ => paint_shape(mut frame, box, layer, k)
+        }
+    }
+    clip_widget(mut frame, scene.radius.to_f32() * k)
+    .Some(move frame)
+}
+
+pub fn remote_scene(raw: str) -> Option<WidgetScene> {
+    let .Ok(payload) = try std.json.Value.parse(raw) else { return .None }
+    let model = preview_model(.Linux, raw)
+    if model.preview_face.is_none() { return .None }
+    model.prefs.language = if flag(payload, "ru", false) { "ru" } else { "en" }
+    let w = field(payload, "width").as_u64() ?? PREVIEW_WIDTH
+    let h = field(payload, "height").as_u64() ?? PREVIEW_HEIGHT
+    if !streak.core.design_size(w, h) { return .None }
+    let density = field(payload, "density").as_u64() ?? 2000
+    let max = streak.core.DESIGN_PREVIEW_PIXELS
+    let budget = std.num.min(max, field(payload, "budget").as_u64() ?? max)
+    let bounds = WidgetBounds { width: w, height: h, density, budget }
+    let design = if string(payload, "kind") == "designPreview" {
+        let .Some(d) = streak.core.parse_design(field(payload, "design")) else { return .None }
+        if !design_visible(d, bounds) { return .None }
+        move d
+    } else { template("current", w, h, bounds.tall()) }
+    .Some(scene_for(model, bounds, design, WidgetDisplay { sample: true }))
+}

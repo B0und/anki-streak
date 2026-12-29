@@ -124,7 +124,7 @@ for flow in "$@"; do
   case ${flow##*/} in
     blood-add-review.yaml) app=com.ichi2.anki ;;
     blood-upgrade-before.yaml|blood-upgrade-after.yaml) app=com.ankistreak.anime ;;
-    blood-credential.yaml|blood-images.yaml|blood-friends.yaml) app=com.ankistreak.blood.e2e ;;
+    blood-credential.yaml|blood-images.yaml|blood-design.yaml|blood-friends.yaml) app=com.ankistreak.blood.e2e ;;
     *) app=com.ankistreak.blood ;;
   esac
   if [[ -z ${versions[$app]:-} ]]; then
@@ -144,4 +144,10 @@ for flow in "$@"; do
   wait "$test_pid" || status=$?
   test_pid=
   if (( status )); then exit "$status"; fi
+  if [[ ${flow##*/} == blood-pixels.yaml ]]; then
+    process=$(adb -s "$serial" shell pidof -s "$app" | tr -d '\r')
+    [[ $process =~ ^[0-9]+$ ]] || fail 'The debug journey ended before frame comparison.'
+    adb -s "$serial" logcat --pid="$process" -v raw -d BloodWidget:I '*:S' |
+      awk -f .maestro/widget-pixels.awk | tee "$root/target/blood/android/journey/widget-pixels.txt"
+  fi
 done

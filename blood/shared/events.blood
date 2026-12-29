@@ -79,6 +79,9 @@ fn receive(mut s: Model, raw: str) {
         return
     }
     let id = field(data, "id").as_u64() ?? 0
+    if event == "reply" && s.writing is .Some(write) && id == write.id {
+        return design_saved(mut s, integer(data, "status", 0) == 200 && string(data, "error").is_empty())
+    }
     if event == "reply" && (id == 0 || (id != s.read.id && id != s.friends.id
         && id != s.friends.report_id && id != s.agent.id && id != s.notification_id)) { return }
     if clock_from(data) is .Some(now) {
@@ -92,10 +95,13 @@ fn receive(mut s: Model, raw: str) {
         "start" => {
             s.background = flag(data, "background", false)
             s.widget_only = flag(data, "widget", s.widget_only)
-            s.prefs = load_prefs(string(data, "legacy"), string(data, "settings"))
+            let legacy = string(data, "legacy")
+            let settings = string(data, "settings")
+            s.prefs = if s.platform is .Linux { desktop_prefs(legacy, settings) } else { load_prefs(legacy, settings) }
             read_widgets(mut s, data, true)
             sync_portraits(mut s)
             s.image_support = !s.widget_only && flag(data, "images", false)
+            s.pixel_check = string(data, "pixelCheck")
             if s.widget_only { s.prefs.pinned = true }
             s.friends.social = flag(data, "social", false) && !s.widget_only
             s.friends.account = flag(data, "account", false) && s.friends.social

@@ -1,0 +1,55 @@
+namespace streak.app
+
+fn file_kind(path: str) -> std.sys.FileKind needs { std.sys.Fs } {
+    let .Ok(info) = try std.sys.Fs.lstat(path) else { return .Other }
+    info.kind
+}
+
+fn read_widget_asset(art: str, config: str, key: str) -> Vec<u8> needs { std.sys.Fs } {
+    if key.starts_with("image-") || key.starts_with("font-") {
+        return streak.read_design_asset(config, key, file_kind)
+    }
+    let file = ""
+    if key == "Roboto-Bold.asfont" || key == "Roboto-Regular.asfont" {
+        file = std.path.join(art, key)
+    } else if key.starts_with("custom-") {
+        return streak.read_stored_character(config, key, file_kind)
+    } else {
+        for i in 0..streak.ART_COUNT {
+            if streak.asset(i) == key { file = std.path.join(art, "$key.rgba"); break }
+        }
+        if file.is_empty() { return [] }
+    }
+    let .Ok(info) = try std.sys.Fs.lstat(file) else { return [] }
+    if !(info.kind is .File) || info.len > streak.FACE_BYTES { return [] }
+    std.sys.Fs.read(file) ?? []
+}
+
+fn Surface.bounds(surface: Surface) -> streak.WidgetBounds needs { ui.WindowHost } {
+    let size = surface.scene.vp()
+    let width = std.num.max<u64>(1, std.f32.round(size.w).to_u64())
+    let height = std.num.max<u64>(1, std.f32.round(size.h).to_u64())
+    let pixels = surface.window.pixel_size()
+    let physical = pixels.w.to_u64()
+    let density = if physical > 0 { (physical * 1000 + width / 2) / width } else { 1000u64 }
+    streak.WidgetBounds { id: 1, width, height, density }
+}
+
+fn Surface.bind_widget(mut surface: Surface, mut model: streak.Model, config: str)
+    needs { std.sys.Fs, ui.WindowHost } {
+    let dir = surface.art
+    let placed: Option<streak.WidgetBounds> = if model.widget_only { .Some(surface.bounds()) } else { .None }
+    if placed is .Some(b) { streak.desktop_bounds(mut model, b) }
+    let changes = surface.frames.prepare(model, placed,
+        |key: str| -> Vec<u8> { read_widget_asset(dir, config, key) })
+    for change in changes {
+        let image = ui.ImageId.none()
+        if change.frame is .Some(frame) {
+            image = surface.window.replace_image(change.previous, frame.pixels.view_of(), frame.width, frame.height)
+        }
+        if image.is_none() && !change.previous.is_none() { surface.window.release_image(change.previous) }
+        surface.frames.uploaded(change.slot, image)
+    }
+    surface.frames.attach(mut model)
+    if !changes.is_empty() { surface.scene.invalidate() }
+}

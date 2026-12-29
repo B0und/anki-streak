@@ -102,6 +102,7 @@ struct ThemeFiles {
     palette: str
     shell: str
     radius: f32 = 0.0
+    icons_on_right: bool = false
 }
 
 fn resolve_theme(folder: str, files: ThemeFiles) -> Option<streak.DesktopTheme> needs { std.sys.Fs } {
@@ -129,6 +130,7 @@ fn resolve_theme(folder: str, files: ThemeFiles) -> Option<streak.DesktopTheme> 
     let opacity = number(popup, "background-alpha", 1.0, 0.0, 1.0)
     .Some(streak.DesktopTheme {
         active: true, name: theme_name(files.name), font: theme_font(folder, font)
+        icons_on_right: files.icons_on_right
         base, padding: number(spaces, "popup-padding", std.f32.round(14.0 * scale), 3.0, 48.0)
         width: number(popup, "border-width", std.f32.round(2.0 * scale), 0.0, 12.0), radius: files.radius
         panel: panel.scale_alpha(opacity), ink, accent
@@ -145,20 +147,22 @@ priv fn theme_file(path: str) -> str needs { std.sys.Fs } {
     std.sys.Fs.read_text(path) ?? ""
 }
 
-priv fn rounding(folder: str) -> f32 needs { std.sys.Fs } {
+priv fn shell_geometry(folder: str) -> (f32, bool) needs { std.sys.Fs } {
     let source = theme_file("$folder/theme.toml")
+    let right = false
     if !source.is_empty() && (try toml.parse(source)) is .Ok(doc) {
-        if doc.get_table("hyprland") is .Some(hypr) { return number(hypr, "rounding", 0.0, 0.0, 32.0) }
+        if doc.get_table("desktop") is .Some(desktop) { right = desktop.get_str("side") == .Some("right") }
+        if doc.get_table("hyprland") is .Some(hypr) { return (number(hypr, "rounding", 0.0, 0.0, 32.0), right) }
     }
     // Older themes such as Solitude only publish this scalar in hyprland.lua.
     // Accept a literal assignment, without loading or evaluating Lua.
     for line in theme_file("$folder/hyprland.lua").lines() {
         if (try line.trim().strip_prefix("rounding = ")) is .Ok(number) {
             let radius = std.num.parse_u64(number.replace(",", "").trim()) ?? 0
-            return std.num.min<u64>(radius, 32).to_f32()
+            return (std.num.min<u64>(radius, 32).to_f32(), right)
         }
     }
-    0.0
+    (0.0, right)
 }
 
 struct ThemeWatch {
@@ -205,9 +209,10 @@ fn ThemeWatch.refresh(mut watch: ThemeWatch, mut model: streak.Model) -> bool ne
         stamp = theme_revision(folder)
     }
     if stamp.is_empty() || stamp == watch.revision { return changed }
+    let (radius, icons_on_right) = shell_geometry(folder)
     let result = resolve_theme(folder, ThemeFiles {
         palette: theme_file("$folder/colors.toml"), shell: theme_file("$folder/shell.toml")
-        name: theme_file("$folder.name"), radius: rounding(folder)
+        name: theme_file("$folder.name"), radius, icons_on_right
     })
     if stamp != theme_revision(folder) { return changed }
     watch.revision = stamp

@@ -117,13 +117,16 @@ scale-with-font = false
 [popups]
 background-texture = "stripes(#f7f7f7 #ececec 2)"
 "##)?
-        std.sys.write_text("$folder/theme.toml", "[hyprland]\nrounding = 8\n")?
+        std.sys.write_text("$folder/theme.toml", "[hyprland]\nrounding = 8\n[desktop]\nside = \"right\"\n")?
         let watch = ThemeWatch { home: home.clone(), software: "/fake/cpu" }
         let model = streak.create(.Linux)
         assert watch.refresh(mut model)
         assert model.shell.font == "$folder/fonts/ChicagoFLF.ttf"
         assert model.shell.padding == 14.0 && model.shell.width == 2.0
         assert model.shell.radius == 8.0 && model.shell.stripes.is_some()
+        assert model.shell.icons_on_right
+        std.sys.write_text("$folder/theme.toml", "[desktop]\nside = \"left\"\n")?
+        assert watch.refresh(mut model) && !model.shell.icons_on_right
         std.sys.write_text("/fake/cpu", "")?
         assert watch.refresh(mut model) && model.reduced_motion
         std.sys.Fs.make_dir_all("$home/.local/state/omarchy/toggles")?

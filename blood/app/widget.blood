@@ -113,6 +113,20 @@ fn fit(prefs: streak.Prefs, bounds: Placement) -> Placement {
     }
 }
 
+// A negative left margin means the user has left placement to the app.
+// Several Omarchy themes reserve the right edge for desktop icons or a list.
+fn pin_placement(model: streak.Model, bounds: Placement, current: Placement) -> Placement {
+    let p = fit(model.prefs, bounds)
+    if model.prefs.left < 0 && streak.desktop_panel(model) {
+        if model.prefs.positionLocked && current.w > 0 {
+            p.x = std.num.min<i64>(p.x, current.x)
+        } else if model.shell.icons_on_right {
+            p.x = 20
+        }
+    }
+    p
+}
+
 struct Drag {
     origin: Placement
     active: bool = false
@@ -216,7 +230,7 @@ fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str, art: str)
         w.grab = .Layer
         w.resize(mut model)
     }
-    let p = fit(model.prefs, w.viewport)
+    let p = pin_placement(model, w.viewport, w.placement)
     if w.drag is .Some(d) && d.active && !model.prefs.positionLocked {
         p = d.location(w.viewport, model.prefs.tall, resize_limit(model))
     }

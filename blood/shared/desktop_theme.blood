@@ -13,6 +13,7 @@ pub enum PanelBorder {
 // from preferences so a theme switch never saves a palette or a font path.
 pub struct DesktopTheme {
     pub active: bool = false
+    pub icons_on_right: bool = false
     pub name: str = "Tokyo Night"
     pub font: str = "monospace"
     pub base: f32 = 12.0

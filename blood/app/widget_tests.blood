@@ -7,6 +7,30 @@ priv fn drag_path(width: i64, height: i64, x: i64, y: i64, dx: i64, dy: i64, tal
     moved.location(Placement { w: 1280, h: 800 }, tall)
 }
 
+test "automatic placement clears the themed desktop icons and respects saved or locked positions" {
+    let model = streak.create(.Linux)
+    let bounds = Placement { w: 1280, h: 800 }
+    let empty = Placement {}
+    let right = fit(model.prefs, bounds)
+    model.shell.icons_on_right = true
+    assert pin_placement(model, bounds, empty) == right
+    for layout in ["omarchyHistory", "omarchyGoals", "omarchyWeek", "iris"] {
+        model.prefs.compactLayout = layout.clone()
+        let left = pin_placement(model, bounds, empty)
+        assert left.x == 20 && left.w == right.w && left.y == right.y
+        model.prefs.positionLocked = true
+        assert pin_placement(model, bounds, right) == right
+        model.shell.icons_on_right = false
+        assert pin_placement(model, bounds, left) == left
+        model.prefs.positionLocked = false
+        assert pin_placement(model, bounds, left) == right
+        model.shell.icons_on_right = true
+        model.prefs.left = 575
+        assert pin_placement(model, bounds, empty).x == 575
+        model.prefs.left = -1
+    }
+}
+
 test "moving keeps compact, tall and imported small widget dimensions" {
     for (width, height, tall) in [(380i64, 165i64, false), (497, 436, true), (140, 70, false), (240, 150, true)] {
         let p = drag_path(width, height, width / 2, height / 2, -120, 45, tall)

@@ -2,6 +2,7 @@ appId: com.ankistreak.blood
 ---
 # An English device with access to Included and Excluded, and one Blood
 # widget on the current launcher page. Can also run without the parent flow.
+- setOrientation: PORTRAIT
 - launchApp
 - tapOn: Settings
 - tapOn: Review decks

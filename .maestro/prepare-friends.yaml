@@ -2,6 +2,7 @@ appId: com.ankistreak.blood.e2e
 ---
 # Use the disposable Friends backend and an English emulator with a readable
 # AnkiDroid collection. Only the e2e APK accepts the fixture login argument.
+- setOrientation: PORTRAIT
 - runScript:
     file: friends/fixture.js
     env:

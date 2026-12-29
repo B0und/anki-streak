@@ -2,6 +2,7 @@ appId: com.ankistreak.blood
 ---
 # Start from a reviewed fixture with notifications off and no recorded
 # notification today. Leave the optional accessibility service disabled.
+- setOrientation: PORTRAIT
 - launchApp:
     permissions:
       android.permission.POST_NOTIFICATIONS: allow

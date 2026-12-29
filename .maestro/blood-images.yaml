@@ -2,6 +2,7 @@ appId: com.ankistreak.blood.e2e
 ---
 # Only the isolated e2e APK understands this launch argument. Its requests
 # hit the real local Better Auth, OAuth, MCP, relay and transfer services.
+- setOrientation: PORTRAIT
 - runScript:
     file: friends/fixture.js
     env:

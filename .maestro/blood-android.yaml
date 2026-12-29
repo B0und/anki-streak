@@ -8,6 +8,8 @@ env:
 # AnkiDroid collection with one new card in each of Included and Excluded.
 # Set MAESTRO_REVIEWED to the number already answered today to reuse the fixture.
 # After rollover set MAESTRO_YESTERDAY and MAESTRO_STREAK to the known counts.
+# An interrupted rotation run can leave the AVD in landscape.
+- setOrientation: PORTRAIT
 - launchApp:
     permissions:
       com.ichi2.anki.permission.READ_WRITE_DATABASE: deny

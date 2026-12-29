@@ -2,6 +2,7 @@ appId: com.ankistreak.blood
 ---
 # Run with .maestro/run.sh on the English AnkiDroid test AVD. The native
 # reader test separately forces the no-frame resume after notice expiry.
+- setOrientation: PORTRAIT
 - launchApp:
     clearState: true
     permissions:

@@ -1,0 +1,156 @@
+/// One binary frame per approved setup. The only paths come from the local
+/// root, validated character IDs and two fixed filenames. There is no archive
+/// extraction, compression or encoded-image parser on this boundary.
+namespace streak
+
+priv fn matches_pose(bytes: [u8], w: i64, h: i64) -> bool {
+    bytes.len() == pose_bytes(w, h) && std.bytes.load_u32_le(bytes, 0).to_i64() == w
+        && std.bytes.load_u32_le(bytes, 4).to_i64() == h
+}
+
+priv fn read_device_pose(path: str, w: i64, h: i64, kind: |str| -> std.sys.FileKind from { kind })
+    -> Option<Vec<u8>> needs { std.sys.Fs }
+{
+    // Bionic's file-kind check lives in the Android host. Independently
+    // constrain the open and read, including if the file grows after lstat.
+    let len = pose_bytes(w, h)
+    if kind(path) != .File { return .None }
+    let .Ok(info) = try std.sys.Fs.lstat(path) else { return .None }
+    if info.len != len { return .None }
+    let .Ok(fd) = try std.sys.Fs.open(path, .ReadNonBlockNoFollow) else { return .None }
+    defer std.sys.Fs.close_quiet(move fd)
+    let .Ok(bytes) = try std.sys.Fs.read_exact_at(fd, 0, len) else { return .None }
+    if (std.sys.Fs.size(fd) ?? 0) != len || !matches_pose(bytes.view_of(), w, h) { return .None }
+    .Some(move bytes)
+}
+
+/// A little-endian u32 byte count, the canonical manifest and the original
+/// waiting.rgba then happy.rgba files, in manifest order. The dimensions
+/// approved in that manifest determine every byte range.
+pub fn pack_device_files(root: str, manifest: str, kind: |str| -> std.sys.FileKind from { kind })
+    -> Option<Vec<u8>> needs { std.sys.Fs }
+{
+    let .Some(s) = parse_device_setup(manifest) else { return .None }
+    let base = std.path.join(root, "characters")
+    if !s.custom.is_empty() && (!root.starts_with("/") || kind(root) != .Dir || kind(base) != .Dir) { return .None }
+    let out = std.bytes.Bytes.with_capacity(device_bytes(s, manifest.len()))
+    out.push_u32_le(manifest.len().to_u32())
+    out.push_str(manifest)
+    for item in s.custom {
+        let path = std.path.join(base, item.id)
+        if kind(path) != .Dir { return .None }
+        let .Some(waiting) = read_device_pose("$path/waiting.rgba", item.waitingWidth, item.waitingHeight, kind) else { return .None }
+        let .Some(happy) = read_device_pose("$path/happy.rgba", item.happyWidth, item.happyHeight, kind) else { return .None }
+        out.push_bytes(waiting.view_of())
+        out.push_bytes(happy.view_of())
+    }
+    .Some(std.bytes.Bytes.into_vec(move out))
+}
+
+/// Only newly created directories belong to a transaction. Identical retries
+/// reuse immutable pairs and must never acquire cleanup rights over them.
+pub struct DeviceFiles {
+    added: Vec<(str, std.sys.Stat)> = []
+}
+
+pub fn DeviceFiles.rollback(move files: DeviceFiles) needs { std.sys.Fs } {
+    for (path, created) in files.added {
+        if (try std.sys.Fs.lstat(path)) is .Ok(now) && now == created {
+            std.sys.Fs.remove_tree(path) ?? ()
+        }
+    }
+}
+
+priv struct PendingPair {
+    path: str
+    waiting: u64
+    happy: u64
+    end: u64
+}
+
+priv fn pending_pairs(base: str, s: DeviceSetup, start: u64, data: [u8],
+    kind: |str| -> std.sys.FileKind from { kind }) -> Option<Vec<PendingPair>> needs { std.sys.Fs }
+{
+    let pending: Vec<PendingPair> = []
+    let pos = start
+    for item in s.custom {
+        let split = pos + pose_bytes(item.waitingWidth, item.waitingHeight)
+        let end = split + pose_bytes(item.happyWidth, item.happyHeight)
+        let waiting = data[pos..split]
+        let happy = data[split..end]
+        if !matches_pose(waiting, item.waitingWidth, item.waitingHeight)
+            || !matches_pose(happy, item.happyWidth, item.happyHeight) { return .None }
+        let path = std.path.join(base, item.id)
+        if std.sys.Fs.exists(path) ?? true {
+            if kind(path) != .Dir { return .None }
+            let .Some(a) = read_device_pose("$path/waiting.rgba", item.waitingWidth, item.waitingHeight, kind) else { return .None }
+            let .Some(b) = read_device_pose("$path/happy.rgba", item.happyWidth, item.happyHeight, kind) else { return .None }
+            if !std.bytes.eq(waiting, a.view_of()) || !std.bytes.eq(happy, b.view_of()) { return .None }
+        } else {
+            pending.push(PendingPair { path, waiting: pos, happy: split, end })
+        }
+        pos = end
+    }
+    .Some(move pending)
+}
+
+priv fn promote_pair(mut files: DeviceFiles, pair: PendingPair, temp: str, data: [u8],
+    live: || -> bool from { live }) -> bool needs { std.sys.Fs }
+{
+    if !live() { return false }
+    std.sys.Fs.create_dir_mode(temp, 0o700u32) catch { std.sys.IoError { .. } => return false }
+    let renamed = false
+    defer { if !renamed { std.sys.Fs.remove_tree(temp) ?? () } }
+    write_pose("$temp/waiting.rgba", data[pair.waiting..pair.happy]) catch { std.sys.IoError { .. } => return false }
+    write_pose("$temp/happy.rgba", data[pair.happy..pair.end]) catch { std.sys.IoError { .. } => return false }
+    sync_directory(temp) catch { std.sys.IoError { .. } => return false }
+    if !live() || (std.sys.Fs.exists(pair.path) ?? true) { return false }
+    std.sys.Fs.rename(temp, pair.path) catch { std.sys.IoError { .. } => return false }
+    renamed = true
+    let .Ok(created) = try std.sys.Fs.lstat(pair.path) else {
+        std.sys.Fs.remove_tree(pair.path) ?? ()
+        return false
+    }
+    files.added.push((pair.path.clone(), created))
+    true
+}
+
+pub fn install_device_files(root: str, manifest: str, data: [u8], kind: |str| -> std.sys.FileKind from { kind },
+    live: || -> bool from { live }) -> Option<DeviceFiles> needs { std.sys.Fs, std.sys.Random }
+{
+    if data.len() > DEVICE_PACKET_BYTES || !live() { return .None }
+    let .Some(s) = parse_device_setup(manifest) else { return .None }
+    let start = 4 + manifest.len()
+    if data.len() != device_bytes(s, manifest.len()) || std.bytes.load_u32_le(data, 0).to_u64() != manifest.len()
+        || !std.bytes.eq(data[4..start], manifest) { return .None }
+    let files = DeviceFiles {}
+    if s.custom.is_empty() { return .Some(move files) }
+    if !root.starts_with("/") || kind(root) != .Dir { return .None }
+    let base = std.path.join(root, "characters")
+    let exists = std.sys.Fs.exists(base) ?? true
+    if exists && kind(base) != .Dir { return .None }
+
+    // Reject the whole frame, including any late collision, before making
+    // even a temporary directory. Readers see only complete pose pairs.
+    let .Some(pending) = pending_pairs(base, s, start, data, kind) else { return .None }
+    if !live() { return .None }
+    if pending.is_empty() { return .Some(move files) }
+    let suffix = random_suffix()
+    if suffix.is_empty() { return .None }
+    let temp = std.path.join(base, ".sync-$suffix")
+    if !exists {
+        std.sys.Fs.create_dir_mode(base, 0o700u32) catch { std.sys.IoError { .. } => return .None }
+        sync_directory(root) catch { std.sys.IoError { .. } => return .None }
+    }
+    for pair in pending {
+        if !promote_pair(mut files, pair, temp, data, live) {
+            DeviceFiles.rollback(move files)
+            return .None
+        }
+    }
+    if !(try sync_directory(base)).is_ok() || !live() {
+        DeviceFiles.rollback(move files)
+        return .None
+    }
+    .Some(move files)
+}

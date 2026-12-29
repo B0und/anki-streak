@@ -153,7 +153,13 @@ fn emit(mut s: Model, op: str, body: str = "") {
     s.requests.push(Request { op: op.clone(), body: body.clone() })
 }
 
-fn save(mut s: Model) { emit(mut s, "save", std.json.encode(s.prefs)) }
+fn save(mut s: Model) {
+    if s.device.phase is .Saving {
+        s.device.dirty = true
+        return
+    }
+    emit(mut s, "save", std.json.encode(s.prefs))
+}
 
 fn schedule(mut s: Model) {
     if s.platform is .Android { emit(mut s, "schedule", enabled(s.prefs.automatic)) }

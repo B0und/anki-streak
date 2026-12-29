@@ -1,0 +1,421 @@
+namespace streak
+
+// Script only the platform boundary. Each side runs its own app, serial
+// numbers and settings. Only an actual outgoing control can reach its peer.
+priv const SYNC_LINK: str = "ankistreak://pair/v1/192.168.9.4/47655/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+priv fn from_link(mut s: Model, op: str, body: str = "") {
+    let id = s.device.id
+    app_step(mut s, .Host("{\"event\":\"device\",\"id\":$id,\"op\":\"$op\",\"body\":${std.json.encode(body)}}"))
+}
+
+priv fn outgoing(mut s: Model, op: str) -> Request needs { std.r#test.Asserts } {
+    let found: Vec<Request> = []
+    for r in take_requests(mut s) {
+        if r.op == op { found.push(r.clone()) }
+        else { assert r.op == "anki" || r.op == "decks" || r.op == "save" }
+    }
+    assert found.len() == 1
+    found[0].clone()
+}
+
+priv fn wire(mut sender: Model, mut receiver: Model) needs { std.r#test.Asserts } {
+    let r = outgoing(mut sender, "deviceSend")
+    assert r.id == sender.device.id && !r.body.contains("private-")
+    from_link(mut receiver, "frame", r.body)
+}
+
+priv fn open_link(mut s: Model) needs { std.r#test.Asserts } {
+    app_step(mut s, .Go(.Settings))
+    app_step(mut s, .Go(.Devices))
+    if s.platform is .Android {
+        app_step(mut s, .Host("{\"event\":\"deviceLink\",\"trigger\":\"$SYNC_LINK\"}"))
+        assert s.device.id == 0 && s.requests.is_empty()
+        app_step(mut s, .Device(.Join))
+    } else { app_step(mut s, .Device(.Start)) }
+    let open = outgoing(mut s, "deviceOpen")
+    assert open.id > 0 && open.id == s.device.id
+    if s.platform is .Linux {
+        from_link(mut s, "invite", SYNC_LINK)
+        assert device_qr(s) == SYNC_LINK
+    } else { assert open.body == SYNC_LINK }
+    assert !session(s).contains(SYNC_LINK)
+    from_link(mut s, "check", "064193")
+    assert s.device.code == "064193" && device_qr(s).is_empty() && !session(s).contains("064193")
+}
+
+priv fn confirm_link(mut s: Model) {
+    let id = s.device.id
+    app_step(mut s, .Device(.Confirm(id)))
+}
+
+priv fn paired() -> (Model, Model) needs { std.r#test.Asserts } {
+    let a = create(.Linux)
+    let b = create(.Android)
+    open_link(mut a)
+    open_link(mut b)
+    confirm_link(mut a)
+    wire(mut a, mut b)
+    confirm_link(mut b)
+    wire(mut b, mut a)
+    assert a.device.phase is .Ready && b.device.phase is .Ready
+    (move a, move b)
+}
+
+priv fn offer(mut sender: Model, mut receiver: Model) needs { std.r#test.Asserts } {
+    app_step(mut sender, .Device(.Send))
+    wire(mut sender, mut receiver)
+    assert receiver.device.phase is .Review && receiver.requests.is_empty()
+    assert sender.requests.is_empty() && sender.device.phase is .Offered
+}
+
+priv fn accept(mut receiver: Model, mut sender: Model) needs { std.r#test.Asserts } {
+    let review = receiver.device.review
+    app_step(mut receiver, .Device(.Apply(review)))
+    wire(mut receiver, mut sender)
+}
+
+priv fn pending_save(mut sender: Model, mut receiver: Model) -> Request needs { std.r#test.Asserts } {
+    accept(mut receiver, mut sender)
+    let files = outgoing(mut sender, "deviceFiles")
+    assert files.body == std.json.encode(device_setup(sender.prefs))
+    from_link(mut receiver, "data")
+    let save = outgoing(mut receiver, "saveDevice")
+    assert save.id != 0 && receiver.device.phase is .Saving && sender.device.phase is .Sending
+    save
+}
+
+priv fn expect_drop(mut receiver: Model, mut sender: Model) needs { std.r#test.Asserts } {
+    from_link(mut receiver, "data")
+    let dropped = false
+    for r in take_requests(mut receiver) {
+        assert r.op == "deviceDrop" || r.op == "deviceSend"
+        if r.op == "deviceDrop" { dropped = true }
+        else { from_link(mut sender, "frame", r.body) }
+    }
+    assert dropped && sender.device.phase is .Ready && receiver.device.phase is .Ready
+}
+
+test "device sync requires both confirmations and never auto-connects from a link" {
+    let web = create(.Web)
+    app_step(mut web, .Go(.Devices))
+    app_step(mut web, .Device(.Start))
+    assert web.requests.is_empty()
+    let phone = create(.Android)
+    app_step(mut phone, .Host(r#"{"event":"deviceLink","trigger":"device://other"}"#))
+    app_step(mut phone, .Device(.Join))
+    assert phone.requests.is_empty() && phone.device.id == 0
+    let desktop = create(.Linux)
+    open_link(mut phone)
+    open_link(mut desktop)
+    let old = phone.device.id + 1
+    app_step(mut phone, .Device(.Confirm(old)))
+    assert phone.requests.is_empty()
+    confirm_link(mut phone)
+    wire(mut phone, mut desktop)
+    app_step(mut phone, .Device(.Send))
+    app_step(mut desktop, .Device(.Send))
+    assert phone.requests.is_empty() && desktop.requests.is_empty()
+    confirm_link(mut desktop)
+    wire(mut desktop, mut phone)
+    offer(mut phone, mut desktop)
+    let restored = create(.Android)
+    restore_session(mut restored, session(phone))
+    app_step(mut restored, .Device(.Send))
+    assert restored.device.id == 0 && restored.requests.is_empty()
+}
+
+test "unsolicited controls and data cannot begin a transfer before pairing" {
+    let (a, b) = paired()
+    app_step(mut a, .Device(.Send))
+    let pending = outgoing(mut a, "deviceSend")
+    for platform in [Platform.Android, .Linux] {
+        for (op, body) in [("frame", pending.body.clone()), ("data", ""), ("frame", "{}")] {
+            let s = create(platform)
+            open_link(mut s)
+            from_link(mut s, op, body)
+            assert s.device.id == 0 && s.device.phase is .Off
+            let _ = outgoing(mut s, "deviceStop")
+        }
+    }
+    from_link(mut b, "frame", pending.body)
+    from_link(mut b, "data")
+    let _ = outgoing(mut b, "deviceStop")
+    assert b.device.id == 0
+}
+
+test "each declined or failed transfer requires a fresh review and a durable save before success" {
+    let (a, b) = paired()
+    app_step(mut a, .Set(.Transparency(43)))
+    let prior = std.json.encode(b.prefs)
+    offer(mut a, mut b)
+    let old = b.device.review
+    app_step(mut b, .Device(.Decline(old)))
+    wire(mut b, mut a)
+    assert a.device.note is .Declined && std.json.encode(b.prefs) == prior
+    offer(mut a, mut b)
+    app_step(mut b, .Device(.Apply(old)))
+    assert b.requests.is_empty() && b.device.phase is .Review
+    let failed = pending_save(mut a, mut b)
+    assert std.json.encode(b.prefs) == prior
+    host_response(mut b, failed.id, "", 500)
+    wire(mut b, mut a)
+    assert std.json.encode(b.prefs) == prior && !(a.device.note is .Sent)
+    offer(mut a, mut b)
+    let saved = pending_save(mut a, mut b)
+    host_response(mut b, failed.id)
+    assert std.json.encode(b.prefs) == prior && b.requests.is_empty()
+    host_response(mut b, saved.id)
+    wire(mut b, mut a)
+    assert b.prefs.transparency == 43 && a.device.note is .Sent && b.device.note is .Received
+}
+
+priv fn agent_response(mut s: Model, body: str = "") {
+    let id = s.agent.id
+    host_response(mut s, id, body)
+}
+
+test "an Agent-created character reaches the Android widget in both poses and edits sync back" {
+    let (a, b) = paired()
+    a.prefs.profile = "private-desktop"
+    a.prefs.pinned = true
+    a.prefs.left = 523
+    a.prefs.reviewTarget = 48
+    a.prefs.compactLayout = "studyPulse"
+    a.prefs.tallLayout = "focus"
+    b.prefs.profile = "private-phone"
+    b.prefs.snapshot = "private-phone-history"
+    b.prefs.language = "ru"
+    b.prefs.notifications = "on"
+    b.prefs.excluded = ["341"]
+
+    // The existing Agent is already authorized. Exercise real stage, create,
+    // persist, activate and save replies. A pending Agent save is not portable.
+    a.agent = Agent { phase: .Active, images: true, session: "private-agent" }
+    agent_poll(mut a)
+    let waiting = "abcdefghijklmnop0123456789ABCDEF"
+    let happy = "ABCDEFGHIJKLMNOP0123456789abcdef"
+    let token = "private-abcdefghijklmnopqrstuvwxyz012345678"
+    let id = "custom-00112233445566778899aabbccddeeff"
+    for (asset, width) in [(waiting.clone(), 150i64), (happy.clone(), 171i64)] {
+        agent_response(mut a, "{\"kind\":\"stage\",\"requestId\":\"a\",\"asset\":\"$asset\",\"downloadToken\":\"$token\",\"deadline\":11000}")
+        agent_response(mut a, "{\"width\":$width,\"height\":180}")
+        agent_response(mut a)
+    }
+    agent_response(mut a, "{\"kind\":\"create\",\"requestId\":\"b\",\"waiting\":\"$waiting\",\"happy\":\"$happy\",\"name\":\"Заря\",\"palette\":\"roxy\",\"deadline\":12000}")
+    agent_response(mut a, "{\"id\":\"$id\"}")
+    agent_response(mut a)
+    agent_response(mut a)
+    assert a.prefs.custom.len() == 1
+    agent_response(mut a, "{\"kind\":\"update\",\"requestId\":\"c\",\"deadline\":13000,\"patch\":{\"theme\":\"$id\",\"transparency\":32}}")
+    assert a.agent.call is .Save
+    let _ = take_requests(mut a)
+    app_step(mut a, .Device(.Send))
+    assert a.requests.is_empty()
+    agent_response(mut a)
+    assert a.agent.recent is .Applied
+    let _ = take_requests(mut a)
+
+    offer(mut a, mut b)
+    let save = pending_save(mut a, mut b)
+    let commit = std.json.decode<DeviceCommit>(save.body)?
+    assert !commit.manifest.contains("private-") && !commit.manifest.contains(waiting) && !commit.manifest.contains(happy)
+    assert commit.id == b.device.id && commit.manifest == std.json.encode(device_setup(a.prefs))
+    host_response(mut b, save.id)
+    wire(mut b, mut a)
+    assert b.prefs.snapshot == "private-phone-history" && b.prefs.excluded == ["341"]
+    assert !b.prefs.pinned && b.prefs.notifications == "on" && b.prefs.language == "ru"
+    assert b.prefs.reviewTarget == 48 && b.prefs.profile == "private-phone"
+    let widget = restore_widget(.Android, WidgetState { settings: commit.settings, clock: Clock {}, dark: false, ru: true })
+    assert widget.prefs.character == id && widget.prefs.transparency == 32
+    assert widget.prefs.compactLayout == "studyPulse" && widget.prefs.tallLayout == "focus"
+    for (happy_pose, mood) in [(false, "waiting"), (true, "happy")] {
+        let index = if happy_pose { ART_COUNT + 1 } else { ART_COUNT }
+        assert art_needed(widget, index) && art_name(widget, index) == "$id/$mood"
+        widget.preview_face = .Some(happy_pose)
+        for height in [104.0f32, 225.0f32] {
+            let scene = ui.Scene.open<Msg>(256, 360.0, height)
+            scene.prefer(.Instant)
+            let window = ui.Window.headless(.Dark)
+            let _ = scene.step(widget, mut window, ui.OutlineText {})
+            assert window.core.fb.images.len() == 1
+            assert window.core.fb.images[0].image == widget.images[index].raw
+        }
+    }
+
+    agent_response(mut a)
+    let _ = outgoing(mut a, "api")
+    app_step(mut b, .Set(.Transparency(7)))
+    offer(mut b, mut a)
+    let reverse = pending_save(mut b, mut a)
+    // An Agent command racing the import must fail without a competing write.
+    agent_response(mut a, r#"{"kind":"update","requestId":"d","deadline":14000,"patch":{"transparency":13}}"#)
+    let blocked = outgoing(mut a, "api")
+    assert blocked.body.contains("failed") && a.prefs.transparency == 32
+    host_response(mut a, reverse.id)
+    wire(mut a, mut b)
+    assert a.prefs.transparency == 7 && a.prefs.custom.len() == 1
+    assert a.prefs.pinned && a.prefs.left == 523 && a.prefs.profile == "private-desktop"
+    assert a.agent.session == "private-agent" && b.agent.session.is_empty()
+}
+
+test "keeping goals applies the other device's appearance without changing either study policy" {
+    let (a, b) = paired()
+    a.prefs.appearance = "dark"
+    a.prefs.milestone = "streakTarget"
+    a.prefs.animate = "off"
+    a.prefs.newTarget = 13
+    a.prefs.reviewTarget = 47
+    a.prefs.streakTarget = 111
+    let mine = policy(b.prefs)
+    let theirs = policy(a.prefs)
+    offer(mut a, mut b)
+    app_step(mut b, .Device(.KeepGoals))
+    let save = pending_save(mut a, mut b)
+    let commit = std.json.decode<DeviceCommit>(save.body)?
+    assert policy(load_prefs("", commit.settings)).entries == mine.entries
+    host_response(mut b, save.id)
+    wire(mut b, mut a)
+    assert b.prefs.appearance == "dark"
+    assert policy(a.prefs).entries == theirs.entries && policy(b.prefs).entries == mine.entries
+}
+
+test "concurrent offers and changes on either side cannot overwrite a newer edit" {
+    let (a, b) = paired()
+    app_step(mut a, .Set(.Transparency(43)))
+    app_step(mut b, .Set(.Transparency(28)))
+    app_step(mut a, .Device(.Send))
+    app_step(mut b, .Device(.Send))
+    wire(mut a, mut b)
+    wire(mut b, mut a)
+    assert a.device.note is .Conflict && b.device.note is .Conflict
+    assert a.requests.is_empty() && b.requests.is_empty()
+    offer(mut a, mut b)
+    app_step(mut a, .Set(.Transparency(45)))
+    accept(mut b, mut a)
+    wire(mut a, mut b)
+    assert b.prefs.transparency == 28 && a.prefs.transparency == 45
+
+    offer(mut a, mut b)
+    let review = b.device.review
+    app_step(mut b, .Set(.Transparency(7)))
+    let _ = outgoing(mut b, "save")
+    app_step(mut b, .Device(.Apply(review)))
+    assert b.device.phase is .Review && b.device.review != review && b.requests.is_empty()
+    accept(mut b, mut a)
+    let _ = outgoing(mut a, "deviceFiles")
+    app_step(mut b, .Set(.Transparency(12)))
+    let _ = outgoing(mut b, "save")
+    expect_drop(mut b, mut a)
+    assert b.prefs.transparency == 12 && a.prefs.transparency == 45
+}
+
+test "a goals draft survives a late packet and the owner can still disconnect outside Device sync" {
+    let (a, b) = paired()
+    a.prefs.reviewTarget = 37
+    offer(mut a, mut b)
+    accept(mut b, mut a)
+    let _ = outgoing(mut a, "deviceFiles")
+    app_step(mut b, .Go(.Goals))
+    app_step(mut b, .GoalText(0, "246"))
+    expect_drop(mut b, mut a)
+    assert b.draft.reviews == "246" && b.prefs.reviewTarget != 37
+    app_step(mut b, .Device(.Stop))
+    let _ = outgoing(mut b, "deviceStop")
+    assert b.draft.reviews == "246" && b.device.id == 0
+}
+
+test "disconnect, pause and timeout revoke pending data and stale approvals cannot join a replacement link" {
+    for cancel in [Msg.Device(.Stop), .Host(r#"{"event":"pause"}"#), .Host(r#"{"event":"tick","clock":{"at":90001}}"#)] {
+        let (a, b) = paired()
+        a.prefs.transparency = 78
+        offer(mut a, mut b)
+        accept(mut b, mut a)
+        let old = b.device.id
+        app_step(mut b, cancel.clone())
+        let close = outgoing(mut b, "deviceStop")
+        assert close.id == old && b.device.id == 0
+        if b.background {
+            app_step(mut b, .Host(r#"{"event":"resume"}"#))
+            let _ = take_requests(mut b)
+        }
+        open_link(mut b)
+        assert b.device.id != old
+        app_step(mut b, .Host("{\"event\":\"device\",\"id\":$old,\"op\":\"data\",\"clock\":{\"at\":9000000}}"))
+        app_step(mut b, .Device(.Confirm(old)))
+        assert b.prefs.transparency == 0 && b.requests.is_empty()
+        assert b.device.phase is .Check && b.clock.at < 9000000
+    }
+}
+
+test "a durable save can settle after suspension or disconnect without releasing a receipt" {
+    for (status, cancel) in [(200i64, Msg.Device(.Stop)), (500, .Host(r#"{"event":"pause"}"#))] {
+        let (a, b) = paired()
+        a.prefs.transparency = 47
+        offer(mut a, mut b)
+        let save = pending_save(mut a, mut b)
+        app_step(mut b, cancel.clone())
+        let _ = outgoing(mut b, "deviceStop")
+        host_response(mut b, save.id, "", status)
+        assert b.device.id == 0 && b.device.phase is .Off
+        assert b.prefs.transparency == if status == 200 { 47 } else { 0 }
+        for r in b.requests { assert !device_request(r.op) }
+    }
+}
+
+test "a replayed acceptance cannot release a newer offer, even on the same connection" {
+    let (a, b) = paired()
+    offer(mut a, mut b)
+    let review = b.device.review
+    app_step(mut b, .Device(.Apply(review)))
+    let approval = outgoing(mut b, "deviceSend")
+    app_step(mut a, .Set(.Transparency(28)))
+    from_link(mut a, "frame", approval.body)
+    wire(mut a, mut b)
+    offer(mut a, mut b)
+    from_link(mut a, "frame", approval.body)
+    let _ = outgoing(mut a, "deviceStop")
+    assert a.device.id == 0
+}
+
+test "pairing and idle timeouts close a connection before acting on a late control" {
+    for platform in [Platform.Linux, .Android] {
+        let s = create(platform)
+        open_link(mut s)
+        let id = s.device.id
+        app_step(mut s, .Host(r#"{"event":"tick","clock":{"at":300000}}"#))
+        app_step(mut s, .Device(.Confirm(id)))
+        let _ = outgoing(mut s, "deviceStop")
+        assert s.device.id == 0 && s.device.note is .Expired
+    }
+    let (a, b) = paired()
+    app_step(mut a, .Device(.Send))
+    app_step(mut b, .Host(r#"{"event":"tick","clock":{"at":900000}}"#))
+    wire(mut a, mut b)
+    let _ = outgoing(mut b, "deviceStop")
+    assert b.device.id == 0 && b.device.note is .Expired
+}
+
+test "a local notification reply during sync is saved with the winning settings" {
+    for status in [200i64, 500] {
+        let (a, b) = paired()
+        a.prefs.transparency = 26
+        offer(mut a, mut b)
+        let save = pending_save(mut a, mut b)
+        b.notification_day = "private-phone-day"
+        b.notification_id = 812
+        host_response(mut b, 812, "posted")
+        assert b.requests.is_empty()
+        host_response(mut b, save.id, "", status)
+        let count = 0u64
+        for r in take_requests(mut b) {
+            if r.op == "save" {
+                let durable = load_prefs("", r.body)
+                assert durable.lastNotificationDay == "private-phone-day"
+                assert durable.transparency == if status == 200 { 26 } else { 0 }
+                count += 1
+            } else { assert !r.body.contains("private-phone-day") }
+        }
+        assert count == 1
+    }
+}

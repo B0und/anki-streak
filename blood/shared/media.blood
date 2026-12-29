@@ -5,7 +5,7 @@ namespace streak
 pub const PREVIEW_WIDTH: u64 = 360
 pub const PREVIEW_HEIGHT: u64 = 120
 
-@derive(std.Json)
+@derive(std.Json, Eq)
 pub struct CustomCharacter {
     id: str
     name: str

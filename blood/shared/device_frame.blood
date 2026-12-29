@@ -1,0 +1,21 @@
+/// Control frames are canonical UTF-8 JSON. A zero byte identifies the
+/// binary packet and keeps all image data out of JSON events and logs.
+namespace streak
+
+pub fn device_frame(root: str, manifest: str, kind: |str| -> std.sys.FileKind from { kind })
+    -> Option<Vec<u8>> needs { std.sys.Fs }
+{
+    let .Some(data) = pack_device_files(root, manifest, kind) else { return .None }
+    let frame = Vec.with_capacity<u8>(data.len() + 1)
+    frame.push(0)
+    frame.push_bytes(data.view_of())
+    .Some(move frame)
+}
+
+pub fn receive_device_frame(root: str, manifest: str, frame: [u8],
+    kind: |str| -> std.sys.FileKind from { kind }, live: || -> bool from { live })
+    -> Option<DeviceFiles> needs { std.sys.Fs, std.sys.Random }
+{
+    if frame.len() < 2 || frame[0] != 0 { return .None }
+    install_device_files(root, manifest, frame[1..frame.len()], kind, live)
+}

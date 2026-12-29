@@ -90,6 +90,9 @@ fn settings_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
     }
     category(mut v, p, "app-label", tr(s, "App", "Приложение"))
     v.col("app", group) { mut v =>
+        if !(s.platform is .Web) {
+            link_row(mut v, s, p, .Devices, .Devices, blue, device_status(s), true)
+        }
         link_row(mut v, s, p, .Agent, .Language, purple,
             if s.agent.phase is .Off || s.agent.phase is .Ended { tr(s, "Off", "Выключен") } else { agent_status(s) }, true)
         let summary = if s.status is .Ready && s.prefs.lastCheck > 0 {

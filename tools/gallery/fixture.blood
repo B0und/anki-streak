@@ -65,7 +65,7 @@ priv fn gallery_study(mut scene: ui.Scene<Msg>, mut s: Model, name: str) -> bool
         let ticket = s.friends.report_id
         gallery_reply(mut scene, mut s, ticket, "", 204)
     }
-    if name != "award-notice" { ui.dispatch(mut scene, mut s, .Dismiss) }
+    if name != "award-notice" && name != "agent-approval-notice" { ui.dispatch(mut scene, mut s, .Dismiss) }
     true
 }
 
@@ -194,7 +194,7 @@ priv fn gallery_agent(mut scene: ui.Scene<Msg>, mut s: Model, name: str) -> bool
     if name == "agent-code" { return s.agent.phase is .Waiting }
     let poll = s.agent.id
     gallery_reply(mut scene, mut s, poll, "{\"requestId\":\"gallery\",\"kind\":\"approve\",\"client\":\"Desktop\",\"deadline\":${GALLERY_TIME + 30000}}")
-    if name == "agent-approval" { return s.agent.phase is .Approval }
+    if name == "agent-approval" || name == "agent-approval-notice" { return s.agent.phase is .Approval }
     ui.dispatch(mut scene, mut s, .Agent(.Decide(poll, name != "agent-denied")))
     let approve = s.agent.id
     gallery_reply(mut scene, mut s, approve, "", 204)

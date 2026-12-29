@@ -104,7 +104,25 @@ fn transparency(s: Model) -> i64 { s.drag_alpha ?? s.prefs.transparency }
 
 // The art is scaled as a unit to match the launcher. Repeat its small
 // labels in actual app type so they also respect the user's text size.
-priv fn preview_caption(s: Model, layout: str, bounds: WidgetBounds) -> str {
+priv fn study_days(s: Model, a: WidgetStats, spoken: bool) -> str {
+    let days = ""
+    for i in 0..(a.row + 1) {
+        if !a.week[i] { continue }
+        if !days.is_empty() { days.push(", ") }
+        let day = if spoken {
+            tr(s, ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][i],
+                ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"][i])
+        } else {
+            tr(s, ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][i], weekday(s, i, false))
+        }
+        days.push(day)
+    }
+    if days.is_empty() { return tr(s, "No reviews this week", "На этой неделе занятий нет") }
+    if spoken { tr(s, "Study days this week · $days", "Дни занятий на этой неделе · $days") }
+    else { tr(s, "Studied · $days", "Дни занятий · $days") }
+}
+
+priv fn preview_caption(s: Model, layout: str, bounds: WidgetBounds, spoken: bool = false) -> str {
     let .Some(a) = widget_stats(s) else { return status_label(s) }
     let today = "${a.today} ${cards_today(s, a.today)}"
     let streak = streak_label(s, a.streak)
@@ -128,17 +146,8 @@ priv fn preview_caption(s: Model, layout: str, bounds: WidgetBounds) -> str {
             "В среднем · $reviews ${cards_ru(reviews)} · $fresh $adjective")
         return "$summary\n$average"
     }
-    if s.prefs.tall && layout == "current" {
-        let days = ""
-        for i in 0..(a.row + 1) {
-            if a.week[i] {
-                if !days.is_empty() { days.push(" · ") }
-                days.push(weekday(s, i, false))
-            }
-        }
-        let week = if days.is_empty() { tr(s, "No reviews this week", "На этой неделе занятий нет") }
-            else { tr(s, "Studied · $days", "Занятия · $days") }
-        return "$summary\n$week"
+    if s.prefs.tall && layout == "current" && s.preview_face.is_none() {
+        return "$summary\n${study_days(s, a, spoken)}"
     }
     summary
 }
@@ -161,12 +170,21 @@ fn widget_backdrop(mut v: ui.View<Msg>, s: Model, p: Theme, bounds: WidgetBounds
     v.col("sample", ui.Box { style: bg, h: .Fixed(height), align: .Center, justify: .Center }) { mut v =>
         draw_widget(mut v, s, bounds.width, bounds.height, scale)
     }
-    // Keep individual widget metrics available to the screen reader.
-    // The app-size caption is a visual transcript of those same labels.
     if s.activity.is_some() || s.page is .Language {
         let selected = if s.prefs.tall { s.prefs.tallLayout } else { s.prefs.compactLayout }
-        copy(mut v, p, "caption", preview_caption(s, selected, bounds), .Note, p.muted, .Center)
-        v.decorative()
+        let week = s.prefs.tall && selected == "current" && s.activity.is_some()
+        // The illustration labels every weekday. Only the transcript can
+        // convey which bars are filled without relying on colour.
+        if week { v.decorative() }
+        let lines = preview_caption(s, selected, bounds).split("\n")
+        v.col("caption", ui.Box { gap: 4.0 }) { mut v =>
+            copy(mut v, p, "today", lines[0], .Body, p.text, .Center)
+            if lines.len() > 1 {
+                copy(mut v, p, "details", lines[1], .Note, p.muted, .Center)
+                if week && widget_stats(s) is .Some(a) { v.describe_label(study_days(s, a, true)) }
+            }
+        }
+        if !week { v.decorative() }
     }
 }
 
@@ -220,17 +238,21 @@ priv fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, heigh
     let label = tr(s, "Flip preview mood", "Сменить настроение только в превью")
     let inspect = tr(s, "Inspect", "Увеличить")
     let open = tr(s, "Inspect widget", "Увеличить виджет")
-    let room = width - press_width(mut v, p, inspect, .Some(.Expand)) - 8.0
-    // The mood is temporary. Keep that context even when a label wraps.
-    let short = tr(s, "Flip preview mood", "Настроение в превью")
-    let inline = press_width(mut v, p, tr(s, "Flip preview", "Настроение")) <= room
+    // Even the short label names both the action and its temporary scope.
+    let first = tr(s, "Flip preview", "Сменить эмоцию")
+    let needed = press_width(mut v, p, first) + 8.0
+    let expand: Option<Icon> = if needed + press_width(mut v, p, inspect, .Some(.Expand)) <= width ||
+        needed + press_width(mut v, p, inspect) > width { .Some(.Expand) } else { .None }
+    let room = width - press_width(mut v, p, inspect, expand) - 8.0
+    let inline = needed - 8.0 <= room
     let available = if inline { room } else { width }
+    let short = tr(s, "Flip preview mood", "Сменить настроение в превью")
     let flip = if press_width(mut v, p, label) <= available { label.clone() }
         else if press_width(mut v, p, short) <= available { short }
-        else { tr(s, "Flip preview\nmood", "Настроение\nв превью") }
+        else { tr(s, "Flip preview\nmood", "Сменить эмоцию\nв превью") }
     let glyph: Option<Icon> = if press_width(mut v, p, flip, .Some(face)) <= available { .Some(face) } else { .None }
     adaptive(mut v, "preview-options", inline, ui.Box { gap: 8.0, justify: .SpaceBetween, align: if inline { .Center } else { .Start } }) { mut v =>
-        press(mut v, p, "inspect", inspect, .Go(.Inspect), .Secondary, .Some(.Expand), .Hug, true, open)
+        press(mut v, p, "inspect", inspect, .Go(.Inspect), .Secondary, expand, .Hug, true, open)
         let slot = if inline && press_width(mut v, p, flip) > room { ui.Sizing.Fill } else { ui.Sizing.Hug }
         press(mut v, p, "flip", flip, .Flip, .Quiet, glyph, slot, true, label)
     }
@@ -421,7 +443,7 @@ fn widget_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let landscape = p.touch && wide && frame.height < 480.0
     let gap = if p.touch { 8.0f32 } else { 12.0f32 }
     let height = if landscape {
-        std.num.clamp<f32>(frame.height - frame.header - p.hit * 2.0 - 68.0, 136.0, 212.0)
+        std.num.clamp<f32>(frame.height - frame.header - p.hit * 2.0 - 76.0, 136.0, 212.0)
     } else if wide { 224.0f32 }
     else if s.prefs.tall { 184.0f32 }
     else { std.num.clamp<f32>((span - 24.0) * 0.34 + 24.0, 128.0, 184.0) }
@@ -649,6 +671,7 @@ fn widget_inspector(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                 }
             }
             copy(mut v, p, "summary", preview_caption(s, selected, bounds), .Body, p.text)
+            if s.prefs.tall && selected == "current" { v.describe_label(preview_caption(s, selected, bounds, true)) }
         }
     }
 }

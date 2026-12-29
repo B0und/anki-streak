@@ -8,7 +8,7 @@ priv fn setup_title(s: Model) -> str {
         .Permission => tr(s, "See your study streak", "Узнайте свою серию")
         .Reading => tr(s, "Reading your collection", "Загружаем коллекцию")
         _ => if s.platform is .Android {
-            tr(s, "Couldn’t load reviews", "Данные недоступны")
+            tr(s, "Couldn’t load reviews", "Нет связи")
         } else if s.prefs.profile.is_empty() {
             tr(s, "Connect to Anki", "Подключите Anki")
         } else { tr(s, "Couldn’t reach Anki", "Нет связи с Anki") }
@@ -26,8 +26,8 @@ fn setup_detail(s: Model) -> str {
         .ProfileChanged => tr(s, "Open the Anki profile you want to track, then refresh to load its reviews.",
             "Откройте нужный профиль Anki и обновите данные, чтобы увидеть его статистику.")
         .Offline => if s.platform is .Android {
-            tr(s, "Open your collection in AnkiDroid, then come back and try again.",
-                "Откройте коллекцию в AnkiDroid, затем вернитесь сюда и повторите попытку.")
+            tr(s, "Open your collection in AnkiDroid, then try again here.",
+                "Откройте коллекцию в AnkiDroid и повторите попытку.")
         } else if s.platform is .Linux && !s.prefs.profile.is_empty() {
             tr(s, "Open your profile in Anki and check that AnkiConnect is enabled. Then try again.",
                 "Откройте свой профиль в Anki. Проверьте, что AnkiConnect включён, и повторите попытку.")
@@ -87,11 +87,14 @@ priv fn setup_buttons(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     }
 }
 
-priv fn setup_text(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, wide: bool) {
-    v.col("body", ui.Box { gap: 16.0, max_w: 448.0, align: if wide { .Start } else { .Center } }) { mut v =>
+priv fn setup_text(mut v: ui.View<Msg>, s: Model, p: Theme, space: f32, wide: bool, short: bool) {
+    let width = std.num.min<f32>(space, std.num.max<f32>(448.0, 360.0 * p.scale))
+    v.col("body", ui.Box { gap: if short { 12.0 } else { 16.0 }, max_w: width, align: if wide { .Start } else { .Center } }) { mut v =>
         let align = if wide { ui.TextAlign.Left } else { ui.TextAlign.Center }
-        copy(mut v, p, "title", setup_title(s), if wide { .Number } else { .Page }, p.text, align)
+        let role: TypeRole = if short { .Headline } else if wide { .Number } else { .Page }
+        copy(mut v, p, "title", setup_title(s), role, p.text, align)
         v.describe_heading()
+        if short { setup_buttons(mut v, s, p, width) }
         if s.status is .Reading {
             v.row("loading", ui.Box { gap: 12.0, align: .Center, w: .Hug }) { mut v =>
                 refresh_mark(mut v, s, p)
@@ -110,7 +113,7 @@ priv fn setup_text(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, wide: bo
                 if !stamp.is_empty() { copy(mut v, p, "checked", stamp, .Note, p.muted, align) }
             }
         }
-        setup_buttons(mut v, s, p, width)
+        if !short { setup_buttons(mut v, s, p, width) }
     }
 }
 
@@ -174,7 +177,10 @@ priv fn setup_hint(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
 }
 
 fn connect_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
-    let wide = width >= 600.0 * p.scale
+    let budget = body_height(s, p, frame_for(s, v.width(), v.height()))
+    let short = budget < 296.0 * p.scale
+    let hide_art = short && (width < 560.0 * p.scale || budget < 200.0 * p.scale)
+    let wide = !hide_art && width >= 600.0 * p.scale
     let inset = if wide && v.height() >= 700.0 { 32.0f32 } else { p.inset }
     let span = width - inset * 2.0
     let recovering = s.status is .Offline && (s.platform is .Android || !s.prefs.profile.is_empty())
@@ -190,8 +196,8 @@ fn connect_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     })
     let box = ui.Box { style: bg, align: .Center, justify: .Center, gap: p.gap, pad: ui.Insets.all(inset) }
     adaptive(mut v, "connect", wide, box) { mut v =>
-        if !wide { spot(mut v, s, p, .Collection, edge) }
-        setup_text(mut v, s, p, body, wide)
+        if !wide && !hide_art { spot(mut v, s, p, .Collection, edge) }
+        setup_text(mut v, s, p, body, wide, short)
         if wide { spot(mut v, s, p, .Collection, edge) }
     }
     if !(s.status is .Reading) { setup_hint(mut v, s, p, width) }

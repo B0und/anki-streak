@@ -96,6 +96,7 @@ pub enum Msg {
     Social(SocialMsg)
     Edit(ui.android.Editor)
     Submit
+    CheckField(ui.Id)
     Zoom(i64)
     Back
     Place(i64, i64, i64, i64)
@@ -109,6 +110,7 @@ pub enum Msg {
     Text(str)
     Go(Page)
     Day(u64)
+    HoverDay(Option<u64>)
     InspectDay(Option<u64>, ui.Id)
     Medal(u64)
     Flip
@@ -176,6 +178,7 @@ pub struct Model {
     score: Option<streak.core.Achievements> = .None
     fallback: Option<i64> = .None
     selected_day: Option<u64> = .None
+    day_hover: Option<u64> = .None
     outside_press: Option<DayPress> = .None
     flip: bool = false
     widgets: Vec<WidgetBounds> = []
@@ -241,6 +244,7 @@ impl ui.App<Msg> for Model {
         let page = s.page
         let day = s.selected_day
         let confirming = s.friends.confirm
+        let invalid = s.friends.invalid_field
         let approval = s.agent.phase is .Approval
         let notice = s.notice.is_empty()
         let had_discard = s.discard.is_some()
@@ -298,11 +302,17 @@ impl ui.App<Msg> for Model {
                 if s.page is .Goals || s.page is .Interval { commit_goals(mut s, mut cmds) }
                 if s.page is .Profile { social_action(mut s, .Save) }
                 if s.page is .Invite { social_action(mut s, .Preview) }
-                cmds.focus(ui.Id.none())
+                if !s.friends.invalid_field { cmds.focus(ui.Id.none()) }
+            }
+            .CheckField(id) => {
+                if s.page is .Profile { social_action(mut s, .Save) }
+                if s.page is .Invite { social_action(mut s, .Preview) }
+                if s.friends.invalid_field { cmds.focus(id) }
             }
             .Day(ago) => {
                 s.selected_day = if s.selected_day == .Some(ago) { .None } else { .Some(ago) }
             }
+            .HoverDay(ago) => if s.page is .Home { s.day_hover = ago }
             .InspectDay(day, id) => if s.page is .Home {
                 if day is .Some(ago) { s.selected_day = .Some(ago) }
                 cmds.focus(id)
@@ -375,8 +385,10 @@ impl ui.App<Msg> for Model {
             s.pane += 1
             cmds.focus(ui.Id.none())
         }
+        if !invalid && s.friends.invalid_field { s.pane += 1 }
         if previous_scale != s.font_scale { editor_size(mut s, s.page is .Goals || s.page is .Interval) }
         if s.page != page || s.selected_day != day { s.outside_press = .None }
+        if s.page != page { s.day_hover = .None }
         if !had_reward && (s.celebrated || !s.award.is_empty()) { timeout(mut s, mut cmds) }
         if notice && !s.notice.is_empty() && s.undo.is_none() { timeout(mut s, mut cmds) }
         let p = theme_for(s, app_dark(s), 0.0)

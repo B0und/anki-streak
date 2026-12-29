@@ -1,6 +1,8 @@
 namespace streak
 
 const APP_WIDTH: f32 = 1040.0
+const PHONE_NAV: [Page; 5] = [.Home, .Widget, .Progress, .Friends, .Settings]
+const PHONE_RAIL: f32 = 64.0
 
 @derive(Copy)
 struct Frame {
@@ -12,6 +14,7 @@ struct Frame {
     compact: bool
     short: bool
     tabs: bool
+    phone_rail: bool = false
 }
 
 fn frame_for(s: Model, width: f32, height: f32) -> Frame {
@@ -34,12 +37,36 @@ fn frame_for(s: Model, width: f32, height: f32) -> Frame {
         .Home | .Widget | .Characters | .Layouts | .Progress | .Inspect => APP_WIDTH
         _ => 944.0f32
     }
-    let title = if h < 450.0 { 60.0f32 } else if expanded { 88.0f32 } else if side { 76.0f32 } else { 68.0f32 }
-    let tabs = !side && (top_level(s.page) || h > 560.0) && s.insets.bottom < 160.0
+    let title = if h < 400.0 { 48.0f32 } else if h < 450.0 { 60.0f32 }
+        else if expanded { 88.0f32 } else if side { 76.0f32 } else { 68.0f32 }
+    let approval = s.page is .Agent && s.agent.phase is .Approval
+    let navigation = !side && (top_level(s.page) || (h > 560.0 && !approval)) && s.insets.bottom < 160.0
+    // Keep the five phone destinations in reach without taking a second
+    // horizontal strip away from the study area in short landscape windows.
+    let phone_rail = navigation && area >= 520.0 && h < 344.0 && h >= 240.0 && s.platform is .Android
+    let room = area - rail - pad * 2.0 - if phone_rail { PHONE_RAIL } else { 0.0f32 }
     Frame {
-        rail, pad, width: std.num.max<f32>(120.0, std.num.min(limit, area - rail - pad * 2.0))
-        height: h, header: title, compact, short, tabs
+        rail, pad, width: std.num.max<f32>(120.0, std.num.min(limit, room))
+        height: h, header: title, compact, short, tabs: navigation && !phone_rail, phone_rail
     }
+}
+
+priv fn alerts(s: Model) -> bool {
+    s.storage_error || !s.notice.is_empty() || s.celebrated || !s.award.is_empty()
+}
+
+priv fn toolbar_notice(s: Model, f: Frame) -> bool {
+    let review = s.page is .Home || (s.page is .Agent && s.agent.phase is .Approval)
+    review && alerts(s) && !s.storage_error && f.height < 360.0 && f.width >= 396.0
+}
+
+fn body_height(s: Model, p: Theme, f: Frame) -> f32 {
+    let agent = !(s.agent.phase is .Off || s.agent.phase is .Ended || s.agent.phase is .Ending || s.page is .Agent)
+    let notice = toolbar_notice(s, f)
+    let title = if notice { 56.0 * p.scale } else { f.header }
+    let strips = (if agent { p.hit * p.scale + 12.0 } else { 0.0f32 }) +
+        (if !notice && alerts(s) { 72.0 * p.scale } else { 0.0f32 })
+    f.height - title - strips - if f.tabs { 68.0f32 } else { 0.0f32 }
 }
 
 fn page_icon(page: Page) -> Icon {
@@ -172,9 +199,28 @@ fn sidebar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
     v.rect("divider", ui.Box { style: line, w: .Fixed(1.0), h: .Fill })
 }
 
+priv fn phone_sidebar(mut v: ui.View<Msg>, s: Model, p: Theme) {
+    let bg = surface(mut v, p.surface)
+    let current = current_tab(s, false)
+    v.col("phone-nav", ui.Box {
+        style: bg, w: .Fixed(PHONE_RAIL), h: .Fill, align: .Center, justify: .SpaceAround
+    }) { mut v =>
+        for page in PHONE_NAV {
+            let selected = page == current
+            let style = row_style(mut v, p, selected, p.control)
+            v.row("nav-${page_id(page)}", ui.Box {
+                style, w: .Fixed(52.0), h: .Fixed(p.hit), align: .Center, justify: .Center
+            }) { mut v =>
+                icon(mut v, "icon", page_icon(page), if selected { p.accent } else { p.muted }, 22.0)
+                v.decorative()
+            }
+            nav_action(mut v, page, selected, nav_title(s, page, false))
+        }
+    }
+}
+
 fn bottom_tabs(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let bg = surface(mut v, p.surface)
-    let pages: [Page; 5] = [.Home, .Widget, .Progress, .Friends, .Settings]
     // Keep every label as long as all five fit. At increased text sizes
     // reserve the extra space for the selected destination and keep the
     // other four icons at least one touch target wide.
@@ -183,7 +229,7 @@ fn bottom_tabs(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let total = 0.0f32
     let current = current_tab(s, false)
     let current_width = 0.0f32
-    for page in pages {
+    for page in PHONE_NAV {
         let title = nav_title(s, page, false)
         let label = std.num.max<f32>(48.0, std.f32.ceil(v.measure_text(title, captions)) + 6.0)
         total += label
@@ -195,7 +241,7 @@ fn bottom_tabs(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let show = labels || chosen >= current_width
     rule(mut v, p, "divider")
     v.row("tabs", ui.Box { style: bg, align: .Center, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
-        for page in pages {
+        for page in PHONE_NAV {
             let selected = current == page
             let title = nav_title(s, page, false)
             let label = std.num.max<f32>(48.0, std.f32.ceil(v.measure_text(title, captions)) + 6.0)
@@ -312,8 +358,18 @@ priv fn ranking_link(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame, header: 
 fn toolbar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
     let side = f.rail > 0.0
     let back = toolbar_back(s, side)
-    let role = if back { TypeRole.Headline } else { TypeRole.Page }
-    let title = if s.page is .Invite && s.friends.receiving {
+    let tight = f.height < 400.0
+    let role = if tight && p.scale > 1.3 { TypeRole.Title } else if back { TypeRole.Headline } else { TypeRole.Page }
+    let title = if s.page is .Interval && tight {
+        tr(s, "Interval", "Интервал")
+    } else if s.page is .Profile && tight {
+        tr(s, "Profile", "Профиль")
+    } else if s.page is .Agent && s.agent.phase is .Approval &&
+        v.measure_text(page_title(s, s.page), type_style(p, role)) + p.hit + 8.0 > f.width {
+        tr(s, "Agent", "Агент")
+    } else if s.page is .Invite && tight {
+        tr(s, "Invite", if s.friends.receiving { "Код друга" } else { "Пригласить" })
+    } else if s.page is .Invite && s.friends.receiving {
         tr(s, "Use invite code", "Ввести код")
     } else if s.page is .Invite && russian(s) && v.measure_text("Пригласить", type_style(p, role)) + p.hit + 8.0 > f.width {
         "Новый друг"
@@ -324,12 +380,16 @@ fn toolbar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
     let social = (s.page is .Friends || s.page is .Leaders) && s.friends.account && s.friends.confirm is .None
     let refresh = (s.page is .Home && s.activity.is_some()) || social
     v.row("toolbar", ui.Box {
-        min_h: f.header, align: .Center, gap: 8.0, pad: ui.Insets.xy(f.pad, 8.0)
+        min_h: f.header, align: .Center, gap: 8.0, pad: ui.Insets.xy(f.pad, if tight { 0.0 } else { 8.0 })
     }) { mut v =>
         if back { icon_button(mut v, p, "back", tr(s, "Back", "Назад"), .Back, .Back) }
-        heading(mut v, "title", title, p, role)
-        if s.friends.confirm is .None && !(s.page is .Agent && s.agent.phase is .Approval) {
-            v.request_a11y_focus(s.pane)
+        if toolbar_notice(s, f) {
+            notices(mut v, s, p, true)
+        } else {
+            heading(mut v, "title", title, p, role)
+            if s.friends.confirm is .None && !(s.page is .Agent && s.agent.phase is .Approval) && !s.friends.invalid_field {
+                v.request_a11y_focus(s.pane)
+            }
         }
         ranking_link(mut v, s, p, f, true)
         if refresh {
@@ -349,14 +409,14 @@ fn toolbar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
                 }
             } else {
                 let room = f.width - v.measure_text(title, type_style(p, role)) - p.hit - 20.0
-                check_time(mut v, s, p, room)
+                if !toolbar_notice(s, f) { check_time(mut v, s, p, room) }
                 icon_button(mut v, p, "refresh", name, .Refresh, .Refresh)
             }
         }
     }
 }
 
-fn notices(mut v: ui.View<Msg>, s: Model, p: Theme) {
+fn notices(mut v: ui.View<Msg>, s: Model, p: Theme, in_toolbar: bool = false) {
     if s.storage_error {
         feedback(mut v, p, "storage", tr(s, "Couldn’t save changes on this device.", "Не удалось сохранить изменения."), .Error)
     }
@@ -369,6 +429,7 @@ fn notices(mut v: ui.View<Msg>, s: Model, p: Theme) {
         } else { tr(s, "Milestone reached!", "Цель достигнута!") }
         copy(mut v, p, "message", message, .Label, p.text)
         v.describe_live_polite()
+        if in_toolbar && s.page is .Home { v.request_a11y_focus(s.pane) }
         if s.undo.is_some() {
             press(mut v, p, "undo", tr(s, "Undo", "Отменить"), .Undo, .Quiet)
         } else if !s.award.is_empty() && s.notice.is_empty() && top_level(s.page) {
@@ -465,9 +526,12 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
         v.describe_locale(if russian(s) { "ru" } else { "en" })
         shortcuts(mut v, s)
         if f.rail > 0.0 { sidebar(mut v, s, p, f) }
-        // All pages start at the same left edge. Shorter forms have a
-        // narrower measure and the back action uses the gutter if it fits.
-        let gutter = if f.rail > 0.0 { std.num.max<f32>(0.0, std.f32.round((available - f.rail - APP_WIDTH) / 2.0) - f.pad) }
+        if f.phone_rail { phone_sidebar(mut v, s, p) }
+        // Center single-purpose editors within the workspace. Collections
+        // keep the common leading edge as users switch sections.
+        let form = s.page is .Goals || s.page is .Interval || s.page is .Profile || s.page is .Invite
+        let content_limit = if form { f.width } else { APP_WIDTH }
+        let gutter = if f.rail > 0.0 { std.num.max<f32>(0.0, std.f32.round((available - f.rail - content_limit) / 2.0) - f.pad) }
             else { 0.0f32 }
         let lead = if toolbar_back(s, f.rail > 0.0) { std.num.min(gutter, p.hit + 8.0) } else { 0.0f32 }
         let measure = f.width + f.pad * 2.0
@@ -481,15 +545,19 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
                     session_strip(mut v, s, p, f)
                 }
                 let agent = s.page is .Agent && s.agent.phase is .Approval
-                let incoming = s.page is .Invite && s.friends.receiving
-                let scroll_id = "page-${page_id(s.page)}-${s.discard.is_some()}-${s.friends.confirm is .None}-$agent-$incoming"
+                let scroll_id = "page-${page_id(s.page)}-${s.discard.is_some()}-${s.friends.confirm is .None}-$agent"
+                let editing = s.insets.bottom >= 160.0 && s.discard.is_none() &&
+                    (s.page is .Goals || s.page is .Interval || s.page is .Profile || s.page is .Invite)
                 v.scroll(scroll_id, ui.Box { h: .Fill, style: clip }) { mut v =>
-                    v.col("content", ui.Box { gap: p.gap, pad: ui.Insets { left: f.pad, right: f.pad, bottom: 28.0 } }) { mut v =>
+                    v.col("content", ui.Box { gap: p.gap, pad: ui.Insets { left: f.pad, right: f.pad, bottom: if editing { 0.0 } else { 28.0 } } }) { mut v =>
                         page_content(mut v, s, p, f)
                     }
                 }
+                goal_footer(mut v, s, p, f)
+                social_footer(mut v, s, p, f)
+                agent_footer(mut v, s, p, f)
                 pinned_day(mut v, s, p, f)
-                if s.storage_error || !s.notice.is_empty() || s.celebrated || !s.award.is_empty() {
+                if alerts(s) && !toolbar_notice(s, f) {
                     v.col("alerts", ui.Box { pad: ui.Insets.xy(f.pad, 8.0), gap: 4.0 }) { mut v =>
                         notices(mut v, s, p)
                     }

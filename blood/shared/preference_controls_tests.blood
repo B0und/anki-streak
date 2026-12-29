@@ -621,3 +621,164 @@ test "editing an interval keeps the active celebration and both daily targets" {
     assert s.page is .Celebrations && s.prefs.milestone == previous && s.prefs.streakTarget == 14
     assert s.prefs.reviewTarget == 20 && s.prefs.newTarget == 5
 }
+
+test "the keyboard keeps all three focused goal editors and actions visible through correction" {
+    for zoom in [1.0f32, 2.0f32] {
+        for language in ["ru", "en"] {
+            for index in 0..3u64 {
+                let s = preferences_phone()
+                s.prefs.language = language.clone()
+                s.font_scale = zoom
+                s.insets.top = 32.0
+                let scene = ui.Scene.open<Msg>(512, 320.0, 680.0)
+                let window = ui.Window.headless(.Dark)
+                scene.prefer(.Instant)
+                ui.dispatch(mut scene, mut s, .Go(.Settings))
+                ui.dispatch(mut scene, mut s, .Go(if index == 2 { .Interval } else { .Goals }))
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                if index != 2 && zoom == 1.0 {
+                    let recap = semantic_node(scene, goal_summary(s, s.draft), .Label)
+                    let .Some(summary) = scene.rect_of(recap) else { return std.r#test.fail_msg("No current goals") }
+                    let .Some(footer) = scene.rect_of(preference_control(scene, { msg => msg is .Submit })) else {
+                        return std.r#test.fail_msg("No Save before keyboard")
+                    }
+                    assert summary.y + summary.h <= footer.y
+                }
+                let input = scene.slab.v.fields[if index == 1 { 1u64 } else { 0u64 }].id
+                let .Some(box) = scene.rect_of(input) else { return std.r#test.fail_msg("No field before keyboard") }
+                scene.input(mut s, .Wheel { x: 160.0, y: 320.0, dy: box.y + box.h * 0.5 - 320.0 })
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                let .Some(field) = scene.rect_of(input) else { return std.r#test.fail_msg("Field scrolled away") }
+                let x = field.x + field.w * 0.5
+                let y = field.y + field.h * 0.5
+                scene.input(mut s, .Down { x, y })
+                scene.input(mut s, .Up { x, y })
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                assert scene.focused() == input && s.editing == index
+                s.insets.bottom = 314.0
+                scene.invalidate()
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                let save = preference_control(scene, { msg => msg is .Submit })
+                let cancel = spoken_action(scene, tr(s, "Cancel", "Отмена"))
+                let reset = preference_control(scene, { msg => msg is .Defaults })
+                let .Some(first) = scene.rect_of(input) else { return std.r#test.fail_msg("Keyboard dropped the field") }
+                let .Some(button) = scene.rect_of(save) else { return std.r#test.fail_msg("No sticky Save") }
+                for text in ["", "0", "9999"] {
+                    ui.dispatch(mut scene, mut s, .Text(text.clone()))
+                    let _ = scene.step(s, mut window, ui.OutlineText {})
+                    assert scene.focused() == input && s.editing == index && goal_value(s.draft, index) == text
+                    let name = goal_name(s, index)
+                    let reason = tr(s, "Enter a number from 1 to 9999.", "Введите число от 1 до 9999.")
+                    let spoken = if text == "9999" { name.clone() } else { "$name. $reason" }
+                    assert semantic_node(scene, spoken, .TextField) == input
+                    let .Some(now) = scene.rect_of(input) else { return std.r#test.fail_msg("No focused editor") }
+                    assert now.y == first.y && now.y >= 80.0 && now.y + now.h <= button.y
+                    let .Some(current) = scene.rect_of(save) else { return std.r#test.fail_msg("No Save") }
+                    assert current.x == button.x && current.y == button.y
+                    let .Some(node) = scene.a11y.node(save) else { return std.r#test.fail_msg("No accessible Save") }
+                    assert ((node.flags & ui.DISABLED) != 0) == (text != "9999")
+                    for id in [save, cancel, reset] {
+                        let .Some(r) = scene.rect_of(id) else { return std.r#test.fail_msg("No action") }
+                        assert r.h >= 48.0 && r.y + r.h <= 366.0 && r.x >= 0.0 && r.x + r.w <= 320.0
+                    }
+                }
+                scene.input(mut s, .Activate { id: save })
+                assert goal_value(targets(s.prefs), index) == "9999"
+            }
+        }
+    }
+}
+
+test "desktop goal actions stay put through invalid text and zoom" {
+    for zoom in [1.0f32, 2.0f32] {
+        for index in 0..3u64 {
+            let s = preferences_phone()
+            s.platform = .Linux
+            s.prefs.language = "en"
+            s.font_scale = zoom
+            s.insets = ui.Insets.zero()
+            let scene = ui.Scene.open<Msg>(512, 830.0, 635.0)
+            let window = ui.Window.headless(.Light)
+            scene.prefer(.Instant)
+            ui.dispatch(mut scene, mut s, .Go(.Settings))
+            ui.dispatch(mut scene, mut s, .Go(if index == 2 { .Interval } else { .Goals }))
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let save = spoken_action(scene, if index == 2 { "Save interval" } else { "Save goals" })
+            let cancel = spoken_action(scene, "Cancel")
+            let .Some(primary) = scene.rect_of(save) else { return std.r#test.fail_msg("No Save") }
+            let .Some(secondary) = scene.rect_of(cancel) else { return std.r#test.fail_msg("No Cancel") }
+            for text in ["12", "", "0", "9999"] {
+                ui.dispatch(mut scene, mut s, .GoalText(index, text.clone()))
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                let .Some(a) = scene.rect_of(save) else { return std.r#test.fail_msg("Moved Save") }
+                let .Some(b) = scene.rect_of(cancel) else { return std.r#test.fail_msg("Moved Cancel") }
+                assert a.y == primary.y && a.x == primary.x && a.y + a.h <= 635.0
+                assert b.y == secondary.y && b.x == secondary.x && b.y + b.h <= 635.0
+            }
+        }
+    }
+}
+
+test "the tall preview names only the weekdays with reviews" {
+    let s = preferences_phone()
+    s.prefs.tall = true
+    s.prefs.tallLayout = "current"
+    if s.activity is .Some(snapshot) {
+        let a = snapshot.clone()
+        a.history.counts = [8, 0, 36]
+        s.activity = .Some(move a)
+    }
+    let scene = ui.Scene.open<Msg>(512, 390.0, 844.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Widget))
+    for (language, name) in [(2u64, "Дни занятий на этой неделе · понедельник, среда"), (1u64, "Study days this week · Monday, Wednesday")] {
+        ui.dispatch(mut scene, mut s, .Set(.Language(language)))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert !semantic_node(scene, name, .Label).is_none()
+    }
+}
+
+test "deck search keeps the active field, clear action, reload and first result above a large keyboard" {
+    for language in ["ru", "en"] {
+        let s = preferences_phone()
+        s.prefs.language = language.clone()
+        s.font_scale = 2.0
+        s.insets.top = 32.0
+        s.decks = [Deck { id: "1", name: "Biology" }, Deck { id: "2", name: "English::Vocabulary" }]
+        let scene = ui.Scene.open<Msg>(512, 320.0, 680.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Settings))
+        ui.dispatch(mut scene, mut s, .Go(.Decks))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let input = scene.slab.v.fields[0].id
+        let .Some(field) = scene.rect_of(input) else { return std.r#test.fail_msg("No search field") }
+        assert field.y > 32.0 && field.y + field.h <= 540.0
+        let x = field.x + field.w * 0.5
+        let y = field.y + field.h * 0.5
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Up { x, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        s.insets.bottom = 314.0
+        scene.invalidate()
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        ui.dispatch(mut scene, mut s, .Text("Eng"))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert scene.focused() == input && s.editor.value == "Eng"
+        let clear = spoken_action(scene, tr(s, "Clear search", "Очистить поиск"))
+        let reload = spoken_action(scene, tr(s, "Reload decks", "Обновить"))
+        let result = preference_control(scene, { msg => msg is .Exclude(_) })
+        for id in [input, clear, reload, result] {
+            let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("Lost a deck control") }
+            assert box.h >= 48.0 && box.y >= 80.0 && box.y + box.h <= 366.0
+            assert box.x >= 0.0 && box.x + box.w <= 320.0
+        }
+        let all = preference_control(scene, { msg => msg is .IncludeAll })
+        assert !all.is_none()
+        scene.input(mut s, .Activate { id: clear })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.editor.value.is_empty() && spoken_action(scene, tr(s, "Reload decks", "Обновить")) == reload
+        assert !preference_control(scene, { msg => msg is .Exclude(id) && id == "1" }).is_none()
+    }
+}

@@ -12,7 +12,7 @@ appId: com.ankistreak.blood.e2e
     arguments:
       bloodJourney: images
 - extendedWaitUntil:
-    visible: Cards today
+    visible: Total cards
     timeout: 30000
 - tapOn: Settings
 - scrollUntilVisible:
@@ -73,7 +73,7 @@ appId: com.ankistreak.blood.e2e
 - assertTrue: ${output.agentStatus === 'unavailable'}
 - launchApp
 - extendedWaitUntil:
-    visible: Cards today
+    visible: Total cards
     timeout: 30000
 - takeScreenshot: blood-images-home
 - tapOn: Widget

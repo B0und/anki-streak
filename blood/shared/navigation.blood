@@ -83,6 +83,10 @@ fn enter(mut s: Model, to: Page) {
     if to is .Layouts { s.layout_on_open = opening_layouts(s) }
     if !(to is .Friends || to is .Profile) { s.friends.pending = "" }
     let inspecting = (to is .Inspect && s.page is .Widget) || (s.page is .Inspect && to is .Widget)
+    if s.friends.invalid_field {
+        s.friends.invalid_field = false
+        s.friends.failure = ""
+    }
     if to is .Inspect { s.inspection = Inspection {} }
     s.page = to
     s.discard = .None
@@ -164,10 +168,13 @@ fn select_goal(mut s: Model, index: u64) {
 }
 
 fn edited(mut s: Model) {
+    if s.page is .Profile || s.page is .Invite {
+        s.friends.invalid_field = false
+        s.friends.failure = ""
+    }
     if s.page is .Invite && s.friends.code != streak.core.invite_code(s.editor.value) {
         s.friends.code = ""
         s.friends.preview = ""
-        s.friends.failure = ""
     }
     if !(s.page is .Goals || s.page is .Interval) { return }
     let text = ""

@@ -22,10 +22,10 @@ appId: com.ankistreak.anime
 - tapOn:
     id: "com.ankistreak.anime:id/card"
 - extendedWaitUntil:
-    visible: Cards today
+    visible: Total cards
     timeout: 30000
 - tapOn: Settings
-- assertVisible: "30 reviews · 15 new"
+- assertVisible: "Total cards 30 · New cards 15"
 - tapOn: Appearance
 - assertVisible:
     containsChild: Dark
@@ -39,7 +39,7 @@ appId: com.ankistreak.anime
 - takeScreenshot: blood-upgrade-after
 - launchApp
 - tapOn: Settings
-- assertVisible: "30 reviews · 15 new"
+- assertVisible: "Total cards 30 · New cards 15"
 - tapOn: Widget
 - assertVisible: Emilia
 - assertVisible: "avg. reviews"

@@ -24,6 +24,51 @@ priv fn signed_in(platform: Platform) -> Model {
     move s
 }
 
+test "profile and invite validation returns to the editor and clears the error on edit" {
+    for platform in [Platform.Android, .Linux] {
+        for page in [Page.Profile, .Invite] {
+            for scale in [1.0f32, 2.0f32] {
+                let s = signed_in(platform)
+                let phone = platform is .Android
+                s.font_scale = scale
+                s.ru = phone
+                let height = if phone { 680.0f32 } else { 900.0f32 }
+                if phone { s.insets = ui.Insets { top: 32.0, bottom: 314.0 } }
+                app_step(mut s, .Go(page))
+                app_step(mut s, .Text(""))
+                let scene = ui.Scene.open<Msg>(1024, if phone { 320.0 } else { 1440.0 }, height)
+                let window = ui.Window.headless(.Light)
+                scene.prefer(.Instant)
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                let title = if page is .Profile { tr(s, "Display name", "Имя") } else { tr(s, "Invite code or link", "Код или ссылка") }
+                let name = if page is .Profile { tr(s, "Save profile", "Сохранить профиль") }
+                    else { tr(s, "Check invite", "Проверить приглашение") }
+                let field = semantic_node(scene, title, .TextField)
+                let apply = spoken_action(scene, name)
+                let .Some(box) = scene.rect_of(field) else { return std.r#test.fail_msg("Missing $title") }
+                let .Some(button) = scene.rect_of(apply) else { return std.r#test.fail_msg("Missing $name") }
+                assert box.y >= s.insets.top && box.y + box.h <= button.y
+                assert button.y + button.h <= height - s.insets.bottom
+                if phone { assert button.h >= 48.0 && button.x >= 0.0 && button.x + button.w <= 320.0 }
+                scene.input(mut s, .Activate { id: apply })
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                assert s.friends.invalid_field && !s.friends.failure.is_empty()
+                let error = s.friends.failure
+                let hint = tr(s, "$title. Invalid. $error", "$title. Ошибка. $error")
+                assert semantic_node(scene, hint, .TextField) == field
+                assert scene.focused() == field
+                if phone || page is .Profile {
+                    assert scene.rect_of(spoken_action(scene, name)) is .Some(retry) && std.f32.abs(retry.y - button.y) < 1.0
+                }
+                ui.dispatch(mut scene, mut s, .Text("A"))
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                assert !s.friends.invalid_field && s.friends.failure.is_empty()
+                assert semantic_node(scene, title, .TextField) == field
+            }
+        }
+    }
+}
+
 test "Friends never exposes a sign-in target while clearing the previous account" {
     for platform in [Platform.Android, .Linux] {
         for expired in [true, false] {
@@ -195,6 +240,39 @@ priv fn agent_step(mut s: Model, step: u64) {
         4 => host_response(mut s, id)
         5 => host_response(mut s, id, PATCH)
         _ => host_response(mut s, id)
+    }
+}
+
+test "Agent scope and both decisions remain visible on short Android screens during a notice" {
+    for scale in [1.0f32, 2.0f32] {
+        for ru in [true, false] {
+            let s = signed_in(.Android)
+            s.image_support = true
+            s.ru = ru
+            s.font_scale = scale
+            s.insets = ui.Insets { top: 28.0, bottom: 24.0 }
+            app_step(mut s, .Go(.Agent))
+            for i in 0..3u64 { agent_step(mut s, i) }
+            assert s.agent.phase is .Approval
+            s.notice = tr(s, "Goals saved", "Цели сохранены")
+            let scene = ui.Scene.open<Msg>(1024, 640.0, 320.0)
+            let window = ui.Window.headless(.Light)
+            scene.prefer(.Instant)
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let approve = spoken_action(scene, tr(s, "Approve", "Разрешить"))
+            let deny = spoken_action(scene, tr(s, "Deny", "Отклонить"))
+            let scope = semantic_node(scene, approval_scope(s), .Heading)
+            let .Some(summary) = scene.rect_of(scope) else { return std.r#test.fail_msg("Missing compact permission summary") }
+            assert s.agent.images && summary.y >= 28.0 && summary.h > 0.0
+            assert !semantic_node(scene, tr(s, "Scroll for details", "Подробнее ниже"), .Label).is_none()
+            for id in [deny, approve] {
+                let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("Missing an Agent decision") }
+                assert box.y > summary.y + summary.h && box.y + box.h <= 296.0 && box.h >= 48.0
+                assert scene.pick(.Control, box.x + box.w * 0.5, box.y + box.h * 0.5) is .Some(pick) && pick.target.owner.key == id.bits
+            }
+            scene.input(mut s, .Activate { id: deny })
+            assert !(s.agent.phase is .Approval)
+        }
     }
 }
 

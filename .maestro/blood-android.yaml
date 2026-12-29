@@ -27,7 +27,7 @@ env:
 - tapOn:
     id: ".*:id/permission_allow_button"
 - extendedWaitUntil:
-    visible: "Cards today"
+    visible: "Total cards"
     timeout: 30000
 - assertVisible: "17 weeks"
 - takeScreenshot: blood-dashboard
@@ -50,23 +50,23 @@ env:
 - tapOn: Settings
 - tapOn: Study goals
 - takeScreenshot: blood-goals
-- tapOn: "30|Reviews 30"
-- assertVisible: "30 reviews · 5 new"
+- tapOn: "30|Total cards 30"
+- assertVisible: "Total cards 30 · New cards 5"
 - tapOn: Cancel
 - assertVisible: "Discard changes[?]"
 - tapOn: Keep editing
-- assertVisible: "30 reviews · 5 new"
+- assertVisible: "Total cards 30 · New cards 5"
 - tapOn: Cancel
 - tapOn: Discard
-- assertVisible: "20 reviews · 5 new"
+- assertVisible: "Total cards 20 · New cards 5"
 - tapOn: Study goals
-- tapOn: "30|Reviews 30"
+- tapOn: "30|Total cards 30"
 - tapOn:
     text: "5"
     index: 0
 - eraseText: 4
 - inputText: "8"
-- assertVisible: "30 reviews · 8 new"
+- assertVisible: "Total cards 30 · New cards 8"
 - takeScreenshot: blood-goal-edit
 - runFlow:
     when:
@@ -74,15 +74,15 @@ env:
     commands:
       - hideKeyboard
 - tapOn: Save goals
-- assertVisible: "30 reviews · 8 new"
+- assertVisible: "Total cards 30 · New cards 8"
 - launchApp
 - tapOn: Progress
 - assertVisible:
     text: "${Number(TODAY) >= 30 ? 'Done' : TODAY + ' / 30'}"
-    rightOf: Review cards
+    rightOf: Total cards
 - assertVisible:
     text: "${Number(TODAY) >= 8 ? 'Done' : TODAY + ' / 8'}"
-    rightOf: Learn new cards
+    rightOf: New cards
 - takeScreenshot: blood-progress
 - runFlow:
     when:

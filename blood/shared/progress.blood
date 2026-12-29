@@ -3,8 +3,8 @@ namespace streak
 fn quest_name(s: Model, index: u64) -> str {
     match index {
         0 => tr(s, "First review of the day", "Первая карта за день")
-        1 => tr(s, "Review cards", "Повторить карты")
-        2 => tr(s, "Learn new cards", "Выучить новые карты")
+        1 => goal_name(s, 0)
+        2 => goal_name(s, 1)
         _ => tr(s, "Clear Anki’s queue", "Разобрать очередь Anki")
     }
 }

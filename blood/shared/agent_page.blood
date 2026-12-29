@@ -63,6 +63,30 @@ priv fn agent_invitation(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     }
 }
 
+priv fn fixed_decision(s: Model, p: Theme, f: Frame) -> bool {
+    s.page is .Agent && s.friends.account && s.friends.social && s.agent.phase is .Approval &&
+        body_height(s, p, f) < 400.0 * p.scale
+}
+
+priv fn agent_decision(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let a = s.agent
+    let deny = tr(s, "Deny", "Отклонить")
+    let approve = tr(s, "Approve", "Разрешить")
+    let row = press_width(mut v, p, deny) + press_width(mut v, p, approve) + 12.0 <= width
+    adaptive(mut v, "decision-${a.ticket}", row, ui.Box { gap: 12.0 }) { mut v =>
+        press(mut v, p, "deny", deny, .Agent(.Decide(a.ticket, false)), .Secondary)
+        press(mut v, p, "approve", approve, .Agent(.Decide(a.ticket, true)), .Primary)
+    }
+}
+
+fn agent_footer(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
+    if !fixed_decision(s, p, f) { return }
+    rule(mut v, p, "agent-rule")
+    v.col("agent-actions", ui.Box { pad: ui.Insets.xy(f.pad, 6.0) }) { mut v =>
+        agent_decision(mut v, s, p, f.width)
+    }
+}
+
 priv fn agent_approval(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let a = s.agent
     copy(mut v, p, "permission", tr(s, "This client can read and change your widget character and transparency.",
@@ -73,12 +97,8 @@ priv fn agent_approval(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     }
     feedback(mut v, p, "warning", tr(s, "Approve only if you started this request. Denying ends the session.",
         "Подтверждайте только свои запросы. Отказ завершит сеанс."), .Warning)
-    let deny = tr(s, "Deny", "Отклонить")
-    let approve = tr(s, "Approve", "Разрешить")
-    let row = press_width(mut v, p, deny) + press_width(mut v, p, approve) + 12.0 <= width
-    adaptive(mut v, "decision-${a.ticket}", row, ui.Box { gap: 12.0 }) { mut v =>
-        press(mut v, p, "deny", deny, .Agent(.Decide(a.ticket, false)), .Secondary)
-        press(mut v, p, "approve", approve, .Agent(.Decide(a.ticket, true)), .Primary)
+    if !fixed_decision(s, p, frame_for(s, v.width(), v.height())) {
+        agent_decision(mut v, s, p, width)
     }
 }
 
@@ -103,29 +123,66 @@ priv fn agent_pairing(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     }
 }
 
+fn approval_scope(s: Model) -> str {
+    if s.agent.images {
+        tr(s, "Edit widget design and add portraits?", "Менять оформление виджета и добавлять портреты?")
+    } else {
+        tr(s, "Change the widget character and opacity?", "Менять персонажа и прозрачность виджета?")
+    }
+}
+
+// Keep the actual permission ahead of both the client-provided name and
+// the fixed decisions when there is only room for a few lines of text.
+priv fn approval_summary(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    heading(mut v, "title", approval_scope(s), p, .Action)
+    v.describe_live_polite()
+    v.request_a11y_focus(s.pane)
+    let cue = tr(s, "Scroll for details", "Подробнее ниже")
+    let row = v.measure_text(s.agent.client, type_style(p, .Label)) + 68.0 +
+        v.measure_text(cue, type_style(p, .Caption)) <= width
+    adaptive(mut v, "scope", row, ui.Box { gap: 8.0, align: if row { .Center } else { .Start } }) { mut v =>
+        v.row("source", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            icon(mut v, "mark", .Lock, p.accent, 18.0)
+            v.decorative()
+            copy(mut v, p, "client", s.agent.client, .Label, p.accent)
+        }
+        v.row("next", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            copy(mut v, p, "details", cue, .Caption, p.muted, .Left, .Hug)
+            icon(mut v, "down", .Down, p.muted, 18.0)
+            v.decorative()
+        }
+    }
+}
+
 priv fn agent_session(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let a = s.agent
-    let box = panel(mut v, p, p.inset, 16.0)
+    let compact = fixed_decision(s, p, frame_for(s, v.width(), v.height()))
+    let box = if compact { panel(mut v, p, 8.0, 6.0) } else { panel(mut v, p, p.inset, 16.0) }
     v.col("session", box) { mut v =>
-        let glyph: Icon = match a.phase {
-            .Approval => .Lock
-            .Active => .Check
-            .Connecting | .Granting | .Ending => .Refresh
-            _ => .Sparkles
-        }
-        v.row("status", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-            if glyph is .Refresh && p.motion {
-                ui.kit.spinner(mut v, "progress", 22.0, rgb(p.accent))
-            } else {
-                icon(mut v, "mark", glyph, if a.phase is .Active { p.good } else { p.accent })
-                v.decorative()
+        if compact {
+            approval_summary(mut v, s, p, width - 16.0)
+            rule(mut v, p, "more")
+        } else {
+            let glyph: Icon = match a.phase {
+                .Approval => .Lock
+                .Active => .Check
+                .Connecting | .Granting | .Ending => .Refresh
+                _ => .Sparkles
             }
-            heading(mut v, "title", agent_status(s), p, .Headline)
-            v.describe_live_polite()
-            if a.phase is .Approval { v.request_a11y_focus(s.pane) }
-        }
-        if !a.client.is_empty() {
-            copy(mut v, p, "client", a.client, .Title, p.accent)
+            v.row("status", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                if glyph is .Refresh && p.motion {
+                    ui.kit.spinner(mut v, "progress", 22.0, rgb(p.accent))
+                } else {
+                    icon(mut v, "mark", glyph, if a.phase is .Active { p.good } else { p.accent })
+                    v.decorative()
+                }
+                heading(mut v, "title", agent_status(s), p, .Headline)
+                v.describe_live_polite()
+                if a.phase is .Approval { v.request_a11y_focus(s.pane) }
+            }
+            if !a.client.is_empty() {
+                copy(mut v, p, "client", a.client, .Title, p.accent)
+            }
         }
         if a.phase is .Approval {
             agent_approval(mut v, s, p, width - p.inset * 2.0)

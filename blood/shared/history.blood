@@ -4,7 +4,7 @@ fn padded(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 fn date_label(s: Model, clock: streak.core.Clock, ago: u64) -> str {
     let (year, month, day) = streak.core.day_at(clock, ago)
-    tr(s, "${padded(month)}/${padded(day)}/$year", "${padded(day)}.${padded(month)}.$year")
+    tr(s, "${month_name(s, month)} $day, $year", "${padded(day)}.${padded(month)}.$year")
 }
 
 fn review_label(s: Model, n: i64) -> str {
@@ -110,21 +110,24 @@ fn review_palette(p: Theme) -> [u32; 5] {
     [p.heat[0], first, blend(p.heat[2], p.heat[3], 0.60), blend(p.heat[3], p.heat[4], 0.28), p.heat[4]]
 }
 
-fn Calendar.day_id(grid: Calendar, ago: u64) -> ui.Id {
-    grid.id.index((grid.today - ago) % 7).child("day-$ago")
+/// The plot owns a single focus stop. Hit test the presented coordinates so
+/// calendar selection follows horizontal resizing, scrolling and text scaling.
+fn Calendar.at(grid: Calendar, event: ui.InputEvent) -> Option<u64> {
+    let left = event.x - grid.aisle
+    let top = event.y - (event.rect.h - 7.0 * grid.day_h)
+    if left < 0.0 || top < 0.0 || event.y >= event.rect.h { return .None }
+    let week = std.f32.floor(left / grid.day_w).to_u64()
+    let row = std.f32.floor(top / grid.day_h).to_u64()
+    if week >= streak.core.HISTORY_WEEKS || row >= 7 { return .None }
+    let index = week * 7 + row
+    if index > grid.today { return .None }
+    .Some(grid.today - index)
 }
 
-/// Tab crosses the chart via its two edges. Arrow keys move by one day
-/// vertically or one week horizontally, retaining the Monday-first layout.
+/// Arrow keys follow the Monday-first layout. Tab and Shift-Tab leave the
+/// entire plot, even after moving to another date.
 fn Calendar.navigate(grid: Calendar, ago: u64, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
-    if mods.cmd || mods.ctrl || mods.opt { return .Pass }
-    if key is .Tab {
-        let last = (grid.today + 1) % 7
-        let edge = if mods.shift { grid.today } else { last }
-        if ago == edge { return .Pass }
-        return .Send(.InspectDay(.None, grid.day_id(edge)))
-    }
-    if mods.shift { return .Pass }
+    if mods.cmd || mods.ctrl || mods.opt || mods.shift { return .Pass }
     let next = match key {
         .Home => grid.today
         .End => 0u64
@@ -134,7 +137,7 @@ fn Calendar.navigate(grid: Calendar, ago: u64, key: ui.KeyIn, mods: ui.Mods) -> 
         .Down => if ago > 0 { ago - 1 } else { return .Take }
         _ => return .Pass
     }
-    .Send(.InspectDay(.Some(next), grid.day_id(next)))
+    .Send(.InspectDay(.Some(next), grid.id))
 }
 
 priv fn history_cell(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, grid: Calendar, scale: ActivityScale, ago: u64) {
@@ -142,32 +145,15 @@ priv fn history_cell(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sna
     let bucket = if n > 0 { 1u64 } else { 0u64 }
     for level in scale.levels { if n > level { bucket += 1 } }
     let chosen = s.selected_day == .Some(ago)
-    let fill = scale.palette[bucket]
+    let hovered = !p.touch && s.selected_day.is_none() && s.day_hover == .Some(ago)
+    let fill = if hovered { blend(scale.palette[bucket], p.accent, 0.32) } else { scale.palette[bucket] }
     // Keep the visual gutter inside the square so desktop pointer targets meet.
-    let border = if chosen { rgb(p.text) } else if ago == 0 { rgb(p.warm) } else { rgb(p.surface) }
+    let border = if chosen || hovered { rgb(p.text) } else if ago == 0 { rgb(p.warm) } else { rgb(p.surface) }
     let style = v.style(ui.Style {
         bg: .Some(rgb(fill)), radius: std.num.min<f32>(6.0, grid.day_w * 0.26)
-        border: .Some(border), border_w: if chosen || ago == 0 { 2.0 } else { grid.gap * 0.5 }
-        hover_border: .Some(rgb(p.text)), pressed_border: .Some(rgb(p.text))
-        hover_bg: .Some(rgb(blend(fill, p.accent, 0.32))), pressed_bg: .Some(rgb(p.accent))
+        border: .Some(border), border_w: if chosen || hovered || ago == 0 { 2.0 } else { grid.gap * 0.5 }
     })
     v.rect("day-$ago", ui.Box { style, w: .Fixed(grid.day_w), h: .Fixed(grid.day_h) })
-    if p.touch { return }
-    v.on_click(.Day(ago))
-    let name = match ago {
-        0 => tr(s, "Today", "Сегодня")
-        1 => tr(s, "Yesterday", "Вчера")
-        _ => date_label(s, a.clock, ago)
-    }
-    v.describe_label("$name, ${review_label(s, n)}")
-    v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-    v.describe_traversal(ago.to_i32() + 1)
-    v.on_input_masked(ui.InputMask.of(.Key)) { move event =>
-        match event.kind {
-            .Key { key, .. } => grid.navigate(ago, key, event.mods)
-            _ => .Pass
-        }
-    }
 }
 
 priv fn months(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, grid: Calendar) {
@@ -218,21 +204,40 @@ priv fn calendar_plot(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sn
     }
 }
 
-priv fn calendar_grid(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, grid: Calendar, scale: ActivityScale) {
-    if !p.touch { return calendar_plot(mut v, s, p, a, grid, scale) }
+priv fn calendar_grid(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, grid: Calendar,
+    scale: ActivityScale, dense: bool) {
     let span = "${date_label(s, a.clock, grid.today)} – ${date_label(s, a.clock, 0)}"
     let total = grid.today + 1
+    let summary = tr(s, "Studied on ${scale.studied} of $total days, $span", "Занятия в ${scale.studied} из $total дней, $span")
+    let current = s.selected_day ?? 0u64
     v.col("overview", ui.Box {}) { mut v =>
-        v.describe_image(tr(s, "Studied on ${scale.studied} of $total days, $span", "Занятия в ${scale.studied} из $total дней, $span"))
+        if !p.touch && s.selected_day.is_some() && current <= grid.today {
+            v.describe_image("${date_label(s, a.clock, current)}, ${review_label(s, count_on(a, current))}")
+        } else { v.describe_image(summary) }
         // A tap anywhere in the preview is a shortcut for the same Browse
         // days action. Only the large controls change dates on Android.
-        if s.selected_day.is_none() {
-            v.on_click(.Day(0))
-            v.describe_click_label(tr(s, "Browse days", "По дням"))
+        if !p.touch || s.selected_day.is_none() {
+            v.on_click(.Day(current))
+            v.describe_click_label(if s.selected_day.is_none() { tr(s, "Browse days", "По дням") } else { tr(s, "Done", "Готово") })
         }
-        v.col("plot", ui.Box { gap: 8.0 }) { mut v =>
+        v.col("plot", ui.Box { gap: if dense { 4.0 } else { 8.0 } }) { mut v =>
             v.decorative()
             calendar_plot(mut v, s, p, a, grid, scale)
+        }
+    }
+    if p.touch { return }
+    let hover = s.day_hover
+    v.on_input_masked(ui.InputMask.pointer().with(.Key)) { move e =>
+        match e.kind {
+            .Key { key, .. } => grid.navigate(current, key, e.mods)
+            .Down { button: .Left, .. } => .Take
+            .Up { button: .Left } => if grid.at(e) is .Some(ago) { .Send(.Day(ago)) } else { .Take }
+            .Move => {
+                let day = grid.at(e)
+                if hover == day { .Pass } else { .Send(.HoverDay(day)) }
+            }
+            .Leave | .Cancel => if hover.is_some() { .Send(.HoverDay(.None)) } else { .Pass }
+            _ => .Pass
         }
     }
 }
@@ -361,12 +366,9 @@ fn pinned_day(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
 
 priv fn chart_footer(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, grid: Calendar,
     scale: ActivityScale, width: f32, pinned: bool) {
-    let hovered = v.hovered()
     let over: Option<u64> = .None
-    if !p.touch && !hovered.is_none() && s.selected_day.is_none() {
-        for ago in 0..=grid.today {
-            if grid.day_id(ago) == hovered { over = .Some(ago); break }
-        }
+    if !p.touch && s.selected_day.is_none() && s.day_hover is .Some(ago) && ago <= grid.today {
+        over = .Some(ago)
     }
     let inspect = s.selected_day.is_some()
     let label = if inspect { tr(s, "Done", "Готово") } else { tr(s, "Browse days", "По дням") }
@@ -374,7 +376,7 @@ priv fn chart_footer(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sna
     if s.selected_day is .Some(ago) {
         let today = tr(s, "Today", "Сегодня")
         let selected = tr(s, "Selected", "Выбрано")
-        let jump = ago > 0 && !pinned && p.touch
+        let jump = ago > 0 && !pinned
         let selected_w = if ago > 0 { v.measure_text(selected, type_style(p, .Note)) + 30.0 } else { 0.0f32 }
         let key_w = v.measure_text(today, type_style(p, if jump { .Action } else { .Note })) + 18.0 + selected_w
         let side = pinned || key_w + 8.0 + aside <= width
@@ -397,7 +399,7 @@ priv fn chart_footer(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sna
             heat_legend(mut v, s, p, scale.palette)
             if spread { v.space() }
         }
-        press(mut v, p, "explore", label, .Day(0), .Secondary)
+        press(mut v, p, "explore", label, if p.touch { .Day(0) } else { .InspectDay(.Some(0), grid.id) }, .Secondary)
     }
 }
 
@@ -418,7 +420,7 @@ fn history(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, wid
     let pinned = pin_inspector(s, p, frame_for(s, v.width(), v.height()))
     let below = !pinned && v.height() - s.insets.bottom - s.insets.top < 520.0 * p.scale
     v.col("history", box) { mut v =>
-        let grid = Calendar { id: v.scope_id().child("grid"), today, day_w, day_h, gap, aisle }
+        let grid = Calendar { id: v.scope_id().child("overview"), today, day_w, day_h, gap, aisle }
         let scale = activity_scale(p, a, today)
         let title = tr(s, "Review history", "История занятий")
         let weeks = tr(s, "17 weeks", "17 недель")
@@ -432,7 +434,7 @@ fn history(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, wid
                 copy(mut v, p, "weeks", weeks, .Note, p.muted, .Right, .Hug)
             }
         }
-        calendar_grid(mut v, s, p, a, grid, scale)
+        calendar_grid(mut v, s, p, a, grid, scale, dense)
         chart_footer(mut v, s, p, a, grid, scale, inner, pinned)
         if below && s.selected_day is .Some(ago) && ago <= grid.today {
             inspect_day(mut v, s, p, a, today, inner, ago, false)

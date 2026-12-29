@@ -161,5 +161,6 @@ struct Friends {
     code: str = ""
     preview: str = ""
     failure: str = ""
+    invalid_field: bool = false
     expired: bool = false
 }

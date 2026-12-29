@@ -3,9 +3,9 @@ namespace streak
 fn milestone_name(s: Model, index: u64) -> str {
     match index {
         0 => tr(s, "First review", "Первое повторение")
-        1 => tr(s, "Review goal", "Цель повторений")
-        2 => tr(s, "New card goal", "Цель новых карт")
-        3 => tr(s, "All due reviews complete", "Все повторения завершены")
+        1 => goal_name(s, 0)
+        2 => goal_name(s, 1)
+        3 => tr(s, "Anki’s due queue cleared", "Очередь повторений Anki пуста")
         _ => tr(s, "Streak milestone", "Цель серии")
     }
 }
@@ -302,8 +302,6 @@ fn sync_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
 }
 
 priv fn deck_search(mut v: ui.View<Msg>, s: Model, p: Theme) {
-    copy(mut v, p, "about", tr(s, "Choose which decks count toward due reviews. New decks are included automatically. Subdecks are separate.",
-        "Выберите колоды для очереди повторений. Новые колоды включаются автоматически. Подколоды считаются отдельно."), .Body, p.muted)
     v.row("query", ui.Box { gap: 8.0, align: .Center }) { mut v =>
         entry(mut v, s, p, "search", tr(s, "Search decks", "Поиск колод"))
         if !s.editor.value.is_empty() {
@@ -342,19 +340,40 @@ fn deck_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         }
         return
     }
+    let typing = p.touch && s.insets.bottom >= 160.0
     let stale = !(s.status is .Ready || s.status is .Reading)
     let reload = tr(s, "Reload decks", "Обновить")
     let tools = press_width(mut v, p, all) + if stale { 0.0f32 } else { press_width(mut v, p, reload, .Some(.Refresh)) + 8.0 }
     let total = tr(s, "$included of $count included", "Включено $included из $count")
-    let together = v.measure_text(total, type_style(p, .Label)) + tools + 12.0 <= width
+    let available = width - v.measure_text(total, type_style(p, .Label)) - 8.0
+    let together = typing || available >= tools
+    let compact = p.scale > 1.3 && width < 360.0 * p.scale
+    let scope = tr(s, "This filter only affects Anki’s due count here. Every deck counts toward daily goals.",
+        "Фильтр влияет только на очередь повторений. Для целей учитываются все колоды.")
     v.col("filters", ui.Box { gap: 12.0 }) { mut v =>
+        // Keep the search at the same origin through rotation and IME
+        // changes, including at a scale where the hint fills a whole page.
         deck_search(mut v, s, p)
+        if !typing && !compact { copy(mut v, p, "about", scope, .Body, p.muted) }
         adaptive(mut v, "toolbar", together, ui.Box { gap: 8.0, align: if together { .Center } else { .Start } }) { mut v =>
-            copy(mut v, p, "count", total, .Label, p.text)
+            let filtering = typing && !search.is_empty()
+            let brief = typing && !filtering && available < p.hit
+            let status = if filtering { tr(s, "Matches · ${matched.len()}", "Найдено · ${matched.len()}") }
+                else if brief { tr(s, "$included included", "Включено $included") }
+                else { total.clone() }
+            copy(mut v, p, "count", status, .Label, p.text)
+            if brief { v.describe_label(total) }
             v.describe_live_polite()
-            adaptive(mut v, "actions", tools <= width, ui.Box { gap: 8.0, w: .Hug }) { mut v =>
-                press(mut v, p, "all", all, .IncludeAll, .Secondary)
-                if !stale { press(mut v, p, "reload", reload, .Refresh, .Quiet, .Some(.Refresh), .Hug, !(s.status is .Reading)) }
+            if typing {
+                if !stale {
+                    icon_button(mut v, p, "reload", reload, .Refresh, .Refresh)
+                    if s.status is .Reading { v.describe(ui.DISABLED, "") }
+                }
+            } else {
+                adaptive(mut v, "actions", tools <= width, ui.Box { gap: 8.0, w: .Hug }) { mut v =>
+                    press(mut v, p, "all", all, .IncludeAll, .Secondary)
+                    if !stale { press(mut v, p, "reload", reload, .Refresh, .Quiet, .Some(.Refresh), .Hug, !(s.status is .Reading)) }
+                }
             }
         }
     }
@@ -387,6 +406,14 @@ fn deck_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         feedback(mut v, p, "empty", tr(s, "No matching decks. Try a shorter name or clear the search.",
             "Ничего не найдено. Сократите запрос или очистите поиск."))
     }
+    if typing {
+        let bulk = if search.is_empty() { all.clone() } else { tr(s, "Include all decks", "Включить все колоды") }
+        press(mut v, p, "all", bulk, .IncludeAll, .Secondary)
+    } else {
+        if compact { copy(mut v, p, "about", scope, .Body, p.muted) }
+        copy(mut v, p, "new", tr(s, "New decks are included automatically. Choose subdecks separately.",
+            "Новые колоды включаются автоматически. Подколоды выбирайте отдельно."), .Note, p.muted)
+    }
 }
 
 priv fn related_setting(mut v: ui.View<Msg>, s: Model, p: Theme, target: Page, glyph: Icon) {
@@ -409,10 +436,14 @@ priv fn related_setting(mut v: ui.View<Msg>, s: Model, p: Theme, target: Page, g
     v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
 }
 
+fn settings_span(s: Model, p: Theme, width: f32) -> f32 {
+    if width >= 900.0 && p.scale <= 1.3 && s.discard.is_none() { width - p.gap - 248.0 } else { width }
+}
+
 fn settings_detail(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
-    let links = width >= 900.0 && p.scale <= 1.3 && s.discard.is_none()
-    let aside = 248.0f32
-    let span = if links { width - p.gap - aside } else { width }
+    let span = settings_span(s, p, width)
+    let links = span < width
+    let aside = width - p.gap - span
     v.row("settings-detail", ui.Box { gap: p.gap }) { mut v =>
         v.col("content", ui.Box { gap: p.gap }) { mut v =>
             match s.page {

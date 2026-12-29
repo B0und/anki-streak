@@ -24,9 +24,9 @@ env:
 - extendedWaitUntil:
     visible:
       text: "${Number(TODAY) >= 20 ? 'Done' : TODAY + ' / 20'}"
-      rightOf: Review cards
+      rightOf: Total cards
     timeout: 15000
 - assertVisible:
     text: "${Number(TODAY) >= 5 ? 'Done' : TODAY + ' / 5'}"
-    rightOf: Learn new cards
+    rightOf: New cards
 - takeScreenshot: blood-first-progress

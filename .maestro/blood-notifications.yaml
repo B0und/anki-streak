@@ -12,11 +12,11 @@ appId: com.ankistreak.blood
 - tapOn: Back
 - tapOn: Home
 - extendedWaitUntil:
-    visible: Cards today
+    visible: Total cards
     timeout: 30000
 # An app refresh alone must not post the notification.
 - launchApp
-- assertVisible: Cards today
+- assertVisible: Total cards
 - swipe:
     start: 50%, 0%
     end: 50%, 85%
@@ -24,12 +24,12 @@ appId: com.ankistreak.blood
 - takeScreenshot: blood-no-manual-notification
 - assertNotVisible: Milestone reached!
 - pressKey: Back
-- tapOn: "Learn new cards|Continue reviewing|Open AnkiDroid"
+- tapOn: "Study in Anki|Open AnkiDroid"
 - extendedWaitUntil:
     visible: Included
     timeout: 15000
 - pressKey: Back
-- assertVisible: Cards today
+- assertVisible: Total cards
 - swipe:
     start: 50%, 0%
     end: 50%, 85%
@@ -39,13 +39,13 @@ appId: com.ankistreak.blood
     timeout: 15000
 - takeScreenshot: blood-review-notification
 - tapOn: "Milestone reached!"
-- assertVisible: Cards today
+- assertVisible: Total cards
 # A second trip to AnkiDroid on the same reward day cannot notify twice.
 - launchApp
-- tapOn: "Learn new cards|Continue reviewing|Open AnkiDroid"
+- tapOn: "Study in Anki|Open AnkiDroid"
 - assertVisible: Included
 - pressKey: Back
-- assertVisible: Cards today
+- assertVisible: Total cards
 - swipe:
     start: 50%, 0%
     end: 50%, 85%

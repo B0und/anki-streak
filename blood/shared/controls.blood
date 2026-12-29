@@ -29,8 +29,7 @@ fn action_style(mut v: ui.View<Msg>, p: Theme, kind: ActionKind, enabled: bool) 
         bg: .Some(resting), radius: p.control
         hover_bg: if enabled { .Some(rgb(hover)) } else { .None }
         pressed_bg: if enabled { .Some(rgb(down)) } else { .None }
-        border: .Some(if !enabled { rgb(blend(p.surface, p.outline, 0.55)) }
-            else if provider && !p.dark { rgb(0x747775) } else { ui.Color.clear() })
+        border: .Some(if enabled && provider && !p.dark { rgb(0x747775) } else { ui.Color.clear() })
         border_w: if provider { 1.0 } else { 1.5 }, pressed_border: .Some(rgb(ink))
     })
     (style, ink)
@@ -38,11 +37,11 @@ fn action_style(mut v: ui.View<Msg>, p: Theme, kind: ActionKind, enabled: bool) 
 
 /// One action owns the hit rectangle, wrapped label, keyboard route and spoken name.
 fn press(mut v: ui.View<Msg>, p: Theme, key: str, text: str, move msg: Msg, kind: ActionKind = .Secondary,
-    glyph: Option<Icon> = .None, width: ui.Sizing = .Hug, enabled: bool = true, spoken_action: str = "") {
+    glyph: Option<Icon> = .None, width: ui.Sizing = .Hug, enabled: bool = true, spoken_action: str = "", inset: f32 = 16.0) {
     let (style, ink) = action_style(mut v, p, kind, enabled)
     v.row(key, ui.Box {
         style, w: width, min_w: p.hit, min_h: p.hit
-        gap: 8.0, pad: ui.Insets.xy(16.0, 8.0), align: .Center, justify: .Center
+        gap: 8.0, pad: ui.Insets.xy(inset, 8.0), align: .Center, justify: .Center
     }) { mut v =>
         if glyph is .Some(symbol) {
             icon(mut v, "icon", symbol, ink, 18.0)
@@ -118,9 +117,12 @@ fn toggle(mut v: ui.View<Msg>, p: Theme, id: str, text: str, on: bool, move mess
 }
 
 fn entry(mut v: ui.View<Msg>, s: Model, p: Theme, key: str, title: str) {
+    let invalid = s.friends.invalid_field && (s.page is .Profile || s.page is .Invite)
     let style = ui.Style {
         color: .Some(rgb(p.text)), caret_ink: .Some(rgb(p.accent)), bg: .Some(rgb(p.surface))
-        border: .Some(rgb(p.outline)), border_w: 1.5, hover_border: .Some(rgb(p.text)), pressed_border: .Some(rgb(p.accent))
+        border: .Some(rgb(if invalid { p.danger } else { p.outline })), border_w: if invalid { 2.0 } else { 1.5 }
+        hover_border: .Some(rgb(if invalid { p.danger } else { p.text }))
+        pressed_border: .Some(rgb(if invalid { p.danger } else { p.accent }))
         pad: ui.Insets.xy(12.0, 8.0), radius: p.control
     }
     if s.platform is .Android {
@@ -130,6 +132,11 @@ fn entry(mut v: ui.View<Msg>, s: Model, p: Theme, key: str, title: str) {
         if p.cjk && needs_cjk(s.editor.value) { spec.font = .Some(ui.Font.sized(s.editor.size, CJK_FACE)) }
         v.field(key, title, s.editor.value, spec, { move text => Msg.Text(move text) })
         if s.page is .Profile || s.page is .Invite { v.on_key(.Enter, ui.Mods {}, .Submit) }
+    }
+    if invalid {
+        let detail = s.friends.failure
+        v.describe_label(tr(s, "$title. Invalid. $detail", "$title. Ошибка. $detail"))
+        v.request_a11y_focus(s.pane)
     }
 }
 
@@ -158,7 +165,7 @@ fn goal_name(s: Model, index: u64) -> str {
     match index {
         1 => tr(s, "New cards", "Новые карты")
         2 => tr(s, "Streak", "Серия")
-        _ => tr(s, "Reviews", "Все карты")
+        _ => tr(s, "Total cards", "Все карты")
     }
 }
 

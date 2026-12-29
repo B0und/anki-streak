@@ -1,16 +1,79 @@
 namespace streak
 
-fn profile_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
-    let creating = if s.friends.board is .Some(b) { b.me.is_none() } else { false }
+priv fn profile_create(s: Model) -> bool {
+    if s.friends.board is .Some(board) { board.me.is_none() } else { false }
+}
+
+priv fn form_footer(s: Model, p: Theme, f: Frame) -> bool {
+    if !s.friends.account || !s.friends.social || !(s.friends.confirm is .None) { return false }
+    if !(s.page is .Profile || s.page is .Invite) { return false }
+    if s.insets.bottom >= 160.0 { return true }
+    if s.page is .Invite && s.friends.preview.is_empty() { return false }
+    body_height(s, p, f) < 420.0 * p.scale
+}
+
+priv fn form_actions(mut v: ui.View<Msg>, s: Model, p: Theme, room: f32) {
+    let profile = s.page is .Profile
+    let checking = !profile && s.friends.preview.is_empty()
     let idle = s.friends.id == 0
+    let cancel = tr(s, "Cancel", "Отмена")
+    let (label, short) = if checking {
+        (tr(s, "Check invite", "Проверить приглашение"), tr(s, "Check", "Проверить"))
+    } else if !profile {
+        (tr(s, "Add friend", "Добавить в друзья"), tr(s, "Add", "Добавить"))
+    } else if profile_create(s) {
+        (tr(s, "Create profile", "Создать профиль"), tr(s, "Create", "Создать"))
+    } else {
+        (tr(s, "Save profile", "Сохранить профиль"), tr(s, "Save", "Сохранить"))
+    }
+    let space = room - if checking { 0.0f32 } else { press_width(mut v, p, cancel) + 8.0 }
+    let caption = if press_width(mut v, p, label) <= space { label }
+        else if press_width(mut v, p, short) <= space + 48.0 || !profile { short }
+        else { tr(s, "Done", "Готово") }
+    let spare = space - press_width(mut v, p, caption)
+    let inset = if checking { 16.0f32 } else { std.num.clamp<f32>(16.0 + spare / 4.0, 4.0, 16.0) }
+    // Both forms own a single editor. Use its registered identity so an
+    // invalid submission can return focus from either action layout.
+    let field = if v.fields.len() == 1 { v.fields[0].id } else { ui.Id.none() }
+    let action: Msg = if profile || checking { .CheckField(field) } else { .Social(.Accept) }
+    adaptive(mut v, "actions", checking || spare >= -48.0, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        press(mut v, p, "apply", caption, action.clone(), if checking { .Secondary } else { .Primary },
+            .None, .Hug, idle, label, inset)
+        if !checking { press(mut v, p, "cancel", cancel, .Back, .Quiet, .None, .Hug, idle, cancel, inset) }
+    }
+}
+
+/// Keep the submission controls in reach while the keyboard resizes the
+/// viewport. The entry and its label stay in the same scroll container.
+fn social_footer(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
+    if !form_footer(s, p, f) { return }
+    rule(mut v, p, "social-rule")
+    v.col("social-actions", ui.Box { pad: ui.Insets.xy(f.pad, 6.0) }) { mut v =>
+        form_actions(mut v, s, p, f.width)
+    }
+}
+
+fn profile_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let frame = frame_for(s, v.width(), v.height())
     let box = panel(mut v, p, p.inset, 16.0)
     v.col("profile", box) { mut v =>
         let prompt = tr(s, "Display name", "Имя")
         v.col("name", ui.Box { gap: 8.0, max_w: 448.0 }) { mut v =>
             heading(mut v, "title", prompt, p)
             entry(mut v, s, p, "display", prompt)
-            copy(mut v, p, "note", tr(s, "Friends see this name on invites and in the ranking.",
-                "Это имя будет видно друзьям в приглашениях и рейтинге."), .Note, p.muted)
+            let error = !s.friends.failure.is_empty()
+            let guidance = tr(s, "Friends see this name on invites and in the ranking.",
+                "Это имя будет видно друзьям в приглашениях и рейтинге.")
+            let message = if error { s.friends.failure.clone() }
+                else if s.friends.id != 0 { tr(s, "Saving profile…", "Сохранение профиля…") }
+                else { guidance.clone() }
+            // Replace the helper line during validation without moving the
+            // editor or the actions when a shorter error arrives.
+            let lines = if v.measure_text(guidance, type_style(p, .Note)) > std.num.min<f32>(448.0, width - p.inset * 2.0) { 2.0f32 } else { 1.0f32 }
+            v.col("hint", ui.Box { min_h: lines * type_size(p, .Note) * 1.32 }) { mut v =>
+                copy(mut v, p, "note", message, .Note, if error { p.danger } else { p.muted })
+                v.describe_live_polite()
+            }
         }
         rule(mut v, p, "divider")
         v.col("source", ui.Box { gap: 4.0 }) { mut v =>
@@ -28,29 +91,18 @@ fn profile_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                 "Сервису передаются длина серии и время проверки. Сами карты не отправляются.")
             copy(mut v, p, "privacy", privacy, .Note, p.muted)
         }
-        let title = if creating { tr(s, "Create profile", "Создать профиль") } else { tr(s, "Save profile", "Сохранить профиль") }
-        let cancel = tr(s, "Cancel", "Отмена")
-        let room = width - p.inset * 2.0 - press_width(mut v, p, cancel) - 8.0
-        let caption = if press_width(mut v, p, title) <= room { title }
-            else if creating { tr(s, "Create", "Создать") } else { tr(s, "Save", "Сохранить") }
-        let row = press_width(mut v, p, caption) <= room
-        adaptive(mut v, "actions", row, ui.Box { gap: 8.0 }) { mut v =>
-            press(mut v, p, "save", caption, .Social(.Save), .Primary, .None, .Hug, idle, title)
-            press(mut v, p, "cancel", cancel, .Back, .Quiet, .None, .Hug, idle)
-        }
+        if !form_footer(s, p, frame) { form_actions(mut v, s, p, width - p.inset * 2.0) }
     }
 }
 
 priv fn receive_invite(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
-    let ready = s.friends.id == 0
+    let fixed = form_footer(s, p, frame_for(s, v.width(), v.height()))
     let box = panel(mut v, p)
     v.col("receive", ui.Box { max_w: width, ..box }) { mut v =>
-        heading(mut v, "title", tr(s, "Have an invite?", "Вас пригласили?"), p)
+        if !fixed { heading(mut v, "title", tr(s, "Have an invite?", "Вас пригласили?"), p) }
         entry(mut v, s, p, "link", tr(s, "Invite code or link", "Код или ссылка"))
-        if s.friends.preview.is_empty() {
-            press(mut v, p, "preview", tr(s, "Check code", "Проверить код"), .Social(.Preview),
-                .Secondary, .None, .Hug, ready)
-        } else {
+        if s.friends.receiving { social_status(mut v, s, p) }
+        if !s.friends.preview.is_empty() {
             let name = s.friends.preview
             let title = tr(s, "Add $name as a friend?", "Добавить $name в друзья?")
             if v.measure_text(title, type_style(p, .Title)) > width - p.inset * 2.0 {
@@ -64,14 +116,8 @@ priv fn receive_invite(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                 } else { tr(s, "Your streak will stay private.", "Ваша серия останется скрытой.") }
                 copy(mut v, p, "visibility", info, .Note, p.muted)
             }
-            let add = tr(s, "Add friend", "Добавить в друзья")
-            let cancel = tr(s, "Cancel", "Отмена")
-            let row = press_width(mut v, p, add) + press_width(mut v, p, cancel) + p.inset * 2.0 + 8.0 <= width
-            adaptive(mut v, "actions", row, ui.Box { gap: 8.0 }) { mut v =>
-                press(mut v, p, "accept", add, .Social(.Accept), .Primary, .None, .Hug, ready)
-                press(mut v, p, "cancel", cancel, .Back, .Quiet, .None, .Hug, ready)
-            }
         }
+        if !fixed { form_actions(mut v, s, p, width - p.inset * 2.0) }
     }
 }
 
@@ -119,14 +165,11 @@ priv fn send_invite(mut v: ui.View<Msg>, s: Model, p: Theme, wide: bool, width: 
 fn invite_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let incoming = s.friends.receiving || !s.friends.preview.is_empty() || s.friends.op is .Preview
         || s.friends.op is .Recover || (!s.friends.failure.is_empty() && !s.editor.value.is_empty())
-    if incoming {
-        receive_invite(mut v, s, p, std.num.min<f32>(width, 608.0))
-        return
-    }
-    let wide = width >= 602.0 * p.scale
-    let span = if wide { (width - p.gap) / 2.0 } else { width }
+    let send = !incoming && s.insets.bottom < 160.0
+    let wide = send && width >= 602.0 * p.scale
+    let span = if wide { (width - p.gap) / 2.0 } else if incoming { std.num.min<f32>(width, 608.0) } else { width }
     adaptive(mut v, "invites", wide, ui.Box { gap: p.gap }) { mut v =>
-        send_invite(mut v, s, p, wide, span)
+        if send { send_invite(mut v, s, p, wide, span) }
         receive_invite(mut v, s, p, span)
     }
 }
@@ -256,7 +299,8 @@ fn social_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         return
     }
     if !s.friends.account { return sign_in(mut v, s, p, width) }
-    if !(s.friends.op is .Board && s.friends.board.is_some() && (s.page is .Friends || s.page is .Leaders)) {
+    let inline = s.page is .Profile || (s.page is .Invite && s.friends.receiving)
+    if !inline && !(s.friends.op is .Board && s.friends.board.is_some() && (s.page is .Friends || s.page is .Leaders)) {
         social_status(mut v, s, p)
     }
     if !(s.friends.confirm is .None) { return confirmation_page(mut v, s, p, width) }

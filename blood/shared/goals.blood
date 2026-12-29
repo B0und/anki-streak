@@ -1,13 +1,16 @@
 namespace streak
 
 fn goal_summary(s: Model, values: Goals) -> str {
-    let reviews = values.reviews
-    let fresh = values.new_cards
-    let count = if reviews == "1" { "1 review" } else { "$reviews reviews" }
-    tr(s, "$count · $fresh new", "Всего $reviews · Новые $fresh")
+    let reviews = if streak.core.valid_goal(values.reviews).is_some() { values.reviews.clone() } else { "—" }
+    let fresh = if streak.core.valid_goal(values.new_cards).is_some() { values.new_cards.clone() } else { "—" }
+    tr(s, "Total cards $reviews · New cards $fresh", "Всего $reviews · Новые $fresh")
 }
 
-priv fn goal_input(mut v: ui.View<Msg>, s: Model, p: Theme, id: u64, valid: bool) {
+priv fn goal_error(s: Model) -> str {
+    tr(s, "Enter a number from 1 to 9999.", "Введите число от 1 до 9999.")
+}
+
+priv fn goal_input(mut v: ui.View<Msg>, s: Model, p: Theme, id: u64, valid: bool, width: ui.Sizing = .Fill) {
     let name = goal_name(s, id)
     let value = goal_value(s.draft, id)
     let face = typeface(s.editor.size, true, .Center)
@@ -17,7 +20,7 @@ priv fn goal_input(mut v: ui.View<Msg>, s: Model, p: Theme, id: u64, valid: bool
         hover_border: .Some(rgb(if valid { p.text } else { p.danger })), pressed_border: .Some(rgb(if valid { p.accent } else { p.danger }))
         pad: ui.Insets.xy(8.0, 8.0), radius: p.control
     })
-    let spec = ui.FieldSpec { h: .Fixed(s.editor.height), font: .Some(face), style }
+    let spec = ui.FieldSpec { w: width, h: .Fixed(s.editor.height), font: .Some(face), style }
     if !p.touch {
         v.field("target", name, value, spec, { move text => Msg.GoalText(id, move text) })
         v.on_key(.Enter, ui.Mods {}, .Submit)
@@ -32,17 +35,36 @@ priv fn goal_input(mut v: ui.View<Msg>, s: Model, p: Theme, id: u64, valid: bool
             selection.anchor = 0
             selection.caret = value.len()
         }
-        v.platform_field("target", name, value, selection, s.editor.revision, false, spec)
+        v.platform_field_with_hint("target", name, "", value, selection, s.editor.revision, false, spec)
         v.on_input_masked(ui.InputMask.of(.Focus), { move ev =>
             if ev.kind is .Focus && s.editing != id { .Send(Msg.Goal(id, field)) } else { .Pass }
         })
+    }
+    if !valid { v.describe_label("$name. ${goal_error(s)}") }
+}
+
+priv fn goal_presets(mut v: ui.View<Msg>, p: Theme, id: u64, valid: Option<i64>, inner: f32, name: str) {
+    let choices: [i64; 4] = if id == 0 { [10, 20, 30, 50] } else if id == 1 { [3, 5, 10, 15] } else { [3, 7, 14, 30] }
+    let presets = surface(mut v, p.soft, p.control)
+    let slot = std.num.max(p.hit, v.measure_text("50", type_style(p, .Action)) + 16.0)
+    let cols = if inner >= 4.0 * slot + 20.0 { 4u64 } else { 2u64 }
+    v.col("presets", ui.Box { style: presets, pad: ui.Insets.all(4.0), gap: 4.0 }) { mut v =>
+        for row in 0..(4 / cols) {
+            v.row_ix(row, ui.Box { gap: 4.0 }) { mut v =>
+                for col in 0..cols {
+                    let value = choices[row * cols + col]
+                    option(mut v, p, "preset-$value", "$value", valid == .Some(value), .Preset(id, value))
+                    v.describe_click_label("$name $value")
+                }
+            }
+        }
     }
 }
 
 priv fn goal_card(mut v: ui.View<Msg>, s: Model, p: Theme, id: u64, width: f32, short: bool) {
     let box = panel(mut v, p, p.inset, if p.touch { 8.0 } else { 12.0 })
     if short {
-        box.pad = ui.Insets { left: p.inset, right: p.inset, top: 12.0, bottom: 8.0 }
+        box.pad = ui.Insets.xy(p.inset, 8.0)
         if id != 2 { box.gap = 4.0 }
     }
     let valid = streak.core.valid_goal(goal_value(s.draft, id))
@@ -50,10 +72,14 @@ priv fn goal_card(mut v: ui.View<Msg>, s: Model, p: Theme, id: u64, width: f32, 
     let glyph: Icon = if id == 2 { .Fire } else if id == 0 { .Book } else { .Layers }
     let inner = width - p.inset * 2.0
     let current = if s.activity is .Some(a) { if id == 0 { a.today } else { a.new_today } } else { 0i64 }
-    let measure = id != 2 && s.activity.is_some() && valid.is_some()
-    let progress = if valid is .Some(n) { "$current / $n" } else { "" }
-    let compact = measure && p.touch && v.measure_text(name, type_style(p, .Title)) + 40.0 +
-        v.measure_text(progress, type_style(p, .Note)) <= inner
+    // Reserve the same row for progress and validation, even if an input
+    // becomes empty or the draft changes from one to four digits.
+    let measure = id != 2 && s.activity.is_some()
+    let progress = if measure && valid is .Some(n) { "$current / $n" } else { "1–9999" }
+    let limit = if measure { "$current / 9999" } else { "1–9999" }
+    let compact = (p.touch || p.scale > 1.3) && v.measure_text(name, type_style(p, .Title)) + 40.0 +
+        v.measure_text(limit, type_style(p, .Note)) <= inner
+    let ink = if valid.is_some() { p.muted } else { p.danger }
     v.col_at("goal", id, box) { mut v =>
         v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             if inner >= 180.0 * p.scale {
@@ -61,7 +87,16 @@ priv fn goal_card(mut v: ui.View<Msg>, s: Model, p: Theme, id: u64, width: f32, 
                 v.decorative()
             }
             heading(mut v, "name", name, p)
-            if compact { copy(mut v, p, "count", progress, .Note, p.muted, .Right, .Hug) }
+            if compact {
+                let error = tr(s, "Enter 1–9999", "Введите 1–9999")
+                let room = inner - v.measure_text(name, type_style(p, .Title)) - 40.0
+                let full = valid.is_none() && v.measure_text(error, type_style(p, .Note)) <= room
+                copy(mut v, p, "count", if full { error.clone() } else { progress.clone() }, .Note, ink, .Right, .Hug)
+                if valid.is_none() {
+                    v.describe_label(error)
+                    v.describe_live_polite()
+                }
+            }
         }
         v.row("input", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             let decrease = tr(s, "Decrease $name", "Уменьшить · $name")
@@ -70,33 +105,28 @@ priv fn goal_card(mut v: ui.View<Msg>, s: Model, p: Theme, id: u64, width: f32, 
             goal_input(mut v, s, p, id, valid.is_some())
             icon_button(mut v, p, "inc", increase, .Plus, .Step(id, 1), true)
         }
-        let choices: [i64; 4] = if id == 0 { [10, 20, 30, 50] } else if id == 1 { [3, 5, 10, 15] } else { [3, 7, 14, 30] }
-        let presets = surface(mut v, p.soft, p.control)
-        let slot = std.num.max(p.hit, v.measure_text("50", type_style(p, .Action)) + 16.0)
-        let cols = if inner >= 4.0 * slot + 20.0 { 4u64 } else { 2u64 }
-        v.col("presets", ui.Box { style: presets, pad: ui.Insets.all(4.0), gap: 4.0 }) { mut v =>
-            for row in 0..(4 / cols) {
-                v.row_ix(row, ui.Box { gap: 4.0 }) { mut v =>
-                    for col in 0..cols {
-                        let value = choices[row * cols + col]
-                        option(mut v, p, "preset-$value", "$value", valid == .Some(value), .Preset(id, value))
-                        v.describe_click_label("$name $value")
-                    }
-                }
+        goal_presets(mut v, p, id, valid, inner, name)
+        if !compact {
+            let full = if valid.is_none() { tr(s, "Enter 1–9999", "Введите 1–9999") }
+                else if measure { tr(s, "Today · $progress", "Сегодня · $progress") }
+                else if id == 2 { tr(s, "1–9999 days", "1–9999 дней") }
+                else { tr(s, "1–9999 cards", "1–9999 карт") }
+            let detail = if v.measure_text(full, type_style(p, .Note)) <= inner { full } else { progress }
+            copy(mut v, p, "detail", detail, .Note, ink)
+            if valid.is_none() {
+                v.describe_label(goal_error(s))
+                v.describe_live_polite()
             }
         }
-        if valid is .Some(n) {
-            if measure {
-                let detail = tr(s, "Today · $progress", "Сегодня · $progress")
-                v.col("progress", ui.Box { gap: 8.0 }) { mut v =>
-                    if !compact { copy(mut v, p, "today", detail, .Note, p.muted) }
-                    bar(mut v, "reached", current, n, if current >= n { p.good } else { p.accent }, inner, 4.0)
-                    v.describe_label(detail)
-                }
+        if measure {
+            if valid is .Some(n) {
+                bar(mut v, "reached", current, n, if current >= n { p.good } else { p.accent }, inner, 4.0)
+                v.describe_label(tr(s, "Today · $progress", "Сегодня · $progress"))
+            } else {
+                let error = surface(mut v, p.danger, 2.0, 0.2)
+                v.rect("invalid", ui.Box { style: error, h: .Fixed(4.0) })
+                v.decorative()
             }
-        } else {
-            copy(mut v, p, "error", tr(s, "Enter a number from 1 to 9999.", "Введите число от 1 до 9999."), .Note, p.danger)
-            v.describe_live_polite()
         }
     }
 }
@@ -105,7 +135,10 @@ priv fn interval_example(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let hint = tr(s, "Celebrate each time your streak reaches a multiple of this many days.",
         "Награда появляется каждый раз, когда длина серии кратна этому числу дней.")
     v.col("preview", ui.Box { gap: 12.0 }) { mut v =>
-        if s.activity is .Some(a) && streak.core.valid_goal(s.draft.streak) is .Some(days) {
+        if s.activity is .Some(a) {
+            // Keep the last saved interval visible until the draft is valid.
+            let valid = streak.core.valid_goal(s.draft.streak)
+            let days = valid ?? s.prefs.streakTarget
             // Use the same due-day and completion rules as the live dashboard.
             let draft = policy(s.prefs)
             draft.insert("streakTarget", "$days")
@@ -119,7 +152,8 @@ priv fn interval_example(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                     heading(mut v, "count", streak_label(s, a.streak), p)
                 }
                 bar(mut v, "remaining", days - remaining, days, p.warm, width - p.inset * 2.0, 6.0)
-                let detail = if remaining == 0 { tr(s, "Milestone reached!", "Цель достигнута!") }
+                let detail = if valid.is_none() { tr(s, "Saved interval · ${day_count(s, days)}", "Сохранено · ${day_count(s, days)}") }
+                    else if remaining == 0 { tr(s, "Milestone reached!", "Цель достигнута!") }
                     else { tr(s, "Next milestone · day $target", "Следующая цель · ${day_count(s, target)}") }
                 copy(mut v, p, "next", detail, .Body, p.text)
                 v.describe_live_polite()
@@ -133,9 +167,14 @@ priv fn discard_goals(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let box = panel(mut v, p)
     v.col("discard", box) { mut v =>
         heading(mut v, "question", tr(s, "Discard changes?", "Отменить изменения?"), p, .Headline)
-        let previous = targets(s.prefs)
-        let saved = if s.page is .Interval { day_count(s, s.prefs.streakTarget) } else { goal_summary(s, previous) }
-        copy(mut v, p, "saved", tr(s, "You’ll keep your current goals of $saved.", "Сохранятся прежние цели · $saved"), .Body, p.muted)
+        let message = if s.page is .Interval {
+            let duration = day_count(s, s.prefs.streakTarget)
+            tr(s, "Your interval will stay at $duration.", "Интервал останется прежним · $duration")
+        } else {
+            let saved = goal_summary(s, targets(s.prefs))
+            tr(s, "Your current goals will stay the same.\n$saved", "Сохранятся прежние цели.\n$saved")
+        }
+        copy(mut v, p, "saved", message, .Body, p.muted)
         let keep = tr(s, "Keep editing", "Продолжить редактирование")
         let drop = tr(s, "Discard", "Отменить изменения")
         let together = press_width(mut v, p, keep) + press_width(mut v, p, drop) + 8.0 <= width - p.inset * 2.0
@@ -146,58 +185,165 @@ priv fn discard_goals(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     }
 }
 
-priv fn goal_actions(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, enabled: bool, reset: str, reset_above: bool) {
-    let save = if s.page is .Interval { tr(s, "Save interval", "Сохранить интервал") }
+struct GoalActions {
+    name: str
+    save: str
+    cancel: str
+    reset: str
+    icon_cancel: bool
+    reset_in_form: bool
+}
+
+priv fn goal_actions(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) -> GoalActions {
+    let name = if s.page is .Interval { tr(s, "Save interval", "Сохранить интервал") }
         else { tr(s, "Save goals", "Сохранить цели") }
     let cancel = tr(s, "Cancel", "Отмена")
-    let pair = press_width(mut v, p, cancel) + press_width(mut v, p, save) + 8.0
-    let together = reset_above || pair + 8.0 + press_width(mut v, p, reset) <= width
-    adaptive(mut v, "actions", together, ui.Box { gap: 8.0 }) { mut v =>
-        if together {
-            if !reset_above { press(mut v, p, "reset", reset, .Defaults, .Quiet) }
+    let reset = tr(s, "Defaults", "Сбросить")
+    let used = press_width(mut v, p, cancel) + 8.0
+    let pair = used + press_width(mut v, p, name)
+    let save = if pair <= width { name.clone() } else { tr(s, "Save", "Сохранить") }
+    if russian(s) && used + press_width(mut v, p, save) > width { save = "Готово" }
+    let icon_cancel = used + press_width(mut v, p, save) > width
+    let reset_in_form = pair + 16.0 + press_width(mut v, p, reset) > width
+    GoalActions { name, save, cancel, reset, icon_cancel, reset_in_form }
+}
+
+priv fn valid_draft(s: Model) -> bool {
+    streak.core.valid_goal(s.draft.reviews).is_some() && streak.core.valid_goal(s.draft.new_cards).is_some()
+        && streak.core.valid_goal(s.draft.streak).is_some()
+}
+
+priv fn goal_row(mut v: ui.View<Msg>, s: Model, p: Theme, a: GoalActions) {
+    let enabled = s.draft != targets(s.prefs) && valid_draft(s)
+    v.row("actions", ui.Box { gap: 8.0, align: .Center, justify: .End }) { mut v =>
+        if !a.reset_in_form {
+            press(mut v, p, "reset", a.reset, .Defaults, .Quiet)
             v.space()
         }
-        adaptive(mut v, "primary", pair <= width, ui.Box { gap: 8.0, w: .Hug }) { mut v =>
-            if pair <= width { press(mut v, p, "cancel", cancel, .Back) }
-            press(mut v, p, "save", save, .Submit, .Primary, .None, .Hug, enabled)
-            if pair > width { press(mut v, p, "cancel", cancel, .Back) }
-        }
-        if !together { press(mut v, p, "reset", reset, .Defaults, .Quiet) }
+        if a.icon_cancel { icon_button(mut v, p, "cancel", a.cancel, .Close, .Back, true) }
+        else { press(mut v, p, "cancel", a.cancel, .Back) }
+        press(mut v, p, "save", a.save, .Submit, .Primary, .None, .Hug, enabled, a.name)
     }
     if enabled { v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Submit) }
 }
 
+priv fn goals_side_by_side(p: Theme, width: f32) -> bool {
+    width >= 2.0 * (248.0 * p.scale + 2.0 * p.inset) + p.gap
+}
+
+// Roomy desktop forms keep their actions beside the inputs. A short
+// window, a phone or large text gets a separate, non-scrolling row.
+priv fn goal_docked(s: Model, p: Theme, f: Frame, width: f32) -> bool {
+    p.touch || !goals_side_by_side(p, width) || body_height(s, p, f) < 480.0 * p.scale
+}
+
+fn goal_footer(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
+    if !(s.page is .Goals || s.page is .Interval) || s.discard.is_some() { return }
+    let width = if s.page is .Interval { settings_span(s, p, f.width) } else { f.width }
+    if !goal_docked(s, p, f, width) { return }
+    let actions = goal_actions(mut v, s, p, width)
+    let padding = if f.height < 400.0 { 4.0f32 } else { 8.0f32 }
+    v.col("goal-footer", ui.Box { max_w: width + 2.0 * f.pad, gap: 4.0, pad: ui.Insets.xy(f.pad, padding) }) { mut v =>
+        if s.page is .Goals && p.touch && s.insets.bottom < 160.0 && f.height <= 736.0 &&
+                p.scale <= 1.3 && !goals_side_by_side(p, width) {
+            copy(mut v, p, "recap", goal_summary(s, s.draft), .Note, p.muted, .Center)
+            v.describe_live_polite()
+        }
+        goal_row(mut v, s, p, actions)
+    }
+}
+
+// Use the identical form / section / goal / input / target path during
+// keyboard transitions. Android may still be delivering the previous
+// editor revision while the bottom inset changes.
+priv fn numeric_goal(mut v: ui.View<Msg>, s: Model, p: Theme, id: u64, width: f32, presets: bool) {
+    let valid = streak.core.valid_goal(goal_value(s.draft, id))
+    let label = if id == 2 { tr(s, "Days", "Дней") } else { goal_name(s, id) }
+    let face = typeface(s.editor.size, true, .Center)
+    let field = std.num.min(width * 0.49, std.num.max(96.0, std.f32.ceil(v.measure_text("9999", face)) + 24.0))
+    v.col_at("goal", id, ui.Box { gap: 8.0 }) { mut v =>
+        v.row("input", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            copy(mut v, p, "label", label, .Label, if valid.is_some() { p.text } else { p.danger })
+            v.decorative()
+            goal_input(mut v, s, p, id, valid.is_some(), .Fixed(field))
+        }
+        if presets { goal_presets(mut v, p, id, valid, width, goal_name(s, id)) }
+    }
+}
+
+priv fn keyboard_goals(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, actions: GoalActions) {
+    let interval = s.page is .Interval
+    let valid = valid_draft(s)
+    let row = width >= (440.0 * p.scale)
+    let span = if row { (width - p.gap) * 0.5 } else { width }
+    let f = frame_for(s, v.width(), v.height())
+    let room = body_height(s, p, f)
+    let presets = room >= (if row { 280.0f32 } else { 368.0f32 }) * p.scale
+    if interval {
+        v.col("interval", ui.Box {}) { mut v => numeric_goal(mut v, s, p, 2, width, presets) }
+    } else {
+        adaptive(mut v, "targets", row, ui.Box { gap: if row { p.gap } else if p.scale > 1.5 { 4.0 } else { 8.0 } }) { mut v =>
+            numeric_goal(mut v, s, p, 0, span, presets)
+            numeric_goal(mut v, s, p, 1, span, presets)
+        }
+    }
+    let summary = if !valid { tr(s, "Enter 1–9999", "Введите 1–9999") }
+        else if interval { tr(s, "Interval in days · 1–9999", "Интервал в днях · 1–9999") }
+        else { goal_summary(s, s.draft) }
+    let free = if actions.reset_in_form { width - press_width(mut v, p, actions.reset) - 8.0 } else { width }
+    let pair = v.measure_text("1–9999", type_style(p, .Note)) <= free
+    let available = if pair { free } else { width }
+    let detail = if v.measure_text(summary, type_style(p, .Note)) <= available { summary } else { "1–9999" }
+    adaptive(mut v, "status", pair, ui.Box { gap: 8.0, align: if pair { .Center } else { .Start } }) { mut v =>
+        copy(mut v, p, "range", detail, .Note, if valid { p.muted } else { p.danger })
+        if !valid { v.describe_label(goal_error(s)) }
+        v.describe_live_polite()
+        if actions.reset_in_form { press(mut v, p, "reset", actions.reset, .Defaults, .Quiet) }
+    }
+    if interval && room >= 280.0 * p.scale {
+        interval_example(mut v, s, p, width)
+    } else if !interval && room >= 250.0 * p.scale {
+        copy(mut v, p, "how", card_counting(s), .Note, p.muted)
+    }
+}
+
 fn goal_editor(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     if s.discard.is_some() { return discard_goals(mut v, s, p, width) }
-    let dirty = s.draft != targets(s.prefs)
-    let valid = streak.core.valid_goal(s.draft.reviews).is_some() && streak.core.valid_goal(s.draft.new_cards).is_some()
-        && streak.core.valid_goal(s.draft.streak).is_some()
-    let wide = width >= 2.0 * (248.0 * p.scale + 2.0 * p.inset) + p.gap
+    let actions = goal_actions(mut v, s, p, width)
+    let frame = frame_for(s, v.width(), v.height())
+    let keyboard = p.touch && s.insets.bottom >= 160.0
+    let wide = goals_side_by_side(p, width)
     let span = if wide { (width - p.gap) * 0.5 } else { width }
-    // On short phones put Defaults alongside the counting guide to keep the
-    // main actions above navigation without reducing any 48 dp touch target.
-    let short = p.touch && v.height() <= if wide { 480.0 } else { 736.0 }
-    let gap = if short { if wide { 12.0f32 } else { 8.0f32 } } else { p.gap }
-    let reset = tr(s, "Defaults", "Сбросить")
-    let reset_above = short && !wide && s.page is .Goals && press_width(mut v, p, reset) + 128.0 * p.scale + 8.0 <= width
+    let short = p.touch && frame.height <= if wide { 480.0 } else { 736.0 }
+    let gap = if keyboard && p.scale > 1.5 { 4.0f32 } else if keyboard || short { 8.0f32 } else { p.gap }
     v.col("form", ui.Box { gap }) { mut v =>
-        if s.page is .Interval {
+        if keyboard {
+            keyboard_goals(mut v, s, p, width, actions)
+        } else if s.page is .Interval {
             adaptive(mut v, "interval", wide, ui.Box { gap: p.gap }) { mut v =>
                 goal_card(mut v, s, p, 2, span, short)
                 interval_example(mut v, s, p, span)
             }
+            if actions.reset_in_form { press(mut v, p, "reset", actions.reset, .Defaults, .Quiet) }
         } else {
-            v.row("summary", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                if short || !valid { copy(mut v, p, "hint", card_counting(s), .Note, p.muted) }
-                else { copy(mut v, p, "hint", goal_summary(s, s.draft), .Body, p.muted) }
-                if reset_above { press(mut v, p, "reset", reset, .Defaults, .Quiet) }
+            // At large type, put both editors before the explanation. The
+            // two cards already show each target alongside today's progress.
+            let fields_first = !wide && p.scale > 1.3
+            if !fields_first {
+                let pair = !actions.reset_in_form || press_width(mut v, p, actions.reset) + 128.0 * p.scale + 8.0 <= width
+                adaptive(mut v, "summary", pair, ui.Box { gap: 8.0, align: if pair { .Center } else { .Start } }) { mut v =>
+                    if short { copy(mut v, p, "hint", card_counting(s), .Note, p.muted) }
+                    else { copy(mut v, p, "hint", goal_summary(s, s.draft), .Body, p.muted) }
+                    if actions.reset_in_form { press(mut v, p, "reset", actions.reset, .Defaults, .Quiet) }
+                }
             }
             adaptive(mut v, "targets", wide, ui.Box { gap: if wide { p.gap } else { gap } }) { mut v =>
                 goal_card(mut v, s, p, 0, span, short)
                 goal_card(mut v, s, p, 1, span, short)
             }
+            if fields_first && actions.reset_in_form { press(mut v, p, "reset", actions.reset, .Defaults, .Quiet) }
+            if fields_first || !short { copy(mut v, p, "counting", card_counting(s), .Note, p.muted) }
         }
-        if s.page is .Goals && !short && valid { copy(mut v, p, "counting", card_counting(s), .Note, p.muted) }
-        goal_actions(mut v, s, p, width, dirty && valid, reset, reset_above)
+        if !goal_docked(s, p, frame, width) { goal_row(mut v, s, p, actions) }
     }
 }

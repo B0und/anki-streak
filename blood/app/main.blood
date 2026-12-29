@@ -240,6 +240,7 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
     let widget_only = headless && action == "widget"
     let command_path = std.path.join(dir, ".blood-command")
     let d = Desktop { config: dir.clone(), art: art_dir(), dark: false, ru: russian() }
+    d.widget.grab = grab_origin()
     defer d.main.window.close()
     defer d.widget.close()
     defer {

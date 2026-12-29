@@ -38,14 +38,22 @@ function nightSky(image: string, font: string) {
     version: 1, name: 'Night sky', width: 360, height: 144, radius: 22,
     layers: [
       { id: 'sky', kind: 'rect', color: '#151C37', background: true },
-      { id: 'moon', kind: 'ellipse', color: '#E8B36B', x: 6200, y: 700, w: 3400, h: 8500 },
-      { id: 'portrait', kind: 'image', image, x: 5280, y: 500, w: 4650, h: 9500 },
-      { id: 'reviews', kind: 'text', binding: 'today', font, weight: 700, size: 60,
-        color: '#FFF7E6', x: 600, y: 700, w: 4550, h: 4200 },
-      { id: 'caption', kind: 'text', binding: 'cardsLabel', size: 17,
-        color: '#CDD2F2', x: 600, y: 5050, w: 4550, h: 1650 },
-      { id: 'streak', kind: 'text', binding: 'streakLabel', weight: 700, size: 17,
-        color: '#F6CB87', x: 600, y: 7300, w: 4550, h: 1700 },
+      { id: 'moon', kind: 'circle', color: '#E8B36B', x: 5950, y: 700, w: 3500, h: 8500, maxHeight: 180 },
+      { id: 'portrait', kind: 'image', image, x: 5300, y: 500, w: 4700, h: 9500, maxHeight: 180 },
+      { id: 'highMoon', kind: 'circle', color: '#E8B36B', x: 5170, y: 460, w: 4280, h: 7750, minHeight: 181 },
+      { id: 'star', kind: 'circle', color: '#FFF7E6', x: 4840, y: 1520, w: 164, h: 270, minHeight: 181 },
+      { id: 'spark', kind: 'circle', color: '#F6CB87', x: 5420, y: 950, w: 89, h: 160, minHeight: 181 },
+      { id: 'closeup', kind: 'image', image, fit: 'contain', x: 4470, y: 1000, w: 5530, h: 9000, minHeight: 181 },
+      { id: 'reviews', kind: 'text', binding: 'today', font, weight: 700, size: 80,
+        color: '#FFF7E6', x: 600, y: 700, w: 3750, h: 4200 },
+      { id: 'caption', kind: 'text', binding: 'cardsLabel', size: 20,
+        color: '#CDD2F2', x: 600, y: 5050, w: 3750, h: 1600 },
+      { id: 'streak', kind: 'text', binding: 'streakLabel', weight: 700, size: 20,
+        color: '#F6CB87', x: 600, y: 7300, w: 4250, h: 1700, maxHeight: 180 },
+      { id: 'days', kind: 'text', binding: 'streakLabel', weight: 700, size: 20,
+        color: '#F6CB87', x: 600, y: 6880, w: 3750, h: 1320, minHeight: 181 },
+      { id: 'goal', kind: 'bar', binding: 'reviewGoal', radius: 5,
+        color: '#F6CB87', x: 600, y: 8750, w: 3450, h: 305, minHeight: 181 },
     ],
   };
 }
@@ -157,10 +165,35 @@ export function designJourney(client: Client, origin: string) {
     const image = await upload('image', 'assets/portraits/roxy_happy.webp');
     const font = await upload('font', designFontPath());
     const design = nightSky(image, font);
+    // Both clients use the same test art, atlas and synthetic study values.
+    // The sample pixel budget caps a 360 × 224 pin equally at 2× and 2.625×.
+    // Keep comparisons out of production sessions and the relay's storage.
+    const port: Record<string, Buffer> = {};
+    if (process.env.ANKI_STREAK_TEST_WIDGET_PARITY === '1') {
+      equal(designFontPath(), resolve('tools/font/Roboto-Bold.asfont'));
+      equal(before.theme, 'miku');
+      equal(before.transparency, 0);
+      const target = { width: 360, height: 224 };
+      const daily = await inspect({ ...target, source: 'dailyProgress' });
+      // SHA-256 of the two published, synthetic fixture-*.png files. Compare
+      // the entire PNG from the SDK, including the transparent corner pixels.
+      const expected = {
+        daily: '298523e08f0195bbec60d4413fee84230edff8208fc9e4c05edf7d996bd6d233',
+        night: '0bb05ab53ce0b7915050eb77b726d722fbf101efc8c21effca73975def959c0f',
+      };
+      for (const [name, sample] of [['daily', daily.design], ['night', design]] as const) {
+        const { image } = await preview(target, sample);
+        equal(image.readUInt32BE(16), 636);
+        equal(image.readUInt32BE(20), 396);
+        port[name] = image;
+        equal(Bun.CryptoHasher.hash('sha256', image, 'hex'), expected[name], name + ' fixture PNG');
+        console.log('Identical fixture PNG', name, '636x396');
+      }
+    }
     const draft = await preview(size, design);
     ok(!draft.image.equals(original.image), 'Freeform design should change the preview');
     const request = await apply(draft.previewId, 'size');
-    const samples = { current: original.image, recolored: changed.image, freeform: draft.image };
+    const samples = { current: original.image, recolored: changed.image, freeform: draft.image, port };
     return { before, image, font, design, size, request, samples };
   }
 

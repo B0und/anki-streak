@@ -19,6 +19,28 @@ pub struct WidgetScene {
     radius: u64
     layers: Vec<PaintLayer> = []
     pub description: str = ""
+    controls: WidgetControls = WidgetControls {}
+}
+
+// Describe the visible layers before resolving character and color tokens.
+// A named portrait has a mood, even when it ignores the global character.
+@derive(Copy, Eq)
+struct WidgetControls {
+    character: bool = false
+    artwork: bool = false
+    mood: bool = false
+    palette: bool = false
+    background: bool = false
+}
+
+fn WidgetControls.include(mut c: WidgetControls, layer: streak.core.WidgetLayer) {
+    if layer.background { c.background = true }
+    if layer.kind == "image" {
+        if layer.image == "character" { c.character = true } else { c.artwork = true }
+        if !layer.image.starts_with("image-") { c.mood = true }
+    } else if !layer.color.starts_with("#") && layer.color != "ivory" && layer.color != "muted" {
+        c.palette = true
+    }
 }
 
 fn sample_stats() -> WidgetStats {
@@ -120,6 +142,7 @@ priv fn unavailable_scene(s: Model, b: WidgetBounds, opacity: u64) -> WidgetScen
     let scene = WidgetScene { bounds: b, width: b.width, height: b.height, radius: 20 }
     scene.add(streak.core.WidgetLayer { id: "surface", kind: "rect" }, c.shade, opacity)
     let small = b.width < 140
+    scene.controls = WidgetControls { character: !small, palette: true, background: true }
     let start = if small { 450u64 } else if b.width < 240 { 4650u64 } else { 3100u64 }
     if !small {
         scene.add(streak.core.WidgetLayer {
@@ -172,6 +195,7 @@ fn scene_for(s: Model, b: WidgetBounds, d: streak.core.WidgetDesign, display: Wi
     let scene = WidgetScene { bounds: b, width: d.width, height: d.height, radius: d.radius }
     for layer in d.layers {
         if !streak.core.layer_visible(layer, b.width, b.height) { continue }
+        scene.controls.include(layer)
         let ink = widget_ink(c, layer.color)
         if layer.kind == "week" {
             week_layers(mut scene, s, layer, a, ink)

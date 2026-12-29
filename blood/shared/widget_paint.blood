@@ -182,6 +182,11 @@ priv fn paint_image(mut frame: WidgetFrame, b: PixelBox, layer: PaintLayer, data
 priv fn paint_shape(mut frame: WidgetFrame, b: PixelBox, layer: PaintLayer, k: f32) {
     let radius = layer.item.radius.to_f32() * k
     match layer.item.kind {
+        "circle" => {
+            let d = std.num.min(b.w, b.h)
+            let square = PixelBox { x: b.x + (b.w - d) / 2, y: b.y + (b.h - d) / 2, w: d, h: d }
+            fill_box(mut frame, square, layer.ink, layer.alpha, 0.0, true)
+        }
         "bar" => {
             fill_box(mut frame, b, layer.ink, layer.alpha / 5, radius)
             let filled = b

@@ -33,6 +33,9 @@ appId: com.ankistreak.blood.e2e
 - assertVisible: "On home screen|[0-9]+ widgets"
 - assertVisible: Night sky
 - assertVisible: "[0-9]+ cards? today [0-9]+-day streak"
+- assertVisible: Widget defaults
+- assertVisible: This layout uses its own artwork[.]
+- assertNotVisible: Flip preview mood
 - assertNotVisible: "Some artwork or fonts are missing.*"
 - waitForAnimationToEnd
 - takeScreenshot: blood-design-pixels-preview

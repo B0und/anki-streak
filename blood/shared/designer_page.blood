@@ -3,10 +3,16 @@ namespace streak
 struct WidgetVisual {
     image: ui.ImageId
     description: str
+    controls: WidgetControls = WidgetControls {}
     missing: bool = false
     empty: bool = false
     review: u64 = 0
     bounds: Option<WidgetBounds> = .None
+}
+
+fn preview_controls(s: Model) -> WidgetControls {
+    if !s.designer.visuals.is_empty() { return s.designer.visuals[0].controls }
+    WidgetControls { character: true, mood: true, background: true }
 }
 
 fn preview_source(s: Model, b: WidgetBounds) -> str {
@@ -141,9 +147,11 @@ fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, side: boo
         v.on_click(.Go(.Layouts))
         v.describe(0, layout)
         v.describe_click_label(layout)
-        let happy = if s.activity is .Some(a) { a.today > 0 } else { false }
-        let face = if happy != s.flip { Icon.Smile } else { Icon.Frown }
-        icon_button(mut v, p, "flip", tr(s, "Flip preview mood", "Сменить настроение"), face, .Flip, true, 48.0)
+        if preview_controls(s).mood || s.flip {
+            let happy = if s.activity is .Some(a) { a.today > 0 } else { trial }
+            let face = if happy != s.flip { Icon.Smile } else { Icon.Frown }
+            icon_button(mut v, p, "flip", tr(s, "Flip preview mood", "Сменить настроение"), face, .Flip, true, 48.0)
+        }
     }
     if trial { return scope_controls(mut v, s, p, b, width) }
     if s.flip {
@@ -172,10 +180,25 @@ fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, side: boo
 priv fn appearance_controls(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     let box = panel(mut v, p, 16.0, 8.0)
     v.col("appearance", box) { mut v =>
-        heading(mut v, "title", tr(s, "All widgets", "Все виджеты"), p)
+        let controls = preview_controls(s)
+        heading(mut v, "title", tr(s, "Widget defaults", "Общие настройки"), p)
         character_row(mut v, s, p)
+        if !controls.character || controls.artwork {
+            let hint = if controls.character {
+                tr(s, "Extra artwork stays the same.", "Дополнительные рисунки не изменятся.")
+            } else if controls.palette {
+                tr(s, "Only the colors change in this layout.", "В этом макете меняются только цвета.")
+            } else if controls.artwork {
+                tr(s, "This layout uses its own artwork.", "У этого макета свой рисунок.")
+            } else { tr(s, "This layout uses no character.", "В этом макете нет персонажа.") }
+            label(mut v, "character-scope", hint, p.muted, 14.0)
+        }
         widget_rule(mut v, p, "rule")
         alpha_control(mut v, s, p, width - 32.0)
+        if !controls.background {
+            label(mut v, "alpha-scope", tr(s, "This layout sets its own transparency.",
+                "У этого макета своя прозрачность."), p.muted, 14.0)
+        }
     }
     if !(s.platform is .Linux) { return }
     v.col("desktop", box) { mut v =>

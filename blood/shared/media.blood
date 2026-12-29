@@ -14,7 +14,7 @@ pub fn upload_key(kind: str, asset: str) -> str {
     }
 }
 
-@derive(std.Json)
+@derive(std.Json, Eq)
 pub struct CustomCharacter {
     id: str
     name: str

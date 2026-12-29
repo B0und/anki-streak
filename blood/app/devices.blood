@@ -1,0 +1,159 @@
+/// The native socket never blocks the event loop. Only the foreground
+/// window owns a listener. One frame and one unsent action can be pending.
+namespace streak.app
+
+extern service Link {
+    fn open() -> u64 = "streak_link_open"
+    fn url(handle: u64, mut out: [u8]) -> u64 = "streak_link_url"
+    fn qr(url: [u8], mut out: [u8]) -> u64 = "streak_link_qr"
+    fn step(handle: u64) -> i32 = "streak_link_step"
+    fn code(handle: u64, mut out: [u8]) -> u64 = "streak_link_code"
+    fn size(handle: u64) -> u64 = "streak_link_size"
+    fn read(handle: u64, mut out: [u8]) -> bool = "streak_link_read"
+    fn send(handle: u64, frame: [u8]) -> bool = "streak_link_send"
+    fn close(handle: u64) = "streak_link_close"
+}
+
+struct DevicePort {
+    id: u64 = 0
+    handle: u64 = 0
+    sending: bool = false
+    queued: Option<streak.Request> = .None
+    packet: Vec<u8> = []
+    qr: ui.ImageId = ui.ImageId.none()
+}
+
+fn DevicePort.close(mut port: DevicePort) needs { Link } {
+    if port.handle != 0 { Link.close(port.handle) }
+    port = DevicePort {}
+}
+
+priv fn file_type(path: str) -> std.sys.FileKind needs { std.sys.Fs } {
+    let .Ok(info) = try std.sys.Fs.lstat(path) else { return .Other }
+    info.kind
+}
+
+fn DevicePort.commit(mut port: DevicePort, root: str, body: str) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Random }
+{
+    let frame = std.mem.replace(mut port.packet, [])
+    let .Ok(commit) = try std.json.decode<streak.DeviceCommit>(body) else { return false }
+    if port.id == 0 || port.id != commit.id { return false }
+    // This synchronous operation runs on the sole owner of both the
+    // connection and desktop-blood.json, like an acknowledged Agent save.
+    let .Some(files) = streak.receive_device_frame(root, commit.manifest, frame.view_of(),
+        |path: str| -> std.sys.FileKind { file_type(path) }, || -> bool { true }) else { return false }
+    if write(std.path.join(root, "desktop-blood.json"), commit.settings, true) { return true }
+    streak.DeviceFiles.rollback(move files)
+    false
+}
+
+fn DevicePort.send(mut port: DevicePort, root: str, req: streak.Request) -> bool needs { Link, std.sys.Fs } {
+    if port.sending {
+        if port.queued.is_some() { return false }
+        port.queued = .Some(req.clone())
+        return true
+    }
+    if req.op == "deviceFiles" {
+        let .Some(frame) = streak.device_frame(root, req.body, |path: str| -> std.sys.FileKind { file_type(path) })
+            else { return false }
+        port.sending = Link.send(port.handle, frame.view_of())
+    } else if req.op == "deviceSend" && req.body.len() <= streak.DEVICE_CONTROL_BYTES {
+        port.sending = Link.send(port.handle, std.bytes.of_str(req.body).view_of())
+    }
+    port.sending
+}
+
+fn Desktop.device_event(mut d: Desktop, op: str, body: str = "") needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let id = d.device.id
+    d.send(Event { event: "device", id, op: op.clone(), body: body.clone() })
+}
+
+fn Desktop.release_qr(mut d: Desktop) needs { ui.WindowHost } {
+    if !d.device.qr.is_none() && d.main.window.is_open() { d.main.window.release_image(d.device.qr) }
+    d.device.qr = ui.ImageId.none()
+    streak.set_device_qr(mut d.model, ui.ImageId.none(), 0.0)
+}
+
+// Four white modules on each side, eight device pixels per module at 2x.
+fn Desktop.show_qr(mut d: Desktop, url: str) needs { Link, ui.WindowHost } {
+    let matrix = [0u8; 4096]
+    let n = Link.qr(std.bytes.of_str(url).view_of(), mut matrix[0..4096])
+    if n == 0 || n > 64 { return }
+    let side = (n + 8) * 8
+    let rgba = Vec.filled(side * side * 4, 255u8)
+    for y in 0..n {
+        for x in 0..n {
+            if matrix[y * n + x] == 0 { continue }
+            for j in 0..8u64 {
+                let start = (((y + 4) * 8 + j) * side + (x + 4) * 8) * 4
+                for i in 0..8u64 {
+                    let pos = start + i * 4
+                    rgba[pos] = 0
+                    rgba[pos + 1] = 0
+                    rgba[pos + 2] = 0
+                }
+            }
+        }
+    }
+    d.device.qr = d.main.window.replace_image(d.device.qr, rgba.view_of(), side, side)
+    streak.set_device_qr(mut d.model, d.device.qr, side.to_f32() / 2.0)
+    d.main.scene.invalidate()
+}
+
+fn Desktop.device_request(mut d: Desktop, req: streak.Request)
+    needs { Link, std.sys.Clock, std.sys.Env, std.sys.Fs, ui.WindowHost }
+{
+    if req.op == "deviceOpen" {
+        d.release_qr()
+        d.device.close()
+        d.device.id = req.id
+        d.device.handle = Link.open()
+        if d.device.handle == 0 { return d.device_event("noLan") }
+        let bytes = [0u8; 128]
+        let n = Link.url(d.device.handle, mut bytes[0..128])
+        let url = std.text.from_utf8_slice(bytes[0..n]) ?? ""
+        if url.is_empty() { return d.device_event("noLan") }
+        d.device_event("invite", url)
+        d.show_qr(url)
+        return
+    }
+    if d.device.id != req.id { return }
+    if req.op == "deviceStop" {
+        d.release_qr()
+        d.device.close()
+    } else if req.op == "deviceDrop" { d.device.packet = [] }
+    else if !d.device.send(d.config, req) {
+        d.device_event(if req.op == "deviceFiles" { "media" } else { "lost" })
+    }
+}
+
+fn Desktop.device_poll(mut d: Desktop) needs { Link, std.sys.Clock, std.sys.Env, std.sys.Fs, ui.WindowHost } {
+    let handle = d.device.handle
+    match Link.step(handle) {
+        0 => {}
+        1 => {
+            d.release_qr()
+            let digits = [0u8; 6]
+            if Link.code(handle, mut digits[0..6]) != 6 { return d.device_event("lost") }
+            d.device_event("check", std.text.from_utf8_slice(digits[0..6]) ?? "")
+        }
+        2 => {
+            let n = Link.size(handle)
+            if n == 0 || n > streak.DEVICE_PACKET_BYTES + 1 || !d.device.packet.is_empty() { return d.device_event("lost") }
+            let frame = Vec.filled(n, 0u8)
+            if !Link.read(handle, mut frame[0..n]) { return d.device_event("lost") }
+            if frame[0] == 0 {
+                d.device.packet = move frame
+                d.device_event("data")
+            } else if n <= streak.DEVICE_CONTROL_BYTES {
+                d.device_event("frame", std.text.from_utf8(frame) ?? "")
+            } else { d.device_event("lost") }
+        }
+        3 => {
+            d.device.sending = false
+            if std.mem.replace(mut d.device.queued, .None) is .Some(next) { d.device_request(next) }
+        }
+        _ => d.device_event("lost")
+    }
+}

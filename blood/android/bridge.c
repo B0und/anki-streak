@@ -11,7 +11,7 @@ extern jobject blood_android_open_context(void);
 extern int32_t blood_android_register_view(uint64_t);
 
 static JavaVM *vm;
-static jmethodID current, exchange, preview;
+static jmethodID current, exchange, preview, device_current;
 static jmethodID post, icons, asset, snapshot_asset, execute, facts, clock_id;
 static jmethodID pixels;
 
@@ -60,6 +60,11 @@ static uint64_t result(JNIEnv *env, jobject data) {
 bool streak_current(uint64_t self, uint64_t epoch) {
     JNIEnv *env = current_env();
     return (*env)->CallBooleanMethod(env, (jobject)(uintptr_t)self, current, (jlong)epoch);
+}
+
+bool streak_device_current(uint64_t self, uint64_t epoch) {
+    JNIEnv *env = current_env();
+    return (*env)->CallBooleanMethod(env, (jobject)(uintptr_t)self, device_current, (jlong)epoch);
 }
 
 uint64_t streak_exchange(uint64_t self, uint64_t epoch, int64_t deadline, const uint8_t *path, uint64_t len, uint64_t data) {
@@ -162,7 +167,9 @@ int32_t streak_register(uint64_t java_vm) {
     jclass host = (*env)->FindClass(env, "com/ankistreak/blood/Platform");
     jclass bitmap = (*env)->FindClass(env, "com/ankistreak/blood/Snapshot");
     jclass media = (*env)->FindClass(env, "com/ankistreak/blood/Media");
-    if (!activity || !host || !bitmap || !media) return JNI_ERR;
+    jclass device = (*env)->FindClass(env, "com/ankistreak/blood/DeviceSync");
+    if (!activity || !host || !bitmap || !media || !device) return JNI_ERR;
+    device_current = (*env)->GetMethodID(env, device, "current", "(J)Z");
     current = (*env)->GetMethodID(env, media, "current", "(J)Z");
     exchange = (*env)->GetMethodID(env, media, "exchange", "(JJ[B[B)[B");
     preview = (*env)->GetMethodID(env, media, "preview", "([BII)[B");

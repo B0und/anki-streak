@@ -1,0 +1,31 @@
+namespace streak.android
+
+extern service Android {
+    fn register(vm: u64) -> i32 = "link_register"
+    fn length(data: u64) -> u64 = "streak_length"
+    fn copy(data: u64, mut out: [u8]) = "streak_copy"
+    fn bytes(data: [u8]) -> u64 = "streak_bytes"
+}
+
+@export("JNI_OnLoad")
+pub fn load(vm: u64, _reserved: u64) -> i32 needs { Android } {
+    Android.register(vm)
+}
+
+@export("Java_com_ankistreak_blood_Journey_newModel")
+pub fn new_model(_env: u64, _clazz: u64) -> u64 {
+    let model = streak.create(.Android)
+    model.prefs.profile = "phone-only"
+    model.prefs.left = 47
+    model.prefs.notifications = "on"
+    std.hot.box_new<streak.Model>(move model)
+}
+
+@export("Java_com_ankistreak_blood_Journey_step")
+pub fn step(_env: u64, _clazz: u64, handle: u64, action: u64, value: u64) -> u64 {
+    let .Some(s) = std.hot.try_box_take<streak.Model>(handle) else { return 0 }
+    defer { std.hot.box_put<streak.Model>(handle, move s) }
+    provide { Android } {
+        java_output(streak.phone_step(mut s, java_text(action), java_text(value)))
+    }
+}

@@ -34,7 +34,7 @@ fn display_frame(mut v: ui.View<Msg>, s: Model, b: WidgetBounds, source: str, in
 }
 
 fn preview_stage(mut v: ui.View<Msg>, s: Model, p: Colors, b: WidgetBounds, source: str, width: f32, height: f32) {
-    let style = surface(mut v, if transparency(s) > 40 { 0x343b42 } else { p.background }, 12.0)
+    let style = surface(mut v, if transparency(s) > 0 { 0x343b42 } else { p.background }, 12.0)
     v.col("stage", ui.Box { style, h: .Fixed(height), align: .Center, justify: .Center }) { mut v =>
         display_frame(mut v, s, b, source, 0, width, height)
     }

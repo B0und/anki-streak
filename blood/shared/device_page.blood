@@ -1,0 +1,406 @@
+namespace streak
+
+fn device_status(s: Model) -> str {
+    match s.device.phase {
+        .Off => tr(s, "Phone and computer", "Телефон и компьютер")
+        .Opening => tr(s, "Connecting…", "Подключаемся…")
+        .Invite => tr(s, "Scan with your phone", "Отсканируйте телефоном")
+        .Check => tr(s, "Compare codes", "Сверьте коды")
+        .Waiting => tr(s, "Waiting for confirmation", "Ждём подтверждения")
+        .Ready => if s.platform is .Android { tr(s, "Computer connected", "Компьютер подключён") }
+            else { tr(s, "Phone connected", "Телефон подключён") }
+        .Offered => tr(s, "Waiting for approval", "Ждём решения")
+        .Review => tr(s, "Review changes", "Проверьте изменения")
+        .Receiving => tr(s, "Receiving setup…", "Получаем настройки…")
+        .Saving => tr(s, "Saving changes…", "Сохраняем изменения…")
+        .Sending => tr(s, "Sending setup…", "Отправляем настройки…")
+    }
+}
+
+fn device_note(s: Model) -> str {
+    if (s.device.note is .Sent || s.device.note is .Received) && !s.device.last.is_empty() && setup_text(s) != s.device.last {
+        return tr(s, "New edits are ready to send.", "Есть новые изменения для отправки.")
+    }
+    match s.device.note {
+        .None => ""
+        .Ended => tr(s, "Disconnected. Pair again to sync.", "Связь прервана. Подключитесь заново.")
+        .NoLan => tr(s, "No local connection. Join the same Wi-Fi and try again.",
+            "Нет локального подключения. Подключитесь к общей сети Wi-Fi и повторите попытку.")
+        .BadLink => tr(s, "This isn’t a pairing link. Scan the QR code on your computer.",
+            "Ссылка не подходит. Отсканируйте QR-код на компьютере.")
+        .Camera => tr(s, "Scanner unavailable. Use your camera or paste the pairing link.",
+            "Сканер недоступен. Используйте камеру или вставьте ссылку.")
+        .Permission => tr(s, "Allow local network access in Android settings, then connect again.",
+            "Разрешите доступ к локальной сети в настройках Android и подключитесь снова.")
+        .Lost => tr(s, "Connection lost. Check Wi-Fi and pair again with a new code.",
+            "Связь потеряна. Проверьте Wi-Fi и подключитесь заново по новому коду.")
+        .Expired => tr(s, "Session expired. Pair again to continue.", "Время сеанса истекло. Подключитесь заново.")
+        .Busy => tr(s, "Agent is still saving. Try again in a moment.", "Агент сохраняет изменения. Попробуйте ещё раз чуть позже.")
+        .Unsupported => tr(s, "Incompatible setup. Update both apps and try again.",
+            "Несовместимые настройки. Обновите оба приложения и повторите попытку.")
+        .Conflict => tr(s, "Both devices tried to send. Pick one to send from and try again.",
+            "Оба устройства начали отправку. Повторите отправку только с одного из них.")
+        .Library => tr(s, "The theme libraries conflict or exceed the limit. Try sending only the active theme.",
+            "Темы несовместимы или превышен лимит. Попробуйте отправить только текущую тему.")
+        .Changed => if s.device.phase is .Review {
+            tr(s, "This device has new edits. Check them before applying.", "Здесь есть новые правки. Сверьте их перед заменой.")
+        } else { tr(s, "Settings changed during sync. Send the latest version again.",
+            "Настройки изменились во время передачи. Отправьте новую версию ещё раз.") }
+        .Declined => tr(s, "The other device kept its settings.", "На другом устройстве сохранили свои настройки.")
+        .Kept => tr(s, "You kept your settings.", "Ваши настройки сохранены.")
+        .SaveFailed => if s.platform is .Android {
+            tr(s, "Couldn’t save here. Check free space and the images, then send again from your computer.",
+                "Не удалось сохранить настройки. Проверьте свободное место и изображения, затем отправьте ещё раз с компьютера.")
+        } else {
+            tr(s, "Couldn’t save here. Check free space and the images, then send again from your phone.",
+                "Не удалось сохранить настройки. Проверьте свободное место и изображения, затем отправьте ещё раз с телефона.")
+        }
+        .RemoteSaveFailed => if s.platform is .Android {
+            tr(s, "Your computer couldn’t save. Check free space there, then send again.",
+                "Компьютер не сохранил настройки. Проверьте свободное место на нём и повторите отправку.")
+        } else {
+            tr(s, "Your phone couldn’t save. Check free space there, then send again.",
+                "Телефон не сохранил настройки. Проверьте свободное место на нём и повторите отправку.")
+        }
+        .Sent => if s.platform is .Android { tr(s, "Saved on your computer.", "Сохранено на компьютере.") }
+            else { tr(s, "Saved on your phone.", "Сохранено на телефоне.") }
+        .Received => tr(s, "Settings saved on this device.", "Настройки сохранены на этом устройстве.")
+        .TooLarge => tr(s, "A transfer can include up to 32 themes and 16 MiB. Try sending only the active theme.",
+            "За раз можно передать до 32 тем и 16 МиБ данных. Попробуйте отправить только текущую тему.")
+        .MediaFailed => tr(s, "A portrait is missing or damaged. Check both images and pair again.",
+            "Портрет отсутствует или повреждён. Проверьте оба изображения и подключитесь заново.")
+    }
+}
+
+fn device_bar(mut v: ui.View<Msg>, s: Model, p: Colors, pad: f32) {
+    v.row("devices", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(pad, 6.0) }) { mut v =>
+        let stop = tr(s, "Disconnect", "Отключить")
+        let width = v.measure_text(stop, typeface(14.0, true)) + 24.0
+        let title = device_status(s)
+        if v.measure_text(title, typeface(14.0, true)) > v.width() - 2.0 * pad - width - 18.0 {
+            title = if s.device.phase is .Review { tr(s, "Review", "Проверить") } else { page_title(s, .Devices) }
+        }
+        button(mut v, p, "view", title, .Go(.Devices), true, .Fill, 14.0)
+        button(mut v, p, "stop", stop, .Device(.Stop), false, .Fixed(width), 14.0)
+    }
+}
+
+fn summary_layout(mut v: ui.View<Msg>, p: Colors, key: str, title: str, value: str) {
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        label(mut v, "size", title, p.muted, 14.0)
+        label(mut v, "layout", value, p.text, 15.0, true)
+    }
+}
+
+fn device_summary(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let c = selected_character(s)
+    let box = panel(mut v, p)
+    v.col("setup", box) { mut v =>
+        let edge = if width >= 380.0 { 68.0f32 } else { 52.0f32 }
+        let bg = surface(mut v, p.subtle, 12.0)
+        v.row("theme", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            for i in 0..2u64 {
+                v.col_ix(i, ui.Box { style: bg, align: .Center, justify: .End, w: .Fixed(edge), h: .Fixed(edge) }) { mut v =>
+                    portrait(mut v, s, c, i == 1, edge, edge - 4.0)
+                }
+            }
+            v.col("active", ui.Box { gap: 4.0, pad: ui.Insets { left: 6.0 } }) { mut v =>
+                heading(mut v, "name", c.name, p)
+                label(mut v, "moods", tr(s, "Waiting and happy", "Ожидание и радость"), p.muted, 14.0)
+            }
+        }
+        let line = surface(mut v, p.line)
+        v.rect("rule", ui.Box { style: line, h: .Fixed(1.0) })
+        v.row("layouts", ui.Box { gap: 12.0 }) { mut v =>
+            summary_layout(mut v, p, "compact", tr(s, "Compact", "Компактный"), setup_layout(s, s.prefs.compactLayout))
+            summary_layout(mut v, p, "tall", tr(s, "Tall", "Высокий"), setup_layout(s, s.prefs.tallLayout))
+        }
+        label(mut v, "settings", tr(s, "Includes appearance, transparency, goals and celebrations.",
+            "Также передаются оформление, прозрачность, цели и награды."), p.text)
+        let n = outgoing_setup(s).custom.len()
+        if n > 0 {
+            let themes = if n == 1 { "1 custom theme" } else { "$n custom themes" }
+            let ru = ru_form(n.to_i64(), "своя тема", "свои темы", "своих тем")
+            let images = n * 2
+            let poses = ru_form(images.to_i64(), "изображение", "изображения", "изображений")
+            label(mut v, "library", tr(s, "$themes · $images images", "$n $ru · $images $poses"), p.muted, 14.0)
+        }
+    }
+}
+
+fn device_privacy(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    v.row("privacy", ui.Box { gap: 16.0, pad: ui.Insets.xy(16.0, 4.0) }) { mut v =>
+        icon(mut v, "lock", .Lock, p.muted, 18.0)
+        let note = if s.device.phase is .Ready {
+            tr(s, "Keep both apps open. Disconnecting or 15 minutes of inactivity ends this pairing.",
+                "Не закрывайте приложения. Сеанс завершится при отключении или через 15 минут бездействия.")
+        } else {
+            tr(s, "Direct, encrypted transfer. Images stay on your devices. Study history, decks and accounts stay here.",
+                "Шифрованная связь напрямую. Изображения остаются на ваших устройствах. История занятий, колоды и аккаунты не передаются.")
+        }
+        label(mut v, "local", note, p.muted, 14.0)
+    }
+}
+
+fn device_start(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    let phone = s.platform is .Android
+    let join = phone && !s.device.url.is_empty()
+    let title = if join { tr(s, "Connect to this computer?", "Подключиться к компьютеру?") }
+        else if phone { tr(s, "Pair with your computer", "Связать с компьютером") }
+        else { tr(s, "Pair with your phone", "Связать с телефоном") }
+    v.row("title", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        icon(mut v, "devices", .Devices, p.accent)
+        heading(mut v, "heading", title, p, 20.0)
+    }
+    if join {
+        let endpoint = s.device.url.split("/")
+        if endpoint.len() == 7 {
+            label(mut v, "address", "${endpoint[4]}:${endpoint[5]}", p.accent, 20.0, true)
+        }
+        label(mut v, "safety", tr(s, "Use only a code from your own computer. Compare the numbers on both screens before pairing.",
+            "Используйте код только со своего компьютера. Сначала сверьте цифры на обоих экранах."), p.text)
+        button(mut v, p, "join", tr(s, "Connect", "Подключиться"), .Device(.Join), true)
+        button(mut v, p, "cancel", tr(s, "Cancel", "Отмена"), .Device(.Stop))
+    } else if phone {
+        label(mut v, "hint", tr(s, "Use the same Wi-Fi. On your computer, open Settings and choose Device sync to show a QR code.",
+            "Подключитесь к одной сети Wi-Fi. На компьютере откройте «Синхронизацию» в настройках и покажите QR-код."), p.text)
+        button(mut v, p, "scan", tr(s, "Scan QR code", "Сканировать QR-код"), .Device(.Scan), true)
+        button(mut v, p, "paste", tr(s, "Paste pairing link", "Вставить ссылку"), .Device(.Paste))
+    } else {
+        label(mut v, "hint", tr(s, "Connect both devices to the same Wi-Fi. On your phone, open Settings and choose Device sync.",
+            "Подключите оба устройства к одной сети Wi-Fi. На телефоне откройте «Синхронизацию» в настройках."), p.text)
+        button(mut v, p, "start", tr(s, "Show QR code", "Показать QR-код"), .Device(.Start), true)
+    }
+}
+
+fn pairing_steps(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    if s.device.copied || s.device.qr.is_none() {
+        let title = if s.device.copied { tr(s, "Pairing link copied", "Ссылка скопирована") }
+            else { tr(s, "Pair with a link", "Подключение по ссылке") }
+        heading(mut v, "copy-link", title, p, 20.0)
+        v.describe_live_polite()
+        label(mut v, "hint", tr(s, "On your phone, open Device sync and tap Paste pairing link.",
+            "На телефоне откройте «Синхронизацию» и нажмите «Вставить ссылку»."), p.text)
+    } else {
+        heading(mut v, "scan", tr(s, "Scan with Anki Streak", "Сканируйте в Anki Streak"), p, 20.0)
+        label(mut v, "hint", tr(s, "On your phone, open Settings, choose Device sync and tap Scan QR code.",
+            "На телефоне откройте «Синхронизацию» в настройках и нажмите «Сканировать QR-код»."), p.text)
+    }
+    let minutes = std.num.clamp<i64>((s.device.activity + 359_999 - s.clock.at) / 60_000, 1, 5)
+    label(mut v, "expires", tr(s, "One use · expires in $minutes min", "Одно подключение · осталось $minutes мин"), p.muted, 14.0)
+    button(mut v, p, "copy", tr(s, "Copy pairing link", "Скопировать ссылку"), .Device(.Copy))
+}
+
+fn pairing_qr(mut v: ui.View<Msg>, s: Model) {
+    let side = s.device.qr_side
+    v.image("qr", ui.Size { w: side, h: side }, s.device.qr)
+    v.describe_image(tr(s, "One-time pairing QR code", "Одноразовый QR-код для подключения"))
+}
+
+fn device_invite(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    if !s.device.qr.is_none() && width >= 575.0 {
+        v.row("invite", ui.Box { align: .Center, gap: 24.0 }) { mut v =>
+            pairing_qr(mut v, s)
+            v.col("steps", ui.Box { gap: 12.0 }) { mut v => pairing_steps(mut v, s, p) }
+        }
+    } else {
+        if !s.device.qr.is_none() {
+            v.row("scan", ui.Box { justify: .Center }) { mut v => pairing_qr(mut v, s) }
+        }
+        pairing_steps(mut v, s, p)
+    }
+}
+
+fn device_check(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    let code = s.device.code
+    heading(mut v, "check", tr(s, "Do the codes match?", "Коды совпадают?"), p, 20.0)
+    let bg = surface(mut v, p.subtle, 12.0)
+    v.row("code", ui.Box { style: bg, h: .Fixed(88.0), align: .Center, justify: .Center }) { mut v =>
+        label(mut v, "digits", "${code[0..3]} ${code[3..6]}", p.accent, 40.0, true, .Center, .Hug)
+    }
+    if s.device.phase is .Check {
+        label(mut v, "safety", tr(s, "Check all six digits on both screens. Pairing alone sends no settings or images.",
+            "Сверьте все шесть цифр на обоих экранах. Само подключение не передаёт настройки или изображения."), p.text)
+        button(mut v, p, "match-${s.device.id}", tr(s, "Codes match", "Коды совпадают"), .Device(.Confirm(s.device.id)), true)
+    } else {
+        label(mut v, "waiting", tr(s, "Confirm on the other device to finish pairing.", "Подтвердите подключение на другом устройстве."), p.text)
+        v.describe_live_polite()
+    }
+}
+
+fn setup_name(setup: DeviceSetup) -> str {
+    for item in setup.custom { if item.id == setup.character { return item.name.clone() } }
+    CHARACTERS[character_index(setup.character)].name.clone()
+}
+
+fn setup_layout(s: Model, key: str) -> str {
+    for i in 0..LAYOUTS.len() { if LAYOUTS[i] == key { return layout_name(s, i) } }
+    ""
+}
+
+fn setup_goals(s: Model, a: DeviceSetup) -> str {
+    tr(s, "Reviews ${a.reviewTarget} · New ${a.newTarget} · Days ${a.streakTarget}",
+        "Повторы ${a.reviewTarget} · Новые ${a.newTarget} · Дни ${a.streakTarget}")
+}
+
+fn setup_reward(s: Model, a: DeviceSetup) -> str {
+    let motion = if a.animate == "on" { tr(s, "animation on", "с анимацией") } else { tr(s, "animation off", "без анимации") }
+    for i in 0..MILESTONES.len() {
+        if a.milestone == MILESTONES[i] { return "${milestone_name(s, i)} · $motion" }
+    }
+    ""
+}
+
+struct Comparison { before: str, after: str }
+
+fn change_values(mut v: ui.View<Msg>, p: Colors, values: Comparison) {
+    label(mut v, "before", values.before, p.muted, 14.0)
+    icon(mut v, "to", .Next, p.muted, 15.0)
+    label(mut v, "after", values.after, p.accent, 15.0, true)
+}
+
+fn change_row(mut v: ui.View<Msg>, p: Colors, key: str, name: str, values: Comparison, wide: bool) {
+    if values.before == values.after { return }
+    if wide {
+        v.row(key, ui.Box { gap: 12.0, align: .Center, min_h: 28.0 }) { mut v =>
+            label(mut v, "setting", name, p.text, 15.0, true, .Left, .Fixed(144.0))
+            change_values(mut v, p, values)
+        }
+    } else {
+        v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+            label(mut v, "setting", name, p.text, 14.0, true)
+            v.row("values", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                change_values(mut v, p, values)
+            }
+        }
+    }
+}
+
+fn device_review(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let a = device_setup(s.prefs)
+    let .Some(b) = parse_device_setup(s.device.manifest) else { return }
+    let wide = width >= 575.0
+    let title = if s.platform is .Android { tr(s, "From your computer", "С компьютера") }
+        else { tr(s, "From your phone", "С телефона") }
+    heading(mut v, "review", title, p, 20.0)
+    v.describe_live_polite()
+    let adding = 0u64
+    for theme in b.custom { if !a.custom.contains(theme) { adding += 1 } }
+    if !b.custom.is_empty() {
+        let images = b.custom.len() * 2
+        let kb = (device_bytes(b, s.device.manifest.len()) + 999) / 1000
+        let library = tr(s, "New themes · $adding     Images · $images     $kb KB", "Новых тем · $adding     Изображений · $images     $kb КБ")
+        label(mut v, "files", library, p.muted, 14.0)
+        label(mut v, "details", tr(s, "Both poses transfer after you approve. Your own themes stay in the library.",
+            "Оба портрета загрузятся после подтверждения. Ваши темы останутся в библиотеке."), p.text, 14.0)
+    }
+    if a == b {
+        label(mut v, "same", tr(s, "Your settings already match.", "Настройки уже совпадают."), p.text)
+    }
+    let line = surface(mut v, p.line)
+    v.rect("rule", ui.Box { style: line, h: .Fixed(1.0) })
+    if a.character != b.character {
+        let current = setup_name(a)
+        let next = setup_name(b)
+        let value = if current == next { tr(s, "$next (different theme)", "$next (другая тема)") } else { next.clone() }
+        change_row(mut v, p, "theme", tr(s, "Character", "Персонаж"), Comparison { before: current, after: value }, wide)
+    }
+    change_row(mut v, p, "compact", tr(s, "Compact", "Компактный"),
+        Comparison { before: setup_layout(s, a.compactLayout), after: setup_layout(s, b.compactLayout) }, wide)
+    change_row(mut v, p, "tall", tr(s, "Tall", "Высокий"),
+        Comparison { before: setup_layout(s, a.tallLayout), after: setup_layout(s, b.tallLayout) }, wide)
+    change_row(mut v, p, "alpha", tr(s, "Transparency", "Прозрачность"),
+        Comparison { before: "${a.transparency}%", after: "${b.transparency}%" }, wide)
+    change_row(mut v, p, "color", tr(s, "Appearance", "Оформление"),
+        Comparison { before: appearance_name(s, a.appearance), after: appearance_name(s, b.appearance) }, wide)
+    if a.reviewTarget != b.reviewTarget || a.newTarget != b.newTarget || a.streakTarget != b.streakTarget || a.milestone != b.milestone || a.animate != b.animate {
+        if !s.device.keep_goals {
+            change_row(mut v, p, "goals", tr(s, "Study goals", "Цели занятий"),
+                Comparison { before: setup_goals(s, a), after: setup_goals(s, b) }, wide)
+            change_row(mut v, p, "reward", tr(s, "Celebrations", "Награды"),
+                Comparison { before: setup_reward(s, a), after: setup_reward(s, b) }, wide)
+        }
+        toggle(mut v, p, "keep", tr(s, "Keep my goals and celebrations", "Оставить мои цели и награды"), s.device.keep_goals, .Device(.KeepGoals))
+    }
+    let id = s.device.review
+    let apply = tr(s, "Apply changes", "Применить изменения")
+    let keep = tr(s, "Keep mine", "Оставить свои")
+    if wide {
+        v.row("choice", ui.Box { gap: 12.0 }) { mut v =>
+            button(mut v, p, "approve-$id", apply, .Device(.Apply(id)), true)
+            button(mut v, p, "decline-$id", keep, .Device(.Decline(id)))
+        }
+    } else {
+        button(mut v, p, "approve-$id", apply, .Device(.Apply(id)), true)
+        button(mut v, p, "decline-$id", keep, .Device(.Decline(id)))
+    }
+}
+
+fn device_connected(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    v.row("status", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+        icon(mut v, "icon", if s.device.phase is .Ready { .Check } else { .Refresh }, p.accent)
+        heading(mut v, "title", device_status(s), p, 20.0)
+        v.describe_live_polite()
+    }
+    if s.device.phase is .Ready {
+        let fresh = s.device.note is .Received && setup_text(s) == s.device.last
+        if fresh {
+            button(mut v, p, "widget", tr(s, "View widget", "Посмотреть виджет"), .Go(.Widget), true)
+        } else if !(s.device.note is .SaveFailed || s.device.note is .RemoteSaveFailed) {
+            label(mut v, "how", tr(s, "Send from either device. Review the changes on the receiving device before you save.",
+                "Отправьте настройки с любого устройства. На втором вы сможете проверить изменения перед сохранением."), p.text)
+        }
+        let active = if builtin(s.prefs.character) { 0u64 } else { 1u64 }
+        if s.prefs.custom.len() > active {
+            toggle(mut v, p, "others", tr(s, "Include other custom themes", "Включить остальные свои темы"),
+                s.device.other_themes, .Device(.OtherThemes))
+        }
+        let title = if s.platform is .Android { tr(s, "Send to computer", "Отправить на компьютер") }
+            else { tr(s, "Send to phone", "Отправить на телефон") }
+        button(mut v, p, "send", title, .Device(.Send), !fresh && !(s.device.note is .SaveFailed))
+    } else if s.device.phase is .Offered {
+        label(mut v, "hint", tr(s, "Review the changes on your other device. No images have been sent yet.",
+            "Проверьте изменения на другом устройстве. Изображения ещё не отправлены."), p.text)
+    }
+}
+
+fn device_panel(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let phase = s.device.phase
+    let box = panel(mut v, p, 16.0, 14.0)
+    let note = device_note(s)
+    v.col("device", box) { mut v =>
+        if !note.is_empty() {
+            label(mut v, "notice", note, p.accent, 15.0, true)
+            v.describe_live_polite()
+        }
+        match phase {
+            .Off => device_start(mut v, s, p)
+            .Invite => device_invite(mut v, s, p, width)
+            .Check | .Waiting => device_check(mut v, s, p)
+            .Review => device_review(mut v, s, p, width)
+            _ => device_connected(mut v, s, p)
+        }
+        if !(phase is .Off) {
+            let stop = if phase is .Opening || phase is .Invite { tr(s, "Cancel", "Отмена") } else { tr(s, "Disconnect", "Отключить") }
+            button(mut v, p, "stop", stop, .Device(.Stop))
+        }
+    }
+}
+
+fn device_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let phase = s.device.phase
+    let summary = phase is .Ready || (phase is .Off && s.device.url.is_empty())
+    if summary && width >= 700.0 {
+        let half = (width - 12.0) / 2.0
+        v.row("columns", ui.Box { gap: 12.0 }) { mut v =>
+            device_panel(mut v, s, p, half)
+            device_summary(mut v, s, p, half)
+        }
+    } else {
+        device_panel(mut v, s, p, width)
+        if summary { device_summary(mut v, s, p, width) }
+    }
+    if !(phase is .Saving || phase is .Receiving || phase is .Sending) {
+        device_privacy(mut v, s, p)
+    }
+}

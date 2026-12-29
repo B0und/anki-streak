@@ -13,7 +13,7 @@ fn page_icon(page: Page) -> Icon {
 }
 
 fn current_tab(s: Model, desktop: bool) -> Page {
-    if s.page is .Interval { return .Settings }
+    if s.page is .Interval || s.page is .Devices { return .Settings }
     if s.page is .Layouts || s.page is .Characters { return .Widget }
     if s.page is .Profile || s.page is .Invite { return if desktop { .Friends } else { .Leaders } }
     if s.page is .Agent || s.page is .Friends { return if desktop { s.page } else { .Settings } }
@@ -98,15 +98,21 @@ fn connection(s: Model) -> str {
 
 fn toolbar(mut v: ui.View<Msg>, s: Model, p: Colors, side: bool, pad: f32, width: f32) {
     let detail = !(top_level(s.page) || (side && (s.page is .Agent || s.page is .Friends)))
-    v.row("toolbar", ui.Box { h: .Fixed(if side { 70.0 } else { 62.0 }), align: .Center, gap: 10.0,
+    let phone_sync = s.page is .Devices && s.platform is .Android
+    // Keep the 50 pt title inset with the larger Android touch target.
+    v.row("toolbar", ui.Box { h: .Fixed(if side { 70.0 } else { 62.0 }), align: .Center, gap: if phone_sync { 2.0 } else { 10.0 },
         pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
-        if detail { icon_button(mut v, p, "back", tr(s, "Back", "Назад"), .Back, .Back) }
+        if detail {
+            icon_button(mut v, p, "back", tr(s, "Back", "Назад"), .Back, .Back, false, if phone_sync { 48.0 } else { 40.0 })
+        }
         let title = if s.page is .Home {
             if side { tr(s, "Today", "Сегодня") } else { "Anki Streak" }
         } else { page_title(s, s.page) }
         let live = !(s.agent.phase is .Off || s.agent.phase is .Ended || s.agent.phase is .Ending || s.page is .Agent)
         let review = s.agent.phase is .Review
-        let end = if review { tr(s, "Review layout", "Проверить макет") } else { tr(s, "End session", "Завершить сеанс") }
+        let end = if review { tr(s, "Review layout", "Проверить макет") }
+            else if s.page is .Devices || s.device.id != 0 { tr(s, "End Agent session", "Отключить агента") }
+            else { tr(s, "End session", "Завершить сеанс") }
         let action_w = if live { v.measure_text(end, typeface(14.0, true)) + 24.0 } else { 0.0f32 }
         let limit = width - action_w - if detail { 50.0f32 } else if s.page is .Home { 60.0f32 } else { 0.0f32 }
         let size = fit(mut v, title, limit, if side { 26.0 } else if detail { 23.0 } else { 27.0 }, true)
@@ -182,6 +188,7 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
             v.col("frame", ui.Box { h: .Fill, max_w: max_width }) { mut v =>
                 toolbar(mut v, s, p, side, pad, width)
                 let scroll_id = "page-${page_id(s.page)}-${s.discard.is_some()}-${s.friends.confirm is .None}-${s.designer.choosing}-${s.designer.gallery}-${s.agent.ticket}"
+                if s.page is .Devices { scroll_id.push("-${device_status(s)}") }
                 v.scroll(scroll_id, ui.Box { h: .Fill, style: clip }) { mut v =>
                     v.col("content", ui.Box { gap: if side && s.page is .Home { 20.0 } else if s.page is .Home { 14.0 } else if s.page is .Settings { 10.0 } else { 12.0 }, pad: ui.Insets { left: pad, right: pad, bottom: 28.0 } }) { mut v =>
                         match s.page {
@@ -199,10 +206,12 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
                             .Sync => sync_page(mut v, s, p)
                             .Decks => deck_page(mut v, s, p)
                             .Agent => agent_page(mut v, s, p, width)
+                            .Devices => device_page(mut v, s, p, width)
                             _ => social_page(mut v, s, p)
                         }
                     }
                 }
+                if s.device.id != 0 && !(s.page is .Devices) { device_bar(mut v, s, p, pad) }
                 if s.storage_error || !s.notice.is_empty() || s.celebrated || !s.award.is_empty() {
                     v.col("alerts", ui.Box { pad: ui.Insets.xy(pad, 6.0), gap: 4.0 }) { mut v =>
                         notices(mut v, s, p)

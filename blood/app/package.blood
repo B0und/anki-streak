@@ -4,9 +4,10 @@ Package {
     entry: "streak.app.main"
     ffi: .Some { value: Ffi {
         symbols: ["streak_begin_transparent_frame", "streak_layer_capture", "streak_layer_clear",
-            "streak_layer_place", "streak_layer_mark", "streak_layer_applied"]
+            "streak_layer_place", "streak_layer_mark", "streak_layer_applied", "streak_link_*"]
         linux: Link {
-            c_sources: ["transparent.c", "layer.c"]
+            c_sources: ["transparent.c", "layer.c", "device_link.c"]
+            libs: ["ssl", "crypto", "qrencode"]
         }
     } }
     test_deps: [Dep { name: "verify", source: .Blood }]

@@ -86,6 +86,7 @@ The [app guide](../../docs/screenshots/native-app/README.md) includes
 commands for regenerating its images with `bun tools/gallery/album.ts`.
 The first two directories supply the main frames and comparisons. Optional
 third and fourth directories add the 200% desktop and landscape phone sheets.
+The fifth directory adds the 540 × 320 phone sheet at 200% text size.
 The full local gallery contains test-only values in account, invitation
 and Agent screens. Check images for sensitive content before sharing.
 
@@ -95,7 +96,9 @@ keyboard focus, screen-reader focus requests, text runs, icons and scrolling.
 Blood records the base role separately from its slider mark. For example,
 the transparency control has the base role `Role.Button`, `slider: true`
 and a range of `[minimum, current, maximum]`. Android projects that mark
-as a SeekBar.
+as a SeekBar. The pinned Linux host disables its AT-SPI bridge. The
+Linux gallery checks the app's semantic tree and focus routing, and
+cannot establish desktop screen-reader behavior.
 `diagnostics.json` collects Blood layout and contrast findings. Inspect
 those in context, especially small chart cells and transparent hit areas.
 

@@ -3,7 +3,7 @@
 The [Blood gallery](../../../tools/gallery/README.md) runs the production
 view and model with deterministic replies from a test host. The two
 comparisons use the same language, theme, character, study day and window
-size at `0c76ef7` and `e01f3e7`. Phone images here use the Android model
+size at `0c76ef7` and `58a28c7`. Phone images here use the Android model
 with Linux font rendering. The multi-screen phone images reserve 28 and
 24 logical points for the top and bottom system insets.
 
@@ -19,6 +19,7 @@ with Linux font rendering. The multi-screen phone images reserve 28 and
 | [Russian at 1440 × 900](decks.png) | Desktop deck selection with mixed-script names. The Japanese text uses Noto Sans CJK JP. |
 | [Russian at 200% text size](large.png) | At 830 × 635, inspect a day, place a desktop widget, edit goals and decide an Agent request. |
 | [Phone in landscape](landscape.png) | At 640 × 320, study, edit goals, open Friends or create an invite with the smaller vertical space. |
+| [Phone in landscape at 200%](short.png) | At 540 × 320, check both goal editors, the Agent request and client, the 1:1 widget preview and sign-in with an invite. |
 
 ## Reproduce the images
 
@@ -36,7 +37,9 @@ bun tools/gallery.ts --out large --sizes 830 --language ru --font-scale 200 --tr
   --pages day,widget,goals,agent-approval-notice
 bun tools/gallery.ts --out landscape --sizes 640x320 --platform android --language ru --insets 28,24 \
   --smoke --traverse --pages home,goals,friends-out,invite
-bun tools/gallery/album.ts after pairs large landscape
+bun tools/gallery.ts --out short --sizes 540x320 --platform android --language ru --insets 28,24 \
+  --font-scale 200 --theme light --portrait miku --smoke --traverse --pages goals,agent-approval,widget-inspect,friends-out
+bun tools/gallery/album.ts after pairs large landscape short
 ```
 
 For large text, a short window and the on-screen keyboard, run these additional checks.
@@ -72,10 +75,14 @@ Tab and Shift+Tab reveal controls as you move through a list. A group of
 goal presets takes one Tab stop. Use the arrow keys to select a value or
 Home and End for the first and last choices. Leaving an edited form
 shows the saved and draft values together before you discard changes.
-Within history, arrow keys move between days and weeks. On a
-phone, tap the calendar or **Browse days** to open the
-same details with larger previous and next controls. Select **Today**
-to jump to the current date. Tap **Done** or outside the controls to close.
+The study action shows Anki's due queue. **Daily goals** shows the
+remaining personal target and how many of those cards should be new.
+The two segmented meters show progress. The streak milestone is separate.
+Within history, arrow keys move between days and weeks. On a phone,
+tap the calendar or **Browse days** to open the same details with larger
+previous and next controls. The outlined keys identify today and the
+selected day. When viewing an older date, use the separate **Today**
+button to return. Tap **Done** or outside the controls to close.
 
 On phones, open **Friends** and choose **Ranking**. Back returns to Friends.
 Entering through **Settings → Friends account** keeps Friends selected and
@@ -85,12 +92,15 @@ sign-in. An invitation can be dismissed. Adding a friend requires a
 separate confirmation after signing in and completing a profile. If Android
 recreates the screen during confirmation, the app checks the sender again.
 The [signed-out invite journey](../../../.maestro/blood-preauth.yaml)
-uses the disposable Friends fixture and the test APK.
+uses the disposable Friends fixture and the test APK. It rotates to
+landscape and back both before sign-in and at the named confirmation.
+Cancel leaves the invite unaccepted and the streak private.
 
 The in-app widget preview keeps the launcher's proportions. A localized
 caption repeats small metrics in app text that follows the user's font
 size. **Layout** presents five compact designs or four tall designs.
-**Inspect** shows the widget dimensions and current zoom. Choose
+**Inspect** shows the widget dimensions and current zoom. Short windows
+start at 1:1. After you zoom or pan, rotation preserves your choice. Choose
 **1:1** for actual size or **Fit** for the entire widget. Drag, use the
 on-screen pan buttons or move with the arrow keys to inspect details.
 The four stationery illustrations belong to app screens and occupy

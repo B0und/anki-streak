@@ -2,8 +2,8 @@
 import { mkdirSync } from "node:fs"
 import { resolve } from "node:path"
 
-const [screens = "after", comparisons = "pairs", large, landscape] = Bun.argv.slice(2)
-const groups = [screens, comparisons, large, landscape].filter((dir): dir is string => dir !== undefined)
+const [screens = "after", comparisons = "pairs", large, landscape, short] = Bun.argv.slice(2)
+const groups = [screens, comparisons, large, landscape, short].filter((dir): dir is string => dir !== undefined)
 for (const name of groups) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name)) throw new Error("Expected a gallery directory name")
 }
@@ -40,4 +40,5 @@ sheet("details", phone, "4x1", ["day", "widget-inspect", "offline", "pin-error"]
 sheet("russian", "320x680-ru-dark-emilia", "5x1", ["setup", "friends-out", "leaders-empty", "invite", "agent-approval"])
 if (large) sheet("large", "830x635-ru-dark-emilia", "2x2", ["day", "widget", "goals", "agent-approval-notice"], large)
 if (landscape) sheet("landscape", "640x320-ru-dark-emilia", "2x2", ["home", "goals", "friends-out", "invite"], landscape)
+if (short) sheet("short", "540x320-ru-light-miku", "2x2", ["goals", "agent-approval", "widget-inspect", "friends-out"], short)
 console.log(out)

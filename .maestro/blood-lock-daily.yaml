@@ -1,0 +1,32 @@
+appId: com.ankistreak.blood.e2e
+---
+- assertVisible: "11 / 20 reviewed"
+- assertVisible: "9 cards to go"
+- assertVisible: Review in AnkiDroid
+- assertVisible: Turn off Anki Lock
+- assertNotVisible: Use 5 min
+- takeScreenshot: anki-lock-daily
+- tapOn: Open anyway
+- assertVisible: "Round ready|Start round in 8 seconds"
+- launchApp:
+    stopApp: false
+- tapOn: Settings
+- tapOn: Anki Lock
+- scrollUntilVisible:
+    element: Earn time
+    direction: DOWN
+- tapOn: Earn time
+- scrollUntilVisible:
+    element: Save changes
+    direction: DOWN
+- takeScreenshot: anki-lock-rate
+- tapOn: Save changes
+- assertNotVisible: Save changes
+- tapOn: Settings
+- tapOn: Language
+- tapOn: Русский
+- tapOn: Настройки
+- tapOn: Anki Lock
+- assertVisible: "Повторено 11 из 20"
+- takeScreenshot: anki-lock-settings-ru
+- pressKey: Home

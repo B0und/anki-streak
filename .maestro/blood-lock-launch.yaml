@@ -1,0 +1,11 @@
+appId: com.ankistreak.blood.e2e
+---
+# Leave a real game launch between separate UiAutomation sessions. No
+# instrumentation hook or test-only intent can open the private pause screen.
+- launchApp: org.example.focusdemo.orbit
+- runFlow:
+    when:
+      visible: Start round in 8 seconds
+    commands:
+      - tapOn: Start round in 8 seconds
+      - assertVisible: "Round starting…"

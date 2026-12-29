@@ -1,0 +1,19 @@
+appId: com.ankistreak.blood.e2e
+---
+- assertVisible: "Повторено 11 из 20"
+- assertVisible: Повторить в AnkiDroid
+- assertVisible: Всё равно открыть
+- assertVisible: Выключить Anki Lock
+- assertVisible: Взять 5 мин
+- takeScreenshot: anki-lock-earn-ru
+- tapOn: Взять 5 мин
+- assertVisible: "Round ready|Start round in 8 seconds"
+- launchApp:
+    stopApp: false
+- tapOn: Настройки
+- tapOn: Anki Lock
+- extendedWaitUntil:
+    visible: "Перерыв · Осталось [1-5] мин"
+    timeout: 10000
+- takeScreenshot: anki-lock-break-ru
+- pressKey: Home

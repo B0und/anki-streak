@@ -124,7 +124,7 @@ for flow in "$@"; do
   case ${flow##*/} in
     blood-add-review.yaml) app=com.ichi2.anki ;;
     blood-upgrade-before.yaml|blood-upgrade-after.yaml) app=com.ankistreak.anime ;;
-    blood-credential.yaml|blood-images.yaml|blood-friends.yaml) app=com.ankistreak.blood.e2e ;;
+    blood-credential.yaml|blood-images.yaml|blood-friends.yaml|blood-lock-*.yaml) app=com.ankistreak.blood.e2e ;;
     *) app=com.ankistreak.blood ;;
   esac
   if [[ -z ${versions[$app]:-} ]]; then
@@ -133,7 +133,14 @@ for flow in "$@"; do
   fi
   if [[ $app == *.e2e ]]; then
     [[ ${versions[$app]} == *-e2e ]] || fail 'Install the isolated -e2e APK before running fixture flows.'
-    start_fixture
+    if [[ ${flow##*/} == blood-lock-*.yaml ]]; then
+      stop_fixture
+      for fixture in org.example.focusdemo.orbit org.example.focusdemo.relay; do
+        adb -s "$serial" shell pm path "$fixture" | grep -q '^package:' || fail "Install $fixture on $serial first."
+      done
+    else
+      start_fixture
+    fi
   else
     stop_fixture
   fi
@@ -144,4 +151,6 @@ for flow in "$@"; do
   wait "$test_pid" || status=$?
   test_pid=
   if (( status )); then exit "$status"; fi
+  # Let UiAutomation disconnect and Orbit start its foreground round.
+  if [[ ${flow##*/} == blood-lock-launch.yaml ]]; then sleep 10; fi
 done

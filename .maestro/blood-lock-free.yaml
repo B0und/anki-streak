@@ -1,0 +1,14 @@
+appId: com.ankistreak.blood.e2e
+---
+- assertVisible: Round ready
+- assertNotVisible: Anki Lock
+- takeScreenshot: anki-lock-free
+- launchApp:
+    stopApp: false
+- tapOn: Настройки
+- tapOn: Anki Lock
+- tapOn: Выключить Anki Lock
+- assertVisible: Ничего не выбрано
+- assertNotVisible: Выключить Anki Lock
+- takeScreenshot: anki-lock-off-ru
+- pressKey: Home

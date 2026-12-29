@@ -1,0 +1,38 @@
+appId: com.ankistreak.blood.e2e
+---
+# Reset only the test build. Never clear or modify the AnkiDroid collection.
+- launchApp:
+    clearState: true
+    permissions:
+      com.ichi2.anki.permission.READ_WRITE_DATABASE: allow
+- extendedWaitUntil:
+    visible: Cards today
+    timeout: 30000
+- tapOn: Settings
+- tapOn: Anki Lock
+- assertVisible: None selected
+- tapOn: Back
+- scrollUntilVisible:
+    element: AnkiDroid
+    direction: DOWN
+- tapOn: AnkiDroid
+- tapOn: Open accessibility settings
+- runFlow:
+    when:
+      visible: "Downloaded apps|Installed apps"
+    commands:
+      - tapOn: "Downloaded apps|Installed apps"
+- tapOn: "Anki Streak · Blood [(]test[)]"
+- runFlow:
+    when:
+      visible:
+        id: ".*:id/switch_widget"
+        checked: true
+    commands:
+      - tapOn: "Use Anki Streak · Blood [(]test[)]"
+      - tapOn: "(?i)Stop|Turn off"
+- assertVisible:
+    id: ".*:id/switch_widget"
+    checked: false
+- takeScreenshot: anki-lock-restored
+- pressKey: Home

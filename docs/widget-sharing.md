@@ -4,7 +4,7 @@ Open **Widget → Share widget** on Android or Linux. **Pictures** makes a PNG. 
 
 ## Pictures and drafts
 
-1. Choose **Widget** for a clean snapshot of the selected size. The app renders just the widget, including background transparency. No launcher, desktop or editing controls appear. Very large widgets scale down to at most 2,000 pixels per side.
+1. Choose **Widget** for a clean snapshot of the selected size. The app renders just the widget, including background transparency. No launcher, desktop or editing controls appear. The PNG uses the selected widget’s logical size, screen density and bitmap limit. Its actual pixel dimensions appear below the preview.
 2. Start with **Sample stats**. To show real numbers, choose **Use my widget stats**, **Show my last 7 days** or **Show my streak**. Read the preview before copying. The widget can show averages, a weekly activity row or goal counts depending on your layout. Changing the picture or leaving the editor clears that choice.
 3. Choose **Copy image** to paste the PNG or **Save PNG** to keep a local file. On Android, a copied image is a temporary read grant. The clipboard and apps you choose can keep their own copies.
 4. Choose **Review before sharing** on Android or **Review draft for X** on Linux. Check the caption, toggle the download link and optionally include a built-in design code. **Alt text** gives you a separate description to paste into an image description field.
@@ -15,8 +15,8 @@ Open **Widget → Share widget** on Android or Linux. **Pictures** makes a PNG. 
 | Picture | What it shows |
 | --- | --- |
 | Widget | The widget at your chosen size, without a footer |
-| Before & after | Both character reactions in the selected layout, using sample data |
-| Two sizes | The compact and tall layouts with the same sample day |
+| Before & after | Two sample study states using the selected layout. A static picture stays the same. |
+| Two sizes | Compact and tall examples resolved from the active rules for the same sample day |
 | Week | Seven daily review counts and their sum |
 | Streak | A character portrait and consecutive day count |
 | Challenge | An invitation to study at least one card per day for 7, 14 or 30 days |
@@ -25,11 +25,11 @@ Posters come in wide (1200 × 630), square (1080 × 1080) and story (1080 × 192
 
 ## Design exchange
 
-**Send a design.** Check both poses, including artwork that might usually be cropped out of view. A file includes the palette, two layouts, background transparency and, for custom characters, both sets of pixels. Save a new `.ankistyle` file or use Android’s **Share file**. Built-in designs can also be sent as short codes in plain text.
+**Send a design.** Save a new `.ankistyle` file or use Android’s **Share file**. The design includes the active default, size rules, fallback compact and tall choices, colors, transparency, literal text and every referenced image or glyph mask. For custom characters both poses travel, even when cropped or hidden. An unassigned gallery entry stays local. Only built-ins without extra assignments can travel as short codes. See [Portable widget designs](portable-widget-designs.md) for a desktop-to-phone walkthrough.
 
-**Try a design.** Choose **Open .ankistyle**, or paste a code and choose **Preview code**. The app validates it before showing both widget sizes with sample stats. **Cancel** discards the preview. **Apply design** changes the active character, layouts and transparency. Custom art gets a fresh local name. Review history, account, goals, position and pinned status stay local.
+**Try a design.** Choose **Open .ankistyle**, or paste a code and choose **Preview code**. The app validates it and renders sample data at the selected size. Use **Next size** to review further sizes. **Also use this at…** copies a compatible rule to the selected unassigned size and shows the result before you decide. **Cancel** discards the preview. **Apply design** changes the active character, default, size rules and transparency. Imported artwork and designs have neutral names. Review history, account, goals, position and pinned status stay local.
 
-Try `AS1-00000000-D19F934F` for the default built-in design. A code is case sensitive. It is not a login token and does not access an account.
+A design code is case sensitive. It identifies built-in visual choices and grants no account access.
 
 No sharing server is involved in making the PNG, file or code. Artwork can contain private information. Check both images and only share art you have permission to distribute. A document provider, clipboard manager, browser or destination app may keep the data you give it. See [the file format and limits](ankistyle.md).
 
@@ -41,7 +41,7 @@ No sharing server is involved in making the PNG, file or code. Artwork can conta
 
 На Android выберите X или другое приложение и проверьте, осталась ли подпись. На Linux вставьте скопированную картинку в черновик X. Решение о публикации остаётся за вами.
 
-В разделе **Обмен дизайнами** сохраните файл `.ankistyle` или скопируйте код встроенного оформления. Оба рисунка своего персонажа попадут в файл целиком. Проверьте, нет ли на них личных данных. Получатель открывает файл или вставляет код, смотрит оба размера на примере данных и нажимает **Применить** или **Отмена**. Положение виджета, цели и история занятий сохранятся.
+В разделе **Обмен дизайнами** сохраните файл `.ankistyle` или скопируйте код встроенного оформления без дополнительных правил. В файл попадут основной макет, правила размеров, рисунки целиком, текст и маски шрифтов. Проверьте, нет ли личных данных даже в скрытых слоях. Получатель открывает файл или вставляет код, проверяет макет на условных данных и нажимает **Другой размер**, **Применить** или **Отмена**. Положение виджета, цели и история занятий сохранятся.
 
 ## Platform notes
 
@@ -68,4 +68,4 @@ java -cp target/studio/jtests com.ankistreak.blood.StudioFilesTest
 
 The [standalone capture entry](../blood/app/studio_capture.blood) uses a synthetic AnkiDroid response sequence and the native Linux headless renderer. It compares all nine widget layout and size combinations in two states with the exported PNG bytes. Its samples and original pixel-art seedling are isolated from the installed application. The gallery is written to `target/studio/gallery`.
 
-The [Android journey](../.maestro/blood-sharing.yaml) uses an English disposable debug fixture. It changes the selected compact layout and the fixture clipboard. Set `MAESTRO_REVIEWED` to the number of cards already answered, which defaults to 11. It stops before any share destination. The [screenshots](screenshots/sharing/) with the `android-` prefix show a disposable emulator with a synthetic custom character. The remaining captures come from the Linux headless entry using the repository’s bundled art and synthetic data.
+The [Android journey](../.maestro/blood-sharing.yaml) uses an English disposable debug fixture. It uses the selected layout and changes the fixture clipboard. Set `MAESTRO_REVIEWED` to the number of cards already answered, which defaults to 11. It stops before any share destination. The [screenshots](screenshots/sharing/) with the `android-` prefix show a disposable emulator with a synthetic custom character. The remaining captures come from the Linux headless entry using the repository’s bundled art and synthetic data.

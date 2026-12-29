@@ -1,12 +1,31 @@
-# AnkiStyle v1
+# AnkiStyle files
 
-A `.ankistyle` file carries one widget design. Both layout choices, a palette and the background transparency travel together. Built-in artwork uses the recipient’s installed assets. A custom design includes the actual pixels of both poses, including the pose that is currently hidden. Check both images for personal details before sharing them.
+A `.ankistyle` file carries the active widget design. V1 covers the original compact and tall choices, palette and background transparency. V2 adds a custom default or exact size rules, including their drawings, normalized pixel layers and font masks. Built-in resources come from the recipient’s installed app. Every included custom character carries both poses. Check all art and literal text for personal details before sharing.
 
 See [Share a widget](widget-sharing.md) for the English and Russian user flows.
 
-The file leaves out study history, targets, decks, accounts, device settings, position, size, custom names and local identifiers. The app creates and reads the file locally. Any app or document provider you choose can retain a copy.
+The file leaves out study history, targets, decks, accounts, device settings, position, pin IDs, custom names and local identifiers. Design dimensions and exact logical size rules are part of the drawing. The app creates and reads the file locally. Any app or document provider you choose can retain a copy.
 
-## Wire format
+## V2 wire format
+
+The entire file is limited to 16 MiB. All binary lengths and the checksum use little-endian unsigned 32-bit integers. The [file codec](../blood/shared/portable_file.blood) and [media codec](../blood/shared/portable_media.blood) are shared by Linux and Android.
+
+| Order | Field |
+| --- | --- |
+| 1 | Ten ASCII bytes `ANKISTYLE2` |
+| 2 | Header length and canonical UTF-8 JSON, at most 256 KiB |
+| 3 | Waiting and happy frames for each included custom character in header order |
+| 4 | Length and frame for each distinct private image, in first-reference order across saved designs and layers |
+| 5 | Length and glyph atlas for each distinct private font in the same traversal order |
+| 6 | CRC-32 of all preceding bytes including the signature |
+
+The exact header fields are `compact`, `tall`, `transparency`, `character`, `custom` and `library`. The library contains only assigned saved documents, one optional default source and the exact size rules. It accepts at most 12 saved designs, 32 rules, 24 distinct layer images and 24 distinct font atlases. At most 32 custom characters can be referenced. A single [layer document](widget-designer.md#portable-document-v1) is still version 1 and limited to 16 KiB, 32 layers, four private images and two private fonts. The file version and drawing version are independent.
+
+Each pixel frame has width and height followed by row-major straight RGBA bytes. Both dimensions are 1–384 and must agree with the character metadata when present. Fully transparent pixels have zero RGB. Fonts are validated [ASFT masks](../blood/shared/lettering.blood) with at most 512 glyphs and 2 MiB each before and after bounded decompression. No source font program, file path, image container, executable code or remote resource is loaded from the design.
+
+The writer gives layouts, layers and characters neutral names, rewrites references and computes stable keys from the normalized contents and order. The receiver re-derives those keys and the complete allowlisted header. Orphan designs, missing or surplus media, duplicate or unrecognized fields, bad references, invalid masks, unsupported versions and trailing bytes are refused. User-entered text in actual layers remains visible data, even when a responsive rule hides it at the current size.
+
+## V1 wire format
 
 The file starts with the ten ASCII bytes `ANKISTYLE1`. Every subsequent byte is an ASCII digit `0`–`9` or uppercase `A`–`F`. Each field is a zero-padded hexadecimal number, most significant digit first. The format has no optional sections, spaces, byte order mark or final newline.
 
@@ -28,20 +47,16 @@ Palette IDs `00` through `08` map in order to `miku`, `2b`, `emilia`, `rudeus`, 
 
 All four dimensions are zero for a built-in design. Otherwise both poses must be present. Each side is 1–384 pixels and the longer side may be at most 32 times the shorter. Each pixel is eight digits of straight `RRGGBBAA`, left to right and top to bottom. A pixel with zero alpha must be `00000000`. The writer clears hidden RGB when converting old art.
 
-The exact file size is 42 plus 8 times the total number of pixels, up to 2,359,338 bytes for two 384 × 384 poses. The following complete file selects the default design.
+The exact file size is 42 plus 8 times the total number of pixels, up to 2,359,338 bytes for two 384 × 384 poses.
 
-```text
-ANKISTYLE1000000000000000000000000D19F934F
-```
-
-The short form for built-ins is exactly 21 ASCII bytes. `AS1-` precedes the eight digits at offsets 10–17, a hyphen and the eight checksum digits. The reader restores the signature and sixteen zero dimension digits before validating the complete file with the same decoder. The example above becomes `AS1-00000000-D19F934F`. Custom images cannot travel in a code.
+The short form for built-ins is exactly 21 ASCII bytes. `AS1-` precedes the eight digits at offsets 10–17, a hyphen and the eight checksum digits. The reader restores the signature and sixteen zero dimension digits before validating the complete file with the same decoder. Custom images cannot travel in a code.
 
 ## Import boundary
 
-1. The host limits reads before passing the bytes to Blood. The parser checks the signature, alphabet, IDs, dimensions, exact length, checksum and transparent pixels before it allocates either pose. It rejects trailing bytes and unknown versions.
-2. The app previews the validated data in memory. It never evaluates file content, resolves links from it, unpacks archives or invokes an image decoder for this format.
-3. After confirmation, a custom import rechecks both frames and stages them in a fresh private directory. Only a complete pair is promoted. The app chooses a random local ID and fixed filenames. Each stored frame has two little-endian 32-bit dimensions followed by straight RGBA bytes.
+1. The host bounds each read and retains the selected bytes in memory. The shared parser validates structure and content. The preview uses a separate resource cache and sample data. Cancelling leaves local files and settings unchanged.
+2. **Apply design** is available after the current preview has rendered. The app checks the ticket, allocation and local edits, then matches the digest against the retained file before writing. It never reopens a picker path after approval.
+3. Matching stored content is reused. A collision with different bytes fails. Each character directory is staged as a complete pair. Each normalized layer asset is created exclusively and synced before publishing settings. A failed preference write removes files created by this import. A process kill can leave unused private files. Startup can recover unreferenced design assets from the saved library.
 
 CRC-32 detects accidental damage. Anyone can recompute it. The format provides no authentication or content moderation. Pixels can depict sensitive or misleading content, and arbitrary information can be encoded in visible pixel values. Treat files as untrusted and import them through the app’s preview.
 
-Run `blood test blood/shared/design_file_tests.blood --frozen` to check the wire examples, bounds, round trips, malformed inputs and private storage behavior.
+Run `blood test --frozen blood/shared/{design_file,portable,studio}_tests.blood --timeout 120` to check the wire examples, bounds, round trips, malformed inputs and private storage behavior.

@@ -1,23 +1,23 @@
 # Device sync
 
-Use **Settings → Device sync** to send your current Anki Streak setup between Linux and Android. A session works in either direction. You choose when to send and what to accept. You can use it without an Anki Streak account.
+Use **Widget → Device sync** or **Settings → Device sync** to send your current Anki Streak setup between Linux and Android. A session works in either direction. You choose when to send and what to accept. You can use it without an Anki Streak account.
 
 ## Pair and send
 
 1. Open both apps on the same private IPv4 network. On Linux, select **Show QR code**.
 2. On Android, choose **Scan QR code** and scan your own computer’s screen. You can also use the phone’s camera or **Copy pairing link** on Linux and **Paste pairing link** on Android. Transfer that link privately. Treat a link sent by someone else as untrusted.
 3. Tap **Connect**. Grant local network access if Android asks. Compare all six digits on the two screens, then choose **Codes match** on both. Disconnect if either screen looks wrong.
-4. Choose **Send to phone** or **Send to computer** on the device with the edits you want. The active theme goes with your settings. Other custom themes are included by default. Turn off **Include other custom themes** to send only the active one.
-5. On the other device, check the old and new values. The image count and size appear before image transfer. You can keep your own goals and celebrations. Choose **Apply changes** or **Keep mine**.
-6. After saving, open **View widget** and try **Flip preview mood**. To send a return edit, use the connection bar to reopen Device sync. Choose **Disconnect** when finished.
+4. Choose **Send to phone** or **Send to computer** on the device with the edits you want. The active theme goes with your settings. Other custom themes are included by default. Turn off **Include other custom themes** to send just the active character and any themes required by the active layouts.
+5. On the other device, compare the proposed settings. You can keep your own goals and celebrations. For edited defaults and size rules, select **Receive preview** to receive the artwork and font masks into memory. Inspect **Next size** before deciding. Choose **Apply changes** or **Keep mine**. Legacy setups offer those two actions directly.
+6. After saving, open **View widget**. **Flip preview mood** appears when the layout uses a responsive portrait. To send a return edit, use the connection bar to reopen Device sync. Choose **Disconnect** when finished.
 
-A saved desktop Agent edit follows this same path. Wait until Agent finishes saving, then send. Device sync has its own connection and permission to transfer. Ending the Agent session and disconnecting a paired device are separate actions.
+A saved desktop Agent edit follows [this same path](portable-widget-designs.md). Wait until Agent finishes saving, then send. Device sync has its own connection and permission to transfer. Ending the Agent session and disconnecting a paired device are separate actions.
 
 ### По-русски
 
 Откройте **Настройки → Синхронизация** на обоих устройствах в одной локальной сети. На компьютере нажмите **Показать QR-код**, на телефоне — **Сканировать QR-код**. Если сканер недоступен, скопируйте ссылку с компьютера и вставьте её в приложение на телефоне.
 
-Нажмите **Подключиться**, сверьте все шесть цифр на обоих экранах и подтвердите совпадение. Выберите **Отправить на телефон** или **Отправить на компьютер**. На втором устройстве проверьте изменения. Можно оставить свои цели и награды или отказаться от изменений целиком. Изображения передаются только после нажатия **Применить изменения**.
+Нажмите **Подключиться**, сверьте все шесть цифр на обоих экранах и подтвердите совпадение. Выберите **Отправить на телефон** или **Отправить на компьютер**. На втором устройстве проверьте изменения. Можно оставить свои цели и награды или отказаться от изменений целиком. Для пользовательских макетов нажмите **Получить для просмотра**, затем **Другой размер** для проверки остальных размеров. Изображения и маски шрифтов остаются в памяти до нажатия **Применить изменения**. Для старого формата это единственное подтверждение передачи.
 
 Когда закончите, нажмите **Отключить**. Для нового сеанса нужен новый QR-код.
 
@@ -28,6 +28,7 @@ A saved desktop Agent edit follows this same path. Wait until Agent finishes sav
 | Appearance, active character, background transparency, compact and tall layouts | Language, selected widget size, launcher placement, bounds, pin and position lock |
 | Review, new-card and streak targets, celebration trigger and animation | Collection, exclusions, study history, streak data, achievements and notification history |
 | Selected custom themes, their palettes, dimensions and names | Permissions, notifications, automatic refresh, Anki connection, accounts, credentials and Agent sessions |
+| Active default, exact size rules, referenced drawings, normalized pixels and glyph masks | Inactive gallery designs, pending proposals and source files |
 
 Each included custom theme has two files. The waiting and happy portraits travel only after approval. Built-in artwork already ships with the app. A receiving library keeps its own themes. A matching identity is reused only when the metadata and both files agree.
 
@@ -37,7 +38,7 @@ Each included custom theme has two files. The waiting and happy portraits travel
 - **Scanner unavailable** — Android’s [Google code scanner](https://developers.google.com/ml-kit/vision/barcode-scanning/code-scanner) can require a first-use module download. The pairing link also works without the scanner. On systems enforcing [local network access](https://developer.android.com/privacy-and-security/local-network-permission), Android asks for permission only after you choose Connect.
 - **Both devices sent** — Neither offer wins. Pick one source and send again. If a local edit arrived during review, check the updated values before approving. If it arrived while images were in transit, resend the current version.
 - **Interrupted or failed** — Check free space and the source portraits. Send again from the device with the intended edits. If the connection ended, pair again. A disconnect cannot undo a write already committed. Inspect the receiving device if the final acknowledgement was lost.
-- **Too large** — An offer can describe up to 32 themes in 32 KiB. Each image fits within 384 × 384 pixels. The whole frame, including metadata, is limited to 16 MiB. Send selected themes individually if needed. The receiver’s combined library also has count and metadata limits.
+- **Too large** — An offer can describe up to 32 themes. V1 allows 32 KiB of metadata and v2 allows 256 KiB for the setup including its drawings. Each image fits within 384 × 384 pixels. The whole frame, including metadata, is limited to 16 MiB. Send selected themes individually if needed. The receiver’s combined library also has count and metadata limits.
 
 An invitation is valid for one connection and expires after five minutes. Pairing ends when you disconnect, close the Linux window, put the Android app in the background or leave a connected session idle for 15 minutes. No trust record or automatic reconnect survives.
 
@@ -47,9 +48,9 @@ The Linux host creates an in-memory ephemeral certificate and listens on one pri
 
 Only the two peers handle the transfer. No Anki Streak backend, relay, upload URL, analytics, queue or server log participates. The connection carries bounded control messages and one binary frame per approved snapshot. Image bytes stay out of JSON, clipboard links and application events.
 
-[DeviceSetup v1](../blood/shared/device_setup.blood) is an explicit allowlist. It rejects unfamiliar versions and fields before offering a transfer for approval. Future widget designs or font assets need their own versioned mapping, validation and size budget. Local paths and opaque device references are never portable IDs.
+[DeviceSetup](../blood/shared/device_setup.blood) is an explicit allowlist. V1 keeps the original schema for legacy compact and tall choices. V2 adds [active layout assignments](../blood/shared/portable_library.blood). The sender offers only canonical settings and design metadata. The receiver rejects unfamiliar versions, keys, IDs and rules before offering approval. A v2 media frame starts with the existing zero tag and little-endian manifest length, followed by the exact approved JSON and the [same ordered media as AnkiStyle v2](ankistyle.md). A second, local approval covers the rendered bytes. A new review is required after a local edit invalidates an offer.
 
-[The file receiver](../blood/shared/device_files.blood) checks the exact approved header, every dimension, file boundary and existing pair before staging files. It writes private RGBA pairs and promotes each directory together. A failed preference save rolls back newly installed pairs. A process kill can leave unused local files. A complete matching pair is safe to reuse on retry. Only the local host persists the merged preferences and acknowledges the change.
+[The file receiver](../blood/shared/device_files.blood) checks the exact approved header, every dimension, file boundary and existing pair before staging files. It promotes each private portrait directory together and exclusively creates each validated layer image and font atlas. A failed preference save rolls back newly installed pairs and design assets. A process kill can leave unused local files. A complete matching pair is safe to reuse on retry. Only the local host persists the merged preferences and acknowledges the change.
 
 ## Developer checks
 

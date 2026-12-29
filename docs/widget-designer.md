@@ -22,8 +22,11 @@ On [the earlier Android screen](../blood/verification/screenshots/android-widget
 | **Widget defaults** | Choose a shared character and background transparency. A hint explains when a layout uses its own artwork, follows only the character’s colors or has its own transparency. |
 | **Flip preview mood** | Temporarily shows the other portrait. Restore the current mood before applying. The switch is hidden for layouts with only static art. |
 | **Agent mode** | Opens a device-approved session to edit the current design or make a new one. It can also be opened from Settings. |
+| **Device sync** | Offers the active setup and its artwork to another device for review. |
+| **Share widget** | Creates a picture or a portable design, or opens a design file for preview. |
+| **Preview with sample numbers** | Lets you inspect a saved design while study data is unavailable. The live widget keeps its Anki connection status. |
 
-On Android, the launcher sets the final dimensions. Selecting a different preview size does not resize a pin. Android 12 and newer can report several exact sizes. They can differ by just one dp. The widget follows the selected launcher ID across resizes. Equal dimensions share one rule, including when several pins use it. On Linux, unlock the desktop position and drag a corner or choose **Use this size**. The minimum placed size is 140 × 70. There is no cross-device synchronization in this feature.
+On Android, the launcher sets the final dimensions. Selecting a different preview size does not resize a pin. Android 12 and newer can report several exact sizes. They can differ by just one dp. The widget follows the selected launcher ID across resizes. Equal dimensions share one rule, including when several pins use it. On Linux, unlock the desktop position and drag a corner or choose **Use this size**. The minimum placed size is 140 × 70. The [portable design trial](portable-widget-designs.md) adds **Device sync** and **Share widget** below Agent mode. Those actions carry the saved default and size rules while leaving pins and desktop placement local.
 
 | Android size picker | Saved and built-in layouts | Trying a saved design | An unassigned size using the default |
 |---|---|---|---|

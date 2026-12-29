@@ -82,7 +82,7 @@ priv fn design_preview(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print, w
             print_widget(mut v, model, frame, 1, 344.0 * scale, 212.0 * scale)
         }
     }
-    let title = art_label(s, frame)
+    let title = art_label(s, frame, custom_print(frame))
     let alpha = tr(s, "${frame.transparency}% transparent", "Прозрачность ${frame.transparency}%")
     let font = fit(mut v, "$title · $alpha", width, 15.0, true)
     label(mut v, "details", "$title · $alpha", p.text, font, true, .Center)

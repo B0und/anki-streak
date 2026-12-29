@@ -19,7 +19,17 @@ fn shared_layout(s: Model, layout: str) -> str {
     ""
 }
 
-fn art_label(s: Model, p: Print) -> str {
+fn custom_print(p: Print) -> bool {
+    if p.library.saved.is_empty() || print_slots(p) == 0 { return false }
+    let style = print_style(p)
+    for i in 0..print_slots(p) {
+        if !built_in_design(design_source(style, print_bounds(p, i))) { return true }
+    }
+    false
+}
+
+fn art_label(s: Model, p: Print, custom: bool) -> str {
+    if custom { return tr(s, "Custom layout", "Свой макет") }
     if p.portrait.is_some() { return tr(s, "Custom artwork", "Свой рисунок") }
     CHARACTERS[character_index(p.character)].name.clone()
 }
@@ -56,8 +66,18 @@ fn describe_widget(s: Model, p: Print) -> str {
     let name = design_source(model.prefs, b)
     if !built_in_design(name) {
         let scenes = print_scenes(model, p)
-        if !scenes.is_empty() { return scenes[0].description.clone() }
-        return tr(s, "Custom layout.", "Свой макет.")
+        // The local accessibility label falls back to the gallery title.
+        // A copied description must only quote the widget's visible text.
+        let visible = ""
+        if !scenes.is_empty() {
+            for layer in scenes[0].layers {
+                if layer.item.kind != "text" || layer.alpha == 0 || layer.item.text.is_empty() { continue }
+                if !visible.is_empty() { visible.push(" ") }
+                visible.push(layer.item.text)
+            }
+        }
+        if visible.is_empty() { return tr(s, "Widget artwork.", "Рисунок виджета.") }
+        return move visible
     }
     let layout = if name == "dailyProgress" { "current" } else { name.clone() }
     let f = p.figures
@@ -81,13 +101,16 @@ fn describe_widget(s: Model, p: Print) -> str {
 }
 
 fn alt_text(s: Model, p: Print) -> str {
-    let text = "Anki Streak. ${art_label(s, p)}. "
+    let custom = custom_print(p)
+    let text = "Anki Streak. ${art_label(s, p, custom)}. "
     if !p.personal && !(p.picture is .Challenge) { text.push(tr(s, "Sample stats. ", "Пример данных. ")) }
     let days = day_count(s, p.challenge)
     let detail = match p.picture {
-        .Moods => tr(s, "Two poses of the widget, waiting at 0 cards and happy at 37.",
-            "Два настроения виджета. Ждёт при 0 карт, радуется после 37.")
-        .Sizes => tr(s, "Compact and tall widgets, both showing the same day. ", "Компактный и высокий виджеты за один день. ")
+        .Moods => if custom { tr(s, "Before and after a study session.", "До и после занятия.") }
+            else { tr(s, "Two poses of the widget, waiting at 0 cards and happy at 37.",
+                "Два настроения виджета. Ждёт при 0 карт, радуется после 37.") }
+        .Sizes => if custom { tr(s, "Compact and tall widgets.", "Компактный и высокий виджеты.") }
+            else { tr(s, "Compact and tall widgets, both showing the same day. ", "Компактный и высокий виджеты за один день. ") }
         .Week => "${week_summary(s, p.figures)}."
         .Streak => "${streak_label(s, p.figures.streak)}."
         .Challenge => tr(s, "An invitation to do at least one Anki review a day for $days.",
@@ -95,7 +118,7 @@ fn alt_text(s: Model, p: Print) -> str {
         .Widget => describe_widget(s, p)
     }
     text.push(detail)
-    if p.picture is .Sizes { text.push("${print_names(s, p)}.") }
+    if p.picture is .Sizes && !custom { text.push("${print_names(s, p)}.") }
     if p.picture is .Week {
         for i in 0..7u64 {
             let label = weekday(s, (p.figures.row + 1 + i) % 7, false)

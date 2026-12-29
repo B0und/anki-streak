@@ -583,3 +583,45 @@ test "unconfirmed media with a colliding key cannot reuse or poison a cached liv
         assert cached_style(mut cache, mut s, .None) == live
     }
 }
+
+test "the review summary counts active media and excludes the recipient's inactive gallery" {
+    let s = sharing(.Linux)
+    let library = portable_settings().library
+    library.saved[2].design.layers[1].image = "image-DRAFT123456789012345678901234567"
+    library.saved[2].design.layers[3].font = "font-DRAFT123456789012345678901234567"
+    library.saved[2].id = design_id(library.saved[2].design)
+    let .Some(active) = active_library(library) else { fail NotFound {} }
+    for ru in [false, true] {
+        s.ru = ru
+        assert library.assets(false).len() == 2 && library.assets(true).len() == 2
+        assert layout_summary(s, active).contains(tr(s, "Images · 1   Fonts · 1", "Рисунки · 1   Шрифты · 1"))
+        assert layout_summary(s, library) == layout_summary(s, active)
+    }
+}
+
+test "copied custom descriptions omit gallery names, hidden text and unrelated stock characters" {
+    for platform in [Platform.Android, .Linux] {
+        for kind in [Picture.Widget, .Moods, .Sizes] {
+            let s = sharing(platform)
+            s.prefs = portable_settings()
+            s.prefs.library.sizes.clear()
+            let original = studio_frame(s)
+            assert alt_text(s, original).contains("A 37")
+            let d = s.prefs.library.saved[0].design.clone()
+            d.layers.truncate(4)
+            d.layers[3].text = "PRIVATE_HIDDEN"
+            d.layers[3].opacity = 0
+            let id = design_id(d)
+            s.prefs.library.saved = [SavedDesign { id: id.clone(), design: d }]
+            s.prefs.library.fallback = id
+            app_step(mut s, .Studio(.Choose(kind)))
+            app_step(mut s, .Studio(.Review))
+            app_step(mut s, .Studio(.Alt(true)))
+            app_step(mut s, .Studio(.CopyText))
+            let req = std.json.decode<StudioRequest>(s.requests[0].body)?
+            assert req.action == "copyText" && req.text.contains("Custom layout")
+            assert !req.text.contains("Private layout") && !req.text.contains("PRIVATE_HIDDEN")
+            assert !req.text.contains("Roxy") && !req.text.contains("37")
+        }
+    }
+}

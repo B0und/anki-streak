@@ -121,7 +121,7 @@ fn device_summary(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
             summary_layout(mut v, p, "compact", compact, setup_layout(s, s.prefs.compactLayout))
             summary_layout(mut v, p, "tall", tall, setup_layout(s, s.prefs.tallLayout))
         }
-        if active_library(s.prefs.library) is .Some(lib) { label(mut v, "layouts-summary", layout_summary(s, lib), p.text, 14.0, true) }
+        if !automatic { label(mut v, "layouts-summary", layout_summary(s, s.prefs.library), p.text, 14.0, true) }
         label(mut v, "settings", tr(s, "Includes appearance, transparency, goals and celebrations.",
             "Также передаются оформление, прозрачность, цели и награды."), p.text)
         let n = outgoing_setup(s).custom.len()

@@ -152,7 +152,10 @@ fn transfer_ticket(s: Model) -> u64 {
     0
 }
 
-fn layout_summary(s: Model, library: DesignLibrary) -> str {
+fn layout_summary(s: Model, gallery: DesignLibrary) -> str {
+    // Review merges assignments into the recipient's existing gallery.
+    // Count only dependencies belonging to the proposed assignments.
+    let library = active_library(gallery) ?? DesignLibrary {}
     let sizes = library.sizes.len()
     let art = library.assets(false).len()
     let fonts = library.assets(true).len()

@@ -1,5 +1,47 @@
 namespace streak.screenshot
 
+test "desktop parity measures the entire composited output before comparing the widget" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let src = image.Image { w: 14, h: 14, pixels: Vec.filled(14 * 14 * 4, 0u8) }
+        for i in 0..196 { src.pixels[i * 4 + 3] = 255 }
+        assert visible_bounds(src).is_none()
+        for y in 2..12 {
+            for x in 2..12 { src.pixels[(y * 14 + x) * 4] = 1 }
+        }
+        // A transparent-looking corner composited onto black is still opaque.
+        src.pixels[(2 * 14 + 2) * 4] = 0
+        std.sys.Fs.write("/kde.png", image.png_encode(src)?)?
+        std.sys.Fs.write("/hypr.png", image.png_encode(src)?)?
+        let .Compare(args) = cli.parse<Command>([
+            "compare", "/kde.png", "/hypr.png", "--output", "/output.png",
+            "--desktop-bounds", "2,2,12,12", "--exact",
+        ])? else { assert false; return }
+        assert compare(args)? == 0
+        args.actual_crop = .Some("2,2,12,12")
+        let inconsistent_crop: Option<u8> = try compare(args)
+        assert inconsistent_crop.is_none()
+        args.actual_crop = .None
+        args.exact = false
+        let review: Option<u8> = try compare(args)
+        assert review.is_none()
+        args.exact = true
+        // The cropped reference still matches, but one pixel leaked on the right.
+        src.pixels[(5 * 14 + 12) * 4 + 1] = 1
+        std.sys.Fs.write("/hypr.png", image.png_encode(src)?)?
+        let leak: Option<u8> = try compare(args)
+        assert leak.is_none()
+        src.pixels[(5 * 14 + 12) * 4 + 1] = 0
+        src.pixels[(4 * 14 + 3) * 4] = 2
+        std.sys.Fs.write("/hypr.png", image.png_encode(src)?)?
+        assert compare(args)? == 1
+        src.pixels[3] = 254
+        assert visible_bounds(src).is_none()
+        src.pixels[3] = 255
+        for x in 2..12 { src.pixels[(6 * 14 + x) * 4] = 0 }
+        assert visible_bounds(src).is_none()
+    }
+}
+
 test "rail reports crop-relative ink, signed offset and exclusive vertical gap" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         let src = image.Image { w: 64, h: 32, pixels: Vec.filled(64 * 32 * 4, 0u8) }

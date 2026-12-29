@@ -21,6 +21,8 @@ struct CompareArgs {
     reference_crop: Option<str>
     @cli.Command(help: "Capture bounds in pixels, left,top,right,bottom (exclusive)")
     actual_crop: Option<str>
+    @cli.Command(help: "Verify one widget on each black desktop before an exact comparison, left,top,right,bottom (exclusive)")
+    desktop_bounds: Option<str>
     @cli.Command(default: "16", help: "Report pixels exceeding this RGB channel difference")
     pixel_tolerance: u8
     @cli.Command(help: "Resize the capture for review if aspect ratios agree within 2%")
@@ -53,7 +55,7 @@ struct RailArgs {
     max_offset: u64
 }
 
-@derive(Copy)
+@derive(Copy, Eq)
 struct Box { left: u64, top: u64, right: u64, bottom: u64 }
 
 fn bounds(text: str, src: image.Image) -> Box fails { cli.Usage } {
@@ -75,10 +77,42 @@ fn bounds(text: str, src: image.Image) -> Box fails { cli.Usage } {
     b
 }
 
-fn load(path: str, crop: Option<str>) -> image.Image needs { std.sys.Fs } fails { cli.Usage, std.sys.IoError, image.Error } {
+// The Hyprland layer covers the work area. Measure the composited pixels,
+// including any stale copy outside the expected rectangle, before cropping.
+fn visible_bounds(src: image.Image) -> Option<Box> {
+    let b = Box { left: src.w.to_u64(), top: src.h.to_u64(), right: 0, bottom: 0 }
+    let area = 0u64
+    for y in 0..src.h.to_u64() {
+        for x in 0..src.w.to_u64() {
+            let i = (y * src.w.to_u64() + x) * 4
+            if src.pixels[i + 3] != 255 { return .None }
+            if (src.pixels[i] | src.pixels[i + 1] | src.pixels[i + 2]) == 0 { continue }
+            b.left = std.num.min<u64>(b.left, x)
+            b.top = std.num.min<u64>(b.top, y)
+            b.right = std.num.max<u64>(b.right, x + 1)
+            b.bottom = std.num.max<u64>(b.bottom, y + 1)
+            area += 1
+        }
+    }
+    // Match the native gesture test's fill threshold for rounded corners.
+    if area == 0 || area * 10 < (b.right - b.left) * (b.bottom - b.top) * 9 { return .None }
+    .Some(b)
+}
+
+fn load(path: str, crop: Option<str>, desktop: Option<str> = .None) -> image.Image
+    needs { std.sys.Fs } fails { cli.Usage, std.sys.IoError, image.Error } {
     let src = image.decode(std.sys.Fs.read(path)?, image.Caps.default())?
-    let .Some(text) = crop else { return src }
+    let requested = if desktop.is_some() { desktop } else { crop }
+    let .Some(text) = requested else { return src }
     let b = bounds(text, src)?
+    if desktop.is_some() {
+        let .Some(v) = visible_bounds(src) else {
+            fail cli.refuse("Expected a filled widget on an opaque black desktop in $path.")
+        }
+        if v != b {
+            fail cli.refuse("Expected $text in $path, found ${v.left},${v.top},${v.right},${v.bottom}.")
+        }
+    }
     let width = b.right - b.left
     let height = b.bottom - b.top
     let pixels: Vec<u8> = Vec.with_capacity(width * height * 4)

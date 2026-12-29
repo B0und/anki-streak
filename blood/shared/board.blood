@@ -39,11 +39,22 @@ priv fn person_label(mut v: ui.View<Msg>, p: Theme, name: str, room: f32) {
     copy(mut v, p, "name", name, .Label, p.text, .Left, sizing)
 }
 
+priv fn friend_actions(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let invite = page_title(s, .Invite)
+    let code = tr(s, "Use invite code", "Ввести код")
+    let full = press_width(mut v, p, invite, .Some(.Mail))
+    let label = if full <= width { invite.clone() } else { tr(s, "Invite", "Пригласить") }
+    let inline = full + press_width(mut v, p, code, .Some(.Link)) + 8.0 <= width
+    adaptive(mut v, "actions", inline, ui.Box { gap: 8.0 }) { mut v =>
+        press(mut v, p, "invite", label, .Go(.Invite), .Primary, .Some(.Mail), .Hug, true, invite)
+        press(mut v, p, "code", code, .Social(.UseCode), .Quiet, .Some(.Link), .Hug, s.friends.id == 0)
+    }
+}
+
 priv fn profile_summary(mut v: ui.View<Msg>, s: Model, p: Theme, me: Profile, width: f32, now: i64) {
     let shared = me.sharing && !s.prefs.profile.is_empty() && s.prefs.sharedProfile == s.prefs.profile
     let status = if shared { tr(s, "Sharing the streak for ${s.prefs.profile}", "Передаётся серия для ${s.prefs.profile}") }
         else { tr(s, "This device isn’t sharing your streak.", "Серия с этого устройства не передаётся.") }
-    let invite = page_title(s, .Invite)
     let edit = tr(s, "Edit profile", "Изменить профиль")
     let inside = width - p.inset * 2.0
     let full = inside >= 56.0 + 108.0 * p.scale + press_width(mut v, p, edit, .Some(.Edit)) + 12.0
@@ -55,9 +66,12 @@ priv fn profile_summary(mut v: ui.View<Msg>, s: Model, p: Theme, me: Profile, wi
     // Reserve a whole line for a long name before spending space on adornments.
     let beside = name + size + 12.0 <= inside
     let portrait = p.scale < 1.6 && inside >= name + 56.0 + if beside { size + 12.0 } else { 0.0 }
-    let code = tr(s, "Use invite code", "Ввести код")
-    let inline = press_width(mut v, p, invite, .Some(.Mail)) + press_width(mut v, p, code, .Some(.Link))
-        + 8.0 + p.inset * 2.0 <= width
+    let f = frame_for(s, v.width(), v.height())
+    let first = friends_actions_first(s, p, f)
+    if first {
+        friend_actions(mut v, s, p, width)
+        ranking_link(mut v, s, p, f, false)
+    }
     let box = panel(mut v, p, p.inset, 16.0)
     v.col("profile", box) { mut v =>
         v.col("identity", ui.Box { gap: 8.0 }) { mut v =>
@@ -73,7 +87,7 @@ priv fn profile_summary(mut v: ui.View<Msg>, s: Model, p: Theme, me: Profile, wi
                 let days = day_count(s, report.streak)
                 let streak = if now - report.observedAt >= STALE_SCORE_MS {
                     tr(s, "Last shared · $days", "Прошлый результат · $days")
-                } else { tr(s, "Friends see $days", "Друзья видят · $days") }
+                } else { tr(s, "Friends see $days", "Друзья видят $days") }
                 v.row("shared", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                     icon(mut v, "fire", .Fire, p.warm, 18.0)
                     v.decorative()
@@ -82,10 +96,7 @@ priv fn profile_summary(mut v: ui.View<Msg>, s: Model, p: Theme, me: Profile, wi
             }
             if !beside { press(mut v, p, "edit", edit, .Go(.Profile), .Quiet) }
         }
-        adaptive(mut v, "actions", inline, ui.Box { gap: 8.0 }) { mut v =>
-            press(mut v, p, "invite", invite, .Go(.Invite), .Primary, .Some(.Mail))
-            press(mut v, p, "code", code, .Social(.UseCode), .Quiet, .Some(.Link), .Hug, s.friends.id == 0)
-        }
+        if !first { friend_actions(mut v, s, p, inside) }
     }
 }
 
@@ -165,7 +176,7 @@ fn friends_page(mut v: ui.View<Msg>, s: Model, p: Theme, board: Board, width: f3
                     align: if across { .Center } else { .Start }, pad: ui.Insets.xy(p.inset, 8.0), gap: 8.0
                 }) { mut v =>
                     heading(mut v, "count", title, p)
-                    let label = if managing { edit } else { tr(s, "Manage friends", "Изменить список друзей") }
+                    let label = if managing { edit } else { tr(s, "Manage friends", "Управлять списком друзей") }
                     press(mut v, p, "manage", edit, .Social(.Manage), if managing { .Secondary } else { .Quiet },
                         .None, .Hug, s.friends.id == 0, label)
                 }

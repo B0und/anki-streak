@@ -255,19 +255,12 @@ priv fn heat_legend(mut v: ui.View<Msg>, s: Model, p: Theme, palette: [u32; 5], 
     }
 }
 
-priv fn day_key(mut v: ui.View<Msg>, p: Theme, key: str, name: str, ink: u32, jump: bool) {
-    let style = if jump { row_style(mut v, p, false, p.control) } else { ui.StyleId.none() }
+priv fn day_key(mut v: ui.View<Msg>, p: Theme, key: str, name: str, ink: u32) {
     let swatch = v.style(ui.Style { border: .Some(rgb(ink)), border_w: 2.0, radius: 4.0 })
-    v.row(key, ui.Box { style, min_h: if jump { p.hit } else { 0.0 }, align: .Center, gap: 4.0, w: .Hug }) { mut v =>
+    v.row(key, ui.Box { align: .Center, gap: 4.0, w: .Hug }) { mut v =>
         v.rect("outline", ui.Box { style: swatch, w: .Fixed(14.0), h: .Fixed(14.0) })
         v.decorative()
-        copy(mut v, p, "name", name, if jump { .Action } else { .Note }, if jump { p.accent } else { p.text }, .Left, .Hug)
-        if jump { v.decorative() }
-    }
-    if jump {
-        v.on_click(.Day(0))
-        v.describe_label(name)
-        v.describe_click_label(name)
+        copy(mut v, p, "name", name, .Note, p.text, .Left, .Hug)
     }
 }
 
@@ -305,8 +298,10 @@ priv fn inspect_day(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snap
     width: f32, ago: u64, pinned: bool) {
     let today = tr(s, "Today", "Сегодня")
     let done = tr(s, "Done", "Готово")
-    let actions = if pinned { (p.hit + 8.0) * 3.0 + press_width(mut v, p, today) + 8.0 } else { (p.hit + 8.0) * 2.0 }
-    let stacked = width < actions + 140.0 * p.scale
+    let actions = (p.hit + 8.0) * (if pinned { 3.0f32 } else { 2.0f32 }) + press_width(mut v, p, today) + 8.0
+    let date = v.measure_text(date_label(s, a.clock, ago), type_style(p, .Label))
+    let reviews = v.measure_text(review_label(s, count_on(a, ago)), type_style(p, .Note))
+    let stacked = width < actions + std.num.max(date, reviews)
     v.col("inspect", ui.Box { gap: 8.0, min_h: p.hit, align: .Center }) { mut v =>
         if stacked {
             v.row("readout", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
@@ -317,13 +312,13 @@ priv fn inspect_day(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snap
         v.row("step", ui.Box { gap: 8.0, align: .Center, justify: .Center }) { mut v =>
             step_day(mut v, s, p, ago, limit, true)
             if !stacked { day_details(mut v, s, p, a, ago, .Center) }
-            if pinned && stacked {
-                press(mut v, p, "today", today, .Day(0), .Quiet, .None, .Hug, ago > 0)
+            if stacked {
+                press(mut v, p, "today", today, .Day(0), .Secondary, .None, .Hug, ago > 0)
             }
             step_day(mut v, s, p, ago, limit, false)
-            if pinned && !stacked {
-                press(mut v, p, "today", today, .Day(0), .Quiet, .None, .Hug, ago > 0)
-                icon_button(mut v, p, "close", done, .Close, .Day(ago))
+            if !stacked {
+                press(mut v, p, "today", today, .Day(0), .Secondary, .None, .Hug, ago > 0)
+                if pinned { icon_button(mut v, p, "close", done, .Close, .Day(ago)) }
             }
         }
     }
@@ -376,14 +371,13 @@ priv fn chart_footer(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sna
     if s.selected_day is .Some(ago) {
         let today = tr(s, "Today", "Сегодня")
         let selected = tr(s, "Selected", "Выбрано")
-        let jump = ago > 0 && !pinned
         let selected_w = if ago > 0 { v.measure_text(selected, type_style(p, .Note)) + 30.0 } else { 0.0f32 }
-        let key_w = v.measure_text(today, type_style(p, if jump { .Action } else { .Note })) + 18.0 + selected_w
+        let key_w = v.measure_text(today, type_style(p, .Note)) + 18.0 + selected_w
         let side = pinned || key_w + 8.0 + aside <= width
         adaptive(mut v, "navigation", side, ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
             adaptive(mut v, "key", key_w <= width, ui.Box { gap: 12.0, align: .Center, w: .Hug }) { mut v =>
-                day_key(mut v, p, "today", today, if ago > 0 { p.warm } else { p.text }, jump)
-                if ago > 0 { day_key(mut v, p, "selected", selected, p.text, false) }
+                day_key(mut v, p, "today", today, if ago > 0 { p.warm } else { p.text })
+                if ago > 0 { day_key(mut v, p, "selected", selected, p.text) }
             }
             if !pinned { press(mut v, p, "explore", label, .Day(ago), .Secondary) }
         }
@@ -410,7 +404,7 @@ priv fn chart_footer(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sna
                 if scale.studied == 0 {
                     copy(mut v, p, "empty", empty, .Note, p.muted, .Left, .Hug)
                 } else { heat_legend(mut v, s, p, scale.palette, available < full) }
-                day_key(mut v, p, "today", today, p.warm, false)
+                day_key(mut v, p, "today", today, p.warm)
             }
         }
         press(mut v, p, "explore", label, if p.touch { .Day(0) } else { .InspectDay(.Some(0), grid.id) }, .Secondary)

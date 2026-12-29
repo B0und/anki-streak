@@ -149,13 +149,16 @@ fn radio_row(mut v: ui.View<Msg>, p: Theme, key: str, text: str, selected: bool,
 priv fn color_example(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let c = selected_character(s)
     let art = if width >= 328.0 { 132.0f32 } else { 100.0f32 }
+    let room = width - p.inset - art - 8.0
+    let role = if v.measure_text(c.name, type_style(p, .Headline)) <= room { TypeRole.Headline }
+        else if v.measure_text(c.name, type_style(p, .Title)) <= room { TypeRole.Title } else { TypeRole.Label }
     let style = v.style(ui.Style {
         bg: .Some(rgb(p.hero)), radius: p.radius, clip_children: true
         gradient: .Some(ui.Gradient { from: rgb(p.subtle), to: rgb(p.hero) })
     })
     v.row("palette", ui.Box { style, min_h: 140.0, gap: 8.0, align: .End, pad: ui.Insets { left: p.inset } }) { mut v =>
         v.col("identity", ui.Box { gap: 12.0, pad: ui.Insets.xy(0.0, p.inset) }) { mut v =>
-            heading(mut v, "name", c.name, p, .Headline)
+            heading(mut v, "name", c.name, p, role)
             v.row("colors", ui.Box { gap: 4.0 }) { mut v =>
                 v.decorative()
                 for i in 0..4u64 {
@@ -185,7 +188,7 @@ priv fn text_size_controls(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) 
         v.row("buttons", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
             press(mut v, p, "smaller", "−", .Zoom(-1), .Secondary, .None, .Hug, percent > 85, tr(s, "Decrease text size", "Уменьшить текст"), 8.0)
             press(mut v, p, "larger", "+", .Zoom(1), .Secondary, .None, .Hug, percent < 200, tr(s, "Increase text size", "Увеличить текст"), 8.0)
-            press(mut v, p, "reset", reset, .Zoom(0), .Quiet, .None, .Hug, percent != 100, tr(s, "Reset text size", "Исходный размер текста"), 8.0)
+            press(mut v, p, "reset", reset, .Zoom(0), .Quiet, .None, .Hug, percent != 100, tr(s, "Reset text size", "Сбросить размер текста"), 8.0)
         }
     }
 }
@@ -355,6 +358,15 @@ priv fn deck_search(mut v: ui.View<Msg>, s: Model, p: Theme) {
     }
 }
 
+priv fn deck_path(name: str) -> str { name.replace("::", " › ") }
+
+// Accept Anki's native spelling and the breadcrumb users can see and say.
+priv fn matches_deck(name: str, search: str) -> bool {
+    if search.is_empty() { return true }
+    let lower = std.text.lower(name)
+    lower.contains(search) || (search.contains("›") && deck_path(lower).contains(search))
+}
+
 fn deck_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let search = std.text.lower(std.text.trim(s.editor.value))
     let matched: Vec<u64> = []
@@ -362,7 +374,7 @@ fn deck_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     for i in 0..s.decks.len() {
         let deck = s.decks[i]
         if !s.prefs.excluded.contains(deck.id) { included += 1 }
-        if search.is_empty() || std.text.contains(std.text.lower(deck.name), search) { matched.push(i) }
+        if matches_deck(deck.name, search) { matched.push(i) }
     }
     let count = s.decks.len()
     let all = tr(s, "Include all", "Включить все")
@@ -437,14 +449,8 @@ fn deck_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             for i in matched {
                 let deck = s.decks[i]
                 if matched[0] != i { rule(mut v, p, "line-$i") }
-                // Let subdeck names break between levels while keeping the
-                // original Anki path for search and accessibility actions.
-                let path = deck.name.replace("::", " › ")
+                let path = deck_path(deck.name)
                 toggle(mut v, p, "deck-${deck.id}", path, !s.prefs.excluded.contains(deck.id), .Exclude(deck.id.clone()))
-                if path != deck.name {
-                    v.describe_label(deck.name)
-                    v.describe_click_label(deck.name)
-                }
             }
         }
     } else {

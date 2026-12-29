@@ -80,7 +80,7 @@ test "Linux connection and text size controls expose their actions and recover f
     }
     ui.dispatch(mut scene, mut s, .Go(.Appearance))
     let _ = scene.step(s, mut window, ui.OutlineText {})
-    scene.input(mut s, .Activate { id: spoken_action(scene, "Increase text size") })
+    scene.input(mut s, .Activate { id: spoken_action(scene, "+ · Increase text size") })
     assert s.font_scale > 1.0
     let _ = scene.step(s, mut window, ui.OutlineText {})
     assert !semantic_node(scene, "Text size · 110%", .Label).is_none()
@@ -89,7 +89,7 @@ test "Linux connection and text size controls expose their actions and recover f
     let _ = scene.step(s, mut window, ui.OutlineText {})
     let reset = spoken_action(scene, "Reset text size")
     assert scene.a11y.node(reset) is .Some(button) && (button.flags & ui.DISABLED) != 0
-    scene.input(mut s, .Activate { id: spoken_action(scene, "Decrease text size") })
+    scene.input(mut s, .Activate { id: spoken_action(scene, "− · Decrease text size") })
     assert s.font_scale < 1.0
 }
 
@@ -169,6 +169,14 @@ fn semantic_node(scene: ui.Scene<Msg>, title: str, role: ui.engine.Role) -> ui.I
 
 fn spoken_action(scene: ui.Scene<Msg>, title: str) -> ui.Id {
     semantic_node(scene, title, .Button)
+}
+
+test "an abbreviated button retains the visible words in its spoken name" {
+    assert action_name("Готово", "Сохранить цели") == "Готово · Сохранить цели"
+    assert action_name("Use invite\ncode", "Use invite code") == "Use invite code"
+    assert action_name("Invite", "Invite a friend") == "Invite a friend"
+    assert action_name("Низкий", "Компактный") == "Низкий · Компактный"
+    assert action_name("Manage friends", "") == "Manage friends"
 }
 
 test "phone destinations keep a drawn caption and a full touch target at large text sizes" {
@@ -488,6 +496,26 @@ test "all sidebar destinations remain visible on short landscape windows at doub
             previous = box.y + box.h
         }
         assert previous > s.insets.top && previous <= limit
+    }
+}
+
+test "deck search and the switch accept the same breadcrumb as well as Anki paths" {
+    let s = create(.Android)
+    s.decks = [Deck { id: "1", name: "Russian::Verbs" }, Deck { id: "2", name: "English::Verbs" }]
+    let scene = ui.Scene.open<Msg>(512, 390.0, 844.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Decks))
+    for query in ["Russian::Verbs", "Russian › Verbs", "RUSSIAN › ver"] {
+        ui.dispatch(mut scene, mut s, .Text(query.clone()))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert semantic_node(scene, "English › Verbs", .Switch).is_none()
+        let toggle = semantic_node(scene, "Russian › Verbs", .Switch)
+        assert !toggle.is_none()
+        let included = !s.prefs.excluded.contains("1")
+        scene.input(mut s, .Activate { id: toggle })
+        assert s.prefs.excluded.contains("1") == included
+        assert !s.prefs.excluded.contains("2")
     }
 }
 

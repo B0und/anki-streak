@@ -123,6 +123,10 @@ test "Android opens today from the entire overview and changes dates with large 
         let target = spoken_action(scene, name)
         assert !target.is_none()
         assert scene.rect_of(target) is .Some(r) && r.h >= 48.0 && r.w >= 48.0
+        if name == "Сегодня" {
+            let key = semantic_node(scene, name, .Label)
+            assert !key.is_none() && key != target && scene.control(key).is_none()
+        }
         scene.input(mut s, .Activate { id: target })
         assert s.selected_day == .Some(age)
     }
@@ -178,8 +182,13 @@ test "empty queues explain the first review requirement" {
     ui.dispatch(mut scene, mut morning, .Go(.Progress))
     let _ = scene.step(morning, mut window, ui.OutlineText {})
     assert !semantic_node(scene, "0 of 4 done", .Label).is_none()
-    assert !semantic_node(scene, "No reviews due. Learn one new card.", .Label).is_none()
-    assert semantic_node(scene, "Nothing due", .Label).is_none()
+    assert !semantic_node(scene, "No reviews due", .Label).is_none()
+    assert !semantic_node(scene, "Learn a new card to complete this quest.", .Label).is_none()
+    assert semantic_node(scene, "Clear Anki’s queue", .Label).is_none()
+    ui.dispatch(mut scene, mut morning, .Set(.Language(2)))
+    let _ = scene.step(morning, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "Нет карточек к повторению", .Label).is_none()
+    assert semantic_node(scene, "Разобрать очередь Anki", .Label).is_none()
 }
 
 test "a clear queue softens the study action only after both goals are met" {
@@ -187,10 +196,10 @@ test "a clear queue softens the study action only after both goals are met" {
     let .Some(a) = s.activity else { return std.r#test.fail_msg("Missing activity") }
     s.prefs.reviewTarget = 50
     s.prefs.newTarget = 10
-    assert goal_next(s, a) == "14 cards to reach your goal, including 2 new."
+    assert goal_next(s, a) == "14 more cards, including 2 new."
     assert study_kind(s) is .Primary
     s.prefs.reviewTarget = 35
-    assert goal_next(s, a) == "Learn 2 new cards to reach your goal."
+    assert goal_next(s, a) == "Learn 2 new cards."
     assert study_kind(s) is .Primary
     s.prefs.newTarget = 5
     assert goal_next(s, a) == "Both goals met." && study_kind(s) is .Quiet
@@ -201,7 +210,7 @@ test "a clear queue softens the study action only after both goals are met" {
     assert !spoken_action(scene, "Study in Anki").is_none()
 }
 
-test "the study action pairs due reviews with remaining goals and their new subset" {
+test "Anki’s queue belongs to the study action and the remaining cards belong to daily goals" {
     for ru in [false, true] {
         let s = reviewed(.Linux, 36, 17, 8)
         s.prefs.language = if ru { "ru" } else { "en" }
@@ -211,20 +220,53 @@ test "the study action pairs due reviews with remaining goals and their new subs
         let window = ui.Window.headless(.Light)
         let _ = scene.step(s, mut window, ui.OutlineText {})
         let action = spoken_action(scene, tr(s, "Study in Anki", "Учиться в Anki"))
-        let cue = semantic_node(scene, tr(s, "17 due in Anki", "В очереди Anki 17 карточек"), .Label)
-        let plan = semantic_node(scene, tr(s, "14 cards to reach your goal, including 2 new.",
-            "До цели ещё 14 карточек, из них 2 новые."), .Label)
+        let cue = semantic_node(scene, tr(s, "17 cards due in Anki", "В очереди Anki — 17 карточек"), .Label)
+        let plan = semantic_node(scene, tr(s, "14 more cards, including 2 new.",
+            "Ещё 14 карточек, из них 2 новые."), .Label)
+        let heading = semantic_node(scene, tr(s, "Daily goals", "Цели на день"), .Heading)
+        let first = semantic_node(scene, goal_name(s, 0), .Label)
         let .Some(box) = scene.rect_of(action) else { return std.r#test.fail_msg("Study action missing") }
         let .Some(top) = scene.rect_of(cue) else { return std.r#test.fail_msg("Due count missing") }
         let .Some(bottom) = scene.rect_of(plan) else { return std.r#test.fail_msg("Goal summary missing") }
-        assert top.y < bottom.y && bottom.y < box.y + box.h && top.y + top.h > box.y
-        assert top.x == bottom.x && top.x >= box.x + box.w
+        assert top.y < box.y + box.h && top.y + top.h > box.y && top.x >= box.x + box.w
+        assert scene.rect_of(heading) is .Some(h) && h.y > box.y + box.h && h.y + h.h <= bottom.y
+        assert scene.rect_of(first) is .Some(r) && r.y >= bottom.y + bottom.h
+        assert semantic_node(scene, tr(s, "14 to goal", "До цели 14"), .Label).is_none()
+        assert semantic_node(scene, tr(s, "2 to goal", "До цели 2"), .Label).is_none()
         let .Some(a) = s.activity else { return std.r#test.fail_msg("Missing activity") }
-        assert goal_next(s, a, true) == tr(s, "14 to goal (2 new)", "До цели 14 (2 новые)")
+        assert goal_next(s, a, true) == tr(s, "14 more, 2 of them new", "Ещё 14, из них 2 новые")
         s.prefs.reviewTarget = 37
         // Two new cards already cover the one remaining total card.
-        assert goal_next(s, a, true) == tr(s, "Goal · 2 new left", "До цели 2 новые")
+        assert goal_next(s, a, true) == tr(s, "Learn 2 new", "Ещё 2 новые")
     }
+}
+
+test "Home exposes exactly two read-only personal goal ranges and no slider" {
+    let s = reviewed(.Android, 36, 17, 8)
+    s.prefs.reviewTarget = 50
+    s.prefs.newTarget = 10
+    s.prefs.streakTarget = 14
+    s.prefs.milestone = "streakTarget"
+    s.prefs.animate = "on"
+    recalculate(mut s)
+    let scene = ui.Scene.open<Msg>(1024, 390.0, 844.0)
+    let window = ui.Window.headless(.Light)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "Milestone · 14 days", .Label).is_none()
+    let decl = scene.slab.v.decl
+    let ranges = 0u64
+    for mark in decl.marks {
+        assert mark.extra != ui.engine.MARK_SLIDER && mark.extra != ui.engine.MARK_RANGE_ADJ
+        if mark.extra != ui.engine.MARK_RANGE { continue }
+        let meter = decl.id[mark.node.to_u64()]
+        assert scene.control(meter).is_none()
+        assert mark.aux1 == 0.0f32.to_bits()
+        let total = mark.aux0 == 36.0f32.to_bits() && mark.aux2 == 50.0f32.to_bits()
+        let fresh = mark.aux0 == 8.0f32.to_bits() && mark.aux2 == 10.0f32.to_bits()
+        assert (ranges == 0 && total) || (ranges == 1 && fresh)
+        ranges += 1
+    }
+    assert ranges == 2
 }
 
 test "desktop with double size Russian type shows both goal labels and counts" {
@@ -379,7 +421,7 @@ test "landscape keeps the study action and a scrollable dashboard with status ba
             let .Some(box) = scene.rect_of(action) else { return std.r#test.fail_msg("No study action") }
             assert box.h >= 48.0 && box.y + box.h <= 296.0 && box.x + box.w <= 640.0
             assert scene.scroll_range(box.x + 8.0, box.y + 8.0) is .Some(range) && range.most > 0.0
-            let queue = semantic_node(scene, "В очереди Anki 17 карточек", .Label)
+            let queue = semantic_node(scene, "В очереди Anki — 17 карточек", .Label)
             assert scene.rect_of(queue) is .Some(r) && r.y + r.h <= 296.0
             scene.input(mut s, .Activate { id: action })
             let requests = take_requests(mut s)
@@ -400,6 +442,23 @@ test "new cards can start an empty day on both hosts" {
     }
 }
 
+test "a large Russian study label gets the width of the narrow phone action" {
+    let s = reviewed(.Android, 36, 17, 8)
+    s.prefs.language = "ru"
+    s.font_scale = 2.0
+    s.insets = ui.Insets { top: 28.0, bottom: 24.0 }
+    let scene = ui.Scene.open<Msg>(1024, 320.0, 680.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let action = spoken_action(scene, "Учиться в Anki")
+    let .Some(box) = scene.rect_of(action) else { return std.r#test.fail_msg("Missing study action") }
+    let .Some(tab) = scene.rect_of(spoken_action(scene, "Главная")) else { return std.r#test.fail_msg("Missing navigation") }
+    assert box.h >= 48.0 && box.y + box.h < tab.y
+    assert scene.rect_of(action.child("icon")).is_none()
+    assert scene.rect_of(action.child("label")) is .Some(label) && label.w >= box.w - 34.0
+}
+
 test "offline retry and open remain reachable with double size Russian text" {
     for (width, height) in [(320.0f32, 680.0f32), (830.0f32, 635.0f32), (1440.0f32, 900.0f32)] {
         let phone = width == 320.0
@@ -413,7 +472,7 @@ test "offline retry and open remain reachable with double size Russian text" {
         let window = ui.Window.headless(.Dark)
         scene.prefer(.Instant)
         let _ = scene.step(s, mut window, ui.OutlineText {})
-        let retry = spoken_action(scene, "Повторить")
+        let retry = spoken_action(scene, if phone { "Обновить" } else { "Обновить данные" })
         let open = spoken_action(scene, if phone { "Открыть AnkiDroid" } else { "Открыть Anki" })
         if phone { assert !semantic_node(scene, "Нет связи", .Heading).is_none() }
         let bottom = if phone { height - 92.0 } else { height }
@@ -506,12 +565,11 @@ test "the queue is distinct from the daily goal even after it has been met" {
         let window = ui.Window.headless(.Light)
         scene.prefer(.Instant)
         let _ = scene.step(s, mut window, ui.OutlineText {})
-        let short = semantic_node(scene, tr(s, "14 to goal", "До цели 14"), .Label)
-        let full = semantic_node(scene, tr(s, "14 to reach goal", "До цели ещё 14"), .Label)
-        assert !short.is_none() || !full.is_none()
+        let remaining = semantic_node(scene, tr(s, "14 more cards to go.", "До цели ещё 14 карточек."), .Label)
+        assert !remaining.is_none()
         assert !semantic_node(scene, tr(s, "Streak secured", "Серия продлена"), .Label).is_none()
-        assert !semantic_node(scene, tr(s, "Goal met", "Цель достигнута"), .Label).is_none()
-        assert !semantic_node(scene, tr(s, "5 due in Anki", "В очереди Anki 5 карточек"), .Label).is_none()
+        assert !semantic_node(scene, tr(s, "Goal met", "Цель достигнута"), .Group).is_none()
+        assert !semantic_node(scene, tr(s, "5 cards due in Anki", "В очереди Anki — 5 карточек"), .Label).is_none()
         let edit = spoken_action(scene, tr(s, "Edit goals", "Изменить цели"))
         assert scene.rect_of(edit) is .Some(r) && r.h >= 48.0 && r.w >= 48.0
         scene.input(mut s, .Activate { id: edit })
@@ -530,9 +588,11 @@ test "unavailable reviews offer separate retry and open actions" {
         let window = ui.Window.headless(.Light)
         scene.prefer(.Instant)
         let _ = scene.step(s, mut window, ui.OutlineText {})
-        let retry = spoken_action(scene, "Try again")
+        let retry = spoken_action(scene, "Refresh")
         let open = spoken_action(scene, if platform is .Android { "Open AnkiDroid" } else { "Open Anki" })
         assert !retry.is_none() && !open.is_none()
+        let .Some(first) = scene.rect_of(open) else { return std.r#test.fail_msg("Missing open button") }
+        assert scene.rect_of(retry) is .Some(second) && (first.x < second.x || first.y < second.y)
         scene.input(mut s, .Activate { id: open })
         let requests = take_requests(mut s)
         assert requests.len() == 1 && requests[0].op == "open" && requests[0].body == "anki"

@@ -9,6 +9,16 @@ appId: com.ankistreak.blood.e2e
 - assertVisible: You have an invite
 - assertVisible: Dismiss invite
 - assertNotVisible: Add friend
+- setOrientation: LANDSCAPE_LEFT
+- extendedWaitUntil:
+    visible: You have an invite
+    timeout: 15000
+- assertVisible: Dismiss invite
+- assertNotVisible: Add friend
+- setOrientation: PORTRAIT
+- extendedWaitUntil:
+    visible: Dismiss invite
+    timeout: 15000
 - tapOn: Dismiss invite
 - assertNotVisible: You have an invite
 - assertVisible: Use invite code
@@ -33,6 +43,19 @@ appId: com.ankistreak.blood.e2e
 - inputText: Bob
 - assertVisible: Bob
 - tapOn: Create profile
+- extendedWaitUntil:
+    visible: "Add Alice as a friend[?]"
+    timeout: 15000
+- assertVisible: "Your streak stays private[.]"
+- assertVisible: Edit invite code
+- assertVisible: Add friend
+- setOrientation: LANDSCAPE_LEFT
+- extendedWaitUntil:
+    visible: "Add Alice as a friend[?]"
+    timeout: 15000
+- assertVisible: Add friend
+- assertVisible: Cancel
+- setOrientation: PORTRAIT
 - extendedWaitUntil:
     visible: "Add Alice as a friend[?]"
     timeout: 15000

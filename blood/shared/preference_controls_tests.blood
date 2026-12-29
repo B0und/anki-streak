@@ -29,6 +29,16 @@ test "widget opacity previews in place and commits once on release on both platf
         scene.input(mut s, .Down { x, y })
         let _ = scene.step(s, mut window, ui.OutlineText {})
         assert transparency(s) == 50 && s.prefs.transparency == 0
+        let .Some(control) = scene.a11y.node(slider) else { return std.r#test.fail_msg("No accessible value") }
+        let start = control.value_at.to_u64()
+        let text = scene.a11y.curr.name_bytes()[start..(start + control.value_len.to_u64())]
+        assert (std.text.from_utf8_slice(text) ?? "") == "50%"
+        let adjustable = for mark in scene.slab.v.decl.marks {
+            if mark.extra == ui.engine.MARK_SLIDER && scene.slab.v.decl.id[mark.node.to_u64()] == slider {
+                break mark.aux0 == 50.0f32.to_bits() && mark.aux1 == 0.0f32.to_bits() && mark.aux2 == 100.0f32.to_bits()
+            }
+        } else { false }
+        assert adjustable
         scene.input(mut s, .Move { x: r.x + r.w + 12.0, y })
         let _ = scene.step(s, mut window, ui.OutlineText {})
         assert transparency(s) == 100 && s.prefs.transparency == 0
@@ -201,6 +211,55 @@ priv fn reader_action(id: ui.Id, op: u32) -> ui.engine.HostEvent {
         kind: ui.android.EV_ACCESS_ACTION, mods: op, t_ns: 1
         a: id.bits.to_u32().to_i32(), b: (id.bits >> 32).to_u32().to_i32()
     }
+}
+
+// Blood Android transmits a range extension after the ordinary non-scroll
+// node header, label and value. The Java bridge adds one to the wire kind.
+priv fn projected_range(surface: ui.android.Surface<Msg>, id: ui.Id) -> Option<(u32, f32, f32, f32)> {
+    let node = surface.inner.window.a11y.node(id)?
+    let packet = surface.project_reader([])
+    let bytes = packet.view_of()
+    let prefix = 48u64 + node.label_len.to_u64() + node.value_len.to_u64()
+    if bytes.len() < 12 + prefix + 20 { return .None }
+    for start in 12u64..(bytes.len() - prefix - 19) {
+        if std.bytes.load_u64_le(bytes, start) != id.bits { continue }
+        let at = start + prefix
+        if std.bytes.load_u32_le(bytes, at) != 11 { continue }
+        let kind = std.bytes.load_u32_le(bytes, at + 4) + 1
+        let now = std.f32.from_bits(std.bytes.load_u32_le(bytes, at + 8))
+        let low = std.f32.from_bits(std.bytes.load_u32_le(bytes, at + 12))
+        let high = std.f32.from_bits(std.bytes.load_u32_le(bytes, at + 16))
+        return .Some((kind, now, low, high))
+    }
+    .None
+}
+
+test "Android projects the widget control as a SeekBar and study goals as read-only ranges" {
+    let s = reviewed(.Android, 36, 5, 6)
+    s.prefs.reviewTarget = 50
+    s.prefs.newTarget = 10
+    s.prefs.transparency = 65
+    recalculate(mut s)
+    let surface = ui.android.Surface.new<Msg>(1024, .Light)
+    surface.inner.window.prefer(.Instant)
+    surface.inner.window.input(mut s, .Resize { width: 412.0, height: 980.0 })
+    let _ = surface.inner.window.step(s, mut surface.inner.shell, ui.OutlineText {})
+    let found = false
+    for mark in surface.inner.window.slab.v.decl.marks {
+        if mark.extra != ui.engine.MARK_RANGE || mark.aux2 != 50.0f32.to_bits() { continue }
+        let id = surface.inner.window.slab.v.decl.id[mark.node.to_u64()]
+        assert projected_range(surface, id) == .Some((1u32, 36.0f32, 0.0f32, 50.0f32))
+        assert surface.inner.window.control(id).is_none()
+        found = true
+    }
+    assert found
+    ui.dispatch(mut surface.inner.window, mut s, .Go(.Widget))
+    let _ = surface.inner.window.step(s, mut surface.inner.shell, ui.OutlineText {})
+    let slider = preference_control(surface.inner.window, { msg => msg is .Set(.Transparency(_)) })
+    assert projected_range(surface, slider) == .Some((3u32, 65.0f32, 0.0f32, 100.0f32))
+    assert widget_access(mut surface.inner.window, mut s, reader_action(slider, ui.android.SCROLL_FORWARD), [])
+    let _ = surface.inner.window.step(s, mut surface.inner.shell, ui.OutlineText {})
+    assert projected_range(surface, slider) == .Some((3u32, 70.0f32, 0.0f32, 100.0f32))
 }
 
 test "Android accessibility can set and adjust only the active transparency slider" {
@@ -421,7 +480,7 @@ test "screen readers get the complete Add widget name even where only Add fits" 
         let pin = preference_control(scene, { msg => msg is .Pin })
         assert !pin.is_none() && spoken_action(scene, name) == pin
         let flip = preference_control(scene, { msg => msg is .Flip })
-        let action = if language == 2 { "Сменить настроение только в превью" } else { "Flip preview mood" }
+        let action = if language == 2 { "Сменить эмоцию в превью" } else { "Flip preview mood" }
         assert !flip.is_none() && spoken_action(scene, action) == flip
         let _ = take_requests(mut s)
         scene.input(mut s, .Activate { id: flip })
@@ -619,6 +678,70 @@ priv fn inspection_surface(scene: ui.Scene<Msg>) -> ui.Id {
     ui.Id.none()
 }
 
+test "short landscape inspection starts at actual size, keeps zoom after rotation and scrolls to the transcript" {
+    for platform in [Platform.Android, .Linux] {
+        let phone = platform is .Android
+        let width = if phone { 540.0f32 } else { 640.0f32 }
+        let height = if phone { 320.0f32 } else { 340.0f32 }
+        for language in ["ru", "en"] {
+            let s = preferences_phone()
+            s.platform = platform
+            s.font_scale = 2.0
+            s.prefs.language = language.clone()
+            s.prefs.compactLayout = "studyPulse"
+            if phone { s.widgets = [WidgetBounds { id: 8, width: 360.0, height: 118.0 }] }
+            else { s.insets = ui.Insets {} }
+            let scene = ui.Scene.open<Msg>(512, width, height)
+            let window = ui.Window.headless(.Dark)
+            scene.prefer(.Instant)
+            ui.dispatch(mut scene, mut s, .Go(.Widget))
+            ui.dispatch(mut scene, mut s, .Go(.Inspect))
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let label = tr(s, "1:1 · Actual size, 100%", "1:1 · Исходный размер, 100%")
+            let actual = semantic_node(scene, label, .RadioButton)
+            let enlarge = semantic_node(scene, "200%", .RadioButton)
+            let maximum = semantic_node(scene, "300%", .RadioButton)
+            assert scene.a11y.node(actual) is .Some(n) && (n.flags & ui.CHECKED) != 0u8
+            let pane = inspection_surface(scene)
+            let .Some(box) = scene.rect_of(pane) else { return std.r#test.fail_msg("No landscape preview") }
+            let bounds = selected_bounds(s, candidates(s))
+            assert box.h >= bounds.height && box.w >= bounds.width
+            for id in [pane, actual, enlarge, maximum] {
+                let .Some(r) = scene.rect_of(id) else { return std.r#test.fail_msg("Missing inspection control") }
+                assert r.h >= if phone { 48.0 } else { 40.0 }
+                assert r.y >= s.insets.top && r.y + r.h <= height - s.insets.bottom
+            }
+            let x = box.x + box.w * 0.5
+            let y = box.y + box.h * 0.5
+            scene.input(mut s, .Down { x, y })
+            scene.input(mut s, .Up { x, y })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert !s.inspection.automatic && s.inspection.zoom == 2
+            assert scene.a11y.node(enlarge) is .Some(n) && (n.flags & ui.CHECKED) != 0u8
+            scene.input(mut s, .Activate { id: maximum })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            scene.input(mut s, .Focus { id: pane })
+            scene.input(mut s, .Key { key: .End })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert s.inspection.x == 1.0 && s.inspection.y == 1.0
+            scene.input(mut s, .Resize { width: 390.0, height: 844.0 })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert s.inspection.zoom == 3 && s.inspection.x == 1.0 && s.inspection.y == 1.0
+            scene.input(mut s, .Resize { width, height })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert scene.a11y.node(maximum) is .Some(n) && (n.flags & ui.CHECKED) != 0u8
+            let unit = if phone { " dp" } else { "" }
+            let extent = "${bounds.width.to_i64()} × ${bounds.height.to_i64()}$unit · 300%"
+            let info = semantic_node(scene, extent, .Label)
+            let .Some(below) = scene.rect_of(info) else { return std.r#test.fail_msg("Missing actual size") }
+            scene.input(mut s, .Wheel { x, y, dy: below.y - 100.0 })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert scene.rect_of(info) is .Some(r) && r.y + r.h <= height - s.insets.bottom
+            assert s.inspection.zoom == 3 && s.requests.is_empty()
+        }
+    }
+}
+
 test "inspecting a widget pans its real content, restores cancelled drags and never changes placement" {
     for platform in [Platform.Android, .Linux] {
         let s = preferences_phone()
@@ -669,7 +792,7 @@ test "inspecting a widget pans its real content, restores cancelled drags and ne
         for zoom in [1u64, 2u64, 3u64] {
             let option = preference_control(scene, { msg => msg is .Inspect(view) && view.zoom == zoom })
             assert scene.a11y.node(option) is .Some(n) && n.role is .RadioButton
-            if zoom == 1 { assert option == semantic_node(scene, "Исходный размер, 100%", .RadioButton) }
+            if zoom == 1 { assert option == semantic_node(scene, "1:1 · Исходный размер, 100%", .RadioButton) }
             scene.input(mut s, .Activate { id: option })
             let _ = scene.step(s, mut window, ui.OutlineText {})
             assert s.inspection.zoom == zoom && s.inspection.origin.is_none()

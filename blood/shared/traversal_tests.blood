@@ -46,6 +46,49 @@ test "goal presets enter at the selected or first choice and arrows stay in the 
     }
 }
 
+test "both goal editors and their eight preset targets clear Save in short windows" {
+    for (platform, width, height) in [(Platform.Android, 540.0f32, 320.0f32), (.Android, 740.0, 360.0),
+        (.Linux, 760.0, 320.0), (.Linux, 640.0, 340.0)] {
+        for language in ["ru", "en"] {
+            for scale in [1.0f32, 1.3f32, 2.0f32] {
+                let s = create(platform)
+                s.prefs.language = language.clone()
+                s.font_scale = scale
+                if platform is .Android { s.insets = ui.Insets { top: 28.0, bottom: 24.0 } }
+                let scene = ui.Scene.open<Msg>(1024, width, height)
+                let window = ui.Window.headless(.Light)
+                scene.prefer(.Instant)
+                ui.dispatch(mut scene, mut s, .Go(.Goals))
+                ui.dispatch(mut scene, mut s, .GoalText(0, "9999"))
+                ui.dispatch(mut scene, mut s, .GoalText(1, "9999"))
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                let save = spoken_action(scene, tr(s, "Save goals", "Сохранить цели"))
+                let .Some(footer) = scene.rect_of(save) else { return std.r#test.fail_msg("No Save action at $width × $height in $language") }
+                let right = 0.0f32
+                for id in 0..2u64 {
+                    let input = semantic_node(scene, goal_name(s, id), .TextField)
+                    let .Some(field) = scene.rect_of(input) else { return std.r#test.fail_msg("No input for goal $id") }
+                    assert field.y >= s.insets.top && field.y + field.h <= footer.y
+                    assert field.x > right && field.x + field.w <= width
+                    right = field.x + field.w
+                    let values: [i64; 4] = if id == 0 { [10, 20, 30, 50] } else { [3, 5, 10, 15] }
+                    for n in values {
+                        let preset = preset_at(scene, id, n)
+                        let .Some(box) = scene.rect_of(preset) else { return std.r#test.fail_msg("Missing choice $n") }
+                        assert box.y >= field.y + field.h
+                        if box.y + box.h > footer.y {
+                            std.r#test.fail_msg("Preset $n ends at ${box.y + box.h}, footer at ${footer.y} on $width × $height, $language, $scale")
+                        }
+                        if platform is .Android { assert box.w >= 48.0 && box.h >= 48.0 }
+                        assert scene.pick(.Control, box.x + box.w * 0.5, box.y + box.h * 0.5) is .Some(hit) &&
+                            hit.target.owner.key == preset.bits
+                    }
+                }
+            }
+        }
+    }
+}
+
 test "Tab and Shift Tab cross the viewport boundary and Enter opens a revealed row" {
     for platform in [Platform.Android, .Linux] {
         let s = create(platform)

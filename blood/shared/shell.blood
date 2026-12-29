@@ -362,7 +362,13 @@ priv fn check_time(mut v: ui.View<Msg>, s: Model, p: Theme, room: f32) {
     }
 }
 
-priv fn ranking_link(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame, header: bool) {
+fn friends_actions_first(s: Model, p: Theme, f: Frame) -> bool {
+    f.rail <= 0.0 && s.page is .Friends && s.friends.social && s.friends.confirm is .None &&
+        p.scale > 1.3 && f.width < 306.0 * p.scale &&
+        (!s.friends.account || (s.friends.board is .Some(board) && board.me.is_some()))
+}
+
+fn ranking_link(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame, header: bool) {
     if f.rail > 0.0 || !(s.page is .Friends) || !s.friends.social || !(s.friends.confirm is .None) { return }
     let back = toolbar_back(s, false)
     let role = if back { TypeRole.Headline } else { TypeRole.Page }
@@ -370,7 +376,7 @@ priv fn ranking_link(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame, header: 
     let space = f.width - v.measure_text(page_title(s, .Friends), type_style(p, role)) - 8.0
     let room = space - if back { p.hit + 8.0 } else { 0.0 } - if s.friends.account { p.hit + 8.0 } else { 0.0 }
     // At large font sizes let the complete action move into the scroll area.
-    if header != (room >= press_width(mut v, p, label)) { return }
+    if header != (!friends_actions_first(s, p, f) && room >= press_width(mut v, p, label)) { return }
     let glyph: Option<Icon> = if !header || room >= press_width(mut v, p, label, .Some(.Board)) { .Some(.Board) } else { .None }
     press(mut v, p, "ranking", label, .Go(.Leaders), .Secondary, glyph)
 }
@@ -380,10 +386,13 @@ fn toolbar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
     let back = toolbar_back(s, side)
     let tight = f.height < 400.0
     let short_invite = s.page is .Invite && f.width < 220.0 * p.scale
-    let short_layout = s.page is .Layouts && v.measure_text(page_title(s, .Layouts), type_style(p, .Headline)) + p.hit + 8.0 > f.width
-    let role = if (tight && p.scale > 1.3) || short_invite || short_layout { TypeRole.Title }
+    let short_widget = (s.page is .Layouts || s.page is .Inspect) &&
+        v.measure_text(page_title(s, s.page), type_style(p, .Headline)) + p.hit + 8.0 > f.width
+    let role = if (tight && p.scale > 1.3) || short_invite || short_widget { TypeRole.Title }
         else if back { TypeRole.Headline } else { TypeRole.Page }
-    let title = if short_layout {
+    let title = if short_widget && s.page is .Inspect {
+        tr(s, "Inspect", "Просмотр")
+    } else if short_widget {
         tr(s, "Layouts", "Макеты")
     } else if s.page is .Interval && tight {
         tr(s, "Interval", "Интервал")
@@ -474,7 +483,7 @@ fn notices(mut v: ui.View<Msg>, s: Model, p: Theme, in_toolbar: bool = false) {
 
 fn page_content(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
     let width = f.width
-    ranking_link(mut v, s, p, f, false)
+    if !friends_actions_first(s, p, f) { ranking_link(mut v, s, p, f, false) }
     match s.page {
         .Home => home(mut v, s, p, width, f.rail > 0.0)
         .Progress => progress_page(mut v, s, p, width)
@@ -584,7 +593,6 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
                 }
                 goal_footer(mut v, s, p, f)
                 social_footer(mut v, s, p, f)
-                agent_footer(mut v, s, p, f)
                 pinned_day(mut v, s, p, f)
                 if alerts(s) && !toolbar_notice(s, f) {
                     v.col("alerts", ui.Box { pad: ui.Insets.xy(f.pad, 8.0), gap: 4.0 }) { mut v =>

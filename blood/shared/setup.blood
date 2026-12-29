@@ -26,11 +26,11 @@ fn setup_detail(s: Model) -> str {
         .ProfileChanged => tr(s, "Open the Anki profile you want to track, then refresh to load its reviews.",
             "Откройте нужный профиль Anki и обновите данные, чтобы увидеть его статистику.")
         .Offline => if s.platform is .Android {
-            tr(s, "Open your collection in AnkiDroid, then try again here.",
-                "Откройте коллекцию в AnkiDroid и повторите попытку.")
+            tr(s, "Open your collection in AnkiDroid, then refresh here.",
+                "Откройте коллекцию в AnkiDroid и обновите данные здесь.")
         } else if s.platform is .Linux && !s.prefs.profile.is_empty() {
-            tr(s, "Open your profile in Anki and check that AnkiConnect is enabled. Then try again.",
-                "Откройте свой профиль в Anki. Проверьте, что AnkiConnect включён, и повторите попытку.")
+            tr(s, "Open your profile in Anki, check that AnkiConnect is enabled, then refresh here.",
+                "Откройте профиль в Anki. Проверьте, что AnkiConnect включён, и обновите данные здесь.")
         } else { guide(s) }
         .Reading => match s.read.phase {
             .History => {
@@ -55,7 +55,7 @@ fn refresh_mark(mut v: ui.View<Msg>, s: Model, p: Theme) {
     }
 }
 
-priv fn setup_buttons(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+fn setup_buttons(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     if s.status is .Reading { return }
     let retry = tr(s, "Try again", "Проверить снова")
     if s.platform is .Android && (s.status is .Missing || s.status is .Unsupported) {
@@ -73,17 +73,11 @@ priv fn setup_buttons(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         press(mut v, p, "connect", label, .Study, .Primary, .Some(.Layers))
         return
     }
-    let recover = s.status is .Offline && (s.platform is .Android || !s.prefs.profile.is_empty())
-    let refresh = if recover { tr(s, "Try again", "Повторить") } else { tr(s, "Refresh", "Обновить") }
+    let refresh = tr(s, "Refresh", "Обновить")
     let both = press_width(mut v, p, label, .Some(.External)) + 8.0 + press_width(mut v, p, refresh, .Some(.Refresh))
     adaptive(mut v, "actions", width >= both, ui.Box { gap: 8.0, align: if width >= 440.0 { .Start } else { .Center } }) { mut v =>
-        if recover {
-            press(mut v, p, "refresh", refresh, .Refresh, .Primary, .Some(.Refresh))
-            press(mut v, p, "open", label, .Study, .Secondary, .Some(.External))
-        } else {
-            press(mut v, p, "open", label, .Study, .Primary, .Some(.External))
-            press(mut v, p, "refresh", refresh, .Refresh, .Secondary, .Some(.Refresh))
-        }
+        press(mut v, p, "open", label, .Study, .Primary, .Some(.External))
+        press(mut v, p, "refresh", refresh, .Refresh, .Secondary, .Some(.Refresh))
     }
 }
 

@@ -35,6 +35,15 @@ fn action_style(mut v: ui.View<Msg>, p: Theme, kind: ActionKind, enabled: bool) 
     (style, ink)
 }
 
+/// A voice-control user can say the words printed on the control. Keep
+/// the longer accessible description when it adds context to a short label.
+fn action_name(visible: str, description: str) -> str {
+    let words = if visible.contains("\n") { visible.replace("\n", " ") } else { visible.clone() }
+    if words.is_empty() || description.contains(words) { return description.clone() }
+    if description.is_empty() || words.contains(description) { return words }
+    "$words · $description"
+}
+
 /// One action owns the hit rectangle, wrapped label, keyboard route and spoken name.
 fn press(mut v: ui.View<Msg>, p: Theme, key: str, text: str, move msg: Msg, kind: ActionKind = .Secondary,
     glyph: Option<Icon> = .None, width: ui.Sizing = .Hug, enabled: bool = true, spoken_action: str = "", inset: f32 = 16.0) {
@@ -52,7 +61,7 @@ fn press(mut v: ui.View<Msg>, p: Theme, key: str, text: str, move msg: Msg, kind
     }
     v.on_click(move msg)
     if !enabled { v.describe(ui.DISABLED, "") }
-    let name = if spoken_action.is_empty() { text } else { spoken_action }
+    let name = action_name(text, spoken_action)
     v.describe_label(name)
     if enabled { v.describe_click_label(name) }
 }

@@ -48,12 +48,13 @@ priv fn goal_input(mut v: ui.View<Msg>, s: Model, p: Theme, id: u64, valid: bool
     if !valid { v.describe_label("$name. ${goal_error(s)}") }
 }
 
-priv fn goal_presets(mut v: ui.View<Msg>, p: Theme, id: u64, valid: Option<i64>, inner: f32, name: str) {
+priv fn goal_presets(mut v: ui.View<Msg>, p: Theme, id: u64, valid: Option<i64>, inner: f32, name: str, compact: bool = false) {
     let choices: [i64; 4] = if id == 0 { [10, 20, 30, 50] } else if id == 1 { [3, 5, 10, 15] } else { [3, 7, 14, 30] }
     let presets = surface(mut v, p.soft, p.control)
-    let slot = std.num.max(p.hit, v.measure_text("50", type_style(p, .Action)) + 16.0)
-    let cols = if inner >= 4.0 * slot + 20.0 { 4u64 } else { 2u64 }
-    v.col("presets", ui.Box { style: presets, pad: ui.Insets.all(4.0), gap: 4.0 }) { mut v =>
+    let edge = if compact { 2.0f32 } else { 4.0f32 }
+    let slot = std.num.max(p.hit, v.measure_text("50", type_style(p, .Action)) + if compact { 8.0 } else { 16.0 })
+    let cols = if inner >= 4.0 * slot + 12.0 + edge * 2.0 { 4u64 } else { 2u64 }
+    v.col("presets", ui.Box { style: presets, pad: ui.Insets.all(edge), gap: 4.0 }) { mut v =>
         let group = v.scope_id()
         for row in 0..(4 / cols) {
             v.row_ix(row, ui.Box { gap: 4.0 }) { mut v =>
@@ -288,6 +289,11 @@ priv fn goals_side_by_side(p: Theme, width: f32) -> bool {
     width >= 2.0 * (248.0 * p.scale + 2.0 * p.inset) + p.gap
 }
 
+priv fn short_goal_columns(s: Model, p: Theme, f: Frame, width: f32) -> bool {
+    s.page is .Goals && !(s.platform is .Web) && f.height < 448.0 &&
+        width >= (if p.touch { 436.0f32 } else { 372.0f32 })
+}
+
 // Roomy desktop forms keep their actions beside the inputs. A short
 // window, a phone or large text gets a separate, non-scrolling row.
 priv fn goal_docked(s: Model, p: Theme, f: Frame, width: f32) -> bool {
@@ -302,7 +308,7 @@ fn goal_footer(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
     let padding = if f.height < 400.0 { 4.0f32 } else { 8.0f32 }
     v.col("goal-footer", ui.Box { max_w: width + 2.0 * f.pad, gap: 4.0, pad: ui.Insets.xy(f.pad, padding) }) { mut v =>
         if s.page is .Goals && p.touch && s.insets.bottom < 160.0 && f.height <= 736.0 &&
-                p.scale <= 1.3 && !goals_side_by_side(p, width) {
+                p.scale <= 1.3 && !goals_side_by_side(p, width) && !short_goal_columns(s, p, f, width) {
             copy(mut v, p, "recap", goal_summary(s, s.draft), .Note, p.muted, .Center)
             v.describe_live_polite()
         }
@@ -368,6 +374,44 @@ priv fn keyboard_goals(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, acti
     }
 }
 
+// A pair of short columns keeps both active goals, steppers and preset
+// groups together on landscape phones and short, magnified desktops.
+priv fn short_targets(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, actions: GoalActions) {
+    let span = (width - 12.0) * 0.5
+    v.row("targets", ui.Box { gap: 12.0 }) { mut v =>
+        for id in 0..2u64 {
+            let name = goal_name(s, id)
+            let valid = streak.core.valid_goal(goal_value(s.draft, id))
+            let short = if id == 0 { tr(s, "Total", "Всего") } else { tr(s, "New", "Новые") }
+            let title = if valid.is_none() { "$short · 1–9999" }
+                else if v.measure_text(name, type_style(p, .Label)) <= span { name.clone() } else { short }
+            let role = if v.measure_text(title, type_style(p, .Label)) <= span { TypeRole.Label } else { TypeRole.Note }
+            let less = tr(s, "Decrease $name", "Уменьшить · $name")
+            let more = tr(s, "Increase $name", "Увеличить · $name")
+            v.col_at("goal", id, ui.Box { gap: 4.0 }) { mut v =>
+                copy(mut v, p, "name", title, role, if valid.is_none() { p.danger } else { p.text })
+                v.describe_heading()
+                v.row("input", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                    icon_button(mut v, p, "dec", less, .Minus, .Step(id, -1), true)
+                    goal_input(mut v, s, p, id, valid.is_some())
+                    icon_button(mut v, p, "inc", more, .Plus, .Step(id, 1), true)
+                }
+                goal_presets(mut v, p, id, valid, span, name, true)
+            }
+        }
+    }
+    if !valid_draft(s) {
+        copy(mut v, p, "error", goal_error(s), .Note, p.danger)
+        v.describe_live_polite()
+    } else {
+        let detail = card_counting(s)
+        let hint = if v.measure_text(detail, type_style(p, .Note)) <= width { detail }
+            else { tr(s, "New cards count toward both goals.", "Новые входят в обе цели.") }
+        copy(mut v, p, "hint", hint, .Note, p.muted)
+    }
+    if actions.reset_in_form { press(mut v, p, "reset", actions.reset, .Defaults, .Quiet) }
+}
+
 fn goal_editor(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     if s.discard.is_some() { return discard_goals(mut v, s, p, width) }
     let actions = goal_actions(mut v, s, p, width)
@@ -376,10 +420,13 @@ fn goal_editor(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let wide = goals_side_by_side(p, width)
     let span = if wide { (width - p.gap) * 0.5 } else { width }
     let short = p.touch && frame.height <= if wide { 480.0 } else { 736.0 }
+    let compact = short_goal_columns(s, p, frame, width)
     let gap = if keyboard && p.scale > 1.5 { 4.0f32 } else if keyboard || short { 8.0f32 } else { p.gap }
     v.col("form", ui.Box { gap }) { mut v =>
         if keyboard {
             keyboard_goals(mut v, s, p, width, actions)
+        } else if compact {
+            short_targets(mut v, s, p, width, actions)
         } else if s.page is .Interval {
             adaptive(mut v, "interval", wide, ui.Box { gap: p.gap }) { mut v =>
                 goal_card(mut v, s, p, 2, span, short)

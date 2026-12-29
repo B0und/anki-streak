@@ -76,35 +76,24 @@ priv fn agent_invitation(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     }
 }
 
-priv fn fixed_decision(s: Model, p: Theme, f: Frame) -> bool {
-    s.page is .Agent && s.friends.account && s.friends.social && s.agent.phase is .Approval &&
-        body_height(s, p, f) < 400.0 * p.scale
+priv fn approval_warning(s: Model) -> str {
+    tr(s, "Approve only requests you started.", "Разрешайте только свои запросы.")
 }
 
 priv fn agent_decision(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let a = s.agent
     let deny = tr(s, "Deny", "Отклонить")
     let approve = tr(s, "Approve", "Разрешить")
-    let row = press_width(mut v, p, deny) + press_width(mut v, p, approve) + 12.0 <= width
+    // Both buttons can give up four points on each side before stacking.
+    let needed = press_width(mut v, p, deny) + press_width(mut v, p, approve) + 12.0
+    let row = needed <= width + 16.0
+    let inset = if row && needed > width { 12.0f32 } else { 16.0f32 }
     adaptive(mut v, "decision-${a.ticket}", row, ui.Box { gap: 12.0 }) { mut v =>
-        press(mut v, p, "deny", deny, .Agent(.Decide(a.ticket, false)), .Secondary)
-        press(mut v, p, "approve", approve, .Agent(.Decide(a.ticket, true)), .Primary)
-    }
-}
-
-fn agent_footer(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
-    if !fixed_decision(s, p, f) { return }
-    rule(mut v, p, "agent-rule")
-    // Keep the trust warning with the ticket-bound actions, even when the
-    // supplied client name or permission details need vertical scrolling.
-    v.col("agent-actions", ui.Box { pad: ui.Insets.xy(f.pad, 6.0), gap: 4.0 }) { mut v =>
-        v.row("safety", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            icon(mut v, "mark", .Alert, p.warm, 18.0)
-            v.decorative()
-            copy(mut v, p, "warning", tr(s, "Approve only requests you started.",
-                "Разрешайте только свои запросы."), .Caption, p.text)
-        }
-        agent_decision(mut v, s, p, f.width)
+        press(mut v, p, "deny", deny, .Agent(.Decide(a.ticket, false)), .Secondary, .None, .Hug, true, "", inset)
+        press(mut v, p, "approve", approve, .Agent(.Decide(a.ticket, true)), .Primary, .None, .Hug, true, "", inset)
+        // A screen reader can jump straight to the action, past the question.
+        // Keep its name identical to the button and supply the request as its value.
+        v.describe(0, "${approval_scope(s)} ${a.client}. ${approval_warning(s)}")
     }
 }
 
@@ -154,45 +143,56 @@ fn approval_scope(s: Model) -> str {
     }
 }
 
-// Keep the actual permission ahead of both the client-provided name and
-// the fixed decisions when there is only room for a few lines of text.
+// One reading and scrolling order, even when the client needs many lines.
+// No decision can float over the request or obscure its trust warning.
 priv fn approval_summary(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, room: f32) {
-    let role = if room < 120.0 { TypeRole.Caption } else { TypeRole.Label }
-    let title: TypeRole = if room < 100.0 { .Caption } else if room < 120.0 { .Action } else { .Title }
+    let tight = room < 160.0 || (width < 212.0 * p.scale && room < 260.0)
+    let role = if tight { TypeRole.Caption } else { TypeRole.Label }
+    let title: TypeRole = if room < 100.0 { .Caption } else if tight { .Action } else { .Title }
     heading(mut v, "title", approval_scope(s), p, title)
     v.describe_live_polite()
     v.request_a11y_focus(s.pane)
     let cue = tr(s, "Scroll for details", "Подробнее ниже")
-    let row = v.measure_text(s.agent.client, type_style(p, role)) + 68.0 +
-        v.measure_text(cue, type_style(p, .Caption)) <= width
-    adaptive(mut v, "scope", row, ui.Box { gap: 8.0, align: if row { .Center } else { .Start } }) { mut v =>
-        v.row("source", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+    let font = type_style(p, role)
+    if p.cjk && needs_cjk(s.agent.client) {
+        font.face = if font.face == ui.FACE_BOLD { CJK_FACE + 1u8 } else { CJK_FACE }
+    }
+    let client = v.measure_text(s.agent.client, font)
+    let row = client + 68.0 + v.measure_text(cue, type_style(p, .Caption)) <= width
+    let wraps = client + 26.0 > width
+    v.row("source", ui.Box { gap: 8.0, align: if wraps { .Start } else { .Center } }) { mut v =>
+        v.col("identity", ui.Box { w: .Hug, min_h: font.size_pt, justify: .Center }) { mut v =>
             icon(mut v, "mark", .Lock, p.accent, 18.0)
             v.decorative()
-            copy(mut v, p, "client", s.agent.client, role, p.accent)
         }
-        v.row("next", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        copy(mut v, p, "client", s.agent.client, role, p.accent)
+        if row {
             copy(mut v, p, "details", cue, .Caption, p.muted, .Left, .Hug)
             icon(mut v, "down", .Down, p.muted, 18.0)
             v.decorative()
         }
     }
+    v.row("safety", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        icon(mut v, "mark", .Alert, p.warm, 18.0)
+        v.decorative()
+        copy(mut v, p, "warning", approval_warning(s), .Caption, p.text)
+    }
+    agent_decision(mut v, s, p, width)
 }
 
 priv fn agent_session(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let a = s.agent
     let f = frame_for(s, v.width(), v.height())
-    let compact = fixed_decision(s, p, f)
+    let room = body_height(s, p, f) / p.scale
+    let compact = a.phase is .Approval && room < 400.0
     let expired = pairing_expired(a)
     if compact {
-        // Keep space for the two-line scope and client. A visible notice
-        // or larger type can consume the usual card padding in landscape.
-        let room = body_height(s, p, f) / p.scale
-        let card = panel(mut v, p, p.inset, if room < 120.0 { 4.0 } else { 8.0 })
-        let pad = ui.Insets.xy(p.inset, if room < 120.0 { 6.0 } else { 12.0 })
-        let min_h = if room < 100.0 { 0.0f32 } else { p.hit * 2.0 + p.inset }
-        v.col("request", ui.Box { pad, min_h, justify: .Center, ..card }) { mut v =>
-            approval_summary(mut v, s, p, width - p.inset * 2.0, room)
+        let short = room < 160.0
+        let inset = if short { 12.0f32 } else { p.inset }
+        let card = panel(mut v, p, inset, if short { 4.0 } else { 8.0 })
+        let pad = ui.Insets.xy(inset, if short { 8.0 } else { 12.0 })
+        v.col("request", ui.Box { pad, ..card }) { mut v =>
+            approval_summary(mut v, s, p, width - inset * 2.0, room)
         }
     }
     let box = if expired { panel(mut v, p, 12.0, 8.0) } else { panel(mut v, p, p.inset, 16.0) }
@@ -204,7 +204,9 @@ priv fn agent_session(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                 .Connecting | .Granting | .Ending => .Refresh
                 _ => if expired { .Alert } else { .Sparkles }
             }
-            let title = agent_status(s)
+            let status = agent_status(s)
+            let short = a.phase is .Connecting && v.measure_text(status, type_style(p, .Headline)) + 34.0 > width - 2.0 * p.inset
+            let title = if short { tr(s, "Starting…", "Запуск…") } else { status.clone() }
             let role = if expired { TypeRole.Title } else { TypeRole.Headline }
             if expired && v.measure_text(title, type_style(p, role)) + 34.0 > width - 24.0 { role = .Label }
             v.row("status", ui.Box { gap: 12.0, align: .Center }) { mut v =>

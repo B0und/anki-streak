@@ -59,11 +59,13 @@ fn set_field(mut s: Model, text: str) {
 
 fn editor_size(mut s: Model, goal: bool) {
     let standard = if s.platform is .Android { 48.0f32 } else { 44.0f32 }
-    let line = if goal { 30.0f32 } else { 22.0f32 }
-    let size = if goal { 24.0f32 } else { 16.0f32 }
-    s.editor.size = std.f32.round(size * s.font_scale)
-    s.editor.line_height = std.f32.round(line * s.font_scale)
-    s.editor.height = std.num.max<f32>(if goal { 52.0 } else { standard }, s.editor.line_height + 20.0)
+    // The oversized numeric face follows a gentler curve, like the page
+    // headings. Even at 200% it stays larger than the surrounding labels.
+    let scale = if goal && s.font_scale > 1.0 { 1.0 + (s.font_scale - 1.0) * 0.5 } else { s.font_scale }
+    s.editor.size = std.f32.round((if goal { 24.0f32 } else { 16.0f32 }) * scale)
+    s.editor.line_height = std.f32.round((if goal { 30.0f32 } else { 22.0f32 }) * scale)
+    let pad = if goal { 16.0f32 } else { 20.0f32 }
+    s.editor.height = std.num.max<f32>(if goal { 52.0 } else { standard }, s.editor.line_height + pad)
 }
 
 fn enter(mut s: Model, to: Page) {

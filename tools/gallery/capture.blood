@@ -362,7 +362,7 @@ fn render(shot: Capture) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdi
     }
     if shot.name == "friends-manage" || shot.name == "friends-account" {
         let manage = shot.name == "friends-manage"
-        let id = if manage { named_button(surface.scene, "Manage friends", "Изменить список друзей") }
+        let id = if manage { named_button(surface.scene, "Manage friends", "Управлять списком друзей") }
             else { named_button(surface.scene, "Account", "Аккаунт") }
         if id.is_none() || !reveal(mut surface, mut s, id) { return false }
         surface.scene.input(mut s, .Activate { id })

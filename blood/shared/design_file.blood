@@ -1,0 +1,213 @@
+/// AnkiStyle v1. The only variable bytes on disk are uppercase hex digits.
+/// See docs/ankistyle.md for the stable IDs, pixel order and bounds.
+namespace streak
+
+@derive(Eq)
+pub struct Design {
+    pub palette: str
+    pub compact: str
+    pub tall: str
+    pub transparency: i64
+    // Both empty for built-ins. Otherwise two internal .rgba frames.
+    pub waiting: Vec<u8> = []
+    pub happy: Vec<u8> = []
+}
+
+priv const DESIGN_PREFIX: str = "ANKISTYLE1"
+priv const DESIGN_HEADER: u64 = 34
+priv const DESIGN_OVERHEAD: u64 = DESIGN_HEADER + 8
+priv const DESIGN_EDGE: u64 = 384
+pub const DESIGN_LIMIT: u64 = DESIGN_OVERHEAD + 16 * DESIGN_EDGE * DESIGN_EDGE
+
+// Wire IDs must survive reordering of the pickers.
+priv const PALETTES_V1: [str; 9] = ["miku", "2b", "emilia", "rudeus", "roxy", "sylphiette", "eris", "ruijerd", "astolfo"]
+priv const LAYOUTS_V1: [str; 5] = ["current", "focus", "first", "dailyQuests", "studyPulse"]
+
+priv fn design_index(table: [str], key: str) -> u64 {
+    for i in 0..table.len() { if table[i] == key { return i } }
+    table.len()
+}
+
+priv fn design_fields(p: u64, c: u64, t: u64, transparency: i64) -> bool {
+    p < PALETTES_V1.len() && c < LAYOUTS_V1.len() && t < 4 && transparency >= 0 && transparency <= 100
+}
+
+priv fn design_size(w: i64, h: i64) -> bool {
+    w <= DESIGN_EDGE.to_i64() && h <= DESIGN_EDGE.to_i64() && valid_size(w, h)
+}
+
+priv fn design_ids(d: Design) -> Option<(u64, u64, u64)> {
+    let p = design_index(PALETTES_V1, d.palette)
+    let c = design_index(LAYOUTS_V1, d.compact)
+    let t = design_index(LAYOUTS_V1, d.tall)
+    if !design_fields(p, c, t, d.transparency) { return .None }
+    .Some((p, c, t))
+}
+
+priv fn pose_size(data: [u8]) -> Option<(u64, u64)> {
+    if data.is_empty() { return .Some((0, 0)) }
+    if data.len() < 8 { return .None }
+    let w = std.bytes.load_u32_le(data, 0).to_u64()
+    let h = std.bytes.load_u32_le(data, 4).to_u64()
+    if !design_size(w.to_i64(), h.to_i64()) || data.len() != 8 + w * h * 4 { return .None }
+    .Some((w, h))
+}
+
+priv fn write_pixels(mut out: std.bytes.Bytes, data: [u8]) {
+    let i = 8u64
+    while i < data.len() {
+        // Strip hidden RGB from legacy fully transparent pixels without
+        // mutating the user's original files.
+        let rgba = if data[i + 3] == 0 { 0u32 } else { std.bytes.load_u32_be(data, i) }
+        out.push_hex(rgba.to_u64(), 8, .Upper)
+        i += 4
+    }
+}
+
+pub fn encode_design(d: Design) -> Option<Vec<u8>> {
+    let .Some((p, c, t)) = design_ids(d) else { return .None }
+    let .Some((ww, wh)) = pose_size(d.waiting.view_of()) else { return .None }
+    let .Some((hw, hh)) = pose_size(d.happy.view_of()) else { return .None }
+    if (ww == 0) != (hw == 0) { return .None }
+    let out = std.bytes.Bytes.with_capacity(DESIGN_OVERHEAD + 8 * (ww * wh + hw * hh))
+    out.push_str(DESIGN_PREFIX)
+    for id in [p, c, t, d.transparency.to_u64()] { out.push_hex(id, 2, .Upper) }
+    for size in [ww, wh, hw, hh] { out.push_hex(size, 4, .Upper) }
+    write_pixels(mut out, d.waiting.view_of())
+    write_pixels(mut out, d.happy.view_of())
+    let crc = std.hash.crc32(out.view_of())
+    out.push_hex(crc.to_u64(), 8, .Upper)
+    .Some(std.bytes.Bytes.into_vec(move out))
+}
+
+// Only called with validated slices of 2, 4 or 8 hex digits.
+priv fn hex_field(data: [u8]) -> u64 {
+    let n = 0u64
+    for digit in data { n = n * 16 + std.enc.HEX_VALUES[digit.to_u64()].to_u64() }
+    n
+}
+
+priv fn read_pixels(data: [u8], w: u64, h: u64) -> Vec<u8> {
+    if w == 0 { return [] }
+    let out = std.bytes.Bytes.with_capacity(8 + 4 * w * h)
+    out.push_u32_le(w.to_u32())
+    out.push_u32_le(h.to_u32())
+    let i = 0u64
+    while i < data.len() {
+        out.push_u32_be(hex_field(data[i..(i + 8)]).to_u32())
+        i += 8
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Check the entire envelope, including both poses, before allocating either.
+/// CRC-32 catches accidental damage. Every field is untrusted even if it matches.
+pub fn decode_design(raw: [u8]) -> Option<Design> {
+    if raw.len() < DESIGN_OVERHEAD || raw.len() > DESIGN_LIMIT || !std.bytes.starts_with(raw, DESIGN_PREFIX) { return .None }
+    for i in DESIGN_PREFIX.len()..raw.len() {
+        let c = raw[i]
+        if !std.text.is_ascii_digit(c) && !(c >= 'A' && c <= 'F') { return .None }
+    }
+    let palette = hex_field(raw[10..12])
+    let compact = hex_field(raw[12..14])
+    let tall = hex_field(raw[14..16])
+    let transparency = hex_field(raw[16..18]).to_i64()
+    if !design_fields(palette, compact, tall, transparency) { return .None }
+    let ww = hex_field(raw[18..22])
+    let wh = hex_field(raw[22..26])
+    let hw = hex_field(raw[26..30])
+    let hh = hex_field(raw[30..34])
+    if ww != 0 || wh != 0 || hw != 0 || hh != 0 {
+        if !design_size(ww.to_i64(), wh.to_i64()) || !design_size(hw.to_i64(), hh.to_i64()) { return .None }
+    }
+    let split = DESIGN_HEADER + 8 * ww * wh
+    let end = split + 8 * hw * hh
+    if end + 8 != raw.len() || hex_field(raw[end..raw.len()]) != std.hash.crc32(raw[0..end]).to_u64() { return .None }
+    let i = DESIGN_HEADER
+    while i < end {
+        if raw[i + 6] == '0' && raw[i + 7] == '0' && !std.bytes.eq(raw[i..(i + 6)], "000000") { return .None }
+        i += 8
+    }
+    .Some(Design {
+        palette: PALETTES_V1[palette].clone(), compact: LAYOUTS_V1[compact].clone()
+        tall: LAYOUTS_V1[tall].clone(), transparency
+        waiting: read_pixels(raw[DESIGN_HEADER..split], ww, wh), happy: read_pixels(raw[split..end], hw, hh)
+    })
+}
+
+// File type comes from the host ABI, including in Android's native bridge.
+// Bound each read by the expected dimensions and check EOF on the same fd.
+priv fn stored_pose(path: str, w: i64, h: i64, kind: |str| -> std.sys.FileKind from { kind })
+    -> Option<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError }
+{
+    if !design_size(w, h) || !(kind(path) is .File) { return .None }
+    let expected = (8 + 4 * w * h).to_u64()
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close(move fd)?
+    let info = std.sys.Fs.stat_fd(fd)?
+    if info.len != expected || (info.kind is .File && info.nlink > 1) { return .None }
+    let data = std.sys.Fs.read_exact_at(fd, 0, expected)?
+    let probe = std.bytes.Bytes.new()
+    if std.sys.Fs.read_at(fd, expected, 1, mut probe)? != 0 { return .None }
+    if std.bytes.load_u32_le(data.view_of(), 0).to_i64() != w || std.bytes.load_u32_le(data.view_of(), 4).to_i64() != h {
+        return .None
+    }
+    .Some(move data)
+}
+
+/// Project just the selected design. Names, file paths and character IDs
+/// never enter the portable representation.
+pub fn load_design(p: Prefs, root: str, kind: |str| -> std.sys.FileKind from { kind }) -> Option<Design> needs { std.sys.Fs } {
+    let d = Design { palette: p.character.clone(), compact: p.compactLayout.clone(), tall: p.tallLayout.clone(),
+        transparency: p.transparency }
+    if !custom_id(p.character) {
+        if design_ids(d).is_none() { return .None }
+        return .Some(move d)
+    }
+    if !root.starts_with("/") || !(kind(root) is .Dir) { return .None }
+    let base = std.path.join(root, "characters")
+    let dir = std.path.join(base, p.character)
+    if !(kind(base) is .Dir) || !(kind(dir) is .Dir) { return .None }
+    for item in p.custom {
+        if item.id != p.character { continue }
+        d.palette = item.palette.clone()
+        if design_ids(d).is_none() { return .None }
+        let .Some(a) = stored_pose(std.path.join(dir, "waiting.rgba"),
+            item.waitingWidth, item.waitingHeight, kind) ?? .None else { return .None }
+        let .Some(b) = stored_pose(std.path.join(dir, "happy.rgba"),
+            item.happyWidth, item.happyHeight, kind) ?? .None else { return .None }
+        d.waiting = move a
+        d.happy = move b
+        return .Some(move d)
+    }
+    .None
+}
+
+priv fn canonical_pose(data: [u8]) -> bool {
+    if data.is_empty() || pose_size(data).is_none() { return false }
+    let i = 8u64
+    while i < data.len() {
+        if data[i + 3] == 0 && std.bytes.load_u32_be(data, i) != 0 { return false }
+        i += 4
+    }
+    true
+}
+
+/// Only for an explicitly confirmed custom design. Recheck the in-memory
+/// representation before staging either pose in a fresh private directory.
+pub fn install_design(d: Design, root: str, kind: |str| -> std.sys.FileKind from { kind })
+    -> Option<str> needs { std.sys.Fs, std.sys.Random }
+{
+    if design_ids(d).is_none() || !canonical_pose(d.waiting.view_of()) || !canonical_pose(d.happy.view_of()) { return .None }
+    if !root.starts_with("/") || !(kind(root) is .Dir) { return .None }
+    let stage = Staging { assets: [
+        PortraitAsset { key: "waiting", data: d.waiting.clone() }
+        PortraitAsset { key: "happy", data: d.happy.clone() }
+    ] }
+    let .Some(reply) = stage.promote(root, "waiting", "happy", |path: str| -> bool { kind(path) is .Dir },
+        || -> bool { true }) else { return .None }
+    let .Ok(saved) = try std.json.Value.parse(reply) else { return .None }
+    let id = string(saved, "id")
+    if !custom_id(id) { return .None }
+    .Some(move id)
+}

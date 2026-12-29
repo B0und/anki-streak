@@ -40,8 +40,8 @@ fn receive_art(mut staging: streak.Staging, q: MediaQueue, origin: str, root: st
     if reply.status != 200 || !live(q, generation, deadline) { return .None }
     let kind = media_field(data, "kind")
     if kind != "stage" {
-        if !streak.store_design_asset(root, streak.upload_key(kind, key), reply.body.view_of(), file_kind,
-            || -> bool { live(q, generation, deadline) }) { return .None }
+        if streak.store_design_asset(root, streak.upload_key(kind, key), reply.body.view_of(), file_kind,
+            || -> bool { live(q, generation, deadline) }) is .Failed(_) { return .None }
         return .Some("")
     }
     let result = staging.stage(key, reply.body.view_of())

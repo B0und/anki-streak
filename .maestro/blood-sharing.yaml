@@ -1,0 +1,87 @@
+appId: com.ankistreak.blood
+env:
+  TODAY: "${typeof MAESTRO_REVIEWED === 'undefined' ? '11' : MAESTRO_REVIEWED}"
+---
+# English disposable debug fixture. Use a built-in character and a readable
+# AnkiDroid collection. Stay inside the app, never tap a share destination.
+- launchApp:
+    permissions:
+      com.ichi2.anki.permission.READ_WRITE_DATABASE: allow
+- extendedWaitUntil:
+    visible: Cards today
+    timeout: 30000
+- tapOn: Widget
+- tapOn: Compact
+- tapOn: Layout
+- scrollUntilVisible:
+    element: Daily Progress
+    direction: UP
+- tapOn: Daily Progress
+- tapOn: Back
+- scrollUntilVisible:
+    element: Share widget
+    direction: DOWN
+- tapOn: Share widget
+- assertVisible: Sample stats
+- assertVisible: "37"
+- takeScreenshot: blood-share-sample
+- tapOn: Use my widget stats
+- assertVisible: Your stats
+- assertVisible: "${TODAY}"
+- takeScreenshot: blood-share-personal
+- tapOn: Copy image
+- extendedWaitUntil:
+    visible: Image copied
+    timeout: 15000
+- takeScreenshot: blood-share-copied
+- tapOn: OK
+- tapOn: Before & after
+- assertNotVisible: Your stats
+- assertVisible: Before
+- assertVisible: After
+- takeScreenshot: blood-share-moods
+- tapOn: Week
+- tapOn: Square
+- takeScreenshot: blood-share-week
+- tapOn: Challenge
+- tapOn: Story
+- tapOn: 14 days
+- takeScreenshot: blood-share-invite
+- scrollUntilVisible:
+    element: Review before sharing
+    direction: DOWN
+- tapOn: Review before sharing
+- assertVisible: Caption
+- assertVisible: Include download link
+- takeScreenshot: blood-share-draft
+- tapOn: Alt text
+- assertVisible: Copy alt text
+- assertNotVisible: Open X
+- takeScreenshot: blood-share-alt
+- tapOn: Back
+- scrollUntilVisible:
+    element: Design exchange
+    direction: UP
+- tapOn: Design exchange
+- assertVisible: Preview with sample stats
+- takeScreenshot: blood-share-design
+- scrollUntilVisible:
+    element: Preview code
+    direction: DOWN
+- tapOn: "Design code|AS1-00000000-.*"
+- inputText: AS1-00000000-D19F934F
+- runFlow:
+    when:
+      notVisible: Preview code
+    commands:
+      - hideKeyboard
+- tapOn: Preview code
+- assertVisible: "Use this design[?]"
+- takeScreenshot: blood-share-confirm
+- scrollUntilVisible:
+    element: Cancel
+    direction: DOWN
+- tapOn: Cancel
+- assertVisible: Design exchange
+- tapOn: Back
+- assertVisible: Home widget preview

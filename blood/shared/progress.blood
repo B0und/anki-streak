@@ -9,17 +9,8 @@ fn quest_name(s: Model, index: u64) -> str {
     }
 }
 
-fn award_description(s: Model, i: u64) -> str {
-    match i {
-        0 => tr(s, "Review your first card.", "Повторить первую карту.")
-        1 => tr(s, "Finish a day’s due reviews.", "Завершить все повторения за день.")
-        2 => tr(s, "Review for 7 days in a row.", "Заниматься 7 дней подряд.")
-        _ => tr(s, "Review for 30 days in a row.", "Заниматься 30 дней подряд.")
-    }
-}
-
 fn summary_heading(mut v: ui.View<Msg>, p: Colors, key: str, title: str, summary: str) {
-    v.row(key, ui.Box { align: .Center, min_h: 22.0, pad: ui.Insets.xy(4.0, 0.0), gap: 8.0 }) { mut v =>
+    v.row(key, ui.Box { align: .Center, min_h: 22.0, gap: 8.0 }) { mut v =>
         label(mut v, "title", title, p.muted, 15.0, true)
         v.describe_heading()
         label(mut v, "status", summary, p.muted, 14.0, false, .Right, .Hug)
@@ -59,49 +50,114 @@ fn quest_list(mut v: ui.View<Msg>, s: Model, p: Colors, a: streak.core.Snapshot,
     }
 }
 
-const AWARD_ICONS: [Icon; 4] = [.Sparkles, .Check, .Fire, .Progress]
+fn award_status(s: Model, i: u64) -> str {
+    let rule = streak.core.CATALOG[i]
+    if proof_location(s, rule.id) is .Some((b, j)) { return award_date(s, s.prefs.awardBooks[b].proofs[j].day) }
+    let .Some(score) = s.score else { return "—" }
+    let mark = score.marks[i]
+    if mark.proof.is_some() {
+        return if s.status is .Reading { tr(s, "Checking…", "Проверка…") } else { tr(s, "Unverified", "Без проверки") }
+    }
+    let n = mark.value
+    let total = mark.target
+    if rule.metric is .Month { return tr(s, "From day 1 · $n / $total", "С 1-го · $n / $total") }
+    if rule.metric is .Clear || rule.metric is .Mix || rule.metric is .Finish || rule.metric is .NewCards {
+        return tr(s, "Today $n / $total", "Сегодня $n / $total")
+    }
+    tr(s, "Best $n / $total", "Рекорд $n / $total")
+}
+
+fn award_row(mut v: ui.View<Msg>, s: Model, p: Colors, i: u64) {
+    let rule = streak.core.CATALOG[i]
+    let earned = can_replay(s, i)
+    let legacy = unverified(s, rule.id)
+    let checking = s.read.recheck == .Some(i)
+    let pending = !earned && (legacy || checking || (!(s.status is .Reading) && s.score is .Some(score) && score.marks[i].proof.is_some()))
+    let title = award_name(s, rule.id)
+    let detail = award_description(s, i)
+    let status = award_status(s, i)
+    let style = v.style(ui.Style {
+        hover_bg: if earned || pending { .Some(rgb(p.subtle)) } else { .None },
+        pressed_bg: if earned || pending { .Some(rgb(p.hero)) } else { .None }
+    })
+    v.row_ix(i, ui.Box { style, align: .Center, gap: 10.0, min_h: 64.0, pad: ui.Insets.xy(15.0, 11.0) }) { mut v =>
+        icon(mut v, "seal", award_icon(rule), if earned { p.accent } else { p.muted }, 19.0)
+        v.col("info", ui.Box { gap: 3.0 }) { mut v =>
+            v.decorative()
+            v.row("line", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                label(mut v, "title", title, p.text, 15.0, true)
+                label(mut v, "status", status, if earned { p.accent } else { p.muted }, 13.0, false, .Right, .Hug)
+            }
+            label(mut v, "description", detail, p.muted, 14.0)
+            if pending {
+                let note = if checking { tr(s, "Checking with Anki…", "Сверяем с Anki…") }
+                    else if legacy { tr(s, "Saved without matching dates. Tap to recheck.",
+                    "Нет подтверждённых дат. Нажмите для проверки.") }
+                    else { tr(s, "Tap to verify with Anki.", "Нажмите для сверки с Anki.") }
+                label(mut v, "unverified", note, p.accent, 13.0, true)
+            }
+        }
+        icon(mut v, "state", if earned { .Play } else if pending { .Refresh } else { .Lock },
+            if earned || pending { p.accent } else { p.muted }, 16.0)
+    }
+    if earned {
+        v.on_click(.Medal(i))
+        v.describe_label(title)
+        v.describe_click_label(tr(s, "View achievement", "Открыть награду"))
+        v.describe(0, tr(s, "$detail Earned $status", "$detail Получено $status"))
+    } else if checking {
+        v.describe_label(title)
+        v.describe(ui.DISABLED, tr(s, "Checking with Anki…", "Сверяем с Anki…"))
+        v.describe_live_polite()
+    } else if pending {
+        v.on_click(.Recheck(i))
+        v.describe_label(title)
+        v.describe(0, tr(s, "$detail Unverified. $status", "$detail Нет подтверждения. $status"))
+        v.describe_click_label(tr(s, "Recheck", "Проверить"))
+    } else {
+        v.describe_label(title)
+        v.describe(ui.DISABLED, tr(s, "$detail Locked. $status", "$detail Пока нет. $status"))
+    }
+}
 
 fn progress_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     if s.activity is .Some(a) && s.score is .Some(score) {
         quest_list(mut v, s, p, a, score, width)
+    } else if s.status is .Waiting || s.status is .Permission {
+        button(mut v, p, "connect", study_label(s), .Study, true)
     } else {
         label(mut v, "status", status_label(s), p.text)
+        if s.status is .Offline || s.status is .ProfileChanged {
+            button(mut v, p, "refresh", tr(s, "Refresh", "Обновить"), .Refresh, true)
+        }
     }
-    let count = s.prefs.awards.len()
+    let count = 0u64
+    let total = streak.core.CATALOG.len()
+    for i in 0..total { if can_replay(s, i) { count += 1 } }
     summary_heading(mut v, p, "awards-label", tr(s, "Achievements", "Достижения"),
-        tr(s, "$count of 4 earned", "Получено $count из 4"))
+        tr(s, "$count of $total earned", "Получено $count из $total"))
     let group = group_box(mut v, p)
+    v.row("award-group", ui.Box { gap: 4.0 }) { mut v =>
+        for i in 0..AWARD_GROUPS {
+            option(mut v, p, "group-$i", group_name(s, i), s.award_group == i, .AwardGroup(i), if width < 330.0 { 13.0 } else { 14.0 })
+        }
+    }
+    let divider = surface(mut v, p.line)
+    let start = s.award_group * AWARDS_PER_GROUP
     v.col("awards", group) { mut v =>
-        for i in 0..4u64 {
-            let id = AWARDS[i]
-            let earned = s.prefs.awards.contains(id)
-            let title = award_name(s, id)
-            let style = v.style(ui.Style {
-                opacity: if earned { 1.0 } else { 0.55 },
-                hover_bg: if earned { .Some(rgb(p.subtle)) } else { .None },
-                pressed_bg: if earned { .Some(rgb(p.hero)) } else { .None }
-            })
-            v.row_ix(i, ui.Box { style, align: .Center, gap: 10.0, min_h: 60.0, pad: ui.Insets.xy(15.0, 7.0) }) { mut v =>
-                icon(mut v, "seal", AWARD_ICONS[i], if earned { p.accent } else { p.muted }, 21.0)
-                v.col("info", ui.Box { gap: 2.0 }) { mut v =>
-                    label(mut v, "title", title, if earned { p.text } else { p.muted }, 15.0, true)
-                    label(mut v, "description", award_description(s, i), p.muted, 14.0)
+        for i in start..start + AWARDS_PER_GROUP {
+            if i > start {
+                v.col_at("separator", i, ui.Box { pad: ui.Insets.xy(15.0, 0.0) }) { mut v =>
+                    v.rect("line", ui.Box { style: divider, h: .Fixed(1.0) })
                 }
-                icon(mut v, "state", if earned { .Play } else { .Lock }, p.muted, 16.0)
             }
-            if earned {
-                v.on_click(.Medal(i))
-                v.describe_click_label(title)
-                v.describe(0, title)
-            } else {
-                v.describe(ui.DISABLED, tr(s, "$title · Locked", "$title · Пока нет"))
-            }
+            award_row(mut v, s, p, i)
         }
     }
     button(mut v, p, "goals", tr(s, "Edit goals", "Изменить цели"), .Go(.Goals))
     if s.score is .Some(score) {
         let n = score.longest
-        let text = tr(s, if n == 1 { "Best streak · 1 day" } else { "Best streak · $n days" }, "Рекорд · $n ${days_ru(n)}")
+        let text = tr(s, "Recent best · ${day_count(s, n)}", "Недавний рекорд · ${day_count(s, n)}")
         v.col("streak", ui.Box { gap: 9.0, pad: ui.Insets.all(15.0), ..group }) { mut v =>
             label(mut v, "longest", text, p.text, 16.0, true)
             bar(mut v, "target", score.interval - score.remaining, score.interval, p.accent, width - 30.0, 6.0)

@@ -1,0 +1,11 @@
+namespace streak.app
+
+test "desktop animation settings honor a reduction from either source and survive missing services" {
+    assert motion_preference("(<<uint32 1>>,)", "true") == .Some(true)
+    assert motion_preference("(<<uint32 0>>,)", "false") == .Some(true)
+    assert motion_preference("(<<uint32 0>>,)", "") == .Some(false)
+    assert motion_preference("", "false") == .Some(true)
+    assert motion_preference("", "true") == .Some(false)
+    assert motion_preference("", "").is_none()
+    assert motion_preference("(<<uint32 10>>,)", "").is_none()
+}

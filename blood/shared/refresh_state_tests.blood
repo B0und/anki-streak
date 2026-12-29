@@ -357,3 +357,49 @@ test "widget expiry drops today's count and identifies the last known streak" {
         }
     }
 }
+
+test "an AnkiConnect profile change at confirmation retires the award before a failed retry" {
+    let s = create(.Linux)
+    s.clock.at = MORNING
+    app_step(mut s, .Refresh)
+    finish_read(mut s)
+    assert can_replay(s, 0)
+    app_step(mut s, .Go(.Progress))
+    app_step(mut s, .Medal(0))
+    app_step(mut s, .EvidencePage(0))
+    let open = session(s)
+    app_step(mut s, .Refresh)
+    for _ in 0..12 {
+        if s.read.phase is .Confirm { break }
+        advance_read(mut s)
+    }
+    assert s.read.phase is .Confirm && s.page is .Award
+    host_response(mut s, s.read.id, multi_reply(["\"Other\""]))
+    assert s.read.retry && s.read.phase is .Decks && s.page is .Progress
+    assert s.prefs.profile.is_empty() && s.prefs.snapshot.is_empty() && !can_replay(s, 0)
+    app_step(mut s, .Host("{\"event\":\"reply\",\"id\":${s.read.id},\"error\":\"unavailable\"}"))
+    assert s.activity.is_none() && s.award.is_empty() && s.score.is_none()
+    restore_session(mut s, open)
+    assert s.page is .Progress && !can_replay(s, 0)
+    // An empty second profile has no awards. Returning to Main restores the
+    // old proof without announcing it again, including after a cold start.
+    app_step(mut s, .Refresh)
+    for _ in 0..12 {
+        if s.read.phase is .Idle { break }
+        let reply = match s.read.phase {
+            .Decks => multi_reply(["\"Other\"", "{\"Empty\":9}"])
+            .Counts => multi_reply(["[]", "[]", "[]", "[]"])
+            .Confirm => multi_reply(["\"Other\""])
+            _ => provider_reply(s)
+        }
+        host_response(mut s, s.read.id, reply)
+    }
+    assert s.status is .Ready && s.prefs.profile == "Other" && !can_replay(s, 0)
+    assert s.prefs.awardBooks.len() == 2 && s.prefs.awardBooks[1].proofs.is_empty()
+    s.prefs = load_prefs("", std.json.encode(s.prefs))
+    restore_session(mut s, open)
+    assert !can_replay(s, 0) && s.page is .Progress
+    app_step(mut s, .Refresh)
+    finish_read(mut s)
+    assert s.prefs.profile == "Main" && can_replay(s, 0) && s.award.is_empty()
+}

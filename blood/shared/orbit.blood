@@ -1,0 +1,153 @@
+/// A comet writes a ring around a turning gas giant. The far half of the
+/// orbit and its tail are painted first so the globe occludes them.
+namespace streak
+
+priv fn star_field(mut c: ui.canvas.Ctx, o: ui.canvas.Pt, k: f32, t: f32) {
+    let drift = (1.0 - arrive(t, 0.0, 1.9)) * 0.29
+    for i in 0..48u64 {
+        let offset = if i == 31 { -0.42f32 } else if i == 37 { 0.43f32 } else { 0.0f32 }
+        let a = i.to_f32() * 2.399963 + drift + offset
+        let r = 83.0 + (i * 43 % 71).to_f32()
+        let at = o.translate(k * r * std.f32.cos(a), k * r * std.f32.sin(a))
+        let beat = t - (i * 17 % 97).to_f32() * 0.015
+        let shine = pulse(beat, 0.0, 0.31, 0.84)
+        if i % 6 == 1 {
+            let size = k * (3.4 + (i % 7).to_f32()) * (0.62 + 0.38 * arrive(beat, 0.0, 0.5) + shine)
+            glint(mut c, Pose { center: at, size, aspect: 0.72, tilt: drift }, rgb(if i % 4 == 1 { 0x9ef8ed } else { 0xf6d8ff }))
+        } else {
+            dot(mut c, at, k * (0.7 + (i % 3).to_f32() * 0.36 + shine * 0.55), rgb(0xb7c9ff, 0.47 + 0.49 * shine))
+        }
+    }
+}
+
+priv fn ring_point(m: Pose, angle: f32, distance: f32) -> ui.canvas.Pt {
+    m.at(std.f32.cos(angle) * distance, std.f32.sin(angle) * distance * 0.31)
+}
+
+priv fn orbit_ink(a: f32, front: bool) -> ui.Color {
+    let light = std.num.clamp<f32>(0.35 - 0.7 * std.f32.cos(a), 0.0, 1.0)
+    if front { ui.Color.mix_srgb(rgb(0x9588ff), rgb(0x8cfaf8), light) }
+    else { ui.Color.mix_srgb(rgb(0x4c46ac), rgb(0x529bbd), light) }
+}
+
+priv fn rings(mut c: ui.canvas.Ctx, m: Pose, front: bool, head: f32) {
+    let from = if front { TURN } else { TURN * 0.5 }
+    let to = std.num.min<f32>(from + TURN * 0.5, head)
+    if to <= from { return }
+    // A broad iridescent band and a narrow outer tracer.
+    for band in 0..2u64 {
+        let r = if band == 0 { 125.0f32 } else { 149.0f32 }
+        let edge = if band == 0 { 141.0f32 } else { 151.0f32 }
+        for i in 0..32u64 {
+            let a = from + (to - from) * i.to_f32() / 32.0
+            let b = from + (to - from) * (i + 1).to_f32() / 32.0
+            let inner = orbit_ink(a, front)
+            let outer = if front { rgb(0xc3fffb) } else { rgb(0xa2a6ff) }
+            let p = ring_point(m, a, r)
+            let q = ring_point(m, b, r)
+            let u = ring_point(m, a, edge)
+            let v = ring_point(m, b, edge)
+            c.tri(p, u, v, inner, outer, outer, 0)
+            c.tri(p, q, v, inner, inner, outer, 0)
+        }
+    }
+}
+
+priv fn cloud_point(m: Pose, lat: u64, lon: u64, shade: u64, turn: f32) -> (ui.canvas.Pt, ui.Color) {
+    let a = TURN * lat.to_f32() / 48.0
+    let b = TURN * lon.to_f32() / 32.0
+    let x = std.f32.sin(a) * std.f32.cos(b)
+    let y = -std.f32.cos(a)
+    let z = std.f32.sin(a) * std.f32.sin(b)
+    let warp = z * z * (0.32 + 0.057 * std.f32.sin(x * 4.4 + turn))
+    let tones = [0x93f6edu32, 0x9ff8ed, 0x97e7fd, 0xbafcff, 0x99dbf7, 0x80b6f3, 0xa2d7ff, 0xbba4fc,
+        0xb996fa, 0xe7beff, 0xb486f5, 0xa573ed, 0x9460e5, 0xbd85f6, 0xac76f6, 0xa16dec,
+        0x825ce4, 0x7d5bdd, 0x8679fb, 0x6960da, 0x695de4, 0x7771e8, 0x795ed5, 0xa387ea]
+    let light = std.num.clamp<f32>(0.44 - 0.48 * x - 0.36 * y + 0.46 * z, 0.0, 1.0)
+    let ink = ui.Color.mix_srgb(rgb(0x272067), rgb(tones[shade]), light)
+    let rim = if y < 0.0 { rgb(0x95f6ff) } else { rgb(0xa18df7) }
+    (m.at(x * 80.0, (y + warp) * 80.0), ui.Color.mix_srgb(ink, rim, 0.42 * (1.0 - ramp(z, 0.0, 0.25))))
+}
+
+// Four latitude strips with sixteen divisions fill one 128-triangle canvas.
+priv fn clouds(mut c: ui.canvas.Ctx, m: Pose, start: u64, turn: f32) {
+    for h in start..start + 4 {
+        let a = cloud_point(m, h, 0, h, turn)
+        let b = cloud_point(m, h + 1, 0, h, turn)
+        for i in 1..17u64 {
+            let d = cloud_point(m, h, i, h, turn)
+            let e = cloud_point(m, h + 1, i, h, turn)
+            c.tri(a.0, b.0, d.0, a.1, b.1, d.1, 0)
+            c.tri(b.0, d.0, e.0, b.1, d.1, e.1, 0)
+            a = d
+            b = e
+        }
+    }
+}
+
+priv fn comet(mut c: ui.canvas.Ctx, m: Pose, head: f32, t: f32, near: bool) {
+    let trail = 1.0 - ease(t, 1.23, 1.94)
+    let start = std.num.max<f32>(TURN * 0.5, head - 1.52 * trail)
+    if trail > 0.0 {
+        for i in 0..24u64 {
+            let f = i.to_f32() / 24.0
+            let g = (i + 1).to_f32() / 24.0
+            let a = start + (head - start) * f
+            let b = start + (head - start) * g
+            if (a >= TURN) != near { continue }
+            let l = ring_point(m, a, 141.0 - 20.0 * f)
+            let r = ring_point(m, a, 141.0 + 20.0 * f)
+            let p = ring_point(m, b, 141.0 - 20.0 * g)
+            let q = ring_point(m, b, 141.0 + 20.0 * g)
+            let ink = rgb(0xe5fffe, f * f * trail)
+            let light = rgb(0xe5fffe, g * g * trail)
+            c.tri(l, r, p, ink, ink, light, 0)
+            c.tri(p, q, r, light, light, ink, 0)
+        }
+    }
+    if (head >= TURN) != near { return }
+    let at = ring_point(m, head, 141.0)
+    let size = m.size * (1.0 + 0.69 * pulse(t, 1.25, 1.57, 2.1))
+    let p = Pose { center: at, size }
+    glow(mut c, Pose { size: m.size, ..p }, 36.0, 0x55e6f4, size / m.size, 16)
+    halo(mut c, p, 8.0, rgb(0xffffff), rgb(0xa3fffa), 24)
+    glint(mut c, Pose { size: size * 15.0, tilt: t * 1.6 * (1.0 - ease(t, 1.6, 2.15)), aspect: 0.68, ..p }, rgb(0xffffff))
+}
+
+fn orbit_scene(mut v: ui.View<Msg>, size: ui.Size, o: ui.canvas.Pt, k: f32, t: f32) {
+    let opening = arrive(t, 0.0, 0.84)
+    let tilt = -0.42 - 0.43 * (1.0 - opening) + 0.09 * pulse(t, 0.38, 0.86, 1.69)
+    let m = Pose { center: o, size: k * (0.51 + 0.49 * opening + 0.05 * pulse(t, 0.3, 0.61, 1.05)), tilt }
+    let head = TURN * (0.5 + ease(t, 0.0, 1.68))
+    let turn = 3.9 * arrive(t, 0.0, 2.22)
+    v.canvas_static("sky", size) { mut c =>
+        glow(mut c, Pose { center: o, size: k }, 156.0, 0x7373ff, 1.0)
+    }
+    v.canvas_static("stars", size) { mut c =>
+        halo(mut c, m, 128.0, rgb(0x4353bd, 0.27), rgb(0x4353bd, 0.0))
+        halo(mut c, m, 96.0, rgb(0x63acff, 0.65), rgb(0x63acff, 0.0))
+        star_field(mut c, o, k, t)
+    }
+    v.canvas_static("far", size) { mut c => rings(mut c, m, false, head) }
+    v.canvas_static("rising", size) { mut c => comet(mut c, m, head, t, false) }
+    for i in 0..6u64 {
+        v.canvas_static("cloud-$i", size) { mut c => clouds(mut c, m, i * 4, turn) }
+    }
+    v.canvas_static("near", size) { mut c => rings(mut c, m, true, head) }
+    v.canvas_static("setting", size) { mut c => comet(mut c, m, head, t, true) }
+    v.canvas_static("moon", size) { mut c =>
+        let drift = 1.0 - arrive(t, 0.32, 1.92)
+        let moon = Pose { center: o.translate(k * (66.0 + drift * 54.0), k * (-102.0 + drift * 41.0)),
+            size: k * (0.2 + 0.8 * arrive(t, 0.28, 1.08)) }
+        halo(mut c, moon, 19.0, rgb(0xffedb5), rgb(0xf28679))
+        for i in 0..36u64 {
+            let a = TURN * i.to_f32() / 36.0
+            let b = TURN * (i + 1).to_f32() / 36.0
+            let light = 0.5 + 0.5 * std.f32.cos(a + 2.2)
+            let edge = ui.Color.mix_srgb(rgb(0xde658a), rgb(0xffdd85), light)
+            c.tri(moon.at(-7.0, -8.0), moon.polar(a, 19.0), moon.polar(b, 19.0), rgb(0xfff7ce), edge, edge, 0)
+        }
+        let sat = Pose { center: o.translate(k * (82.0 + drift * 42.0), k * (79.0 + drift * 4.0)), size: k }
+        halo(mut c, sat, 8.0, rgb(0xc8fcff), rgb(0x82abfb), 24)
+    }
+}

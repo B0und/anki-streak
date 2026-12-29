@@ -43,6 +43,7 @@ struct ResultBody {
     body: str = ""
     error: str = ""
     status: u16 = 0
+    reduced: Option<bool> = .None
 }
 
 fn anki_post(url: str, action: streak.Request) -> ResultBody needs { http.Client } {
@@ -75,7 +76,7 @@ fn worker(url: str, jobs: std.sync.Channel<streak.Request>, results: std.sync.Ch
             let error = if open_anki() { "" } else { "unavailable" }
             let _ = results.try_send(ResultBody { id: job.id, op: "open", error })
         } else if job.op == "appearance" {
-            let _ = results.try_send(ResultBody { id: 0, body: appearance() })
+            let _ = results.try_send(ResultBody { id: 0, body: appearance(), reduced: reduced_motion() })
         } else {
             let _ = results.try_send(anki_post(url, job))
         }

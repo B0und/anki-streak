@@ -159,28 +159,46 @@ fn russian() -> bool needs { std.sys.Env } {
     false
 }
 
-fn appearance() -> str needs { std.sys.Process } {
+fn portal_value(key: str) -> str needs { std.sys.Process } {
     let portal = std.sys.command("gdbus")
     portal.args = [
         "call", "--session", "--dest", "org.freedesktop.portal.Desktop", "--object-path",
         "/org/freedesktop/portal/desktop", "--method", "org.freedesktop.portal.Settings.Read",
-        "org.freedesktop.appearance", "color-scheme",
+        "org.freedesktop.appearance", key.clone(),
     ]
     portal.timeout_ns = 1_500_000_000
     let result = try std.sys.Process.run_status(portal)
-    if result is .Ok(answer) {
-        if std.text.contains(answer.stdout, "uint32 1") { return "dark" }
-        if std.text.contains(answer.stdout, "uint32 2") { return "light" }
-    }
+    if result is .Ok(answer) { answer.stdout.clone() } else { "" }
+}
+
+fn desktop_value(key: str) -> str needs { std.sys.Process } {
     let settings = std.sys.command("gsettings")
-    settings.args = ["get", "org.gnome.desktop.interface", "color-scheme"]
+    settings.args = ["get", "org.gnome.desktop.interface", key.clone()]
     settings.timeout_ns = 1_000_000_000
     let fallback = try std.sys.Process.run_status(settings)
-    if fallback is .Ok(answer) {
-        if std.text.contains(answer.stdout, "prefer-dark") { return "dark" }
-        if std.text.contains(answer.stdout, "prefer-light") || std.text.contains(answer.stdout, "default") { return "light" }
-    }
+    if fallback is .Ok(answer) { std.text.trim(answer.stdout) } else { "" }
+}
+
+fn appearance() -> str needs { std.sys.Process } {
+    let portal = portal_value("color-scheme")
+    if portal.contains("uint32 1>") { return "dark" }
+    if portal.contains("uint32 2>") { return "light" }
+    let fallback = desktop_value("color-scheme")
+    if fallback.contains("prefer-dark") { return "dark" }
+    if fallback.contains("prefer-light") || fallback.contains("default") { return "light" }
     ""
+}
+
+// Portal value zero expresses no preference. GNOME may still have animations
+// disabled. Keep the last known preference if neither source is available.
+fn motion_preference(portal: str, enabled: str) -> Option<bool> {
+    if portal.contains("uint32 1>") || enabled == "false" { return .Some(true) }
+    if portal.contains("uint32 0>") || enabled == "true" { return .Some(false) }
+    .None
+}
+
+fn reduced_motion() -> Option<bool> needs { std.sys.Process } {
+    motion_preference(portal_value("reduced-motion"), desktop_value("enable-animations"))
 }
 
 @derive(std.Json)

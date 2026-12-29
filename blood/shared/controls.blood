@@ -77,12 +77,3 @@ fn goal_name(s: Model, index: u64) -> str {
         _ => tr(s, "Reviews", "Повторения")
     }
 }
-
-fn award_name(s: Model, id: str) -> str {
-    match id {
-        "clearQueue" => tr(s, "All Caught Up", "Всё сделано")
-        "weekStreak" => tr(s, "One Full Week", "Целая неделя")
-        "monthStreak" => tr(s, "Thirty Strong", "Тридцать дней")
-        _ => tr(s, "First Steps", "Первые шаги")
-    }
-}

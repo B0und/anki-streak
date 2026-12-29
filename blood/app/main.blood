@@ -142,8 +142,12 @@ fn Desktop.reply(mut d: Desktop, move result: ResultBody) needs { std.sys.Clock,
             d.send(Event { event: "actionError", op: result.op })
             return
         }
-        if result.body.is_empty() || d.dark == (result.body == "dark") { return }
-        d.dark = result.body == "dark"
+        let dark = if result.body.is_empty() { d.dark } else { result.body == "dark" }
+        let reduced = result.reduced ?? d.model.reduced_motion
+        if d.dark == dark && d.model.reduced_motion == reduced { return }
+        d.dark = dark
+        d.model.reduced_motion = reduced
+        d.main.scene.prefer(if reduced { .Instant } else { .Full })
         d.send(Event { event: "environment" })
         return
     }

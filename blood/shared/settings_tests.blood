@@ -3,11 +3,12 @@ namespace streak
 test "saved desktop awards replace legacy awards after switching profiles" {
     let legacy = r#"{"profile":"old","earned-achievements":"monthStreak"}"#
     let initial = load_prefs(legacy, "")
-    assert initial.awards.contains("monthStreak")
+    assert initial.awardBooks[0].unverified == ["monthStreak"] && initial.awardBooks[0].proofs.is_empty()
     let reset = load_prefs(legacy, r#"{"profile":"new","awards":[]}"#)
-    assert reset.profile == "new" && reset.awards.is_empty()
+    assert reset.profile == "new" && reset.awardBooks.is_empty()
     let earned = load_prefs(legacy, r#"{"profile":"new","awards":["firstReview"]}"#)
-    assert earned.awards.len() == 1 && earned.awards.contains("firstReview")
+    assert earned.awardBooks.len() == 1 && earned.awardBooks[0].unverified == ["firstReview"]
+    assert earned.awardBooks[0].profile == "new" && earned.awardBooks[0].proofs.is_empty()
 }
 
 priv fn migrated_android(raw: str) -> Prefs {

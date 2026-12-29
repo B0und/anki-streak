@@ -140,10 +140,8 @@ fn notices(mut v: ui.View<Msg>, s: Model, p: Colors) {
         if s.undo.is_some() {
             button(mut v, p, "undo", tr(s, "Undo", "Отменить"), .Undo, false, .Fixed(98.0), 14.0, 44.0)
         } else if !s.award.is_empty() && s.notice.is_empty() && top_level(s.page) {
-            for i in 0..4u64 {
-                if AWARDS[i] == s.award {
-                    button(mut v, p, "view", tr(s, "View", "Открыть"), .Medal(i), false, .Fixed(92.0), 14.0, 44.0)
-                }
+            if streak.core.award_index(s.award) is .Some(i) {
+                button(mut v, p, "view", tr(s, "View", "Открыть"), .Medal(i), false, .Fixed(92.0), 14.0, 44.0)
             }
         } else {
             button(mut v, p, "dismiss", "OK", .Dismiss, false, .Fixed(56.0), 14.0, 44.0)
@@ -154,10 +152,13 @@ fn notices(mut v: ui.View<Msg>, s: Model, p: Colors) {
 fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
     let p = colors(s)
     let available = w - s.insets.left - s.insets.right
-    let replay = s.page is .Award
-    let phase = v.spring("award", if replay { 1.0 } else { 0.0 }, MEDAL_MOTION)
-    if replay {
-        award_page(mut v, s, p, available, h - s.insets.top - s.insets.bottom, if s.prefs.animate == "on" { phase } else { 1.0 })
+    // Prime the next reveal at rest. A replay during a running animation
+    // starts from the opening pose, without inheriting the last one's speed.
+    let moving = award_motion(s)
+    if moving { let _ = v.spring("award-${s.replay_id + 1}", 0.0, AWARD_MOTION) }
+    let phase = if moving && showing_art(s) { v.spring("award-${s.replay_id}", 1.0, AWARD_MOTION) } else { 1.0f32 }
+    if s.page is .Award && s.medal < streak.core.CATALOG.len() && proof_location(s, streak.core.CATALOG[s.medal].id) is .Some((b, i)) {
+        award_page(mut v, s, s.prefs.awardBooks[b].proofs[i], available, h - s.insets.top - s.insets.bottom, award_seconds(phase))
         return
     }
     let side = available >= 640.0 && h - s.insets.top - s.insets.bottom >= 436.0
@@ -191,7 +192,7 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
                             .Settings => settings_page(mut v, s, p)
                             .Appearance => appearance_page(mut v, s, p)
                             .Language => appearance_page(mut v, s, p)
-                            .Celebrations => celebrations(mut v, s, p)
+                            .Celebrations => celebrations(mut v, s, p, award_seconds(phase))
                             .Sync => sync_page(mut v, s, p)
                             .Decks => deck_page(mut v, s, p)
                             .Agent => agent_page(mut v, s, p)

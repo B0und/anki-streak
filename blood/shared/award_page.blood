@@ -1,0 +1,141 @@
+namespace streak
+
+fn award_colors(style: u64) -> Colors {
+    if style == 1 {
+        Colors {
+            background: 0x101228, surface: 0x1d2142, subtle: 0x252950, hero: 0x30345a, line: 0x495178
+            text: 0xf6f5ff, muted: 0xbec5ed, accent: 0x9beee8, on_accent: 0x101e36, heat: [0; 5]
+        }
+    } else if style == 2 {
+        Colors {
+            background: 0xfff5e6, surface: 0xffebd5, subtle: 0xf9dfc8, hero: 0xf7d6bc, line: 0xe9bd9e
+            text: 0x46251d, muted: 0x734937, accent: 0xa62c38, on_accent: 0xfffaf0, heat: [0; 5]
+        }
+    } else {
+        Colors {
+            background: 0x24151b, surface: 0x362027, subtle: 0x462b30, hero: 0x553237, line: 0x68434a
+            text: 0xfff3e0, muted: 0xe1bfb5, accent: 0xffd68c, on_accent: 0x381e19, heat: [0; 5]
+        }
+    }
+}
+
+fn award_range(s: Model, e: streak.core.Evidence) -> str {
+    if e.counts.len() == 1 { return award_date(s, e.day) }
+    let (year, month, day) = streak.core.calendar_date(e.start())
+    let (end_year, end_month, _) = streak.core.calendar_date(e.day)
+    let end = award_date(s, e.day)
+    if year == end_year && month == end_month { "$day–$end" }
+    else { "${award_date(s, e.start(), year != end_year)} – $end" }
+}
+
+fn run_summary(s: Model) -> Option<str> {
+    let rule = streak.core.CATALOG[s.medal]
+    if !(rule.metric is .Run) || rule.minimum != 1 { return .None }
+    let .Some(score) = s.score else { return .None }
+    let current = day_count(s, score.current)
+    .Some(tr(s, "Current streak · $current", "Текущая серия · $current"))
+}
+
+fn award_title(mut v: ui.View<Msg>, s: Model, p: Colors, e: streak.core.Evidence, width: f32, size: f32) {
+    let title = award_name(s, streak.core.CATALOG[s.medal].id)
+    let font = fit(mut v, title, width - 2.0, size, true)
+    label(mut v, "name", title, p.text, font, true, .Center)
+    v.describe_heading()
+    let caption = if run_summary(s).is_some() {
+        let n = e.counts.len().to_i64()
+        let range = award_range(s, e)
+        tr(s, "$n days in a row · $range", "$n ${days_ru(n)} подряд · $range")
+    } else { award_description(s, s.medal) }
+    label(mut v, "description", caption, p.muted, 16.0, false, .Center)
+}
+
+fn award_picker(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    let bg = surface(mut v, p.surface, 16.0)
+    v.row("styles", ui.Box { style: bg, pad: ui.Insets.all(4.0), gap: 3.0 }) { mut v =>
+        for i in 0..3u64 {
+            let selected = s.prefs.awardStyle == i
+            let ink = if selected { p.accent } else { p.muted }
+            let style = v.style(ui.Style {
+                font: typeface(15.0, true, .Center), color: .Some(rgb(ink)), pad: ui.Insets.xy(2.0, 12.0)
+                bg: .Some(rgb(if selected { p.hero } else { p.surface })), radius: 12.0
+                hover_bg: .Some(rgb(p.subtle)), pressed_bg: .Some(rgb(p.line))
+            })
+            v.button_box("style-$i", style_name(s, i), .Fill, .Fixed(44.0), style, .AwardStyle(i))
+            v.describe_radio(selected)
+        }
+    }
+}
+
+fn award_receipt(mut v: ui.View<Msg>, s: Model, p: Colors, e: streak.core.Evidence, width: f32) {
+    let date = award_date(s, e.day)
+    let earned = tr(s, "Earned $date", "Получено $date")
+    let range = award_range(s, e)
+    let activity = if run_summary(s) is .Some(summary) { summary.clone() } else if e.counts.len() == 1 {
+        let n = e.counts[0]
+        tr(s, if n == 1 { "1 card" } else { "$n cards" }, "$n ${cards_ru(n)}")
+    } else { range.clone() }
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(p.surface)), radius: 16.0, hover_bg: .Some(rgb(p.subtle)), pressed_bg: .Some(rgb(p.hero))
+    })
+    let link = tr(s, "View activity", "По дням")
+    v.row("activity", ui.Box { style, min_h: 76.0, align: .Center, pad: ui.Insets.xy(16.0, 12.0), gap: 6.0 }) { mut v =>
+        v.col("summary", ui.Box { gap: 4.0 }) { mut v =>
+            v.decorative()
+            label(mut v, "earned", earned, p.text, 15.0, true)
+            label(mut v, "dates", activity, p.muted, 14.0)
+        }
+        let font = fit(mut v, link, width * 0.3, 14.0, true)
+        label(mut v, "view", link, p.accent, font, true, .Right, .Hug)
+        v.decorative()
+        icon(mut v, "next", .Next, p.accent, 16.0)
+    }
+    v.on_click(.EvidencePage(0))
+    v.describe_label(link)
+    v.describe_click_label(link)
+    v.describe(0, "$earned · $activity")
+}
+
+fn award_summary(mut v: ui.View<Msg>, s: Model, p: Colors, e: streak.core.Evidence, w: f32, h: f32, t: f32, wide: bool) {
+    let compact = if wide { h < 440.0 } else { h < 680.0 }
+    let gap = if compact { 12.0f32 } else { 20.0f32 }
+    let height = std.num.clamp<f32>(h - if compact { 354.0f32 } else { 408.0f32 }, 188.0, std.num.min<f32>(w * 0.98, 394.0))
+    v.col("summary", ui.Box { min_h: h, pad: ui.Insets.xy(0.0, gap), justify: .Center, gap, align: .Center }) { mut v =>
+        award_picker(mut v, s, p)
+        if !wide { award_art(mut v, s.prefs.awardStyle, medal_number(streak.core.CATALOG[s.medal]), w, height, t) }
+        v.col("title", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            award_title(mut v, s, p, e, w, if compact { 30.0 } else { 35.0 })
+        }
+        award_receipt(mut v, s, p, e, w)
+        v.row("actions", ui.Box { gap: 10.0 }) { mut v =>
+            if award_motion(s) {
+                button(mut v, p, "replay", tr(s, "Replay", "Повторить"), .Replay, false, .Fixed(w * 0.4))
+            }
+            button(mut v, p, "continue", tr(s, "Continue", "Продолжить"), .Back, true)
+        }
+    }
+}
+
+fn award_page(mut v: ui.View<Msg>, s: Model, e: streak.core.Evidence, available: f32, viewport_h: f32, t: f32) {
+    let p = award_colors(s.prefs.awardStyle)
+    let wide = available >= 680.0 && s.proof_page.is_none()
+    let width = if wide { std.num.min<f32>(available - 48.0, 928.0) }
+        else { std.num.clamp<f32>(available - if available < 360.0 { 28.0f32 } else { 40.0f32 }, 80.0, 456.0) }
+    let bg = surface(mut v, p.background)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("award", ui.Box { h: .Fill, style: bg, align: .Center, pad: s.insets }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Back)
+        let scroll = if s.proof_page is .Some(i) { "proof-$i" } else { "replay" }
+        v.scroll(scroll, ui.Box { style: clip, w: .Fixed(width), h: .Fill }) { mut v =>
+            if s.proof_page is .Some(page) { award_details(mut v, s, p, e, page, width) }
+            else if wide {
+                let gap = if width > 800.0 { 48.0f32 } else { 24.0f32 }
+                let side = (width - gap) * 0.5
+                v.row("wide", ui.Box { min_h: viewport_h, gap, align: .Center }) { mut v =>
+                    let number = medal_number(streak.core.CATALOG[s.medal])
+                    award_art(mut v, s.prefs.awardStyle, number, side, std.num.clamp<f32>(viewport_h - 24.0, 144.0, side), t)
+                    award_summary(mut v, s, p, e, side, viewport_h, t, true)
+                }
+            } else { award_summary(mut v, s, p, e, width, viewport_h, t, false) }
+        }
+    }
+}

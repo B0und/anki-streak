@@ -87,6 +87,18 @@ env:
       - assertVisible: Review your first card.
       - waitForAnimationToEnd
       - takeScreenshot: blood-first-steps
+      - tapOn: Orbit
+      - tapOn: Bloom
+      - tapOn: Medal
+      - runFlow:
+          when:
+            visible: Replay
+          commands:
+            - tapOn: Replay
+      - tapOn: View activity
+      - assertVisible: Study day
+      - pressKey: Back
+      - assertVisible: Review your first card.
       - tapOn: Continue
       - assertVisible: Achievements
 - tapOn: Settings

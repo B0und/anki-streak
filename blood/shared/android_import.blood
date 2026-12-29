@@ -65,6 +65,7 @@ pub fn import_android(raw: str, kind: |str| -> std.sys.FileKind from { kind }) -
     let .Ok(prior) = try std.json.Value.parse(raw) else { return "" }
     let widget = field(prior, "widget")
     let prefs = load_prefs(raw, "")
+    bind_android_awards(mut prefs)
     import_characters(mut prefs, string(prior, "directory"), "", kind)
     let theme = string(widget, "theme")
     if known_character(prefs, theme) { prefs.character = theme }

@@ -12,7 +12,6 @@ static _Thread_local struct {
     uint64_t applied;
 } widget;
 
-
 // Hyprland uses the animated position of a layer for held pointer events.
 // Leave that layer stationary, stretch one transparent pixel over its work
 // area and let only the widget rectangle accept input. WGPU still draws a
@@ -34,6 +33,7 @@ static _Thread_local struct {
     struct wl_subsurface *position;
     struct wp_viewport *root_view, *image_view;
     struct wl_buffer *clear;
+    int32_t x, y, w, h;
     int moved, resized;
 } panel;
 
@@ -122,12 +122,13 @@ void __wrap_wgpuSurfaceRelease(WGPUSurface surface) {
 }
 
 static void panel_place(int32_t x, int32_t y, uint32_t w, uint32_t h, uint64_t resize) {
-    struct wl_region *hit = wl_compositor_create_region(panel.compositor);
-    if (!hit) return;
-    wl_region_add(hit, x, y, (int32_t)w, (int32_t)h);
-    wl_surface_set_input_region(widget.surface, hit);
-    wl_region_destroy(hit);
-    wl_subsurface_set_position(panel.position, x, y);
+    // Hyprland can move a synchronized child as soon as it receives
+    // set_position. Keep its old image and hit region together while WGPU
+    // waits for a new frame, even when the render pauses for several polls.
+    panel.x = x;
+    panel.y = y;
+    panel.w = (int32_t)w;
+    panel.h = (int32_t)h;
     if (resize) {
         wp_viewport_set_destination(panel.image_view, (int32_t)w, (int32_t)h);
         panel.resized = 1;
@@ -151,6 +152,14 @@ uint64_t streak_layer_finish(uint64_t rendered) {
     // image exists. A pure move can reuse the previously presented image.
     if (panel.resized && !rendered) return 0;
     if (!panel.position || (!panel.moved && !rendered)) return 1;
+    if (panel.moved) {
+        struct wl_region *hit = wl_compositor_create_region(panel.compositor);
+        if (!hit) return 0;
+        wl_region_add(hit, panel.x, panel.y, panel.w, panel.h);
+        wl_surface_set_input_region(widget.surface, hit);
+        wl_region_destroy(hit);
+        wl_subsurface_set_position(panel.position, panel.x, panel.y);
+    }
     wl_surface_set_buffer_scale(widget.surface, 1);
     wl_surface_commit(widget.surface);
     panel.moved = panel.resized = 0;
@@ -212,7 +221,9 @@ static void applied(void *data, struct wl_callback *callback, uint32_t serial) {
 
 void streak_layer_mark(void) {
     static const struct wl_callback_listener listener = { applied };
-    widget.ack = wl_display_sync(wl_proxy_get_display(widget.layer));
+    // The host can retire the layer role while awaiting a frame. The root
+    // surface lives until the window closes, even across EV_HIDDEN.
+    widget.ack = wl_display_sync(wl_proxy_get_display((struct wl_proxy *)widget.surface));
     if (widget.ack && wl_callback_add_listener(widget.ack, &listener, NULL) < 0) {
         wl_callback_destroy(widget.ack);
         widget.ack = NULL;

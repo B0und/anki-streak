@@ -64,6 +64,23 @@ priv fn kwin_gestures() needs { std.sys.Fs, std.sys.Process }
         for n in [x, y, dx, dy] { cmd.args.push("$n") }
         targets.push(Geometry { left, top, tallWidth, tallHeight })
     }
+    // Repeat a corner resize in one batch, during the previous commit,
+    // and after the compositor has had time to apply it.
+    for gap in [0u64, 1, 80] {
+        let p = targets[targets.len() - 1]
+        let x = p.left + 8
+        let y = p.top + 8
+        for arg in ["--regrab", "$gap", "$x", "$y", "40", "40"] { cmd.args.push(arg.clone()) }
+        targets.push(Geometry { left: p.left + 30, top: p.top + 30,
+            tallWidth: p.tallWidth - 30, tallHeight: p.tallHeight - 30 })
+    }
+    // A move commits immediately, before the next redraw. A press that
+    // follows the first drop can already be relative to the new origin.
+    let moved = targets[targets.len() - 1]
+    let cx = moved.left + moved.tallWidth / 2
+    let cy = moved.top + moved.tallHeight / 2
+    for arg in ["--regrab", "2", "$cx", "$cy", "40", "40"] { cmd.args.push(arg.clone()) }
+    targets.push(Geometry { left: moved.left + 30, top: moved.top + 30, ..moved })
     run(cmd)?
     let trace = std.sys.Fs.read_text("$dir/widget.log")?
     verify(std.text.count(trace, ".get_layer_surface(") == 1 && !trace.contains(".attach(nil,"),

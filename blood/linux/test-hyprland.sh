@@ -96,6 +96,7 @@ current() {
     jq -r '[.left, .top, (if .tall then .tallWidth, .tallHeight else .compactWidth, .compactHeight end)] | join(" ")' "$config"
 }
 total=0
+extra=0
 initial="440 342 $width $height"
 smaller="480 382 $((width-40)) $((height-40))"
 rectangle() {
@@ -140,16 +141,36 @@ pointer() {
     [[ $state == ok ]]
 }
 
-# Establish real focus even if a late-bound pointer enters at (-1,-1).
-# The first motion can be relative to the output or to the widget.
+# A late-bound pointer gets a placeholder enter until the first real motion.
 if $late; then
     kill -STOP "$app"
     wait_for "/proc/$app/status" '^State:[[:space:]]+T'
 fi
 coproc { ./pointer; }
 if ! $late; then wait_for widget.log 'wl_seat#[0-9]+\.get_pointer\('; fi
-pointer at 456 358
-if $late; then kill -CONT "$app"; fi
+if $late; then
+    pointer at 600 420
+    kill -CONT "$app"
+    wait_for widget.log 'wl_pointer#[0-9]+\.enter\(.*-1(\.0+)?, -1(\.0+)?\)'
+    # Press before any real coordinate. The first valid sample is the
+    # anchor. A move from the middle must preserve the widget dimensions.
+    pointer down
+    pointer at 601 421
+    wait_for widget.log 'wl_pointer#[0-9]+\.motion\([0-9]+, 601(\.0+)?, 421(\.0+)?\)'
+    pointer drag 40 40 10
+    rectangle held "480 382 $width $height"
+    pointer up
+    total=1
+    rectangle late-move "480 382 $width $height"
+    pointer down
+    pointer drag -40 -40 10
+    pointer up
+    total=2
+    extra=2
+    rectangle late-return "$initial"
+else
+    pointer at 456 358
+fi
 wait_for widget.log 'wl_pointer#[0-9]+\.enter\('
 pointer at 448 350
 wait_for widget.log 'wl_pointer#[0-9]+\.motion\([0-9]+, (8(\.0+)?, 8|448(\.0+)?, 350)(\.0+)?\)'
@@ -210,14 +231,25 @@ if [[ $(grep -cE 'wl_pointer#[0-9]+\.button\(.*272, 1\)' desktop.log) != 6 ||
     tail desktop.log >&2
     exit 1
 fi
-awk -F ', ' -v expected="$total" '
+awk -F ', ' -v expected="$total" -v start="$extra" '
     /\.get_layer_surface\(/ { roles++ }
+    # set_position takes effect immediately on Hyprland. The next surface
+    # commit must belong to the parent, with no child render in between.
+    /\.get_subsurface\(/ { parent=$3; sub(/\).*/, "", parent) }
+    /wl_subsurface#[0-9]+\.set_position\(/ { pending=1; positioned++ }
+    pending && /wl_surface#[0-9]+\.commit\(/ {
+        if (!parent || !index($0, parent ".commit(")) {
+            print "Widget moved before its image was ready" > "/dev/stderr"
+            bad_order=1
+        }
+        pending=0
+    }
     /\.attach\(nil,/ { detached++ }
     /wl_pointer#[0-9]+\.(enter|motion)\(/ { moved=1 }
     /wl_pointer#[0-9]+\.button\(.*272, 1\)/ {
         if (ups && !moved) {
             repeat++
-            if (ups<54) original_repeat++
+            if (ups > start && ups < start + 54) original_repeat++
             if ($2-up_time <= 5) immediate++
         }
         downs++
@@ -226,7 +258,7 @@ awk -F ', ' -v expected="$total" '
     END {
         printf "%d roles, %d detaches, %d presses, %d releases, %d no-motion re-grabs (%d immediate)\n",
             roles, detached, downs, ups, repeat, immediate >"events"
-        if (roles!=1 || detached || downs!=expected || ups!=expected || !original_repeat || immediate<4) exit 1
+        if (!positioned || pending || bad_order || roles!=1 || detached || downs!=expected || ups!=expected || !original_repeat || immediate<4) exit 1
     }
 ' widget.log || { cat events >&2; exit 1; }
 echo "$total grabs matched saved and visible rectangles, 6 outside clicks reached the desktop (animations=$animations)"

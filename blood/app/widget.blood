@@ -131,6 +131,7 @@ struct Drag {
     origin: Placement
     press_plane: Placement
     active: bool = false
+    unlocated: bool = false
     start_x: i64
     start_y: i64
     dx: i64 = 0
@@ -145,6 +146,13 @@ fn Drag.motion(d: Drag, current: Placement, previous: Placement, applied: u64,
     time: u64, x: i64, y: i64, grab: GrabOrigin = .Layer) -> Drag {
     let at = if grab is .Press { d.press_plane } else if grab is .Hyprland { current }
         else if applied == 0 || time < applied { previous } else { current }
+    if d.unlocated {
+        // A newly bound Hyprland pointer can enter at (-1,-1). There is
+        // no usable press point until its first real sample. Anchor there
+        // and preserve the size instead of guessing a resize corner.
+        return Drag { active: true, unlocated: false,
+            start_x: x + at.x - d.origin.x, start_y: y + at.y - d.origin.y, ..d }
+    }
     let dx = x + at.x - d.origin.x - d.start_x
     let dy = y + at.y - d.origin.y - d.start_y
     let active = d.active || dx <= -4 || dx >= 4 || dy <= -4 || dy >= 4
@@ -163,6 +171,9 @@ fn Drag.pointer(d: Drag) -> (i64, i64) {
 
 fn press(local_x: i64, local_y: i64, p: Placement, released: Option<(i64, i64)> = .None) -> Drag {
     let (x, y) = if released is .Some((px, py)) { (px - p.x, py - p.y) } else { (local_x, local_y) }
+    if released is .None && x < 0 && y < 0 {
+        return Drag { origin: p, press_plane: p, unlocated: true, start_x: 0, start_y: 0 }
+    }
     let a = edge(x, p.w)
     let b = edge(y, p.h)
     if a != 0 && b != 0 { return Drag { origin: p, press_plane: p, start_x: x, start_y: y, side_x: a, side_y: b } }
@@ -225,13 +236,22 @@ fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str) needs { std.
     let ready = (!resize_preview || ui.WindowHost.now_ns() >= w.resize_after) &&
         (w.fixed_plane || !(w.grab is .Hyprland) || !w.dragging())
     let changed = w.presented != 0 && w.placement != p && ready
-    let moving = changed && w.dragging() && w.grab is .Layer && (w.placement.x != p.x || w.placement.y != p.y)
+    // The last frame on release also changes the origin. A new press can
+    // arrive before KWin has received that frame.
+    let moving = changed && w.placement.w > 0 && w.grab is .Layer &&
+        (w.placement.x != p.x || w.placement.y != p.y)
     if changed {
         w.previous = w.placement
         w.placement = p
         if resized { w.resize(mut model) }
         WidgetLayer.place(p.x.to_i32(), p.y.to_i32(), p.w.to_u32(), p.h.to_u32(),
             if resized { 1 } else { 0 }, if resized { 0 } else { 1 })
+    }
+    // A pure move commits in place(). Order the acknowledgement directly
+    // after that commit, before any (potentially blocking) redraw.
+    if moving && !resized {
+        WidgetLayer.mark()
+        w.presented = 0
     }
     model.widget_handles = (w.hover || w.dragging()) && !model.prefs.positionLocked
     w.surface.bind(mut model, config)
@@ -240,7 +260,7 @@ fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str) needs { std.
         w.surface.scene.invalidate()
     }
     if changed && resize_preview { w.resize_after = ui.WindowHost.now_ns() + 33_333_333 }
-    if moving {
+    if moving && resized {
         WidgetLayer.mark()
         w.presented = 0
     }
@@ -307,7 +327,7 @@ fn Widget.poll(mut w: Widget, wait: u64, mut events: [ui.engine.HostEvent], mut 
             if event.kind == ui.engine.EV_UP && ui.engine.button_from_mods(event.mods) is .Left {
                 batch.release(d, w.viewport, model.prefs)
                 w.drag = .None
-                w.released = .Some(d.pointer())
+                w.released = if d.unlocated { .None } else { .Some(d.pointer()) }
                 w.surface.scene.invalidate()
             }
         }

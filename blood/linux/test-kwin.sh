@@ -26,7 +26,9 @@ index=0
 locations() { grep -Ec 'wl_pointer#[0-9]+\.(enter|motion)\(' widget.log || true; }
 while (( $# )); do
     before=$(locations)
-    coproc { ./pointer "$1" "$2" "$3" "$4"; }
+    extra=()
+    if [[ $1 == --regrab ]]; then extra=("$2"); shift 2; fi
+    coproc { ./pointer "$1" "$2" "$3" "$4" "${extra[@]}"; }
     pid=$COPROC_PID
     read -rt 3 -u "${COPROC[0]}" state
     [[ $state == positioned ]]

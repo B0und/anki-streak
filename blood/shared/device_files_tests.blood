@@ -14,7 +14,7 @@ priv fn encode_files(root: str, text: str) -> Option<Vec<u8>> needs { std.sys.Fs
 }
 
 priv fn decode_files(root: str, text: str, data: [u8]) -> Option<DeviceFiles> needs { std.sys.Fs, std.sys.Random } {
-    receive_device_frame(root, text, data, |path: str| -> std.sys.FileKind { linux_kind(path) }, || -> bool { true })
+    receive_device_frame(root, text, "", data, |path: str| -> std.sys.FileKind { linux_kind(path) }, || -> bool { true })
 }
 
 priv fn swap_devices() needs { std.sys.Fs, std.sys.Random, std.r#test.Asserts } fails { std.sys.IoError, std.Malformed } {
@@ -115,7 +115,7 @@ test "revocation after a directory rename rolls back the complete transfer and l
         let text = std.json.encode(device_setup(Prefs { custom: [sync_theme(DESKTOP_THEME), sync_theme(PHONE_THEME)] }))
         let .Some(data) = encode_files("/a", text) else { return std.r#test.fail_msg("source") }
         for stop in [DESKTOP_THEME, PHONE_THEME] {
-            let revoked = receive_device_frame("/b", text, data.view_of(), |path: str| -> std.sys.FileKind { linux_kind(path) },
+            let revoked = receive_device_frame("/b", text, "", data.view_of(), |path: str| -> std.sys.FileKind { linux_kind(path) },
                 || -> bool { !(std.sys.Fs.exists("/b/characters/$stop") ?? true) })
             assert revoked.is_none()
             assert std.sys.Fs.list("/b/characters")?.is_empty()

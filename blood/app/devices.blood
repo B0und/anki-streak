@@ -39,10 +39,9 @@ fn DevicePort.commit(mut port: DevicePort, root: str, body: str) -> bool
     let frame = std.mem.replace(mut port.packet, [])
     let .Ok(commit) = try std.json.decode<streak.DeviceCommit>(body) else { return false }
     if port.id == 0 || port.id != commit.id { return false }
-    if !commit.digest.is_empty() && streak.document_digest(frame.view_of()) != commit.digest { return false }
     // This synchronous operation runs on the sole owner of both the
     // connection and desktop-blood.json, like an acknowledged Agent save.
-    let .Some(files) = streak.receive_device_frame(root, commit.manifest, frame.view_of(),
+    let .Some(files) = streak.receive_device_frame(root, commit.manifest, commit.digest, frame.view_of(),
         |path: str| -> std.sys.FileKind { file_type(path) }, || -> bool { true }) else { return false }
     if write(std.path.join(root, "desktop-blood.json"), commit.settings, true) { return true }
     streak.DeviceFiles.rollback(move files)

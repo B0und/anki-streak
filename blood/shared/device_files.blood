@@ -127,11 +127,15 @@ fn install_media(root: str, s: DeviceSetup, media: WidgetMedia, kind: |str| -> s
     .Some(move files)
 }
 
-pub fn receive_device_frame(root: str, manifest: str, frame: [u8], kind: |str| -> std.sys.FileKind from { kind },
+pub fn receive_device_frame(root: str, manifest: str, digest: str, frame: [u8], kind: |str| -> std.sys.FileKind from { kind },
     live: || -> bool from { live }) -> Option<DeviceFiles> needs { std.sys.Fs, std.sys.Random }
 {
-    if !live() { return .None }
+    if !live() || frame.len() > DEVICE_PACKET_BYTES + 1 { return .None }
     let .Some(s) = parse_device_setup(manifest) else { return .None }
+    // V1 approval covers the header. V2 additionally requires the exact
+    // media that produced the confirmed, fully mounted review frame.
+    if s.version == 2 && (digest.len() != 64 || digest != document_digest(frame)) { return .None }
+    if s.version == 1 && !digest.is_empty() { return .None }
     let .Some(media) = device_media(frame, manifest, s) else { return .None }
     install_media(root, s, media, kind, live)
 }

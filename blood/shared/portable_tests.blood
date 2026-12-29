@@ -145,24 +145,24 @@ test "file and peer reject bad checksums, malformed masks, hidden bytes and exte
             assert face + 4 + portable_face().len() == end
             for cut in [0u64, 1, 4, 10, 14, start - 1, start, photo, photo + 1, face, face + 4, end - 1, end, end + 3] {
                 assert !valid_document(raw[0..cut])
-                assert receive_device_frame("/b", manifest, raw[0..cut], linux_kind, || -> bool { true }).is_none()
+                assert receive_device_frame("/b", manifest, document_digest(raw[0..cut]), raw[0..cut], linux_kind, || -> bool { true }).is_none()
             }
             for at in [0u64, start, start + 12, photo, photo + 4, face, face + 4, face + 9, end - 1] {
                 let bytes = raw[0..end].to_vec()
                 bytes[at] = bytes[at] ^ 255u8
                 let corrupted = sealed(bytes.view_of())
                 assert !valid_document(corrupted.view_of())
-                assert receive_device_frame("/b", manifest, corrupted.view_of(), linux_kind, || -> bool { true }).is_none()
+                assert receive_device_frame("/b", manifest, document_digest(corrupted.view_of()), corrupted.view_of(), linux_kind, || -> bool { true }).is_none()
             }
             let extra = raw[0..end].to_vec()
             extra.push(0)
             let extended = sealed(extra.view_of())
             assert !valid_document(extended.view_of())
-            assert receive_device_frame("/b", manifest, extended.view_of(), linux_kind, || -> bool { true }).is_none()
+            assert receive_device_frame("/b", manifest, document_digest(extended.view_of()), extended.view_of(), linux_kind, || -> bool { true }).is_none()
             let bad = raw.to_vec()
             bad[end] = bad[end] ^ 1u8
             assert !valid_document(bad.view_of())
-            assert receive_device_frame("/b", manifest, bad.view_of(), linux_kind, || -> bool { true }).is_none()
+            assert receive_device_frame("/b", manifest, document_digest(bad.view_of()), bad.view_of(), linux_kind, || -> bool { true }).is_none()
             if from_file {
                 let text = std.text.from_utf8_slice(raw[14..start])?
                 for header in [text.replace("Layout 1", "PRIVATE_NAME"), text.replace("Artwork 1", "Alice"),
@@ -177,8 +177,11 @@ test "file and peer reject bad checksums, malformed masks, hidden bytes and exte
                 assert !valid_document(sealed(hidden.view_of()).view_of())
             }
         }
+        for digest in ["", "0".repeat(64), document_digest(file.view_of())] {
+            assert receive_device_frame("/b", manifest, digest, packet.view_of(), linux_kind, || -> bool { true }).is_none()
+        }
         let wrong = manifest.replace("Private layout 0", "Private layout X")
-        assert receive_device_frame("/b", wrong, packet.view_of(), linux_kind, || -> bool { true }).is_none()
+        assert receive_device_frame("/b", wrong, document_digest(packet.view_of()), packet.view_of(), linux_kind, || -> bool { true }).is_none()
         assert std.sys.Fs.list("/b")?.is_empty()
     }
 }
@@ -234,15 +237,15 @@ test "missing assets refuse export, collisions preserve private files, cancellat
         }
         std.sys.Fs.make_dir_all("/b/widget-assets")?
         std.sys.Fs.write("/b/widget-assets/$MASK_FONT", [1,2,3])?
-        assert receive_device_frame("/b", manifest, raw.view_of(), linux_kind, || -> bool { true }).is_none()
+        assert receive_device_frame("/b", manifest, document_digest(raw.view_of()), raw.view_of(), linux_kind, || -> bool { true }).is_none()
         assert !std.sys.Fs.exists("/b/characters")? && !std.sys.Fs.exists("/b/widget-assets/$LAYER_ART")?
         assert std.sys.Fs.read("/b/widget-assets/$MASK_FONT")? == [1,2,3]
         std.sys.Fs.write("/b/widget-assets/$MASK_FONT", portable_face())?
-        assert receive_device_frame("/b", manifest, raw.view_of(), linux_kind, || -> bool {
+        assert receive_device_frame("/b", manifest, document_digest(raw.view_of()), raw.view_of(), linux_kind, || -> bool {
             !(std.sys.Fs.exists("/b/widget-assets/$LAYER_ART") ?? true)
         }).is_none()
         assert !std.sys.Fs.exists("/b/characters/$LAYER_POSE")? && !std.sys.Fs.exists("/b/widget-assets/$LAYER_ART")?
-        let .Some(files) = receive_device_frame("/b", manifest, raw.view_of(), linux_kind, || -> bool { true }) else { fail NotFound {} }
+        let .Some(files) = receive_device_frame("/b", manifest, document_digest(raw.view_of()), raw.view_of(), linux_kind, || -> bool { true }) else { fail NotFound {} }
         assert device_frame("/b", manifest, linux_kind) == .Some(raw.clone())
         DeviceFiles.rollback(move files)
         assert !std.sys.Fs.exists("/b/characters/$LAYER_POSE")? && !std.sys.Fs.exists("/b/widget-assets/$LAYER_ART")?

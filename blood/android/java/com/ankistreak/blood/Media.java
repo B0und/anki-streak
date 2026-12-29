@@ -22,7 +22,7 @@ final class Media {
 
     private native long open(long generation, byte[] session, byte[] directory);
     private native void close(long staging);
-    private native byte[] run(long staging, byte[] request);
+    private native byte[] run(long staging, byte[] request, boolean diagnose);
 
     synchronized void foreground(boolean visible) {
         foreground = visible;
@@ -56,7 +56,7 @@ final class Media {
                 if (bound != null && current(epoch)) {
                     if (staging == 0) staging = open(epoch, bound.getBytes(StandardCharsets.UTF_8),
                         app.getNoBackupFilesDir().getAbsolutePath().getBytes(StandardCharsets.UTF_8));
-                    if (staging != 0) result = run(staging, body);
+                    if (staging != 0) result = run(staging, body, BuildConfig.DEBUG);
                 }
                 if (!current(epoch) || bound == null) reply.send(0, "", "expired");
                 else if (result == null) reply.send(0, "", "unavailable");

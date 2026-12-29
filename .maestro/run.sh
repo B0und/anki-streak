@@ -143,7 +143,19 @@ for flow in "$@"; do
   status=0
   wait "$test_pid" || status=$?
   test_pid=
-  if (( status )); then exit "$status"; fi
+  if (( status )); then
+    if [[ ${flow##*/} == blood-design.yaml ]]; then
+      # Only fixed, local stage names can appear here. Never dump a logcat
+      # buffer, request body, path, session token or image to CI artifacts.
+      process=$(adb -s "$serial" shell pidof -s "$app" | tr -d '\r' || true)
+      if [[ $process =~ ^[0-9]+$ ]]; then
+        adb -s "$serial" logcat --pid="$process" -v raw -d BloodWidget:I '*:S' |
+          grep -E '^asset failure (exchange|expired|key|root|mkdir|root-sync|font-decode|image-decode|open|write|file-sync|close|folder-sync)$' |
+          tail -8 | tee "$root/target/blood/android/journey/widget-upload.txt" || true
+      fi
+    fi
+    exit "$status"
+  fi
   if [[ ${flow##*/} == blood-pixels.yaml ]]; then
     process=$(adb -s "$serial" shell pidof -s "$app" | tr -d '\r')
     [[ $process =~ ^[0-9]+$ ]] || fail 'The debug journey ended before frame comparison.'

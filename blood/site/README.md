@@ -10,7 +10,7 @@
 | Pocket | `pocket.html` | Change layouts with the D-pad. A advances the day and the star turns daylight into a starry night. | [Desktop](review/pocket-desktop.webp) · [Mobile](review/pocket-mobile.webp) |
 | Desk | `desk.html` | Try a review, adjust background transparency and lift the paper cat. | [Desktop](review/desk-desktop.webp) · [Mobile](review/desk-mobile.webp) |
 
-The samples work offline. Studying still happens in Anki or AnkiDroid. The website has no access to a collection, AnkiConnect, a device or a user account. Its installation buttons link to the public [v1.14.4 release](https://github.com/B0und/anki-streak/releases/tag/v1.14.4) for Android ARM64 and Linux x86_64 or ARM64 on KDE Plasma Wayland and Hyprland.
+The samples work offline. Studying still happens in Anki or AnkiDroid. The website has no access to a collection, AnkiConnect, a device or a user account. Its installation buttons follow the [latest stable release](https://github.com/B0und/anki-streak/releases/latest) for Android ARM64 and Linux x86_64 or ARM64 on KDE Plasma Wayland and Hyprland. The links in this ZIP will pick up new releases automatically as long as they keep the three asset names in [product.blood](islands/product.blood).
 
 ## Build
 

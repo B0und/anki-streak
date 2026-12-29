@@ -12,8 +12,8 @@ const engine = process.env.BROWSER || "chromium"
 assert(["chromium", "firefox", "webkit"].includes(engine))
 const playwright = load("playwright")
 const pages = { journey: "index.html", press: "press.html", orbit: "orbit.html", pocket: "pocket.html", desk: "desk.html" }
-const release = "https://github.com/B0und/anki-streak/releases/download/v1.14.4/"
-const downloads = ["Anki-Streak.apk", "anki-streak-blood-linux-x86_64-r2.tar.gz", "anki-streak-blood-linux-arm64-r2.tar.gz"]
+const release = "https://github.com/B0und/anki-streak/releases/latest"
+const downloads = ["Anki-Streak.apk", "anki-streak-blood-linux-x86_64.tar.gz", "anki-streak-blood-linux-arm64.tar.gz"]
 const web = join(out, "web")
 const hosted = "https://streak.test/nested/site/"
 const captures = join(out, engine === "chromium" ? "checks" : "checks-" + engine)
@@ -90,7 +90,11 @@ async function inspect(page, slug) {
     return found
   }, { slug, pages })
   assert.deepEqual(problems, [], slug + " " + page.viewportSize().width + "px " + problems.join(", "))
-  assert.deepEqual(await page.locator(".downloads a").evaluateAll(nodes => nodes.map(a => a.href)), downloads.map(f => release + f))
+  const overview = page.locator(`a[href="${release}"]`)
+  assert.equal(await overview.count(), 1, "one stable release overview")
+  assert.match((await overview.innerText()).trim(), /^latest release$/i)
+  assert.deepEqual(await page.locator(".downloads a").evaluateAll(nodes => nodes.map(a => a.href)),
+    downloads.map(file => `${release}/download/${file}`))
 }
 
 const frames = page => page.locator(".sample-widget use").evaluateAll(nodes => nodes.map(n => n.getAttribute("href")))

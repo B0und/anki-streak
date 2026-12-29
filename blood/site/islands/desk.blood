@@ -196,9 +196,9 @@ fn desk_after(mut v: web.View<web.NoMsg>) {
         v.class("desk-install desk-width")
         v.h2 { v => v.text("Set out tomorrow’s cards.") }
         v.p { v =>
-            v.text("Download Anki Streak ")
-            v.a(RELEASE) { v => v.text("v1.14.4") }
-            v.text(" for Android or for Linux on KDE Plasma Wayland and Hyprland.")
+            v.text("Get the ")
+            v.a(RELEASE) { v => v.text("latest release") }
+            v.text(" of Anki Streak for Android or Linux on KDE Plasma Wayland or Hyprland.")
         }
         downloads(mut v)
         v.h3 { v => v.text("First morning setup") }

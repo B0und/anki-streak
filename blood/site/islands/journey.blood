@@ -171,9 +171,9 @@ fn journey_after(mut v: web.View<web.NoMsg>) {
             v.class("rail-width")
             v.h2 { v => v.text("All aboard.") }
             v.p { v =>
-                v.text("Download Anki Streak ")
-                v.a(RELEASE) { v => v.text("v1.14.4") }
-                v.text(" for Android or Linux on KDE Plasma Wayland and Hyprland.")
+                v.text("Download the ")
+                v.a(RELEASE) { v => v.text("latest release") }
+                v.text(" of Anki Streak for Android or Linux on KDE Plasma Wayland or Hyprland.")
             }
             downloads(mut v)
             v.h3 { v => v.text("Connect your collection") }

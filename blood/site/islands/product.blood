@@ -1,10 +1,7 @@
 namespace streak_site
 
 pub const REPO: str = "https://github.com/B0und/anki-streak"
-pub const RELEASE: str = "https://github.com/B0und/anki-streak/releases/tag/v1.14.4"
-pub const APK: str = "https://github.com/B0und/anki-streak/releases/download/v1.14.4/Anki-Streak.apk"
-pub const X86: str = "https://github.com/B0und/anki-streak/releases/download/v1.14.4/anki-streak-blood-linux-x86_64-r2.tar.gz"
-pub const ARM: str = "https://github.com/B0und/anki-streak/releases/download/v1.14.4/anki-streak-blood-linux-arm64-r2.tar.gz"
+pub const RELEASE: str = "https://github.com/B0und/anki-streak/releases/latest"
 
 pub const CARDS: [i64; 4] = [0, 1, 12, 20]
 pub const NEW: [i64; 4] = [0, 0, 3, 5]
@@ -46,8 +43,12 @@ fn widget<M>(mut v: web.View<M>, step: u64, layout: str, transparency: u64 = 0) 
 fn downloads(mut v: web.View<web.NoMsg>) {
     v.div { v =>
         v.class("downloads")
-        for (url, platform, file) in [(APK, "Android", "ARM64 · APK"), (X86, "Linux", "x86_64 · tar.gz"), (ARM, "Linux", "ARM64 · tar.gz")] {
-            v.a(url) { v =>
+        for (asset, platform, file) in [
+            ("Anki-Streak.apk", "Android", "ARM64 · APK")
+            ("anki-streak-blood-linux-x86_64.tar.gz", "Linux", "x86_64 · tar.gz")
+            ("anki-streak-blood-linux-arm64.tar.gz", "Linux", "ARM64 · tar.gz")
+        ] {
+            v.a("$RELEASE/download/$asset") { v =>
                 v.attr("download", "")
                 v.span { v => v.text(platform) }
                 v.small { v => v.text(file) }

@@ -184,7 +184,7 @@ fn orbit_after(mut v: web.View<web.NoMsg>) {
             v.class("orb-builds")
             v.h2 { v => v.text("Get "); v.em { v => v.text("Anki Streak.") } }
             v.p { v =>
-                v.a(RELEASE) { v => v.text("Version 1.14.4") }
+                v.a(RELEASE) { v => v.text("Latest release") }
                 v.text(" for Android and Linux on KDE Plasma Wayland or Hyprland.")
             }
             downloads(mut v)

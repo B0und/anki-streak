@@ -268,7 +268,7 @@ priv fn press_install(mut v: web.View<web.NoMsg>) {
         v.div { v =>
             v.class("press-release")
             v.h2 { v => v.text("Get Anki Streak.") }
-            v.a(RELEASE) { v => v.text("Release v1.14.4"); press_icon(mut v, "external") }
+            v.a(RELEASE) { v => v.text("Latest release"); press_icon(mut v, "external") }
         }
         v.p { v => v.text("Choose Android for AnkiDroid or Linux for KDE Plasma Wayland and Hyprland.") }
         downloads(mut v)

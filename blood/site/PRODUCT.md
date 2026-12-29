@@ -16,7 +16,7 @@ Help learners see whether they have studied today without opening their collecti
 
 ## Capabilities and constraints
 
-Anki Streak has configurable widgets, study-day history, deck exclusions, milestones, review and new-card goals, optional notifications and a Friends board. Android uses AnkiDroid access and the desktop reads through AnkiConnect. Use real release downloads for v1.14.4. The preview uses illustrative data only, with no account, live collection or backend. Show existing app captures as stills. Any motion uses original artwork.
+Anki Streak has configurable widgets, study-day history, deck exclusions, milestones, review and new-card goals, optional notifications and a Friends board. Android uses AnkiDroid access and the desktop reads through AnkiConnect. Link to the latest stable release and its three download assets. The preview uses illustrative data only, with no account, live collection or backend. Show existing app captures as stills. Any motion uses original artwork.
 
 ## Evidence
 

@@ -202,7 +202,7 @@ fn pocket_after(mut v: web.View<web.NoMsg>) {
     v.footer { v =>
         v.class("pk-footer")
         v.a("#play") { v => v.text("Back to the demo") }
-        v.a(RELEASE) { v => v.text("Release v1.14.4") }
+        v.a(RELEASE) { v => v.text("Latest release") }
         v.a(REPO) { v => v.text("GitHub") }
     }
 }

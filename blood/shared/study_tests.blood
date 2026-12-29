@@ -2,14 +2,15 @@ namespace streak
 
 /// A Friday immediately after leap day exercises an incomplete week and a
 /// month boundary. Both tests read the same normalized snapshot as the app.
-priv fn reviewed(platform: Platform) -> Model needs { std.r#test.Asserts } {
+priv fn reviewed(platform: Platform, today: i64 = 1, due: i64 = 5) -> Model needs { std.r#test.Asserts } {
     let s = create(platform)
     s.clock.at = 1_709_265_600_000
     let counts = Vec.filled<i64>(streak.core.COMPLETED_DAYS, 0)
     counts[0] = 3
     let actual = streak.core.refresh(streak.core.RefreshRequest {
         started: current(s), finished: current(s), known_decks: [], force: true
-        observed: streak.core.Observed { today: 1, new_today: 1, introduced: 30, due_reviews: 5, included_today: .None }
+        observed: streak.core.Observed { today, new_today: std.num.min<i64>(today, 1), introduced: 30,
+            due_reviews: due, included_today: .None }
         history: streak.core.RefreshHistory { live: .Some(move counts), saved: .None, unchanged: false }
     })
     let .Ok(.Ready(snapshot, _)) = actual else { std.r#test.fail_msg("Expected a complete calendar"); return move s }
@@ -64,7 +65,7 @@ test "history accepts the pointer and keyboard and skips the grid on Tab" {
     assert s.selected_day.is_none()
 }
 
-test "history has an accessible alternative to touching small squares" {
+test "Android exposes one chart overview, direct taps and a large day browser" {
     let s = reviewed(.Android)
     let .Some(activity) = s.activity else { std.r#test.fail_msg("Missing study history"); return }
     assert date_label(s, activity.clock, 1) == "02/29/2024"
@@ -75,16 +76,116 @@ test "history has an accessible alternative to touching small squares" {
     let scene = ui.Scene.open<Msg>(1024, 390.0, 844.0)
     let window = ui.Window.headless(.Dark)
     scene.prefer(.Instant)
-    for age in 0..2u64 {
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let span = "${date_label(s, activity.clock, 116)} – ${date_label(s, activity.clock, 0)}"
+    let grid = semantic_node(scene, "Занятия в 2 из 117 дней, $span", .Image)
+    assert !grid.is_none()
+    assert spoken_action(scene, "Сегодня, 1 карта").is_none()
+    assert spoken_action(scene, "Вчера, 3 карты").is_none()
+    let day = grid.index(3).child("day-1")
+    let .Some(box) = scene.rect_of(day) else { std.r#test.fail_msg("Yesterday missing from the chart"); return }
+    let x = box.x + box.w * 0.5
+    let y = box.y + box.h * 0.5
+    scene.input(mut s, .Down { x, y })
+    scene.input(mut s, .Up { x, y })
+    assert s.selected_day == .Some(1)
+    ui.dispatch(mut scene, mut s, .Back)
+    assert s.selected_day.is_none() && s.page is .Home
+    for (name, age) in [("По дням", 0u64), ("Предыдущий день", 1u64), ("Предыдущий день", 2u64),
+        ("Следующий день", 1u64), ("Сегодня", 0u64)] {
         let _ = scene.step(s, mut window, ui.OutlineText {})
-        let target = spoken_action(scene, if age == 0 { "По дням" } else { "Предыдущий день" })
+        let target = spoken_action(scene, name)
         assert !target.is_none()
         assert scene.rect_of(target) is .Some(r) && r.h >= 48.0 && r.w >= 48.0
         scene.input(mut s, .Activate { id: target })
         assert s.selected_day == .Some(age)
     }
-    ui.dispatch(mut scene, mut s, .Back)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let done = spoken_action(scene, "Готово")
+    assert scene.rect_of(done) is .Some(r) && r.h >= 48.0 && r.w >= 48.0
+    scene.input(mut s, .Activate { id: done })
     assert s.selected_day.is_none() && s.page is .Home
+}
+
+test "a saved check uses local midnight instead of the study rollover and never shows a future time" {
+    let s = reviewed(.Linux)
+    s.clock.offset = 3 * 3_600_000
+    s.clock.at = 1_709_265_600_000
+    s.prefs.lastCheck = s.clock.at + 1
+    assert saved_check(s).is_empty()
+    s.prefs.lastCheck = 0
+    assert saved_check(s).is_empty()
+    // 23:30 UTC on leap day is 02:30 on March 1 locally.
+    s.prefs.lastCheck = 1_709_249_400_000
+    assert saved_check(s) == "Last checked at 02:30"
+    s.prefs.lastCheck -= 86_400_000
+    assert saved_check(s) == "Last checked 02/29/2024"
+    s.prefs.language = "ru"
+    assert saved_check(s) == "Проверено 29.02.2024"
+}
+
+test "empty queues explain the first review requirement" {
+    let scene = ui.Scene.open<Msg>(1024, 830.0, 635.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let morning = reviewed(.Linux, 0, 0)
+    ui.dispatch(mut scene, mut morning, .Go(.Progress))
+    let _ = scene.step(morning, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "0 of 4 done", .Label).is_none()
+    assert !semantic_node(scene, "Requires a review today.", .Label).is_none()
+}
+
+test "completed queues open Anki and progress names the current milestone" {
+    let scene = ui.Scene.open<Msg>(1024, 830.0, 635.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let s = reviewed(.Linux, 1, 0)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert spoken_action(scene, "Study now").is_none()
+    let open = spoken_action(scene, "Open Anki")
+    assert !open.is_none()
+    scene.input(mut s, .Activate { id: open })
+    let requests = take_requests(mut s)
+    assert requests.len() == 1 && requests[0].op == "open" && requests[0].body == "anki"
+    ui.dispatch(mut scene, mut s, .Go(.Progress))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "Streak goal · 2 of 7 days", .Label).is_none()
+}
+
+test "desktop banners leave the history action and both goals in view" {
+    for agent in [false, true] {
+        let s = reviewed(.Linux)
+        if agent { s.agent.phase = .Active } else { s.award = "firstReview" }
+        let scene = ui.Scene.open<Msg>(1024, 830.0, 635.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let .Some(a) = s.activity else { std.r#test.fail_msg("Missing activity"); return }
+        let browse = spoken_action(scene, "Browse days")
+        let avg = semantic_node(scene, "30-day average, ${a.daily_learned} per day", .Label)
+        let limit = if agent { 635.0f32 } else { 563.0f32 }
+        assert scene.rect_of(browse) is .Some(r) && r.h >= 40.0 && r.y + r.h <= limit
+        assert scene.rect_of(avg) is .Some(r) && r.y + r.h <= limit
+    }
+}
+
+test "every character separates inactive days and maintains an ordered activity scale" {
+    let s = create(.Android)
+    for character in CHARACTERS {
+        s.prefs.character = character.key.clone()
+        for dark in [false, true] {
+            let steps = review_palette(theme_for(s, dark, 390.0))
+            let zero = rgb(steps[0])
+            let prior = zero.r * 0.2126 + zero.g * 0.7152 + zero.b * 0.0722
+            for i in 1..steps.len() {
+                let c = rgb(steps[i])
+                let luma = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722
+                let ratio = if dark { (luma + 0.05) / (prior + 0.05) } else { (prior + 0.05) / (luma + 0.05) }
+                assert ratio >= if i == 1 { 2.0 } else { 1.25 }
+                prior = luma
+            }
+        }
+    }
 }
 
 test "zoomed day readout and navigation remain on screen above the navigation bar" {
@@ -127,7 +228,7 @@ test "the queue is distinct from the daily goal even after it has been met" {
         let _ = scene.step(s, mut window, ui.OutlineText {})
         assert !semantic_node(scene, tr(s, "14 to goal", "До цели 14"), .Label).is_none()
         assert !semantic_node(scene, tr(s, "Goal met", "Цель достигнута"), .Label).is_none()
-        assert !semantic_node(scene, tr(s, "5 due in Anki", "В Anki ещё 5 карт"), .Label).is_none()
+        assert !semantic_node(scene, tr(s, "5 due in Anki", "В Anki ещё 5 карт"), .Label).is_none()
         let edit = spoken_action(scene, tr(s, "Edit goals", "Изменить цели"))
         assert scene.rect_of(edit) is .Some(r) && r.h >= 48.0 && r.w >= 48.0
         scene.input(mut s, .Activate { id: edit })

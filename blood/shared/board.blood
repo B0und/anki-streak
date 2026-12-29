@@ -36,9 +36,10 @@ priv fn profile_summary(mut v: ui.View<Msg>, s: Model, p: Theme, me: Profile, wi
     let glyph: Option<Icon> = if full { .Some(.Edit) } else { .None }
     let size = press_width(mut v, p, caption, glyph)
     let need = name_width(mut v, p, me.name, .Title)
-    let room = inside - size - 12.0
-    let beside = room >= need && v.measure_text(me.name, type_style(p, .Title)) <= 2.0 * room
-    let portrait = p.scale < 1.6 && inside >= need + 56.0 + if beside { size + 12.0 } else { 0.0 }
+    let name = std.f32.ceil(v.measure_text(me.name, type_style(p, .Title))) + 2.0
+    // Reserve a whole line for a long name before spending space on adornments.
+    let beside = name + size + 12.0 <= inside
+    let portrait = p.scale < 1.6 && inside >= name + 56.0 + if beside { size + 12.0 } else { 0.0 }
     let code = tr(s, "Use invite code", "Ввести код")
     let inline = press_width(mut v, p, invite, .Some(.Mail)) + press_width(mut v, p, code, .Some(.Link))
         + 8.0 + p.inset * 2.0 <= width
@@ -47,7 +48,7 @@ priv fn profile_summary(mut v: ui.View<Msg>, s: Model, p: Theme, me: Profile, wi
         v.col("identity", ui.Box { gap: 8.0 }) { mut v =>
             v.row("person", ui.Box { gap: 12.0, align: .Center }) { mut v =>
                 if portrait { monogram(mut v, p, me.name, true) }
-                heading(mut v, "name", me.name, p)
+                heading(mut v, "name", me.name, p, if inside >= need { .Title } else { .Label })
                 if beside {
                     press(mut v, p, "edit", caption, .Go(.Profile), .Quiet, glyph, .Hug, true, edit)
                 }
@@ -79,7 +80,8 @@ priv fn friend_row(mut v: ui.View<Msg>, s: Model, p: Theme, member: Member, inde
     let inner = width - p.inset * 2.0
     let action = if managing { press_width(mut v, p, remove, .Some(.Unfriend)) + 8.0 } else { 0.0f32 }
     let need = std.num.max<f32>(104.0 * p.scale, name_width(mut v, p, member.name))
-    let inline = !managing || inner >= action + need
+    let inline = !managing || (inner >= action + need &&
+        v.measure_text(member.name, type_style(p, .Label)) <= (inner - action) * 1.65)
     let photo = !managing && inner >= need + 48.0 && p.scale < 1.6
     adaptive(mut v, "peer-$index", inline, ui.Box {
         min_h: 64.0, align: if inline { .Center } else { .Start }, gap: 8.0, pad: ui.Insets.xy(p.inset, 12.0)
@@ -98,8 +100,10 @@ priv fn friend_row(mut v: ui.View<Msg>, s: Model, p: Theme, member: Member, inde
         }
         if managing {
             let speak = tr(s, "Remove ${member.name} from friends", "Удалить ${member.name} из друзей")
-            press(mut v, p, "remove", remove, .Social(.Remove(index)), .Quiet,
-                .Some(.Unfriend), .Hug, s.friends.id == 0, speak)
+            v.row("action", ui.Box { w: if inline { .Hug } else { .Fill }, justify: .End }) { mut v =>
+                press(mut v, p, "remove", remove, .Social(.Remove(index)), .Quiet,
+                    .Some(.Unfriend), .Hug, s.friends.id == 0, speak)
+            }
         }
     }
 }
@@ -173,7 +177,7 @@ priv fn score_row(mut v: ui.View<Msg>, s: Model, p: Theme, score: Ranking, index
         adaptive(mut v, "result", row, ui.Box { gap: if row { 12.0 } else { 4.0 } }) { mut v =>
             copy(mut v, p, "name", name, .Label, p.text)
             if !(score.section is .Missing) {
-                copy(mut v, p, "score", days, .Label, ink, if row { .Right } else { .Left }, if row { .Hug } else { .Fill })
+                copy(mut v, p, "score", days, .Label, ink, .Right, if row { .Hug } else { .Fill })
             }
         }
     }
@@ -199,7 +203,9 @@ fn ranking_page(mut v: ui.View<Msg>, s: Model, p: Theme, board: Board, width: f3
             if side { spot(mut v, s, p, .Trophy, 136.0) }
             heading(mut v, "title", tr(s, "Friends’ streaks", "Серии друзей"), p)
             copy(mut v, p, "caption", desc, .Note, p.muted)
-            press(mut v, p, "friends", add, .Go(.Friends), .Primary, .Some(.Friends))
+            if !friends_in_toolbar(mut v, s, p, frame_for(s, v.width(), v.height())) {
+                press(mut v, p, "friends", add, .Go(.Friends), .Primary, .Some(.Friends))
+            }
         }
         let table = group_box(mut v, p)
         let span = if side { width - p.gap - aside } else { width }

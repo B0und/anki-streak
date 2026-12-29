@@ -190,6 +190,10 @@ fn social_action(mut s: Model, action: SocialMsg) {
             let link = streak.core.invite_link(s.friends.created)
             emit(mut s, "share", link)
         }
+        .CopyCode => if s.page is .Invite && !s.friends.created.is_empty() {
+            let code = s.friends.created.clone()
+            emit(mut s, "copy", code)
+        }
         .Preview => if s.page is .Invite {
             let code = streak.core.invite_code(s.editor.value)
             lookup_invite(mut s, code, false)
@@ -212,14 +216,24 @@ fn social_action(mut s: Model, action: SocialMsg) {
 fn service_error(s: Model, op: FriendsOp, status: i64, error: str) -> str {
     if error == "cancelled" { return "" }
     if error == "noProvider" || error == "noAccount" {
-        return tr(s, "Google sign-in is unavailable on this device.", "На этом устройстве вход через Google недоступен.")
+        if s.platform is .Android {
+            return tr(s, "Google sign-in is unavailable. Check Google Play services and add a Google account in Android settings.",
+                "Вход через Google недоступен. Проверьте сервисы Google Play и добавьте аккаунт Google в настройках Android.")
+        }
+        return tr(s, "Google sign-in is unavailable. Check your default browser and try again.",
+            "Вход через Google недоступен. Проверьте браузер по умолчанию и повторите попытку.")
     }
     if status == 429 { return tr(s, "Too many requests. Try again later.", "Слишком много запросов. Повторите позже.") }
+    if op is .Challenge || op is .Credential {
+        return tr(s, "Couldn’t sign in. Check your connection and try again.",
+            "Не удалось войти. Проверьте соединение и повторите попытку.")
+    }
     if op is .Clear { return tr(s, "Couldn’t remove the saved sign-in.", "Не удалось удалить данные входа.") }
     if op is .SignOut { return tr(s, "Couldn’t sign out. Retry or forget this device.", "Выход не выполнен. Повторите или удалите данные входа.") }
     if op is .Delete { return tr(s, "Account deletion wasn’t confirmed.", "Удаление аккаунта не подтверждено.") }
     if (status == 404 || status == 409) && (op is .Preview || op is .Accept || op is .Recover) {
-        return tr(s, "This invite is invalid or has expired.", "Приглашение недействительно или истекло.")
+        return tr(s, "This invite is invalid or has expired. Ask your friend for a new link.",
+            "Приглашение недействительно или истекло. Попросите друга прислать новую ссылку.")
     }
     tr(s, "Couldn’t reach Friends. Try again.", "Не удалось связаться с сервисом. Повторите попытку.")
 }
@@ -288,6 +302,11 @@ fn social_reply(mut s: Model, data: std.json.Value) {
         if op is .Accept && (status == 0 || status >= 500) {
             let code = s.friends.code.clone()
             return lookup_invite(mut s, code, true)
+        }
+        if (status == 404 || status == 409) && (op is .Accept || op is .Recover || op is .Preview) {
+            s.friends.preview = ""
+            s.friends.code = ""
+            if s.page is .Invite { s.friends.receiving = true }
         }
         s.friends.failure = service_error(s, op, status, error)
         if op is .SignOut && s.page is .Friends { s.friends.tools = .Account }

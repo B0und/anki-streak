@@ -126,7 +126,7 @@ fn rank_board(board: Board) -> Vec<Ranking> {
 
 @derive(Copy, Eq)
 pub enum SocialMsg {
-    SignIn, Reload, Toggle, Save, UseCode, NewLink, Share, Preview, Accept, Remove(u64),
+    SignIn, Reload, Toggle, Save, UseCode, NewLink, Share, CopyCode, Preview, Accept, Remove(u64),
     SignOut, Forget, Delete, Confirm, Cancel, Manage, Account
 }
 

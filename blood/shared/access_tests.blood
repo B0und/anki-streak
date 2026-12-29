@@ -24,6 +24,81 @@ priv fn signed_in(platform: Platform) -> Model {
     move s
 }
 
+test "Friends never exposes a sign-in target while clearing the previous account" {
+    for platform in [Platform.Android, .Linux] {
+        for expired in [true, false] {
+            let s = signed_in(platform)
+            let scene = ui.Scene.open<Msg>(1024, 390.0, 844.0)
+            let window = ui.Window.headless(.Light)
+            scene.prefer(.Instant)
+            if expired {
+                app_step(mut s, .Social(.Reload))
+                let id = s.friends.id
+                host_response(mut s, id, "", 401)
+            } else {
+                app_step(mut s, .Social(.SignOut))
+                app_step(mut s, .Social(.Confirm))
+                let id = s.friends.id
+                host_response(mut s, id, "", 204)
+            }
+            assert s.friends.op is .Clear && !s.friends.account && s.friends.expired == expired
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let sign = "Sign in with Google"
+            assert spoken_action(scene, sign).is_none()
+            let id = s.friends.id
+            ui.dispatch(mut scene, mut s, .Host("{\"event\":\"reply\",\"id\":$id,\"status\":204}"))
+            assert s.friends.id == 0 && s.friends.op is .Idle
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let target = spoken_action(scene, sign)
+            assert !target.is_none()
+            scene.input(mut s, .Activate { id: target })
+            assert s.friends.op is .Challenge
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert spoken_action(scene, sign).is_none()
+        }
+    }
+}
+
+test "copying an invite code sends the code alone and an expired preview can be replaced" {
+    for platform in [Platform.Android, .Linux] {
+        let s = signed_in(platform)
+        app_step(mut s, .Go(.Invite))
+        let _ = take_requests(mut s)
+        app_step(mut s, .Social(.CopyCode))
+        assert s.requests.is_empty()
+        app_step(mut s, .Social(.NewLink))
+        let id = s.friends.id
+        host_response(mut s, id, "{\"code\":\"$CODE\"}")
+        let _ = take_requests(mut s)
+        let scene = ui.Scene.open<Msg>(1024, 390.0, 844.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let copy = spoken_action(scene, "Copy code")
+        assert !copy.is_none()
+        scene.input(mut s, .Activate { id: copy })
+        assert s.requests.len() == 1 && s.requests[0].op == "copy" && s.requests[0].body == CODE
+        app_step(mut s, .Text(OTHER))
+        app_step(mut s, .Submit)
+        let preview = s.friends.id
+        host_response(mut s, preview, BOB)
+        assert s.friends.preview == "Bob"
+        app_step(mut s, .Social(.Accept))
+        let accept = s.friends.id
+        host_response(mut s, accept, "", 409)
+        assert s.friends.preview.is_empty() && s.friends.code.is_empty() && s.friends.receiving
+        assert s.friends.failure.contains("new link")
+        app_step(mut s, .Social(.Accept))
+        assert s.friends.op is .Idle
+        app_step(mut s, .Text(CODE))
+        assert s.friends.failure.is_empty()
+        app_step(mut s, .Back)
+        let _ = take_requests(mut s)
+        app_step(mut s, .Social(.CopyCode))
+        assert s.requests.is_empty()
+    }
+}
+
 test "only the issuer of the current invite can be shown and explicitly accepted" {
     for platform in [Platform.Android, .Linux] {
         for before in [true, false] {

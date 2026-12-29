@@ -215,3 +215,92 @@ test "wide Linux task pages share a leading edge with the study dashboard" {
         assert left > 0.0 && left == box.x
     }
 }
+
+test "unmodified goals expose a disabled save action that ignores touch and accessibility activation" {
+    let s = create(.Android)
+    app_step(mut s, .Go(.Settings))
+    app_step(mut s, .Go(.Goals))
+    let scene = ui.Scene.open<Msg>(1024, 420.0, 960.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let id = spoken_action(scene, "Save goals")
+    let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("No disabled save control") }
+    assert scene.a11y.node(id) is .Some(button) && (button.flags & ui.DISABLED) != 0
+    let x = box.x + box.w * 0.5
+    let y = box.y + box.h * 0.5
+    let _ = take_requests(mut s)
+    scene.input(mut s, .Down { x, y })
+    scene.input(mut s, .Up { x, y })
+    scene.input(mut s, .Activate { id })
+    assert s.page is .Goals && s.requests.is_empty()
+}
+
+test "all sidebar destinations remain visible on short landscape windows at double text size" {
+    for platform in [Platform.Android, .Linux] {
+        let phone = platform is .Android
+        let width = if phone { 915.0f32 } else { 760.0f32 }
+        let height = if phone { 412.0f32 } else { 320.0f32 }
+        let s = create(platform)
+        if phone {
+            s.insets.top = 28.0
+            s.insets.bottom = 24.0
+        }
+        s.font_scale = 2.0
+        s.prefs.language = "ru"
+        let scene = ui.Scene.open<Msg>(1024, width, height)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let limit = height - s.insets.bottom
+        let previous = s.insets.top
+        for page in [Page.Home, .Widget, .Progress, .Leaders, .Friends, .Agent, .Settings] {
+            let label = nav_title(s, page, true)
+            let id = spoken_action(scene, label)
+            let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("No sidebar action for $label at $width") }
+            if box.y < previous || box.y + box.h > limit || box.h < if phone { 48.0 } else { 40.0 } {
+                std.r#test.fail_msg("$label (${box.y}, ${box.h}) exceeds $previous–$limit at $width")
+            }
+            previous = box.y + box.h
+        }
+        assert previous > s.insets.top && previous <= limit
+    }
+}
+
+test "deck search can restore native focus before the provider replies after both rotations" {
+    for query in ["EXCL", ""] {
+        let initial = create(.Android)
+        initial.status = .Ready
+        initial.decks = [Deck { id: "1", name: "Included" }, Deck { id: "2", name: "Excluded" }]
+        app_step(mut initial, .Go(.Settings))
+        app_step(mut initial, .Go(.Decks))
+        let window = ui.Window.headless(.Light)
+        let original = ui.Scene.open<Msg>(1024, 412.0, 915.0)
+        original.prefer(.Instant)
+        let _ = original.step(initial, mut window, ui.OutlineText {})
+        let id = original.slab.v.fields[0].id
+        original.input(mut initial, .Focus { id })
+        ui.dispatch(mut original, mut initial, .Text(query.clone()))
+        assert original.focused() == id
+        let saved = session(initial)
+        for landscape in [true, false] {
+            let s = create(.Android)
+            s.status = .Reading
+            restore_session(mut s, saved)
+            let scene = ui.Scene.open<Msg>(1024, if landscape { 915.0 } else { 412.0 }, if landscape { 412.0 } else { 915.0 })
+            scene.prefer(.Instant)
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            // Mirrors the single focus restoration attempt in blood/android/main.blood.
+            assert s.decks.is_empty() && ui.engine.current_field(scene, id).is_some()
+            scene.input(mut s, .Focus { id })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert scene.focused() == id && s.editor.value == query
+            s.status = .Ready
+            s.decks = initial.decks.clone()
+            scene.invalidate()
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert scene.focused() == id && s.editor.selection.anchor == query.len() && s.editor.selection.caret == query.len()
+            saved = session(s)
+        }
+    }
+}

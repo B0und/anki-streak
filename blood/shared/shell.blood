@@ -10,16 +10,20 @@ struct Frame {
     height: f32
     header: f32
     compact: bool
+    short: bool
     tabs: bool
 }
 
 fn frame_for(s: Model, width: f32, height: f32) -> Frame {
     let area = width - s.insets.left - s.insets.right
     let h = height - s.insets.top - s.insets.bottom
-    let side = area >= 640.0 && h >= 300.0
+    let side = area >= 640.0 && h >= if s.platform is .Android { 344.0 } else { 300.0 }
     let expanded = area >= 1000.0
     let compact = side && (area < 800.0 || (s.font_scale > 1.15 && !expanded) || s.font_scale > 1.4)
-    let rail = if !side { 0.0f32 } else if compact { std.f32.ceil(84.0 * std.num.max<f32>(s.font_scale, 1.0)) }
+    let short = side && (h < 488.0 || (compact && h < 620.0))
+    let rail = if !side { 0.0f32 }
+        else if short && compact { std.f32.ceil(60.0 + 74.0 * std.num.max<f32>(s.font_scale, 1.0)) }
+        else if compact { std.f32.ceil(84.0 * std.num.max<f32>(s.font_scale, 1.0)) }
         else if expanded { 224.0f32 } else { 164.0f32 }
     let pad = if expanded { 32.0f32 } else if side { 20.0f32 } else { 16.0f32 }
     let limit = match s.page {
@@ -27,14 +31,14 @@ fn frame_for(s: Model, width: f32, height: f32) -> Frame {
         .Goals => 800.0f32
         .Interval | .Sync | .Decks | .Language | .Appearance | .Celebrations => if area >= 1180.0 { 944.0f32 } else { 760.0f32 }
         .Friends | .Leaders | .Agent | .Invite => 888.0f32
-        .Home | .Widget | .Characters | .Layouts | .Progress => APP_WIDTH
+        .Home | .Widget | .Characters | .Layouts | .Progress | .Inspect => APP_WIDTH
         _ => 944.0f32
     }
     let title = if h < 450.0 { 60.0f32 } else if expanded { 88.0f32 } else if side { 76.0f32 } else { 68.0f32 }
     let tabs = !side && (top_level(s.page) || h > 560.0) && s.insets.bottom < 160.0
     Frame {
         rail, pad, width: std.num.max<f32>(120.0, std.num.min(limit, area - rail - pad * 2.0))
-        height: h, header: title, compact, tabs
+        height: h, header: title, compact, short, tabs
     }
 }
 
@@ -52,7 +56,7 @@ fn page_icon(page: Page) -> Icon {
 
 fn current_tab(s: Model, desktop: bool) -> Page {
     if s.page is .Interval { return .Settings }
-    if s.page is .Layouts || s.page is .Characters { return .Widget }
+    if s.page is .Layouts || s.page is .Characters || s.page is .Inspect { return .Widget }
     if s.page is .Profile || s.page is .Invite || s.page is .Friends {
         if desktop { return .Friends }
         return if s.friends_from_ranking { .Leaders } else { .Settings }
@@ -98,14 +102,15 @@ fn nav_button(mut v: ui.View<Msg>, s: Model, p: Theme, page: Page, f: Frame, ins
     let selected = current_tab(s, true) == page
     let ink = if selected { p.accent } else { p.muted }
     let style = row_style(mut v, p, selected, p.control)
-    let pad = if f.compact { ui.Insets.xy(0.0, 8.0) } else { ui.Insets.xy(inset, 8.0) }
-    adaptive(mut v, "nav-${page_id(page)}", !f.compact, ui.Box {
-        style, align: .Center, min_h: p.hit, gap: if f.compact { 4.0 } else { 12.0 }, pad
+    let pad = if f.short { ui.Insets.xy(8.0, 2.0) } else if f.compact { ui.Insets.xy(0.0, 8.0) }
+        else { ui.Insets.xy(inset, 8.0) }
+    adaptive(mut v, "nav-${page_id(page)}", !f.compact || f.short, ui.Box {
+        style, align: .Center, min_h: p.hit, gap: if f.short { 8.0 } else if f.compact { 4.0 } else { 12.0 }, pad
     }) { mut v =>
         icon(mut v, "icon", page_icon(page), ink, if f.compact && p.scale > 1.25 { 24.0 } else { 20.0 })
         v.decorative()
         if f.compact {
-            copy(mut v, p, "title", title, .Caption, ink, .Center)
+            copy(mut v, p, "title", title, .Caption, ink, if f.short { .Left } else { .Center })
         } else {
             copy(mut v, p, "title", title, if selected { .Label } else { .Body }, if selected { ink } else { p.text })
         }
@@ -127,16 +132,19 @@ fn sidebar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
     let bg = surface(mut v, p.surface)
     let inset = if f.rail >= 200.0 { 12.0f32 } else { 8.0f32 }
     let outer = if f.compact { 4.0f32 } else { inset }
+    let brand = !f.short || f.height >= f.header + p.hit * 7.0 + 32.0
+    let gap = if f.short { std.num.clamp<f32>((f.height - p.hit * 7.0 - 8.0) / 5.0, 0.0, 4.0) } else { 4.0f32 }
     v.col("sidebar", ui.Box {
-        style: bg, w: .Fixed(f.rail - 1.0), h: .Fill, pad: ui.Insets { left: outer, right: outer, bottom: 12.0 }
+        style: bg, w: .Fixed(f.rail - 1.0), h: .Fill
+        pad: ui.Insets { left: outer, right: outer, top: if brand { 0.0 } else { 4.0 }, bottom: if f.short { 4.0 } else { 12.0 } }
     }) { mut v =>
-        wordmark(mut v, p, f, inset)
+        if brand { wordmark(mut v, p, f, inset) }
         let clip = v.style(ui.Style { clip_children: true })
         v.scroll("destinations", ui.Box { h: .Fill, style: clip }) { mut v =>
-            v.col("navigation", ui.Box { gap: 4.0 }) { mut v =>
+            v.col("navigation", ui.Box { gap }) { mut v =>
                 let pages: [Page; 6] = [.Home, .Widget, .Progress, .Leaders, .Friends, .Agent]
                 for page in pages {
-                    if page is .Leaders {
+                    if page is .Leaders && !f.short {
                         v.col("separate", ui.Box { pad: ui.Insets.xy(inset, 8.0) }) { mut v =>
                             rule(mut v, p, "line")
                         }
@@ -265,12 +273,45 @@ priv fn toolbar_back(s: Model, side: bool) -> bool {
     detail || !(s.friends.confirm is .None) || s.discard.is_some()
 }
 
+priv fn check_time(mut v: ui.View<Msg>, s: Model, p: Theme, room: f32) {
+    let stamp = fresh_check(s)
+    if stamp.is_empty() { return }
+    let full = tr(s, "Last checked at $stamp", "Проверено в $stamp")
+    let short = tr(s, "Checked $stamp", "Проверено $stamp")
+    let caption = tr(s, "Checked", "Проверено")
+    let font = type_style(p, .Note)
+    if room >= v.measure_text(full, font) {
+        copy(mut v, p, "checked", full, .Note, p.muted, .Right, .Hug)
+    } else if room >= v.measure_text(short, font) {
+        copy(mut v, p, "checked", short, .Note, p.muted, .Right, .Hug)
+        v.describe_label(full)
+    } else if room >= v.measure_text(caption, type_style(p, .Caption)) && p.scale <= 1.3 {
+        v.col("checked", ui.Box { w: .Hug, align: .End }) { mut v =>
+            copy(mut v, p, "label", caption, .Caption, p.muted, .Right, .Hug)
+            v.decorative()
+            copy(mut v, p, "time", stamp, .Action, p.text, .Right, .Hug)
+            v.describe_label(full)
+        }
+    } else if room >= v.measure_text(stamp, font) {
+        copy(mut v, p, "checked", stamp, .Note, p.muted, .Right, .Hug)
+        v.describe_label(full)
+    }
+}
+
+fn friends_in_toolbar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) -> bool {
+    if f.rail > 0.0 || !(s.page is .Leaders) || !s.friends.social { return false }
+    let need = v.measure_text(page_title(s, .Leaders), type_style(p, .Page)) + 8.0 + p.hit
+    f.width >= need + if s.friends.account { p.hit + 8.0 } else { 0.0 }
+}
+
 fn toolbar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
     let side = f.rail > 0.0
     let back = toolbar_back(s, side)
     let role = if back { TypeRole.Headline } else { TypeRole.Page }
     let title = if s.page is .Invite && s.friends.receiving {
         tr(s, "Use invite code", "Ввести код")
+    } else if s.page is .Invite && russian(s) && v.measure_text("Пригласить", type_style(p, role)) + p.hit + 8.0 > f.width {
+        "Новый друг"
     } else if s.page is .Home {
         let wordmark = v.measure_text("Anki Streak", type_style(p, role))
         if side || wordmark + p.hit + 12.0 > f.width { tr(s, "Today", "Сегодня") } else { "Anki Streak" }
@@ -285,24 +326,34 @@ fn toolbar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
         if s.friends.confirm is .None && !(s.page is .Agent && s.agent.phase is .Approval) {
             v.request_a11y_focus(s.pane)
         }
+        if friends_in_toolbar(mut v, s, p, f) {
+            let label = page_title(s, .Friends)
+            let room = f.width - v.measure_text(title, type_style(p, role)) - 8.0 - if refresh { p.hit + 8.0 } else { 0.0 }
+            if room >= press_width(mut v, p, label) {
+                let glyph: Option<Icon> = if room >= press_width(mut v, p, label, .Some(.Friends)) { .Some(.Friends) } else { .None }
+                press(mut v, p, "friends", label, .Go(.Friends), .Secondary, glyph)
+            } else {
+                icon_button(mut v, p, "friends", label, .Friends, .Go(.Friends))
+            }
+        }
         if refresh {
             let name = tr(s, "Refresh", "Обновить")
             if social {
-                if s.friends.id == 0 { icon_button(mut v, p, "reload", name, .Refresh, .Social(.Reload)) }
-            } else {
-                let stamp = fresh_check(s)
-                if !stamp.is_empty() {
-                    let room = f.width - v.measure_text(title, type_style(p, role)) - p.hit - 20.0
-                    let full = tr(s, "Last checked at $stamp", "Проверено в $stamp")
-                    let short = tr(s, "Checked $stamp", "Проверено $stamp")
-                    let font = type_style(p, .Note)
-                    if room >= v.measure_text(stamp, font) {
-                        let label = if room >= v.measure_text(full, font) { full }
-                            else if room >= v.measure_text(short, font) { short } else { stamp }
-                        copy(mut v, p, "checked", label, .Note, p.muted, .Right, .Hug)
-                        v.describe_label(full)
+                if s.friends.id == 0 {
+                    icon_button(mut v, p, "reload", name, .Refresh, .Social(.Reload))
+                } else if s.friends.op is .Board && s.friends.board.is_some() {
+                    // Refresh cached data in place so the current tap and
+                    // reading position survive the network round trip.
+                    v.row("checking", ui.Box { w: .Fixed(p.hit), h: .Fixed(p.hit), align: .Center, justify: .Center }) { mut v =>
+                        refresh_mark(mut v, s, p)
+                        v.decorative()
                     }
+                    v.describe_image(tr(s, "Refreshing streaks…", "Обновление серий…"))
+                    v.describe_live_polite()
                 }
+            } else {
+                let room = f.width - v.measure_text(title, type_style(p, role)) - p.hit - 20.0
+                check_time(mut v, s, p, room)
                 icon_button(mut v, p, "refresh", name, .Refresh, .Refresh)
             }
         }
@@ -343,6 +394,7 @@ fn page_content(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
         .Progress => progress_page(mut v, s, p, width)
         .Goals => goal_editor(mut v, s, p, width)
         .Widget => widget_page(mut v, s, p, width)
+        .Inspect => widget_inspector(mut v, s, p, width)
         .Characters => character_picker(mut v, s, p, width)
         .Layouts => layout_picker(mut v, s, p, width)
         .Settings => settings_page(mut v, s, p, width)
@@ -393,7 +445,8 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
         if f.rail > 0.0 { sidebar(mut v, s, p, f) }
         // All pages start at the same left edge. Shorter forms have a
         // narrower measure and the back action uses the gutter if it fits.
-        let gutter = std.num.max<f32>(0.0, std.f32.round((available - f.rail - APP_WIDTH) / 2.0) - f.pad)
+        let gutter = if f.rail > 0.0 { std.num.max<f32>(0.0, std.f32.round((available - f.rail - APP_WIDTH) / 2.0) - f.pad) }
+            else { 0.0f32 }
         let lead = if toolbar_back(s, f.rail > 0.0) { std.num.min(gutter, p.hit + 8.0) } else { 0.0f32 }
         let measure = f.width + f.pad * 2.0
         v.col("app", ui.Box { h: .Fill, pad: ui.Insets { left: gutter - lead } }) { mut v =>

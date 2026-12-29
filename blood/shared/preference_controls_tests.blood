@@ -256,8 +256,15 @@ test "desktop widget placement actions follow visibility and preserve a saved lo
     scene.input(mut s, .Activate { id: lock })
     let _ = scene.step(s, mut window, ui.OutlineText {})
     assert s.prefs.positionLocked
-    assert preference_control(scene, { msg => msg is .Set(.ResetPosition) }).is_none()
-    assert preference_control(scene, { msg => msg is .Set(.ResetSize) }).is_none()
+    let _ = take_requests(mut s)
+    let reset_size = preference_control(scene, { msg => msg is .Set(.ResetSize) })
+    let reset_position = preference_control(scene, { msg => msg is .Set(.ResetPosition) })
+    for reset in [reset_size, reset_position] {
+        let .Some(control) = scene.a11y.node(reset) else { return std.r#test.fail_msg("No disabled reset") }
+        assert control.role is .Button && (control.flags & ui.DISABLED) != 0
+        scene.input(mut s, .Activate { id: reset })
+        assert s.prefs.positionLocked && s.requests.is_empty()
+    }
     for _ in 0..2u64 {
         scene.input(mut s, .Activate { id: show })
         let _ = scene.step(s, mut window, ui.OutlineText {})
@@ -384,4 +391,132 @@ test "access recovery on Android routes to permission or install from each data-
             assert requests[0].body == if permission { "permission" } else { "install" }
         }
     }
+}
+
+priv fn inspection_surface(scene: ui.Scene<Msg>) -> ui.Id {
+    let .Some(block) = scene.routing.displayed.block else { return ui.Id.none() }
+    let bindings = scene.bindings[block]
+    for action in bindings.actions {
+        let id = ui.Id { bits: action.key }
+        if bindings.msgs[action.msg.to_u64()] is .Inspect(_) && scene.rect_of(id) is .Some(r) && r.h > 140.0 { return id }
+    }
+    ui.Id.none()
+}
+
+test "inspecting a widget pans its real content, restores cancelled drags and never changes placement" {
+    for platform in [Platform.Android, .Linux] {
+        let s = preferences_phone()
+        s.platform = platform
+        s.prefs.compactLayout = "studyPulse"
+        s.prefs.transparency = 50
+        let scene = ui.Scene.open<Msg>(512, 390.0, 844.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Widget))
+        ui.dispatch(mut scene, mut s, .Flip)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let inspect = preference_control(scene, { msg => msg is .Go(.Inspect) })
+        assert scene.a11y.node(inspect).is_some()
+        scene.input(mut s, .Activate { id: inspect })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.page is .Inspect && s.parent is .Widget && s.flip && s.inspection.zoom == 2
+        let pane = inspection_surface(scene)
+        let .Some(rect) = scene.rect_of(pane) else { return std.r#test.fail_msg("No widget inspection surface") }
+        let x = rect.x + rect.w * 0.5
+        let y = rect.y + rect.h * 0.5
+        scene.input(mut s, .Down { x, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let start = s.inspection.x
+        assert s.inspection.origin.is_some() && start > 0.0 && start < 1.0
+        scene.input(mut s, .Move { x: x - 80.0, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.inspection.x > start
+        scene.input(mut s, .Cancel)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.inspection.x == start && s.inspection.origin.is_none()
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Move { x: x - 800.0, y })
+        scene.input(mut s, .Up { x: x - 800.0, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.inspection.x == 1.0 && s.inspection.origin.is_none()
+        scene.input(mut s, .Focus { id: pane })
+        scene.input(mut s, .Key { key: .Left })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.inspection.x < 1.0
+        scene.input(mut s, .Key { key: .Home })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.inspection.x == 0.0
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Up { x, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.inspection.zoom == 0
+        for zoom in [1u64, 2u64, 3u64] {
+            let option = preference_control(scene, { msg => msg is .Inspect(view) && view.zoom == zoom })
+            assert scene.a11y.node(option) is .Some(n) && n.role is .RadioButton
+            scene.input(mut s, .Activate { id: option })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert s.inspection.zoom == zoom && s.inspection.origin.is_none()
+        }
+        let down = preference_control(scene, { msg => msg is .Inspect(view) && view.zoom == 3 && view.y > 0.0 })
+        let .Some(nudge) = scene.rect_of(down) else { return std.r#test.fail_msg("No vertical pan alternative") }
+        let minimum = if platform is .Android { 48.0f32 } else { 40.0f32 }
+        assert nudge.h >= minimum && nudge.w >= minimum
+        scene.input(mut s, .Activate { id: down })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.inspection.y > 0.0
+        let right = preference_control(scene, { msg => msg is .Inspect(view) && view.zoom == 3 && view.x > 0.0 })
+        let .Some(next) = scene.rect_of(right) else { return std.r#test.fail_msg("No horizontal pan alternative") }
+        let px = next.x + next.w * 0.5
+        let py = next.y + next.h * 0.5
+        scene.input(mut s, .Down { x: px, y: py })
+        scene.input(mut s, .Up { x: px, y: py })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.inspection.x > 0.0 && s.inspection.y > 0.0
+        scene.input(mut s, .Key { key: .Escape })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.page is .Widget && s.flip && s.prefs.transparency == 50 && s.prefs.compactLayout == "studyPulse"
+        assert s.requests.is_empty() && scene.a11y.node(inspect).is_some()
+        let flip = preference_control(scene, { msg => msg is .Flip })
+        scene.input(mut s, .Activate { id: flip })
+        assert !s.flip
+    }
+}
+
+test "manual Android placement instructions survive a failed attempt until a new launcher id appears" {
+    let s = create(.Android)
+    app_step(mut s, .Host(r#"{"event":"start","widgets":[{"id":11,"width":360,"height":118}]}"#))
+    app_step(mut s, .Go(.Widget))
+    app_step(mut s, .Pin)
+    app_step(mut s, .Host(r#"{"event":"actionError","op":"pin"}"#))
+    assert s.pin_error is .Some(.Launcher) && s.notice.is_empty()
+    app_step(mut s, .Host(r#"{"event":"resume","widgets":[{"id":11,"width":380,"height":150}]}"#))
+    assert s.pin_error is .Some(.Launcher)
+    app_step(mut s, .Host(r#"{"event":"resume","widgets":[{"id":12,"width":380,"height":150}]}"#))
+    assert s.pin_error.is_none()
+    app_step(mut s, .Host(r#"{"event":"actionError","op":"pin"}"#))
+    app_step(mut s, .Pin)
+    assert s.pin_error.is_none()
+}
+
+test "editing an interval keeps the active celebration and both daily targets" {
+    let s = create(.Android)
+    let scene = ui.Scene.open<Msg>(512, 390.0, 844.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Settings))
+    ui.dispatch(mut scene, mut s, .Go(.Celebrations))
+    let previous = s.prefs.milestone.clone()
+    assert previous != "streakTarget"
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let edit = preference_control(scene, { msg => msg is .Go(.Interval) })
+    assert scene.a11y.node(edit).is_some()
+    scene.input(mut s, .Activate { id: edit })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let preset = preference_control(scene, { msg => msg is .Preset(2, 14) })
+    scene.input(mut s, .Activate { id: preset })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let save = preference_control(scene, { msg => msg is .Submit })
+    scene.input(mut s, .Activate { id: save })
+    assert s.page is .Celebrations && s.prefs.milestone == previous && s.prefs.streakTarget == 14
+    assert s.prefs.reviewTarget == 20 && s.prefs.newTarget == 5
 }

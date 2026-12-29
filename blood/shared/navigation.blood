@@ -1,7 +1,7 @@
 namespace streak
 
-const PAGES: [Page; 19] = [.Home, .Progress, .Widget, .Friends, .Settings, .Goals, .Decks, .Agent, .Profile, .Invite,
-    .Leaders, .Appearance, .Language, .Sync, .Celebrations, .Layouts, .Characters, .Award, .Interval]
+const PAGES: [Page; 20] = [.Home, .Progress, .Widget, .Friends, .Settings, .Goals, .Decks, .Agent, .Profile, .Invite,
+    .Leaders, .Appearance, .Language, .Sync, .Celebrations, .Layouts, .Characters, .Award, .Interval, .Inspect]
 
 fn page_id(page: Page) -> u64 {
     for i in 0..PAGES.len() {
@@ -17,6 +17,7 @@ fn page_title(s: Model, page: Page) -> str {
         .Home => tr(s, "Home", "Главная")
         .Progress => tr(s, "Progress", "Прогресс")
         .Widget => tr(s, "Widget", "Виджет")
+        .Inspect => tr(s, "Widget preview", "Просмотр виджета")
         .Friends => tr(s, "Friends", "Друзья")
         .Settings => tr(s, "Settings", "Настройки")
         .Goals => tr(s, "Study goals", "Цели")
@@ -78,10 +79,12 @@ fn enter(mut s: Model, to: Page) {
     if to is .Celebrations { s.parent = .Settings }
     if to is .Characters { s.portrait_page = 0 }
     if !(to is .Friends || to is .Profile) { s.friends.pending = "" }
+    let inspecting = (to is .Inspect && s.page is .Widget) || (s.page is .Inspect && to is .Widget)
+    if to is .Inspect { s.inspection = Inspection {} }
     s.page = to
     s.discard = .None
     s.selected_day = .None
-    s.flip = false
+    if !inspecting { s.flip = false }
     s.drag_alpha = .None
     editor_size(mut s, false)
     s.editor.face = ui.FACE_REGULAR
@@ -161,6 +164,7 @@ fn edited(mut s: Model) {
     if s.page is .Invite && s.friends.code != streak.core.invite_code(s.editor.value) {
         s.friends.code = ""
         s.friends.preview = ""
+        s.friends.failure = ""
     }
     if !(s.page is .Goals || s.page is .Interval) { return }
     let text = ""

@@ -326,7 +326,7 @@ fn agent_status(s: Model) -> str {
         .Waiting => if s.agent.paired { tr(s, "Code accepted", "Код принят") }
             else if s.agent.code.is_empty() { tr(s, "Code expired", "Срок действия кода истёк") }
             else { tr(s, "Waiting for your agent", "Ждём агента") }
-        .Approval => tr(s, "Approve this agent?", "Разрешить доступ агенту?")
+        .Approval => tr(s, "Approve this agent?", "Дать агенту доступ?")
         .Granting => tr(s, "Confirming access…", "Подтверждаем доступ…")
         .Active => tr(s, "Session active", "Сеанс активен")
         .Ending => tr(s, "Ending session…", "Завершаем сеанс…")

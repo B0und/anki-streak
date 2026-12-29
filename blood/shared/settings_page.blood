@@ -195,9 +195,7 @@ fn celebrations(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                     radio_row(mut v, p, "trigger-$i", title, s.prefs.milestone == MILESTONES[i], .Set(.Milestone(i)))
                 }
             }
-            if s.prefs.milestone == "streakTarget" {
-                press(mut v, p, "interval", page_title(s, .Interval), .Go(.Interval), .Quiet, .Some(.Edit))
-            }
+            press(mut v, p, "interval", page_title(s, .Interval), .Go(.Interval), .Secondary, .Some(.Edit))
         }
         v.col("rewards", box) { mut v =>
             heading(mut v, "title", tr(s, "When you reach it", "При достижении цели"), p)
@@ -290,6 +288,17 @@ fn sync_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     }
 }
 
+priv fn deck_search(mut v: ui.View<Msg>, s: Model, p: Theme) {
+    copy(mut v, p, "about", tr(s, "Choose which decks count toward due reviews. New decks are included automatically. Subdecks are separate.",
+        "Выберите колоды для очереди повторений. Новые колоды включаются автоматически. Подколоды считаются отдельно."), .Body, p.muted)
+    v.row("query", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        entry(mut v, s, p, "search", tr(s, "Search decks", "Поиск колод"))
+        if !s.editor.value.is_empty() {
+            icon_button(mut v, p, "clear", tr(s, "Clear search", "Очистить поиск"), .Close, .Text(""))
+        }
+    }
+}
+
 fn deck_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let search = std.text.lower(std.text.trim(s.editor.value))
     let matched: Vec<u64> = []
@@ -302,6 +311,11 @@ fn deck_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let count = s.decks.len()
     let all = tr(s, "Include all", "Включить все")
     if count == 0 {
+        // Android restores the native editor on the first frame, before
+        // the deck provider replies. Give that frame the same field ID.
+        if s.status is .Reading || !s.editor.value.is_empty() {
+            v.col("filters", ui.Box { gap: 12.0 }) { mut v => deck_search(mut v, s, p) }
+        }
         let box = panel(mut v, p)
         v.col("empty", box) { mut v =>
             if s.status is .Ready {
@@ -321,14 +335,7 @@ fn deck_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let total = tr(s, "$included of $count included", "Включено $included из $count")
     let together = v.measure_text(total, type_style(p, .Label)) + tools + 12.0 <= width
     v.col("filters", ui.Box { gap: 12.0 }) { mut v =>
-        copy(mut v, p, "about", tr(s, "Choose which decks count toward due reviews. New decks are included automatically. Subdecks are separate.",
-            "Выберите колоды для очереди повторений. Новые колоды включаются автоматически. Подколоды считаются отдельно."), .Body, p.muted)
-        v.row("query", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            entry(mut v, s, p, "search", tr(s, "Search decks", "Поиск колод"))
-            if !s.editor.value.is_empty() {
-                icon_button(mut v, p, "clear", tr(s, "Clear search", "Очистить поиск"), .Close, .Text(""))
-            }
-        }
+        deck_search(mut v, s, p)
         adaptive(mut v, "toolbar", together, ui.Box { gap: 8.0, align: if together { .Center } else { .Start } }) { mut v =>
             copy(mut v, p, "count", total, .Label, p.text)
             v.describe_live_polite()

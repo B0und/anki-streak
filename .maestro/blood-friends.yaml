@@ -55,7 +55,7 @@ appId: com.ankistreak.blood.e2e
 
 # Alice explicitly shares her streak. Her own score appears before she adds
 # anyone, and the fixture can read only a code the app actually created.
-- tapOn: Add friends
+- tapOn: Friends
 - tapOn: Create profile
 - assertVisible: My profile
 - tapOn:
@@ -72,7 +72,7 @@ appId: com.ankistreak.blood.e2e
 - assertVisible: You
 - assertVisible: "1"
 - assertVisible: "[0-9]+ days?"
-- tapOn: Add friends
+- tapOn: Friends
 - tapOn: Invite a friend
 - tapOn: Create invite link
 - tapOn: Share invite link
@@ -154,7 +154,7 @@ appId: com.ankistreak.blood.e2e
 - assertVisible: Alice
 - assertVisible: "[0-9]+ days?"
 - assertNotVisible: You
-- tapOn: Add friends
+- tapOn: Friends
 - scrollUntilVisible:
     element: Sign out
     direction: DOWN
@@ -177,7 +177,7 @@ appId: com.ankistreak.blood.e2e
 - tapOn: Ranking
 - assertVisible: Waiting for streaks
 - assertVisible: Bob
-- tapOn: Add friends
+- tapOn: Friends
 - assertVisible: Refresh
 - tapOn: Manage friends
 - tapOn: Remove Bob from friends
@@ -199,7 +199,7 @@ appId: com.ankistreak.blood.e2e
 - tapOn: Ranking
 - assertVisible: You
 - assertNotVisible: Bob
-- tapOn: Add friends
+- tapOn: Friends
 - assertVisible: "No friends yet[.]"
 - scrollUntilVisible:
     element: Sign out
@@ -225,7 +225,7 @@ appId: com.ankistreak.blood.e2e
 - tapOn: Ranking
 - assertVisible: "Invite a friend to compare your Anki streaks[.]"
 - assertNotVisible: Alice
-- tapOn: Add friends
+- tapOn: Friends
 - scrollUntilVisible:
     element: Sign out
     direction: DOWN
@@ -266,7 +266,7 @@ appId: com.ankistreak.blood.e2e
 - extendedWaitUntil:
     visible: Add friends
     timeout: 20000
-- tapOn: Add friends
+- tapOn: Friends
 - tapOn: Create profile
 - assertVisible: My profile
 - tapOn:

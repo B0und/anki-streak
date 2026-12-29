@@ -66,7 +66,7 @@ test "all pages are reachable through registered controls and back exits after r
     let mobile = routes(.Android, 360.0, 760.0)
     let desktop = routes(.Linux, 830.0, 635.0)
     let large = routes(.Linux, 1440.0, 900.0)
-    if mobile != (48u64, 330u64) || desktop != (59u64, 565u64) || large != (78u64, 848u64) {
+    if mobile != (49u64, 347u64) || desktop != (60u64, 579u64) || large != (79u64, 862u64) {
         std.r#test.fail_msg("Changed (page contexts, controls) · phone $mobile, desktop $desktop, large $large")
     }
 }

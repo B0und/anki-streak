@@ -73,6 +73,14 @@ priv fn quest_list(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snaps
                             copy(mut v, p, "name", name, .Label, p.text)
                             copy(mut v, p, "state", text, .Note, if done { p.good } else { p.muted }, .Right, .Hug)
                         }
+                        if i == 3 && !done && a.due_reviews == 0 {
+                            let hint = if a.active_exclusions.is_empty() {
+                                tr(s, "Requires a review today.", "Нужно повторить карту сегодня.")
+                            } else {
+                                tr(s, "Review a card from an included deck today.", "Сегодня повторите карту из выбранной колоды.")
+                            }
+                            copy(mut v, p, "condition", hint, .Note, p.muted)
+                        }
                         if i == 1 || i == 2 {
                             let ink = if done { p.good } else if i == 1 { p.accent } else { p.info }
                             let note = personal_goal(s, n, goal)
@@ -138,8 +146,14 @@ priv fn streak_record(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                 }
             }
         }
-        bar(mut v, "target", score.interval - score.remaining, score.interval, p.warm, span, 6.0)
-        copy(mut v, p, "milestone", milestone(s), .Note, p.text)
+        let progress = score.interval - score.remaining
+        let interval = score.interval
+        let goal = if score.remaining == 0 { tr(s, "Goal met", "Цель достигнута") }
+            else if progress != a.streak { tr(s, "This interval", "Этот интервал") }
+            else { tr(s, "Streak goal", "Цель серии") }
+        let value = tr(s, "$progress of ${day_count(s, interval)}", "$progress из ${day_count(s, interval)}")
+        bar(mut v, "target", progress, interval, p.warm, span, 6.0)
+        copy(mut v, p, "milestone", "$goal · $value", .Note, p.text)
     }
 }
 

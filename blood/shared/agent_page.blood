@@ -145,14 +145,15 @@ priv fn agent_session(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
 
 fn agent_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     if !s.friends.social {
-        feedback(mut v, p, "unavailable", tr(s, "Agent mode needs the Friends service, which is unavailable on this device.",
-            "Для режима агента нужен сервис «Друзья». Он недоступен на этом устройстве."), .Warning)
+        feature(mut v, s, p, width, .Plotter) { mut v =>
+            feature_text(mut v, p, width, tr(s, "Agent mode is unavailable", "Режим агента недоступен"),
+                tr(s, "This device can’t connect to Friends. You can still customize your widget here.",
+                    "На этом устройстве недоступен сервис «Друзья». Виджет можно настроить вручную."))
+            press(mut v, p, "manual", tr(s, "Customize widget", "Настроить виджет"), .Go(.Widget), .Secondary, .Some(.Widget))
+        }
         return
     }
-    if !s.friends.account {
-        social_status(mut v, s, p)
-        return sign_in(mut v, s, p, width)
-    }
+    if !s.friends.account { return sign_in(mut v, s, p, width) }
     let off = s.agent.phase is .Off || s.agent.phase is .Ended
     let side = width >= 612.0 * p.scale
     if off {

@@ -144,7 +144,8 @@ priv fn discard_goals(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
 }
 
 priv fn goal_actions(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, enabled: bool, reset_above: bool) {
-    let save = tr(s, "Save goals", "Сохранить цели")
+    let save = if s.page is .Interval { tr(s, "Save interval", "Сохранить интервал") }
+        else { tr(s, "Save goals", "Сохранить цели") }
     let cancel = tr(s, "Cancel", "Отмена")
     let reset = tr(s, "Defaults", "По умолчанию")
     let pair = press_width(mut v, p, cancel) + press_width(mut v, p, save) + 8.0

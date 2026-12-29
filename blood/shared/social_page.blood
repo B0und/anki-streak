@@ -50,8 +50,17 @@ priv fn receive_invite(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         } else {
             let name = s.friends.preview
             let title = tr(s, "Add $name as a friend?", "Добавить $name в друзья?")
-            copy(mut v, p, "request", title, .Title, p.text)
+            if v.measure_text(title, type_style(p, .Title)) > width - p.inset * 2.0 {
+                copy(mut v, p, "request", tr(s, "Add a friend?", "Добавить в друзья?"), .Title, p.text)
+                copy(mut v, p, "sender", name, .Label, p.text)
+            } else { copy(mut v, p, "request", title, .Title, p.text) }
             v.describe_live_polite()
+            if s.friends.board is .Some(board) && board.me is .Some(me) {
+                let info = if me.sharing {
+                    tr(s, "They’ll be able to see your shared streak.", "Вашу серию будет видно новому другу.")
+                } else { tr(s, "Your streak will stay private.", "Ваша серия останется скрытой.") }
+                copy(mut v, p, "visibility", info, .Note, p.muted)
+            }
             let add = tr(s, "Add friend", "Добавить в друзья")
             let cancel = tr(s, "Cancel", "Отмена")
             let row = press_width(mut v, p, add) + press_width(mut v, p, cancel) + p.inset * 2.0 + 8.0 <= width
@@ -63,7 +72,7 @@ priv fn receive_invite(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     }
 }
 
-priv fn send_invite(mut v: ui.View<Msg>, s: Model, p: Theme, wide: bool) {
+priv fn send_invite(mut v: ui.View<Msg>, s: Model, p: Theme, wide: bool, width: f32) {
     let ready = s.friends.id == 0
     let fresh = s.friends.created.is_empty()
     let style = v.style(ui.Style {
@@ -72,15 +81,21 @@ priv fn send_invite(mut v: ui.View<Msg>, s: Model, p: Theme, wide: bool) {
     })
     v.col("send", ui.Box { style, pad: ui.Insets.all(p.inset), gap: 12.0 }) { mut v =>
         if wide { spot(mut v, s, p, .Invitation, 104.0) }
-        heading(mut v, "title", tr(s, "Invite link", "Ссылка-приглашение"), p)
+        heading(mut v, "title", tr(s, "Invite link", "Ссылка для друга"), p)
         copy(mut v, p, "hint", tr(s, "Each link works once and expires in 24 hours.",
             "Ссылка действует 24 часа. Ей можно воспользоваться один раз."), .Body, p.muted)
         if !fresh {
             let android = s.platform is .Android
             let share = if android { tr(s, "Share invite link", "Поделиться ссылкой") }
                 else { tr(s, "Copy invite link", "Скопировать ссылку") }
-            copy(mut v, p, "code", s.friends.created, .Label, p.text)
-            v.describe_live_polite()
+            let code = tr(s, "Copy code", "Скопировать код")
+            let row = v.measure_text(s.friends.created, type_style(p, .Label)) + 8.0 +
+                press_width(mut v, p, code, .Some(.Copy)) <= width - p.inset * 2.0
+            adaptive(mut v, "generated", row, ui.Box { align: if row { .Center } else { .Start }, gap: 4.0 }) { mut v =>
+                copy(mut v, p, "code", s.friends.created, .Label, p.text)
+                v.describe_live_polite()
+                press(mut v, p, "copy", code, .Social(.CopyCode), .Secondary, .Some(.Copy), .Hug, ready)
+            }
             press(mut v, p, "share", share, .Social(.Share), .Primary, .Some(if android { .External } else { .Copy }), .Hug, ready)
         }
         let title = if fresh { tr(s, "Create invite link", "Создать приглашение") }
@@ -100,7 +115,7 @@ fn invite_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let wide = width >= 602.0 * p.scale
     let span = if wide { (width - p.gap) / 2.0 } else { width }
     adaptive(mut v, "invites", wide, ui.Box { gap: p.gap }) { mut v =>
-        send_invite(mut v, s, p, wide)
+        send_invite(mut v, s, p, wide, span)
         receive_invite(mut v, s, p, span)
     }
 }
@@ -109,6 +124,8 @@ fn confirmation_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let title = ""
     let action = ""
     let detail = ""
+    let subject = ""
+    let span = std.num.min<f32>(width, 576.0)
     match s.friends.confirm {
         .None => return
         .Remove(i) => {
@@ -116,6 +133,10 @@ fn confirmation_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             if i >= board.friends.len() { return }
             let name = board.friends[i].name
             title = tr(s, "Remove $name?", "Удалить «$name» из друзей?")
+            if v.measure_text(title, type_style(p, .Headline)) > span - p.inset * 2.0 - 36.0 {
+                subject = name.clone()
+                title = tr(s, "Remove friend?", "Удалить из друзей?")
+            }
             detail = tr(s, "You’ll stop seeing each other’s streaks.", "Вы перестанете видеть серии друг друга.")
             action = tr(s, "Remove", "Удалить")
         }
@@ -142,7 +163,6 @@ fn confirmation_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let cancel = tr(s, "Cancel", "Отмена")
     let critical = !(s.friends.confirm is .SignOut)
     let glyph: Icon = match s.friends.confirm { .Remove(_) => Icon.Unfriend, .SignOut => .Logout, _ => .Trash }
-    let span = std.num.min<f32>(width, 576.0)
     v.col("confirm", ui.Box { max_w: span, ..box }) { mut v =>
         v.row("prompt", ui.Box { gap: 12.0, align: .Center }) { mut v =>
             icon(mut v, "warning", glyph, if critical { p.danger } else { p.accent }, 24.0)
@@ -150,6 +170,7 @@ fn confirmation_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             heading(mut v, "title", title, p, .Headline)
             v.request_a11y_focus(s.pane)
         }
+        if !subject.is_empty() { copy(mut v, p, "person", subject, .Label, p.text) }
         copy(mut v, p, "detail", detail, .Body, p.muted)
         let row = press_width(mut v, p, cancel) + press_width(mut v, p, action) + p.inset * 2.0 + 12.0 <= span
         adaptive(mut v, "choices", row, ui.Box { gap: 12.0 }) { mut v =>
@@ -208,7 +229,7 @@ priv fn board_pending(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
 
 fn social_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     if !s.friends.social {
-        feature(mut v, s, p, width, .Invitation) { mut v =>
+        feature(mut v, s, p, width, if s.page is .Leaders { .Trophy } else { .Invitation }) { mut v =>
             feature_text(mut v, p, width, tr(s, "Friends is unavailable on this device.",
                 "Сервис «Друзья» недоступен на этом устройстве."),
                 tr(s, "You can still use Anki Streak to follow your own progress.",
@@ -223,8 +244,10 @@ fn social_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         if s.page is .Friends && s.friends.id == 0 { account_actions(mut v, s, p, width) }
         return
     }
-    social_status(mut v, s, p)
     if !s.friends.account { return sign_in(mut v, s, p, width) }
+    if !(s.friends.op is .Board && s.friends.board.is_some() && (s.page is .Friends || s.page is .Leaders)) {
+        social_status(mut v, s, p)
+    }
     if !(s.friends.confirm is .None) { return confirmation_page(mut v, s, p, width) }
     if s.page is .Profile { return profile_page(mut v, s, p, width) }
     if s.page is .Invite { return invite_page(mut v, s, p, width) }

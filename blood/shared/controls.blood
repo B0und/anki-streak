@@ -16,10 +16,10 @@ fn action_style(mut v: ui.View<Msg>, p: Theme, kind: ActionKind, enabled: bool) 
     let danger = kind is .Danger || kind is .Destructive
     let provider = kind is .Provider
     let tone = if danger { p.danger } else { p.accent }
-    let ink = if !enabled { p.muted } else if kind is .Destructive {
+    let ink = if !enabled { blend(p.text, p.surface, 0.20) } else if kind is .Destructive {
         if p.dark { 0x401016u32 } else { 0xffffffu32 }
     } else if filled { p.on_accent } else if provider { 0x202124 } else { tone }
-    let resting = if !enabled { rgb(p.soft) } else if filled { rgb(tone) }
+    let resting = if !enabled { rgb(blend(p.surface, p.text, 0.09)) } else if filled { rgb(tone) }
         else if provider { rgb(0xffffff) } else if kind is .Secondary { rgb(p.subtle) } else { ui.Color.clear() }
     // Deepen dark fills and lift light fills so the pressed state preserves text contrast.
     let mix = if p.dark { 0xffffffu32 } else { 0x080910u32 }
@@ -29,7 +29,8 @@ fn action_style(mut v: ui.View<Msg>, p: Theme, kind: ActionKind, enabled: bool) 
         bg: .Some(resting), radius: p.control
         hover_bg: if enabled { .Some(rgb(hover)) } else { .None }
         pressed_bg: if enabled { .Some(rgb(down)) } else { .None }
-        border: .Some(if provider && !p.dark { rgb(0x747775) } else { ui.Color.clear() })
+        border: .Some(if !enabled { rgb(blend(p.surface, p.outline, 0.55)) }
+            else if provider && !p.dark { rgb(0x747775) } else { ui.Color.clear() })
         border_w: if provider { 1.0 } else { 1.5 }, pressed_border: .Some(rgb(ink))
     })
     (style, ink)
@@ -50,7 +51,8 @@ fn press(mut v: ui.View<Msg>, p: Theme, key: str, text: str, move msg: Msg, kind
         copy(mut v, p, "label", text, .Action, ink, .Center, .Hug)
         v.decorative()
     }
-    if enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    v.on_click(move msg)
+    if !enabled { v.describe(ui.DISABLED, "") }
     let name = if spoken_action.is_empty() { text } else { spoken_action }
     v.describe_label(name)
     if enabled { v.describe_click_label(name) }
@@ -154,7 +156,7 @@ fn feedback(mut v: ui.View<Msg>, p: Theme, key: str, text: str, tone: Tone = .In
 
 fn goal_name(s: Model, index: u64) -> str {
     match index {
-        1 => tr(s, "New cards", "Новые")
+        1 => tr(s, "New cards", "Новые карты")
         2 => tr(s, "Streak", "Серия")
         _ => tr(s, "Reviews", "Повторения")
     }

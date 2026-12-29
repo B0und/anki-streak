@@ -128,6 +128,10 @@ fn receive(mut s: Model, raw: str) {
             }
         }
         "actionError" => {
+            if string(data, "op") == "pin" && s.platform is .Android && s.page is .Widget {
+                s.pin_error = .Some(.Launcher)
+                return
+            }
             s.notice = if string(data, "op") == "pin" {
                 tr(s, "Hold the home screen and choose Widgets, then Anki Streak.", "Зажмите главный экран и выберите Виджеты, затем Anki Streak.")
             } else if string(data, "op") == "install" {

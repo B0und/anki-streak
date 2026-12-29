@@ -17,7 +17,7 @@ const screens = [
   "invite-out", "friends-unavailable", "auth-provider", "friends-expired", "profile-error", "invite-error",
   "friends-signout", "agent-connecting", "agent-denied", "agent-expired",
   "dirty", "pin-error", "widget-lock", "widget-alpha", "sync-permission", "sync-missing",
-  "friends-long", "leaders-long",
+  "friends-long", "leaders-long", "agent-unavailable", "leaders-unavailable",
 ]
 const portraits = ["miku", "emilia", "2b", "rudeus", "roxy", "sylphiette", "eris", "ruijerd", "astolfo"]
 const defaults = [
@@ -39,7 +39,7 @@ const { values } = parseArgs({
   },
 })
 // These controls were introduced after the comparison revision.
-if (!values.baseline && !values.compare) screens.push("friends-manage", "friends-account")
+if (!values.baseline && !values.compare) screens.push("friends-manage", "friends-account", "widget-inspect", "widget-inspect-tall", "friends-refresh", "friends-clearing")
 if (values.help) {
   console.log(`bun tools/gallery.ts [--baseline] [--out NAME] [--pages NAME,NAME | all]
   [--sizes 830,390,1440,320 | WIDTHxHEIGHT] [--language en | ru]
@@ -146,7 +146,7 @@ function startEvent(name: string, android: boolean, dark: boolean, language: str
   const access = !android ? "ready" : state === "setup" ? "permission" :
     ["permission", "missing", "unsupported"].includes(state) ? state : "ready"
   const initial = ["setup", "loading", "permission", "missing", "unsupported"].includes(state)
-  const social = name !== "friends-unavailable"
+  const social = !name.endsWith("-unavailable")
   const account = social && !(name.endsWith("-out") || name.startsWith("auth-") || name === "new-profile" || initial)
   const sharing = account && !["new-profile", "friends-empty", "leaders-empty"].includes(name)
   const study = values.defaults ? {} :

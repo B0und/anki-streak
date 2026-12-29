@@ -131,6 +131,17 @@ priv fn gallery_social(mut scene: ui.Scene<Msg>, mut s: Model, name: str) -> boo
     }
     gallery_reply(mut scene, mut s, id, gallery_board(name))
     if s.friends.board.is_none() { return false }
+    if name == "friends-refresh" {
+        ui.dispatch(mut scene, mut s, .Social(.Reload))
+        return s.friends.op is .Board && s.friends.board.is_some()
+    }
+    if name == "friends-clearing" {
+        ui.dispatch(mut scene, mut s, .Social(.SignOut))
+        ui.dispatch(mut scene, mut s, .Social(.Confirm))
+        let out = s.friends.id
+        gallery_reply(mut scene, mut s, out, "", 204)
+        return s.friends.op is .Clear && !s.friends.account
+    }
     if name.starts_with("profile") {
         ui.dispatch(mut scene, mut s, .Go(.Profile))
         if name == "profile-error" {
@@ -222,11 +233,11 @@ pub fn gallery_fixture(mut scene: ui.Scene<Msg>, mut s: Model, name: str, start:
     }
     if name.starts_with("widget") || name == "layouts" || name == "characters" || name == "pin-error" {
         ui.dispatch(mut scene, mut s, .Go(.Widget))
-        if name == "widget-tall" { ui.dispatch(mut scene, mut s, .Set(.Tall(true))) }
+        if name == "widget-tall" || name == "widget-inspect-tall" { ui.dispatch(mut scene, mut s, .Set(.Tall(true))) }
         if name == "pin-error" {
             ui.dispatch(mut scene, mut s, .Pin)
             ui.dispatch(mut scene, mut s, .Host(r#"{"event":"actionError","op":"pin"}"#))
-            return !s.notice.is_empty()
+            return s.platform is .Android && s.page is .Widget
         }
         if name == "widget-lock" {
             ui.dispatch(mut scene, mut s, .Pin)

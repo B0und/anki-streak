@@ -82,7 +82,7 @@ fn sign_in(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         let title = if agent { tr(s, "Design with an agent", "Дизайн с агентом") }
             else if pending { tr(s, "You have an invite", "Вас пригласили") }
             else if leaders { tr(s, "Compare streaks", "Сравните серии") }
-            else { tr(s, "Study with friends", "Занимайтесь вместе") }
+            else { tr(s, "Study with friends", "Учитесь вместе") }
         let detail = if agent { tr(s, "Use your Friends account to let an AI agent customize your widget.",
                 "Войдите в аккаунт «Друзей», чтобы ИИ-агент мог настроить ваш виджет.") }
             else if pending { tr(s, "Sign in to see who invited you. You can decide whether to add them.",
@@ -92,11 +92,20 @@ fn sign_in(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             else { tr(s, "Invite a friend with a link, or enter a code you received to compare your Anki streaks.",
                 "Пригласите друга по ссылке или введите его код и сравните серии в Anki.") }
         feature_text(mut v, p, width, title, detail)
-        press(mut v, p, "sign-in", tr(s, "Sign in with Google", "Войти через Google"), .Social(.SignIn),
-            .Provider, .Some(.Google), .Hug, s.friends.id == 0)
+        // Keep the sign-in target out of the accessibility tree until local
+        // sign-out has finished and an activation can actually start login.
+        if s.friends.op is .Clear {
+            feedback(mut v, p, "clearing", tr(s, "Signing out…", "Выход из аккаунта…"), .Working)
+        } else {
+            social_status(mut v, s, p)
+            if s.friends.id == 0 {
+                press(mut v, p, "sign-in", tr(s, "Sign in with Google", "Войти через Google"),
+                    .Social(.SignIn), .Provider, .Some(.Google))
+            }
+        }
         if agent {
             press(mut v, p, "friends", tr(s, "Open Friends", "Открыть «Друзья»"), .Go(.Friends), .Quiet, .Some(.Friends))
-        } else if leaders {
+        } else if leaders && !friends_in_toolbar(mut v, s, p, frame_for(s, v.width(), v.height())) {
             press(mut v, p, "invites", tr(s, "Friends and invitations", "Друзья и приглашения"), .Go(.Friends), .Quiet, .Some(.Mail))
         }
     }

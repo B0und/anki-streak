@@ -104,7 +104,11 @@ priv fn setup_text(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, wide: bo
         }
         if s.fallback is .Some(last) {
             let streak = "${last_streak_title(s)} · ${day_count(s, last)}"
-            copy(mut v, p, "last", streak, .Label, p.warm, align)
+            let stamp = saved_check(s)
+            v.col("saved", ui.Box { gap: 4.0 }) { mut v =>
+                copy(mut v, p, "last", streak, .Label, p.warm, align)
+                if !stamp.is_empty() { copy(mut v, p, "checked", stamp, .Note, p.muted, align) }
+            }
         }
         setup_buttons(mut v, s, p, width)
     }

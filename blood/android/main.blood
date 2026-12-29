@@ -22,10 +22,9 @@ struct Saved {
     field: u64
 }
 
-@derive(Copy)
 struct Texture {
     raw: u32 = 0
-    loaded: bool = false
+    name: str = ""
 }
 
 struct Activity {
@@ -167,7 +166,8 @@ priv fn sync_images(mut s: Activity, handle: u64) needs { Android, Artwork, ui.W
         while s.textures.len() < count { s.textures.push(Texture {}) }
     }
     for i in 0..s.textures.len() {
-        if i >= count || !streak.art_needed(s.model, i) {
+        if i >= count || !streak.art_needed(s.model, i)
+            || (!s.textures[i].name.is_empty() && s.textures[i].name != streak.art_name(s.model, i)) {
             let raw = s.textures[i].raw
             if raw != 0 {
                 changed = true
@@ -179,12 +179,13 @@ priv fn sync_images(mut s: Activity, handle: u64) needs { Android, Artwork, ui.W
     }
     if count < s.textures.len() { s.textures.truncate(count) }
     for i in 0..count {
-        if s.textures[i].loaded || !streak.art_needed(s.model, i) { continue }
+        if !s.textures[i].name.is_empty() || !streak.art_needed(s.model, i) { continue }
         changed = true
         let slot = spare.pop() catch { NotFound {} => 0u32 }
-        let raw = texture(s.activity, handle, slot, streak.art_name(s.model, i))
+        let name = streak.art_name(s.model, i)
+        let raw = texture(s.activity, handle, slot, name, s.model, i)
         if raw == 0 && slot != 0 { let _ = ui.WindowHost.release_image(handle, slot.to_u64()) }
-        s.textures[i] = Texture { raw, loaded: true }
+        s.textures[i] = Texture { raw, name }
         streak.set_image(mut s.model, i, ui.ImageId { raw })
     }
     for slot in spare { let _ = ui.WindowHost.release_image(handle, slot.to_u64()) }

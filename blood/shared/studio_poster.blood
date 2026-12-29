@@ -1,0 +1,197 @@
+/// Static cards use the intersection of desktop and Android's bitmap
+/// renderer: text, rounded rectangles and original character textures.
+namespace streak
+
+priv fn print_type(mut v: ui.View<Msg>, s: Model, key: str, text: str, ink: u32, max_width: f32, size: f32,
+    bold: bool = true, align: ui.TextAlign = .Left, height: ui.Sizing = .Hug) {
+    // Fit inside the text box on hosts which round each glyph to a pixel.
+    let font = widget_font(s, widget_size_for(mut v, s, text, max_width * 0.96, size, bold), bold)
+    font.align = align
+    let style = v.style(ui.Style { color: .Some(rgb(ink)), font })
+    v.text_box(key, text, .Fill, height, style)
+}
+
+priv fn imprint(mut v: ui.View<Msg>, s: Model, p: Print, tone: Colors, k: f32) {
+    let mark = surface(mut v, tone.accent, 2.0 * k)
+    v.row("credit", ui.Box { align: .Center, h: .Fixed(26.0 * k), gap: 9.0 * k }) { mut v =>
+        v.row("bars", ui.Box { align: .End, gap: 2.0 * k, w: .Fixed(19.0 * k), h: .Fixed(17.0 * k) }) { mut v =>
+            for (i, h) in [(0u64, 10.0f32), (1, 16.0), (2, 13.0)] {
+                v.rect("bar-$i", ui.Box { style: mark, h: .Fixed(h * k) })
+            }
+        }
+        print_type(mut v, s, "brand", "Anki Streak", tone.text, 170.0 * k, 19.0 * k)
+        let note = if p.picture is .Challenge { tr(s, "Study together", "Занимаемся вместе") }
+            else if p.personal { tr(s, "My progress", "Мой прогресс") } else { tr(s, "Sample stats", "Пример данных") }
+        print_type(mut v, s, "sample", note, tone.muted, 180.0 * k, 15.0 * k, false, .Right)
+    }
+}
+
+fn print_widget(mut v: ui.View<Msg>, m: Model, p: Print, tall: bool, data: WidgetStats, w: f32, h: f32, k: f32) {
+    let layout = if tall { p.large } else { p.compact }
+    widget_layout(mut v, m, w, h, tall, layout, (100 - p.transparency).to_f32() / 100.0, k, .Some(data))
+}
+
+priv fn example(mut v: ui.View<Msg>, s: Model, p: Print, tone: Colors, second: bool, width: f32, height: f32, k: f32) {
+    let sizes = p.picture is .Sizes
+    let tall = if sizes { second } else { p.tall }
+    let h = if tall { 212.0f32 } else { 142.0f32 }
+    let scale = std.num.min<f32>(width / 344.0, (height - 42.0 * k) / h)
+    let name = if sizes {
+        if second { tr(s, "Tall", "Высокий") } else { tr(s, "Compact", "Компактный") }
+    } else if second { tr(s, "After", "После") } else { tr(s, "Before", "До") }
+    v.col(if second { "after" } else { "before" }, ui.Box { align: .Center, justify: .Center,
+        w: .Fixed(width), h: .Fixed(height), gap: 8.0 * k }) { mut v =>
+        print_type(mut v, s, "pose", name, tone.muted, width, 16.0 * k, true, .Center, .Fixed(22.0 * k))
+        print_widget(mut v, s, p, tall, print_stats(p.figures, !sizes && !second), 344.0, h, scale)
+    }
+}
+
+priv fn comparison(mut v: ui.View<Msg>, s: Model, p: Print, tone: Colors, w: f32, h: f32, k: f32) {
+    let wide = p.format is .Wide
+    let title = if p.picture is .Moods { tr(s, "Two moods, one widget.", "Настроение виджета") }
+        else { tr(s, "One design, two sizes.", "Два размера виджета") }
+    let heading = if wide { 42.0 * k } else { 54.0 * k }
+    print_type(mut v, s, "heading", title, tone.text, w, heading * 0.84, true, .Center, .Fixed(heading))
+    let body = h - heading
+    if wide {
+        let span = (w - 16.0 * k) * 0.5
+        v.row("pair", ui.Box { h: .Fixed(body), gap: 16.0 * k }) { mut v =>
+            for second in [false, true] { example(mut v, s, p, tone, second, span, body, k) }
+        }
+    } else {
+        let height = body * if p.picture is .Sizes { 0.41f32 } else { 0.5f32 }
+        example(mut v, s, p, tone, false, w, height, k)
+        example(mut v, s, p, tone, true, w, body - height, k)
+    }
+}
+
+priv fn print_chart(mut v: ui.View<Msg>, s: Model, f: Figures, tone: Colors, w: f32, h: f32, k: f32) {
+    let peak = 1i64
+    for value in f.days { peak = std.num.max(peak, value) }
+    let gap = 9.0 * k
+    let column = (w - 6.0 * gap) / 7.0
+    let track = h - 53.0 * k
+    v.row("chart", ui.Box { h: .Fixed(h), align: .End, gap }) { mut v =>
+        for i in 0..7u64 {
+            let value = f.days[i]
+            let height = 4.0 * k + (track - 4.0 * k) * value.to_f32() / peak.to_f32()
+            let ink = if i == 6 { tone.accent } else { tone.text }
+            let fill = surface(mut v, if i == 6 { tone.accent } else { tone.heat[2] }, 6.0 * k)
+            v.col_ix(i, ui.Box { w: .Fixed(column), gap: 4.0 * k, justify: .End }) { mut v =>
+                print_type(mut v, s, "count", "$value", ink, column, 18.0 * k, true, .Center, .Fixed(23.0 * k))
+                v.rect("reviews", ui.Box { h: .Fixed(height), style: fill })
+                let day = weekday(s, (f.row + 1 + i) % 7, false)
+                print_type(mut v, s, "day", day, ink, column, 15.0 * k, i == 6, .Center, .Fixed(22.0 * k))
+            }
+        }
+    }
+}
+
+priv fn weekly_print(mut v: ui.View<Msg>, s: Model, p: Print, c: Character, tone: Colors, w: f32, h: f32, k: f32) {
+    let wide = p.format is .Wide
+    let top = h * if wide { 0.36f32 } else { 0.5f32 }
+    let art = if wide { 118.0 * k } else { w * 0.44 }
+    let gap = 16.0 * k
+    let left = w - art - gap
+    let title = tr(s, "Last 7 days", "За 7 дней")
+    let total = week_total(p.figures)
+    let count = tr(s, if total == 1 { "1 card" } else { "$total cards" }, "$total ${cards_ru(total)}")
+    v.row("week", ui.Box { h: .Fixed(top), align: .Center, gap }) { mut v =>
+        v.col("summary", ui.Box { w: .Fixed(left), justify: .Center }) { mut v =>
+            print_type(mut v, s, "period", title, tone.muted, left, if wide { 18.0 * k } else { 24.0 * k }, false)
+            print_type(mut v, s, "total", count, tone.text, left, if wide { 42.0 * k } else { 64.0 * k })
+        }
+        v.col("mascot", ui.Box { h: .Fill, align: .End, justify: .End }) { mut v =>
+            portrait(mut v, s, c, total > 0, art, top)
+        }
+    }
+    print_chart(mut v, s, p.figures, tone, w, h - top, k)
+}
+
+priv fn challenge_grid(mut v: ui.View<Msg>, s: Model, n: i64, tone: Colors, w: f32, k: f32) {
+    let columns = if n == 30 { 10u64 } else { 7u64 }
+    let rows = n.to_u64() / columns
+    let gap = 6.0 * k
+    let cell = std.num.min<f32>(40.0 * k, (w + gap) / columns.to_f32() - gap)
+    let mark = surface(mut v, tone.accent, cell * 0.22)
+    let blank = surface(mut v, tone.hero, cell * 0.22)
+    v.col("calendar", ui.Box { align: .Center, gap }) { mut v =>
+        for i in 0..rows {
+            v.row_ix(i, ui.Box { justify: .Center, gap }) { mut v =>
+                for j in 0..columns {
+                    let day = i * columns + j + 1
+                    let style = if day == 1 { mark } else { blank }
+                    v.col_ix(j, ui.Box { w: .Fixed(cell), h: .Fixed(cell), style, justify: .Center }) { mut v =>
+                        print_type(mut v, s, "number", "$day", if day == 1 { tone.on_accent } else { tone.text },
+                            cell, cell * 0.46, true, .Center)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn headline_print(mut v: ui.View<Msg>, s: Model, p: Print, c: Character, tone: Colors, w: f32, h: f32, k: f32) {
+    let wide = p.format is .Wide
+    let invite = p.picture is .Challenge
+    let n = if invite { p.challenge } else { p.figures.streak }
+    let title = tr(s, "One card a day.", "По карте в день.")
+    let number = if invite { day_count(s, n) } else { "$n" }
+    let unit = if invite { tr(s, "Join me?", "Со мной?") } else {
+        tr(s, if n == 1 { "day in a row" } else { "days in a row" }, "${days_ru(n)} подряд")
+    }
+    if wide {
+        let left = if invite { w * 0.56 } else { w * 0.5 }
+        v.row("illustration", ui.Box { h: .Fixed(h), align: .Center }) { mut v =>
+            v.col("message", ui.Box { w: .Fixed(left), gap: if invite { 8.0 * k } else { 0.0 }, justify: .Center }) { mut v =>
+                if invite { print_type(mut v, s, "title", title, tone.text, left, 30.0 * k) }
+                print_type(mut v, s, "count", number, tone.accent, left, if invite { 69.0 * k } else { 148.0 * k })
+                print_type(mut v, s, "period", unit, tone.text, left, if invite { 25.0 * k } else { 32.0 * k })
+            }
+            portrait(mut v, s, c, invite || n > 0, w - left, h)
+        }
+        return
+    }
+    let story = p.format is .Story
+    let tall = if story { 267.0 * k } else if invite && p.challenge == 14 { 143.0 * k } else { 170.0 * k }
+    let calendar = invite && (story || p.challenge != 30)
+    v.col("illustration", ui.Box { h: .Fixed(h), align: .Center, justify: .Center, gap: if story { 18.0 * k } else { 6.0 * k } }) { mut v =>
+        portrait(mut v, s, c, invite || n > 0, w, tall)
+        if invite { print_type(mut v, s, "title", title, tone.text, w, 33.0 * k, true, .Center) }
+        print_type(mut v, s, "count", number, tone.accent, w, if invite { 68.0 * k } else if story { 208.0 * k } else { 156.0 * k }, true, .Center)
+        print_type(mut v, s, "period", unit, tone.text, w, 32.0 * k, true, .Center)
+        if calendar { challenge_grid(mut v, s, n, tone, w, k) }
+    }
+}
+
+fn draw_print(mut v: ui.View<Msg>, s: Model, p: Print, width: f32, height: f32) {
+    let (a, b) = print_logical(p)
+    let k = std.num.min<f32>(width / a.to_f32(), height / b.to_f32())
+    if p.picture is .Widget {
+        return print_widget(mut v, s, p, p.tall, print_stats(p.figures), a.to_f32(), b.to_f32(), k)
+    }
+    let c = selected_character(s)
+    let pair = p.picture is .Moods || p.picture is .Sizes
+    let dark = p.picture is .Streak || (pair && p.transparency > 35)
+    let tone = if dark { c.dark } else { c.light }
+    let color = if pair { tone.hero } else { tone.background }
+    let bg = surface(mut v, color)
+    let wide = p.format is .Wide
+    let x = if wide { 28.0 * k } else { 36.0 * k }
+    let y = if wide { 19.0 * k } else if p.format is .Story { 124.0 * k } else { 28.0 * k }
+    let w = a.to_f32() * k
+    let h = b.to_f32() * k
+    let gap = if wide { 12.0 * k } else { 18.0 * k }
+    v.col("poster", ui.Box { w: .Fixed(w), h: .Fixed(h), style: bg, pad: ui.Insets.xy(x, y), gap }) { mut v =>
+        let content = h - 2.0 * y - gap - 26.0 * k
+        let span = w - 2.0 * x
+        v.col("content", ui.Box { h: .Fixed(content) }) { mut v =>
+            match p.picture {
+                .Week => weekly_print(mut v, s, p, c, tone, span, content, k)
+                .Streak | .Challenge => headline_print(mut v, s, p, c, tone, span, content, k)
+                _ => comparison(mut v, s, p, tone, span, content, k)
+            }
+        }
+        imprint(mut v, s, p, tone, k)
+    }
+}

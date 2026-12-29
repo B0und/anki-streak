@@ -125,6 +125,9 @@ fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     v.col("sample", ui.Box { style: bg, align: .Center, h: .Fixed(168.0), justify: .Center }) { mut v =>
         draw_widget(mut v, s, bounds.width, bounds.height, scale)
     }
+    if !(s.platform is .Web) {
+        button(mut v, p, "share", page_title(s, .Studio), .Go(.Studio), desktop)
+    }
 }
 
 fn character_row(mut v: ui.View<Msg>, s: Model, p: Colors) {

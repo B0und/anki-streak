@@ -39,16 +39,26 @@ final class Snapshot {
     }
 
     native boolean paint(byte[] model, float width, float height, boolean sample);
+    private native boolean printFrame(byte[] model, float width, float height);
 
     static byte[] preview(Context app, byte[] request, int width, int height) throws IOException {
+        return png(app, request, width, height, true);
+    }
+
+    static byte[] export(Context app, byte[] request, int width, int height) throws IOException {
+        if ((long)width * height > 1_000_000) throw new IOException();
+        return png(app, request, width, height, false);
+    }
+
+    private static byte[] png(Context app, byte[] request, int width, int height, boolean sample) throws IOException {
         if (width <= 0 || height <= 0 || width > 1024 || height > 1024) throw new IOException();
         Snapshot frame = new Snapshot(app, width, height, 2f);
         try {
-            if (!frame.paint(request, width, height, true))
-                throw new IOException();
+            boolean ok = sample ? frame.paint(request, width, height, true) : frame.printFrame(request, width, height);
+            if (!ok) throw new IOException();
             ByteArrayOutputStream png = new ByteArrayOutputStream();
             if (!frame.bitmap.compress(Bitmap.CompressFormat.PNG, 100, png) ||
-                png.size() == 0 || png.size() > 1024 * 1024) throw new IOException();
+                png.size() == 0 || png.size() > (sample ? 1 : 16) * 1024 * 1024) throw new IOException();
             return png.toByteArray();
         } finally { frame.bitmap.recycle(); }
     }

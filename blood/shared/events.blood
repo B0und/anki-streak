@@ -80,7 +80,7 @@ fn receive(mut s: Model, raw: str) {
     }
     let id = field(data, "id").as_u64() ?? 0
     if event == "reply" && (id == 0 || (id != s.read.id && id != s.friends.id
-        && id != s.friends.report_id && id != s.agent.id && id != s.notification_id)) { return }
+        && id != s.friends.report_id && id != s.agent.id && id != s.notification_id && id != s.studio.id)) { return }
     if clock_from(data) is .Some(now) {
         s.clock = now
         expire_activity(mut s)
@@ -133,6 +133,7 @@ fn receive(mut s: Model, raw: str) {
             tick(mut s)
         }
         "reply" => {
+            if id == s.studio.id { return studio_reply(mut s, data) }
             if id == s.notification_id { return notification_reply(mut s, data) }
             if id == s.friends.id { return social_reply(mut s, data) }
             if id == s.friends.report_id { return report_reply(mut s, data) }

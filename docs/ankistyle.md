@@ -2,6 +2,8 @@
 
 A `.ankistyle` file carries one widget design. Both layout choices, a palette and the background transparency travel together. Built-in artwork uses the recipient’s installed assets. A custom design includes the actual pixels of both poses, including the pose that is currently hidden. Check both images for personal details before sharing them.
 
+See [Share a widget](widget-sharing.md) for the English and Russian user flows.
+
 The file leaves out study history, targets, decks, accounts, device settings, position, size, custom names and local identifiers. The app creates and reads the file locally. Any app or document provider you choose can retain a copy.
 
 ## Wire format
@@ -31,6 +33,8 @@ The exact file size is 42 plus 8 times the total number of pixels, up to 2,359,3
 ```text
 ANKISTYLE1000000000000000000000000D19F934F
 ```
+
+The short form for built-ins is exactly 21 ASCII bytes. `AS1-` precedes the eight digits at offsets 10–17, a hyphen and the eight checksum digits. The reader restores the signature and sixteen zero dimension digits before validating the complete file with the same decoder. The example above becomes `AS1-00000000-D19F934F`. Custom images cannot travel in a code.
 
 ## Import boundary
 

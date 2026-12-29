@@ -374,3 +374,20 @@ test "Android exported widget has the same Canvas primitives as the live widget 
         }
     }
 }
+
+test "both maximum-size poses fit the native reply and confirmation envelopes" {
+    let pose: Vec<u8> = [128, 1, 0, 0, 128, 1, 0, 0]
+    pose.append_copy(Vec.filled<u8>(384 * 384 * 4, 255))
+    let source = Design { palette: "miku", compact: "current", tall: "first", transparency: 12,
+        waiting: pose.clone(), happy: move pose }
+    let .Some(raw) = encode_design(source) else { fail NotFound {} }
+    let file = std.text.from_utf8(raw)?
+    let m = sharing(.Android)
+    open_style(mut m, file)
+    assert m.studio.page is .Import && m.studio.incoming == .Some(move source)
+    assert m.prefs.custom.is_empty() && session(m).len() < 1024
+    app_step(mut m, .Studio(.Apply))
+    let req = std.json.decode<StudioRequest>(m.requests[0].body)?
+    assert req.action == "installDesign" && req.style == file
+    assert req.style.len() == DESIGN_LIMIT && req.style.len() + 1024 > m.requests[0].body.len()
+}

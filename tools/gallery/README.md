@@ -55,7 +55,10 @@ route saves its last frame as `*-smoke.png` and exits nonzero.
 The `friends-long` and `leaders-long` cases use the 40-character name limit
 with spaces, Cyrillic, accents, and an unbroken identifier. The current
 app's `friends-manage` and `friends-account` cases activate controls by
-their accessible names. These two cases are omitted from comparisons.
+their accessible names. `friends-settings` opens Friends through Settings,
+while `friends-refresh` and `friends-clearing` capture in-flight requests.
+`widget-inspect` and `widget-inspect-tall` show the two zoomed widget
+previews. These seven cases are omitted from baseline comparisons.
 
 ## Reading the results
 
@@ -67,6 +70,11 @@ pages per profile. Numbered `sheet-*.png` files cover the full selection.
 `--compare before` pairs each selected frame with the same filename in
 `target/gallery/before` and writes side-by-side montages in `pairs/`.
 Match the platform, font scale, scroll and keyboard options in both runs.
+
+The [app guide](../../docs/screenshots/native-app/README.md) includes
+commands for regenerating its eight images with `bun tools/gallery/album.ts`.
+The full local gallery contains test-only values in account, invitation
+and Agent screens. Check images for sensitive content before sharing.
 
 Individual PNGs are 2× native renders. Their JSON siblings contain logical
 coordinates for semantic controls, click labels, live announcements,

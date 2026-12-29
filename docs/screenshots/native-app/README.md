@@ -3,7 +3,7 @@
 The [Blood gallery](../../../tools/gallery/README.md) runs the production
 view and model with deterministic replies from a test host. The two
 comparisons use the same language, theme, character, study day and window
-size at `0c76ef7` and `3d9be62`. Phone images here use the Android model
+size at `0c76ef7` and `e01f3e7`. Phone images here use the Android model
 with Linux font rendering. The multi-screen phone images reserve 28 and
 24 logical points for the top and bottom system insets.
 
@@ -64,8 +64,15 @@ row, two rows keep all five destination names visible.
 On Linux, use **Ctrl+1** through **Ctrl+7** for Today, Widget, Progress,
 Ranking, Friends, Agent and Settings. **Ctrl+R** refreshes study data or
 the current Friends list. **Ctrl++**, **Ctrl+−** and **Ctrl+0** adjust or
-reset the text size. Tab and Shift+Tab reveal controls as you move through
-a list. Within history, arrow keys move between days and weeks. On a
+reset the text size. Settings lists the shortcuts. **Appearance** also
+has controls for changing text size. Open the connection status in the
+sidebar for setup and recovery steps, including when saved totals are visible.
+
+Tab and Shift+Tab reveal controls as you move through a list. A group of
+goal presets takes one Tab stop. Use the arrow keys to select a value or
+Home and End for the first and last choices. Leaving an edited form
+shows the saved and draft values together before you discard changes.
+Within history, arrow keys move between days and weeks. On a
 phone, tap the calendar or **Browse days** to open the
 same details with larger previous and next controls. Select **Today**
 to jump to the current date. Tap **Done** or outside the controls to close.
@@ -75,11 +82,15 @@ Entering through **Settings → Friends account** keeps Friends selected and
 returns to Settings when you leave. On Linux, Ranking and Friends each
 have a dedicated navigation item. **Use invite code** also works before
 sign-in. An invitation can be dismissed. Adding a friend requires a
-separate confirmation after signing in and completing a profile.
+separate confirmation after signing in and completing a profile. If Android
+recreates the screen during confirmation, the app checks the sender again.
+The [signed-out invite journey](../../../.maestro/blood-preauth.yaml)
+uses the disposable Friends fixture and the test APK.
 
 The in-app widget preview keeps the launcher's proportions. A localized
 caption repeats small metrics in app text that follows the user's font
-size. **Inspect** shows the widget dimensions and current zoom. Choose
+size. **Layout** presents five compact designs or four tall designs.
+**Inspect** shows the widget dimensions and current zoom. Choose
 **1:1** for actual size or **Fit** for the entire widget. Drag, use the
 on-screen pan buttons or move with the arrow keys to inspect details.
 The four stationery illustrations belong to app screens and occupy

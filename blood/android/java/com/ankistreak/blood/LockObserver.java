@@ -31,8 +31,9 @@ final class LockObserver {
     private static native byte[] prompt(byte[] facts);
 
     static volatile boolean connected;
-    record Offer(byte[] prompt, String plan, String last, long eventTime) {}
+    record Offer(byte[] prompt, String plan, String last, long eventTime, long expiresAt) {}
     private static Offer pending;
+    private static long dismissUntil;
 
     private final Context app;
     private final Handler timer;
@@ -59,9 +60,23 @@ final class LockObserver {
     static Offer take(Context context) {
         Offer offer = pending;
         pending = null;
-        return offer != null && connected && fresh(offer.eventTime()) && unlocked(context)
+        return offer != null && connected && fresh(offer.eventTime()) && offer.expiresAt() > System.currentTimeMillis() && unlocked(context)
             && offer.plan().equals(LockStore.plan(context)) && offer.last().equals(LockStore.last(context))
             ? offer : null;
+    }
+
+    // Some devices send intervening system or dialog events when finishing
+    // an Activity. A delayed return event must never re-open the same pause.
+    static void dismissed() {
+        pending = null;
+        dismissUntil = SystemClock.uptimeMillis() + MAX_AGE;
+    }
+
+    void connection(boolean available) {
+        if (!available) reset();
+        if (connected == available) return;
+        connected = available;
+        Platform.lockServiceChanged(available);
     }
 
     void reset() {
@@ -85,6 +100,7 @@ final class LockObserver {
         long at = event.getEventTime();
         if (!fresh(at) || !unlocked(app)) return;
         selected = id;
+        if (at <= dismissUntil) return;
         String activity = event.getClassName().toString();
         CancellationSignal signal = new CancellationSignal();
         reading = signal;
@@ -111,9 +127,10 @@ final class LockObserver {
                 .put("dark", (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
             byte[] data = prompt(facts.toString().getBytes(UTF_8));
             if (data == null || data.length == 0) return;
-            Offer offer = new Offer(data, plan, local.getString("last"), at);
+            long expiresAt = new JSONObject(new String(data, UTF_8)).getLong("expiresAt");
+            Offer offer = new Offer(data, plan, local.getString("last"), at, expiresAt);
             timer.post(() -> {
-                if (reading != signal || signal.isCanceled() || !connected || !fresh(at) || !unlocked(app)
+                if (reading != signal || signal.isCanceled() || !connected || at <= dismissUntil || !fresh(at) || !unlocked(app)
                         || !plan.equals(LockStore.plan(app)) || !settings.equals(study.getString("state", ""))) return;
                 reading = null;
                 pending = offer;

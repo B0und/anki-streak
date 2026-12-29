@@ -24,6 +24,10 @@ appId: com.ankistreak.blood.e2e
 - hideKeyboard
 - tapOn: Orbit Arcade
 - assertVisible: "Done · 1"
+- tapOn: Deselect all
+- assertVisible: "Done · 0"
+- tapOn: Orbit Arcade
+- assertVisible: "Done · 1"
 - takeScreenshot: anki-lock-picker
 - tapOn: "Done · 1"
 - scrollUntilVisible:

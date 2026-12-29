@@ -57,6 +57,10 @@ fn set_field(mut s: Model, text: str) {
 
 fn enter(mut s: Model, to: Page) {
     if lock_page(to) && !(s.platform is .Android) { return }
+    if s.page is .LockApps {
+        s.lock.apps_id = 0
+        s.lock.apps.clear()
+    }
     if lock_page(s.page) && !lock_page(to) { leave_lock(mut s) }
     if !top_level(to) && (top_level(s.page) || s.page is .Friends) { s.parent = s.page }
     if to is .Friends && s.parent is .Friends { s.parent = .Settings }
@@ -257,7 +261,8 @@ pub fn session(s: Model) -> str {
     } else { .None }
     std.json.encode(Session {
         page: page_id(s.page), parent: page_id(s.parent), goal: s.editing, draft: s.draft.clone()
-        text: s.editor.value.clone(), anchor: s.editor.selection.anchor, caret: s.editor.selection.caret, medal: s.medal, selected, discard, profile
+        text: if s.page is .LockApps { "" } else { s.editor.value.clone() }
+        anchor: s.editor.selection.anchor, caret: s.editor.selection.caret, medal: s.medal, selected, discard, profile
     })
 }
 

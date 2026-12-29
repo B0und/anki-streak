@@ -1,0 +1,11 @@
+appId: com.ankistreak.blood.e2e
+---
+# The pause must be dismissible by ordinary system navigation and by
+# choosing to study. Leave the disposable collection unmodified.
+- assertVisible: "9 cards to go"
+- tapOn: Review in AnkiDroid
+- extendedWaitUntil:
+    visible:
+      id: "com.ichi2.anki:id/.*"
+    timeout: 20000
+- pressKey: Home

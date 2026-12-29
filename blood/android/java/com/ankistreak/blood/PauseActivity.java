@@ -20,13 +20,14 @@ public final class PauseActivity extends BloodActivity {
         if (offer == null || isInMultiWindowMode()) { finish(); return; }
         showSurface();
         surface.setSaveEnabled(false);
-        surface.postDelayed(expire, 60_000);
+        surface.postDelayed(expire, Math.min(60_000, offer.expiresAt() - System.currentTimeMillis()));
     }
 
     @Override void attached() { if (!deliver(offer.prompt())) finish(); }
     @Override void detached() { surface.removeCallbacks(expire); }
 
     @Override protected void onPause() {
+        LockObserver.dismissed();
         super.onPause();
         finish();
     }

@@ -94,6 +94,7 @@ fn receive(mut s: Model, raw: str) {
     }
     match event {
         "appPause" => open_pause(mut s, raw)
+        "lockService" => if s.platform is .Android { s.lock.local.service = flag(data, "available", false) }
         "start" => {
             s.background = flag(data, "background", false)
             s.widget_only = flag(data, "widget", s.widget_only)

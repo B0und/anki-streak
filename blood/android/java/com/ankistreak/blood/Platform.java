@@ -97,6 +97,12 @@ final class Platform {
 
     void actionError(String op) { activity.deliver(signal(bytes("actionError"), bytes(op))); }
 
+    static void lockServiceChanged(boolean available) {
+        serial.execute(() -> {
+            if (active != null) active.activity.deliver(bytes("{\"event\":\"lockService\",\"available\":" + available + "}"));
+        });
+    }
+
     void event(String name) { event(name, null); }
 
     void event(String name, String argument) {

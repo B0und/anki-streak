@@ -11,4 +11,16 @@ appId: com.ankistreak.blood.e2e
 - assertVisible: Ничего не выбрано
 - assertNotVisible: Выключить Anki Lock
 - takeScreenshot: anki-lock-off-ru
+- tapOn: Настройки
+- tapOn: Язык
+- tapOn: English
+- tapOn: Settings
+- tapOn: Anki Lock
+- tapOn: Choose apps
+- tapOn: Orbit Arcade
+- tapOn: "Done · 1"
+- tapOn: Turn on Anki Lock
+- tapOn: Agree and turn on
+- assertVisible: Turn off Anki Lock
+- pressKey: Home
 - pressKey: Home

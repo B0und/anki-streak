@@ -11,7 +11,7 @@ pub struct LockPlan {
     pub minutes: i64
 }
 
-@derive(std.Json, Eq)
+@derive(std.Json, Eq, Copy)
 pub struct Break {
     pub spent: i64
     pub started: i64
@@ -45,6 +45,16 @@ fn study_index(at: i64, offset: i64) -> i64 {
     div_euclid(at + offset - ROLLOVER_HOUR * 3_600_000, 86_400_000)
 }
 
+fn next_rollover(now: Clock) -> i64 {
+    (study_index(now.at, now.offset) + 1) * 86_400_000 + ROLLOVER_HOUR * 3_600_000 - now.offset
+}
+
+/// Never leave yesterday's offer on screen after the study day changes.
+pub fn lock_deadline(now: Clock) -> i64 {
+    if !lock_clock(now) { return 0 }
+    std.num.min<i64>(next_rollover(now), now.at + 60_000)
+}
+
 fn spent_today(last: Option<Break>, now: Clock) -> i64 {
     let .Some(b) = last else { return 0 }
     if study_index(b.started, b.offset) == study_index(now.at, now.offset) { b.spent } else { 0 }
@@ -58,7 +68,7 @@ pub fn lock_progress(plan: LockPlan, last: Option<Break>, today: i64, goal: i64,
     if last is .Some(b) {
         if b.started < 1 || b.started > now.at || b.offset < -86_400_000 || b.offset > 86_400_000
             || b.minutes < 1 || b.minutes > 60 || b.spent < 1 || b.spent > MAX_GOAL { return .Unavailable }
-        let until = b.started + b.minutes * 60_000
+        let until = std.num.min<i64>(next_rollover(now), b.started + b.minutes * 60_000)
         if spent_today(last, now) > 0 && now.at < until { return .Free(until) }
     }
     if !plan.earn { return .Pause(0, goal - today) }

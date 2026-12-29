@@ -46,7 +46,7 @@ public class ReviewEvents extends AccessibilityService {
 
     @Override protected void onServiceConnected() {
         super.onServiceConnected();
-        LockObserver.connected = true;
+        lock.connection(true);
         schedule(connected());
     }
 
@@ -78,14 +78,12 @@ public class ReviewEvents extends AccessibilityService {
     @Override public void onInterrupt() { lock.reset(); }
 
     @Override public boolean onUnbind(Intent intent) {
-        LockObserver.connected = false;
-        lock.reset();
+        lock.connection(false);
         return super.onUnbind(intent);
     }
 
     @Override public void onDestroy() {
-        LockObserver.connected = false;
-        lock.reset();
+        lock.connection(false);
         timer.removeCallbacks(refresh);
         unregisterReceiver(screen);
         super.onDestroy();

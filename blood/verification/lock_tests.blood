@@ -78,8 +78,10 @@ test "unused and running breaks both end at the local study rollover" {
         let before = attempt(roll - 1, 15, offset)
         let last = streak.core.claim_break(p, .None, before)
         assert last.is_some()
-        assert streak.core.lock_check(p, last, before) is .Free(_)
+        assert streak.core.lock_check(p, last, before) == .Free(roll)
+        assert streak.core.lock_deadline(before.now) == roll
         let after = attempt(roll, 0, offset)
+        assert streak.core.lock_deadline(after.now) == roll + 60_000
         if last is .Some(offer) { assert streak.core.start_break(offer, after.now).is_none() }
         assert streak.core.lock_check(p, last, after) is .Pause(0, 10)
         assert streak.core.claim_break(p, last, after).is_none()

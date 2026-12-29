@@ -59,8 +59,6 @@ fn read_lock(mut s: Model, raw: str) {
 
 fn leave_lock(mut s: Model) {
     s.parent = .Settings
-    s.lock.apps_id = 0
-    s.lock.apps.clear()
     s.lock.failed = false
     s.lock.draft = active_plan(s.lock.local) ?? AnkiLock {}.draft
 }
@@ -113,7 +111,7 @@ fn lock_action(mut s: Model, action: LockMsg) {
         }
         return
     }
-    if !lock_page(s.page) || s.lock.save_id != 0 { return }
+    if !lock_page(s.page) || (s.lock.save_id != 0 && !(action is .Disable)) { return }
     match action {
         .Reload => if s.page is .LockApps { load_lock_apps(mut s) }
         .Pick(id) => {
@@ -125,7 +123,12 @@ fn lock_action(mut s: Model, action: LockMsg) {
             s.lock.draft.apps = move chosen
         }
         .Clear => s.lock.draft.apps.clear()
-        .Earn(on) => s.lock.draft.earn = on
+        .Earn(on) => {
+            s.lock.draft.earn = on
+            if on && s.lock.draft.cards >= s.prefs.reviewTarget {
+                s.lock.draft.cards = std.num.max<i64>(1, s.prefs.reviewTarget / 2)
+            }
+        }
         .Cards(n) => s.lock.draft.cards = std.num.clamp<i64>(n, 1, streak.core.MAX_GOAL)
         .Minutes(n) => s.lock.draft.minutes = std.num.clamp<i64>(n, 1, 60)
         .Agree | .Save => {
@@ -167,6 +170,7 @@ struct LockLaunch {
 @derive(std.Json)
 struct AppPause {
     event: str = "appPause"
+    expiresAt: i64
     label: str
     today: i64
     prefs: LockPrefs
@@ -199,7 +203,7 @@ pub fn lock_prompt(raw: str) -> str {
     let .Pause(available, next) = streak.core.lock_check(plan, last, read) else { return "" }
     let claim = if streak.core.claim_break(plan, last, read) is .Some(value) { std.json.encode(value) } else { "" }
     std.json.encode(AppPause {
-        label: input.app.label, today: read.today, prefs, ru: input.ru, dark: input.dark,
+        label: input.app.label, today: read.today, prefs, ru: input.ru, dark: input.dark, expiresAt: streak.core.lock_deadline(read.now)
         earn: plan.earn, minutes: plan.minutes, available, next, claim
     })
 }

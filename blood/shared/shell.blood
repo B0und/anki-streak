@@ -206,6 +206,7 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
                         }
                     }
                 }
+                if s.page is .AnkiLock { lock_save_bar(mut v, s, p, pad) }
                 if s.storage_error || !s.notice.is_empty() || s.celebrated || !s.award.is_empty() {
                     v.col("alerts", ui.Box { pad: ui.Insets.xy(pad, 6.0), gap: 4.0 }) { mut v =>
                         notices(mut v, s, p)

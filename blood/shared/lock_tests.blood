@@ -135,3 +135,38 @@ test "no prompt on incomplete consent, stale provider replies, malformed counts 
     }
     assert lock_prompt("{}").is_empty()
 }
+
+test "both pause exits are full size and reachable without scrolling in either language" {
+    for (width, height) in [(320.0f32, 480.0f32), (390.0, 844.0), (800.0, 360.0), (1024.0, 768.0)] {
+        for language in ["ru", "en"] {
+            let input = launch()
+            input.settings = std.json.encode(Prefs { language: language.clone(), reviewTarget: 9999 })
+            input.app.label = "Очень длинное название приложения для проверки переноса слов"
+            let s = create(.Android)
+            s.insets = ui.Insets { top: 28.0, bottom: 36.0, left: 4.0, right: 4.0 }
+            app_step(mut s, .Host(lock_prompt(std.json.encode(input))))
+            let scene = ui.Scene.open<Msg>(384, width, height)
+            scene.prefer(.Instant)
+            let window = ui.Window.headless(.Light)
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let frame = ui.key("pause").child("frame")
+            let exits = 0u64
+            let bottom = 0.0f32
+            for hit in scene.slab.out.hits {
+                if hit.id != frame.child("continue") && hit.id != frame.child("off") { continue }
+                assert hit.at.h >= 48.0 && hit.at.w >= 240.0 && hit.at.x >= s.insets.left
+                assert hit.at.x + hit.at.w <= width - s.insets.right
+                assert hit.at.y >= s.insets.top && hit.at.y > bottom
+                bottom = hit.at.y + hit.at.h
+                assert bottom <= height - s.insets.bottom
+                exits += 1
+            }
+            assert exits == 2
+            for (key, op) in [("continue", "continue"), ("off", "disable")] {
+                scene.input(mut s, .Activate { id: frame.child(key) })
+                let emitted = take_requests(mut s)
+                assert emitted.len() == 1 && emitted[0].op == op
+            }
+        }
+    }
+}

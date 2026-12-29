@@ -1,0 +1,13 @@
+appId: com.ankistreak.blood.e2e
+---
+# No confirmation or countdown, even from the pause itself.
+- assertVisible: "9 cards to go"
+- tapOn: Turn off Anki Lock
+- assertVisible: "Round ready|Start round in 8 seconds"
+- launchApp:
+    stopApp: false
+- tapOn: Settings
+- tapOn: Anki Lock
+- assertVisible: None selected
+- assertNotVisible: Turn off Anki Lock
+- pressKey: Home

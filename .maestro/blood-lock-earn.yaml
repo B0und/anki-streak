@@ -4,9 +4,10 @@ appId: com.ankistreak.blood.e2e
 - assertVisible: Повторить в AnkiDroid
 - assertVisible: Всё равно открыть
 - assertVisible: Выключить Anki Lock
-- assertVisible: Взять 5 мин
+- assertVisible: Накоплено 5 мин
+- assertVisible: Начать перерыв на 5 мин
 - takeScreenshot: anki-lock-earn-ru
-- tapOn: Взять 5 мин
+- tapOn: Начать перерыв на 5 мин
 - assertVisible: "Round ready|Start round in 8 seconds"
 - launchApp:
     stopApp: false

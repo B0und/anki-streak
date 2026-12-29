@@ -273,8 +273,8 @@ fn agent_command(mut s: Model, body: str, ticket: u64) {
     if deadline <= s.clock.at { return agent_close(mut s, .Expired) }
     s.agent.command = move command
     s.agent.deadline = deadline
-    if s.device.phase is .Saving && (kind == "create" || kind == "update") {
-        return agent_result(mut s, "{\"status\":\"failed\",\"message\":\"Device sync is saving. Please retry.\"}")
+    if (s.device.phase is .Saving || s.studio.operation == "saving") && (kind == "create" || kind == "update" || kind == "stageImage" || kind == "stageFont" || kind == "designApply") {
+        return agent_result(mut s, "{\"status\":\"failed\",\"message\":\"Widget changes are being saved. Please retry.\"}")
     }
     match kind {
         "approve" => {

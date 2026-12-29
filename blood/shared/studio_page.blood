@@ -48,6 +48,10 @@ priv fn image_preview(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print, w:
 }
 
 priv fn design_preview(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print, width: f32, wide: bool) {
+    if s.studio.incoming is .Some(pending) {
+        preview_style(mut v, s, p, pending, width, true)
+        return
+    }
     let model = studio_preview(s, frame)
     let c = selected_character(model)
     let bg = surface(mut v, if frame.transparency > 40 { 0x343b42 } else { p.surface }, 16.0)
@@ -188,7 +192,7 @@ priv fn review_actions(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print, w
 }
 
 priv fn design_actions(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print) {
-    let art = frame.portrait.is_some()
+    let art = frame.portrait.is_some() || active_library(s.prefs.library).is_some()
     if s.studio.page is .Import {
         heading(mut v, "heading", tr(s, "Use this design?", "Применить дизайн?"), p)
         let note = if art { tr(s, "Adds both images to your characters.", "Оба рисунка появятся в списке персонажей.") }
@@ -196,13 +200,15 @@ priv fn design_actions(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print) {
         label(mut v, "art", note, p.text)
         label(mut v, "scope", tr(s, "This changes the character, both layouts and transparency. Your reviews, goals and widget position stay the same.",
             "Изменятся персонаж, оба макета и прозрачность. История, цели и положение виджета сохранятся."), p.muted)
-        button(mut v, p, "apply", tr(s, "Apply design", "Применить"), .Studio(.Apply), true)
+        if s.studio.incoming is .Some(pending) && pending.ready(s) {
+            button(mut v, p, "apply-${pending.ticket}", tr(s, "Apply design", "Применить"), .Studio(.Apply(pending.ticket)), true)
+        }
         button(mut v, p, "cancel", tr(s, "Cancel", "Отмена"), .Studio(.Cancel))
         return
     }
     heading(mut v, "share", tr(s, "Share this design", "Поделиться дизайном"), p)
-    let note = if art { tr(s, "The file includes both original poses and the widget style. No name or review history.",
-        "В файле оба рисунка и стиль виджета. Без имени и истории занятий.") }
+    let note = if art { tr(s, "Includes active layouts, original artwork, text and font masks. Check for private details before sharing. No study history.",
+        "В файле активные макеты, рисунки, текст и шрифты. Проверьте личные данные перед отправкой. Без истории занятий.") }
         else { tr(s, "Send the file or paste the code in a message. Neither includes your stats.",
             "Отправьте файл или вставьте код в сообщение. Оба без ваших данных об учёбе.") }
     label(mut v, "note", note, p.muted, 14.0)

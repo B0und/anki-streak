@@ -34,6 +34,8 @@ struct Desktop {
     collection: Collection = Collection {}
     pending: u64 = 0
     device: DevicePort = DevicePort {}
+    document: Vec<u8> = []
+    document_id: u64 = 0
 }
 
 @derive(std.Json)
@@ -128,6 +130,12 @@ fn Desktop.reply(mut d: Desktop, move result: ResultBody) needs { std.sys.Clock,
         return
     }
     d.send(Event { event: "reply", id: result.id, body: result.body, error: result.error, status: result.status })
+    if streak.pending_bytes(d.model) is .Some(source) && source.file && source.id == result.id {
+        d.document_id = source.id
+        d.document = move result.document
+        streak.supply_bytes(mut d.model, source, d.document.view_of())
+        d.main.scene.invalidate()
+    }
 }
 
 fn Desktop.drain(mut d: Desktop, jobs: std.sync.Channel<streak.Request>, social: std.sync.Channel<Operation>, epoch: std.sync.Atomic<u64>, media: MediaQueue, studio: std.sync.Channel<StudioJob>)
@@ -139,6 +147,11 @@ fn Desktop.drain(mut d: Desktop, jobs: std.sync.Channel<streak.Request>, social:
         for r in requests {
             if streak.device_request(r.op) {
                 d.device_request(r)
+            } else if r.op == "dropDocument" {
+                if r.body == "${d.document_id}" { d.document = []; d.document_id = 0 }
+            } else if r.op == "saveImport" {
+                let saved = d.commit_document(r.body)
+                d.reply(ResultBody { id: r.id, status: if saved { 200 } else { 500 } })
             } else if r.op == "saveDevice" {
                 let saved = d.device.commit(d.config, r.body)
                 d.reply(ResultBody { id: r.id, status: if saved { 200 } else { 500 } })

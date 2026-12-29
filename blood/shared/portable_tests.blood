@@ -1,0 +1,112 @@
+namespace streak
+
+const LAYER_ART: str = "image-LOCAL123456789012345678901234567"
+const MASK_FONT: str = "font-LOCAL123456789012345678901234567"
+const LAYER_POSE: str = "custom-00112233445566778899001122334455"
+
+fn portable_face() -> Vec<u8> {
+    let glyph: Vec<u8> = [1,0,144,1, 65,0,0,0, 0,1, 255,255, 2,0, 2,0, 2,0, 255,64,0,128]
+    let data: Vec<u8> = [65,83,70,84,1]
+    data.append_copy(std.compress.deflate.deflate_zlib(glyph.view_of()))
+    move data
+}
+
+fn portable_theme() -> CustomCharacter {
+    CustomCharacter {
+        id: LAYER_POSE.clone(), name: "Private Portrait", palette: "roxy"
+        waitingWidth: 1, waitingHeight: 1, happyWidth: 1, happyHeight: 1
+    }
+}
+
+fn portable_settings() -> Prefs {
+    let p = Prefs {
+        profile: "PRIVATE_PROFILE", snapshot: "PRIVATE_HISTORY", reviewTarget: 9173, excluded: ["818181"]
+        character: "roxy", transparency: 12, pinned: true, positionLocked: true, custom: [portable_theme()]
+        compactLayout: "focus", tallLayout: "dailyQuests"
+    }
+    for i in 0..3u64 {
+        let design = streak.core.WidgetDesign {
+            name: "Private layout $i", width: 380, height: 165, radius: 11
+            layers: [
+                streak.core.WidgetLayer { id: "PRIVATE_layer", kind: "rect", color: if i == 0 { "#AA1177" } else { "#092144" }, background: true }
+                streak.core.WidgetLayer { id: "photo", kind: "image", w: 4000, image: LAYER_ART.clone(), fit: "cover" }
+                streak.core.WidgetLayer { id: "pose", kind: "image", x: 7000, w: 3000, image: LAYER_POSE.clone() }
+                streak.core.WidgetLayer { id: "glyph", kind: "text", x: 4000, w: 1500, text: "A", size: 96, color: "#FFFFFF", font: MASK_FONT.clone() }
+                streak.core.WidgetLayer { id: "value", kind: "text", x: 4000, w: 3000, after: "glyph", binding: "today", size: 22 }
+            ]
+        }
+        let id = design_id(design)
+        if i == 0 { p.library.fallback = id.clone() }
+        if i == 1 { p.library.sizes.push(Assignment { width: 350, height: 212, source: id.clone() }) }
+        p.library.saved.push(SavedDesign { id, design })
+    }
+    p.library.sizes.push(Assignment { width: 280, height: 94, source: "studyPulse" })
+    move p
+}
+
+fn portable_store(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$root/characters/$LAYER_POSE"
+    std.sys.Fs.make_dir_all(path)?
+    std.sys.Fs.make_dir_all("$root/widget-assets")?
+    std.sys.Fs.write("$path/waiting.rgba", [1,0,0,0,1,0,0,0,11,45,68,255])?
+    std.sys.Fs.write("$path/happy.rgba", [1,0,0,0,1,0,0,0,233,200,101,255])?
+    std.sys.Fs.write("$root/widget-assets/$LAYER_ART", [2,0,0,0,1,0,0,0,11,22,33,255,12,22,90,0])?
+    std.sys.Fs.write("$root/widget-assets/$MASK_FONT", portable_face())?
+}
+
+test "v1 stays byte compatible and expanded setups carry only active placements and dependencies" {
+    let v1 = device_setup(Prefs {})
+    let text = std.json.encode(v1)
+    assert !text.contains("library") && text.starts_with("{\"version\":1,")
+    assert parse_device_setup(text) == .Some(v1)
+    let s = create(.Linux)
+    s.prefs = portable_settings()
+    s.device.other_themes = false
+    let outgoing = outgoing_setup(s)
+    let wire = std.json.encode(outgoing)
+    assert outgoing.version == 2 && outgoing.custom.len() == 1 && outgoing.custom[0].id == LAYER_POSE
+    assert !wire.contains("PRIVATE_PROFILE") && !wire.contains("PRIVATE_HISTORY") && !wire.contains("Private layout 2")
+    let .Some(setup) = parse_device_setup(wire) else { return std.r#test.fail_msg("portable manifest refused") }
+    assert setup == outgoing && setup.asset_keys() == [LAYER_ART.clone(), MASK_FONT.clone()]
+    let receiver = Prefs { pinned: true, left: 634, tall: true, language: "ru", profile: "local", tallWidth: 341 }
+    assert merge_device_setup(mut receiver, setup)
+    assert receiver.library.saved.len() == 2 && receiver.library.sizes == s.prefs.library.sizes
+    assert receiver.library.fallback == s.prefs.library.fallback && receiver.tallWidth == 341 && receiver.left == 634
+    assert receiver.pinned && receiver.tall && receiver.language == "ru" && receiver.profile == "local"
+    assert std.json.encode(load_prefs("", std.json.encode(receiver))) == std.json.encode(receiver)
+    assert merge_device_setup(mut receiver, device_setup(Prefs {}))
+    assert receiver.library.saved.len() == 2 && receiver.library.sizes.is_empty() && receiver.library.fallback.is_empty()
+}
+
+test "portable file strips unselected data, names and identifiers, installs and re-exports byte exactly" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        portable_store("/source")?
+        let prefs = portable_settings()
+        let .Some(raw) = export_document(prefs, "/source", linux_kind) else { return std.r#test.fail_msg("export") }
+        assert std.bytes.starts_with(raw.view_of(), STYLE_PREFIX)
+        let end = 14 + std.bytes.load_u32_le(raw.view_of(), 10).to_u64()
+        let text = std.text.from_utf8_slice(raw[14..end])?
+        for key in ["Private", "PRIVATE", "profile", "snapshot", "reviewTarget", "9173", "818181", LAYER_ART, MASK_FONT, LAYER_POSE] {
+            assert !text.contains(key)
+        }
+        let .Some(doc) = parse_document(raw.view_of()) else { return std.r#test.fail_msg("import") }
+        assert doc.setup.custom.len() == 1 && doc.media.items.len() == 4 && doc.setup.character == "roxy"
+        assert doc.media.items[2].data == [2,0,0,0,1,0,0,0,11,22,33,255,0,0,0,0]
+        assert doc.media.items[3].data == portable_face()
+        let digest = document_digest(raw.view_of())
+        std.sys.Fs.create_dir("/target")?
+        assert install_document("/target", "wrong", raw.view_of(), linux_kind).is_none()
+        assert std.sys.Fs.list("/target")?.is_empty()
+        let .Some(first) = install_document("/target", digest, raw.view_of(), linux_kind) else { fail NotFound {} }
+        DeviceFiles.rollback(move first)
+        assert std.sys.Fs.list("/target/characters")?.is_empty() && std.sys.Fs.list("/target/widget-assets")?.is_empty()
+        assert install_document("/target", digest, raw.view_of(), linux_kind).is_some()
+        let again = Prefs {}
+        assert merge_device_setup(mut again, doc.setup)
+        assert export_document(again, "/target", linux_kind) == .Some(raw.clone())
+        let .Some(retry) = install_document("/target", digest, raw.view_of(), linux_kind) else { fail NotFound {} }
+        DeviceFiles.rollback(move retry)
+        assert export_document(again, "/target", linux_kind) == .Some(raw.clone())
+        assert export_document(Prefs {}, "/target", linux_kind) == .Some(std.bytes.of_str("ANKISTYLE1000000000000000000000000D19F934F"))
+    }
+}

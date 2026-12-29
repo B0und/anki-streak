@@ -1,7 +1,6 @@
 namespace streak
 
 priv const SEEDLING: str = "ANKISTYLE1040403250001000100020001FF4500FF01020380000000001AD3F36A"
-priv const LOCAL_ID: str = "custom-12345678901234567890123456789012"
 
 priv fn sharing(platform: Platform) -> Model {
     let m = create(platform)
@@ -30,7 +29,30 @@ priv fn open_style(mut s: Model, raw: str) {
     app_step(mut s, .Studio(.OpenDesign))
     let _ = take_requests(mut s)
     let id = s.studio.id
-    host_response(mut s, id, raw)
+    host_response(mut s, id, "document")
+    supply_bytes(mut s, IncomingBytes { id, file: true }, std.bytes.of_str(raw).view_of())
+}
+
+fn mount_transfer(mut s: Model) -> bool needs { std.sys.Fs } {
+    let cache = WidgetCache {}
+    for upload in cache.prepare(s, .None, |key: str| -> Vec<u8> {
+        if key.starts_with("Roboto-") { return std.sys.Fs.read("tools/font/$key") ?? [] }
+        if key.starts_with("image-") || key.starts_with("custom-") || key.starts_with("font-") { return [] }
+        [1,0,0,0,1,0,0,0,111,200,30,255]
+    }) {
+        let .Some(frame) = upload.frame else { return false }
+        if !frame.visible() || frame.missing { return false }
+        cache.uploaded(upload.slot, ui.ImageId { raw: 7 })
+    }
+    cache.attach(mut s)
+    if s.studio.incoming is .Some(pending) { return pending.ready(s) }
+    if s.device.incoming is .Some(pending) { return pending.ready(s) }
+    false
+}
+
+fn accept_import(mut s: Model) {
+    let ticket = transfer_ticket(s)
+    app_step(mut s, .Studio(.Apply(ticket)))
 }
 
 test "sample by default, post only from a reviewed caption, and no clipboard reads" {
@@ -39,7 +61,7 @@ test "sample by default, post only from a reviewed caption, and no clipboard rea
         assert s.requests.is_empty()
         app_step(mut s, .Studio(.PostX))
         app_step(mut s, .Studio(.SendImage))
-        app_step(mut s, .Studio(.Apply))
+        app_step(mut s, .Studio(.Apply(0)))
         app_step(mut s, .Studio(.Review))
         assert s.studio.page is .Review && s.requests.is_empty()
         app_step(mut s, .Studio(.Remix))
@@ -201,14 +223,17 @@ test "remix codes accept only complete built-in designs and preserve local setti
     assert !session(m).contains("AS1")
     app_step(mut m, .Submit)
     assert m.studio.page is .Import && m.requests.is_empty() && m.prefs.character == "roxy"
-    app_step(mut m, .Studio(.Apply))
+    accept_import(mut m)
+    assert m.requests.is_empty()
+    provide { std.sys.SystemFs } { assert mount_transfer(mut m) }
+    accept_import(mut m)
     assert m.requests.len() == 1 && m.requests[0].op == "save"
-    assert m.prefs.character == "miku" && m.prefs.pinned && m.prefs.left == 222 && m.prefs.reviewTarget == 433
+    assert m.prefs.character == "roxy" && m.prefs.pinned && m.prefs.left == 222 && m.prefs.reviewTarget == 433
     let save_id = m.studio.id
     app_step(mut m, .Go(.Widget))
     app_step(mut m, .Set(.Transparency(28)))
     host_response(mut m, save_id, "", 500)
-    assert m.storage_error && m.prefs.character == "roxy" && m.prefs.transparency == 28
+    assert m.storage_error && m.prefs.character == "roxy" && m.prefs.transparency == 0
 }
 
 test "import has temporary slots, does not commit on back, and rejects late and malformed replies" {
@@ -216,7 +241,9 @@ test "import has temporary slots, does not commit on back, and rejects late and 
         let s = sharing(platform)
         let before = std.json.encode(s.prefs)
         open_style(mut s, "${SEEDLING}00")
-        assert s.studio.incoming.is_none() && s.requests.is_empty() && std.json.encode(s.prefs) == before
+        assert s.studio.incoming.is_none() && std.json.encode(s.prefs) == before
+        let discarded = take_requests(mut s)
+        assert discarded.len() == 1 && discarded[0].op == "dropDocument"
         app_step(mut s, .Studio(.OpenDesign))
         let first = s.studio.id
         app_step(mut s, .Go(.Widget))
@@ -236,36 +263,31 @@ test "import has temporary slots, does not commit on back, and rejects late and 
         assert !frame.personal && frame.transparency == 37 && frame.large == "dailyQuests"
         app_step(mut s, .Back)
         assert !custom_preview(s) && art_count(s) == ART_COUNT && s.studio.page is .Designs
-        assert s.requests.is_empty() && std.json.encode(s.prefs) == before
+        assert s.requests.len() == 1 && s.requests[0].op == "dropDocument" && std.json.encode(s.prefs) == before
     }
 }
 
-test "custom import validates local ID, applies once, and re-exports neither history nor local display names" {
+test "custom import binds the approved file, applies once, and re-exports neither history nor local display names" {
     for platform in [Platform.Android, .Linux] {
         let s = sharing(platform)
         open_style(mut s, SEEDLING)
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
         let image = s.images[ART_COUNT]
         set_image(mut s, ART_COUNT, ui.ImageId.none())
-        app_step(mut s, .Studio(.Apply))
+        accept_import(mut s)
         assert s.requests.is_empty()
         set_image(mut s, ART_COUNT, image)
-        app_step(mut s, .Studio(.Apply))
-        app_step(mut s, .Studio(.Apply))
+        let approved = s.studio.document
+        accept_import(mut s)
+        accept_import(mut s)
         let pending = take_requests(mut s)
-        assert pending.len() == 1 && s.prefs.custom.is_empty()
-        let install = std.json.decode<StudioRequest>(pending[0].body)?
-        assert install.action == "installDesign" && install.style == SEEDLING && !pending[0].body.contains("PRIVATE")
-        host_response(mut s, pending[0].id, "../invalid")
-        assert s.prefs.custom.is_empty() && s.requests.is_empty()
-        app_step(mut s, .Studio(.Apply))
-        let id = s.studio.id
-        let _ = take_requests(mut s)
-        host_response(mut s, id, LOCAL_ID)
-        assert s.prefs.custom.len() == 1 && s.prefs.character == LOCAL_ID && s.prefs.snapshot == "PRIVATE_HISTORY"
+        assert pending.len() == 1 && pending[0].op == "saveImport" && s.prefs.custom.is_empty()
+        let install = std.json.decode<StyleCommit>(pending[0].body)?
+        assert install.id == approved && install.digest == document_digest(std.bytes.of_str(SEEDLING).view_of())
+        assert !pending[0].body.contains("ANKISTYLE")
+        host_response(mut s, pending[0].id)
+        assert s.prefs.custom.len() == 1 && custom_id(s.prefs.character) && s.prefs.snapshot == "PRIVATE_HISTORY"
         assert s.prefs.custom[0].happyWidth == 2 && s.prefs.custom[0].palette == "roxy"
-        assert s.requests.len() == 1 && s.requests[0].op == "save"
-        let save_id = s.studio.id
-        host_response(mut s, save_id)
         assert s.page is .Widget && !s.storage_error
         let _ = take_requests(mut s)
         s.prefs.custom[0].name = "PRIVATE_NAME"
@@ -385,10 +407,11 @@ test "both maximum-size poses fit the native reply and confirmation envelopes" {
     let file = std.text.from_utf8(raw)?
     let m = sharing(.Android)
     open_style(mut m, file)
-    assert m.studio.page is .Import && m.studio.incoming == .Some(move source)
+    assert m.studio.page is .Import && studio_pixels(m, ART_COUNT) == source.waiting && studio_pixels(m, ART_COUNT + 1) == source.happy
     assert m.prefs.custom.is_empty() && session(m).len() < 1024
-    app_step(mut m, .Studio(.Apply))
-    let req = std.json.decode<StudioRequest>(m.requests[0].body)?
-    assert req.action == "installDesign" && req.style == file
-    assert req.style.len() == DESIGN_LIMIT && req.style.len() + 1024 > m.requests[0].body.len()
+    provide { std.sys.SystemFs } { assert mount_transfer(mut m) }
+    accept_import(mut m)
+    let req = std.json.decode<StyleCommit>(m.requests[0].body)?
+    assert req.digest == document_digest(raw.view_of()) && !m.requests[0].body.contains("ANKISTYLE")
+    assert raw.len() == DESIGN_LIMIT && m.requests[0].body.len() < 8192
 }

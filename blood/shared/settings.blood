@@ -175,6 +175,7 @@ fn emit(mut s: Model, op: str, body: str = "") {
 
 fn save(mut s: Model) {
     if s.writing.is_some() { s.save_pending = true; return }
+    if s.studio.operation == "saving" { s.studio.dirty = true; return }
     if s.device.phase is .Saving {
         s.device.dirty = true
         return

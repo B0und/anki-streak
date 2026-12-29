@@ -8,6 +8,7 @@ extern service Android {
     fn copy(data: u64, mut out: [u8]) = "streak_copy"
     fn bytes(data: [u8]) -> u64 = "streak_bytes"
     fn post(activity: u64, request: [u8], read: bool) = "streak_post"
+    fn incoming(activity: u64, id: u64, file: bool) -> u64 = "streak_incoming"
     fn icons(activity: u64, dark: bool) = "streak_icons"
     fn pixel_report(text: [u8]) = "streak_pixel_report"
 }
@@ -223,6 +224,16 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, t_ns: u64, reduc
         if streak.expire_consent(mut s.model) { s.surface.inner.window.invalidate(); s.check_images = true }
     }
     route(mut s, ui.engine.HostEvent { kind, mods, a, b, t_ns }, data)
+    if streak.pending_bytes(s.model) is .Some(source) {
+        provide { Android, Artwork } {
+            let raw = Android.incoming(s.activity, source.id, source.file)
+            let bytes = if raw != 0 && Android.length(raw) <= streak.DOCUMENT_LIMIT { java_bytes(raw) } else { [] }
+            if raw != 0 { Artwork.release(raw) }
+            streak.supply_bytes(mut s.model, source, bytes.view_of())
+            s.surface.inner.window.invalidate()
+            s.check_images = true
+        }
+    }
     provide { Android } {
         let requests = streak.take_requests(mut s.model)
         for request in requests {

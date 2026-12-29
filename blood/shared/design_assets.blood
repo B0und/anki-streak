@@ -49,6 +49,17 @@ priv fn publish_design_asset(dir: str, key: str, data: [u8], live: || -> bool fr
 pub fn store_design_asset(config: str, key: str, src: [u8],
     kind: |str| -> std.sys.FileKind from { kind }, live: || -> bool from { live })
     -> AssetWrite needs { std.sys.Fs } {
+    if key.starts_with("font-") { return store_widget_asset(config, key, src, kind, live) }
+    if !live() { return .Failed("expired") }
+    let .Some(image) = decode_portrait(src) else { return .Failed("image-decode") }
+    store_widget_asset(config, key, image.data, kind, live)
+}
+
+// Device and file imports already carry the private RGBA format. Never
+// re-encode or resize an approved image on its way into the local store.
+fn store_widget_asset(config: str, key: str, src: [u8],
+    kind: |str| -> std.sys.FileKind from { kind }, live: || -> bool from { live })
+    -> AssetWrite needs { std.sys.Fs } {
     if !design_key(key) { return .Failed("key") }
     if !live() { return .Failed("expired") }
     if !config.starts_with("/") || !(kind(config) is .Dir) { return .Failed("root") }
@@ -61,10 +72,8 @@ pub fn store_design_asset(config: str, key: str, src: [u8],
     }
     if key.starts_with("font-") {
         if decode_face(src).is_none() { return .Failed("font-decode") }
-        return publish_design_asset(dir, key, src, live)
-    }
-    let .Some(image) = decode_portrait(src) else { return .Failed("image-decode") }
-    publish_design_asset(dir, key, image.data, live)
+    } else if src.is_empty() || pose_size(src).is_none() { return .Failed("image-decode") }
+    publish_design_asset(dir, key, src, live)
 }
 
 pub fn read_design_asset(config: str, key: str, kind: |str| -> std.sys.FileKind from { kind })
@@ -93,6 +102,8 @@ pub fn read_stored_character(config: str, key: str, kind: |str| -> std.sys.FileK
 priv fn read_widget_file(path: str, font: bool) -> Vec<u8> needs { std.sys.Fs } {
     let .Ok(fd) = try std.sys.Fs.open(path, .ReadNonBlockNoFollow) else { return [] }
     defer std.sys.Fs.close_quiet(move fd)
+    let .Ok(info) = try std.sys.Fs.stat_fd(fd) else { return [] }
+    if info.kind is .File && info.nlink > 1 { return [] }
     let limit = if font { FACE_BYTES } else { 8 + 4 * PORTRAIT_EDGE * PORTRAIT_EDGE }
     let bytes = std.bytes.Bytes.new()
     while bytes.len() <= limit {

@@ -12,7 +12,7 @@ extern int32_t blood_android_register_view(uint64_t);
 
 static JavaVM *vm;
 static jmethodID current, exchange, preview, device_current;
-static jmethodID post, icons, asset, snapshot_asset, execute, facts, clock_id;
+static jmethodID post, incoming, icons, asset, snapshot_asset, execute, facts, clock_id;
 static jmethodID pixels, clip, rect, image, text;
 
 void streak_pixel_report(const uint8_t *text, uint64_t len) {
@@ -98,6 +98,11 @@ void streak_post(uint64_t activity, const uint8_t *src, uint64_t len, bool read)
     JNIEnv *env = current_env();
     jbyteArray data = len ? bytes(env, src, len) : NULL;
     if (!len || data) (*env)->CallVoidMethod(env, (jobject)(uintptr_t)activity, post, data, (jboolean)read);
+}
+
+uint64_t streak_incoming(uint64_t activity, uint64_t id, bool file) {
+    JNIEnv *env = current_env();
+    return result(env, (*env)->CallObjectMethod(env, (jobject)(uintptr_t)activity, incoming, (jlong)id, (jboolean)file));
 }
 
 void streak_icons(uint64_t activity, bool dark) {
@@ -203,6 +208,7 @@ int32_t streak_register(uint64_t java_vm) {
     exchange = (*env)->GetMethodID(env, media, "exchange", "(JJ[B[B)[B");
     preview = (*env)->GetMethodID(env, media, "preview", "([BII)[B");
     post = (*env)->GetMethodID(env, activity, "post", "([BZ)V");
+    incoming = (*env)->GetMethodID(env, activity, "incoming", "(JZ)[B");
     icons = (*env)->GetMethodID(env, activity, "icons", "(Z)V");
     asset = (*env)->GetMethodID(env, activity, "asset", "([B)[B");
     snapshot_asset = (*env)->GetMethodID(env, bitmap, "asset", "([B)[B");

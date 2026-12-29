@@ -4,7 +4,7 @@ namespace streak
 pub enum StudioMsg {
     Images, Designs, Choose(Picture), Size(Format), Duration(i64), Personal, Link, Remix, Alt(bool), Review,
     CopyImage, SaveImage, PostX, SendImage, CopyText, CopyCode, CheckCode, SaveDesign, SendDesign,
-    OpenDesign, Apply, Cancel
+    OpenDesign, Next(u64), Apply(u64), Cancel
 }
 
 @derive(Copy, Eq)
@@ -22,18 +22,21 @@ struct Studio {
     alt: bool = false
     id: u64 = 0
     operation: str = ""
-    incoming: Option<Design> = .None
-    preview_id: u64 = 0
+    incoming: Option<PendingStyle> = .None
+    document: u64 = 0
+    local: str = ""
+    dirty: bool = false
     // Record which design the user consented to. A simultaneous editor
     // change invalidates a personal preview or a prepared post.
     reference: Option<SharedStyle> = .None
-    previous: Option<SharedStyle> = .None
 }
 
 fn studio_clear(mut s: Model) {
     // A confirmed change must still receive its durable-save acknowledgement
     // even if the user switches tabs. Discard all unconfirmed work.
-    if s.studio.operation != "saving" && s.studio.operation != "installDesign" { s.studio = Studio {} }
+    if s.studio.operation == "saving" { return }
+    if s.studio.document != 0 { emit(mut s, "dropDocument", "${s.studio.document}") }
+    s.studio = Studio {}
     sync_portraits(mut s)
 }
 
@@ -47,7 +50,7 @@ fn reset_figures(mut s: Model) {
 
 fn studio_expire(mut s: Model) {
     if s.studio.page is .Images || s.studio.page is .Review {
-        if s.studio.previous.is_none() && s.studio.reference is .Some(style) && style != shared_style(s.prefs) {
+        if s.studio.reference is .Some(style) && style != shared_style(s.prefs) {
             return reset_figures(mut s)
         }
     }
@@ -57,7 +60,7 @@ fn studio_expire(mut s: Model) {
 
 fn studio_back(mut s: Model) -> bool {
     if !(s.page is .Studio) { return false }
-    if s.studio.operation == "installDesign" { return true }
+    if s.studio.operation == "saving" { return true }
     if s.studio.page is .Review {
         s.studio.alt = false
         if s.studio.figures.is_none() { s.studio.reference = .None }
@@ -82,7 +85,10 @@ fn studio_issue(mut s: Model, move call: StudioRequest) {
 fn studio_failure(mut s: Model, error: str) {
     s.notice = match error {
         "cancelled" => ""
-        "invalid" => tr(s, "Invalid design. Ask for a new file or code.", "Ошибка оформления. Попросите новый файл или код.")
+        "invalid" => tr(s, "Invalid or unsupported design. Ask for a new file or code.", "Неверный или неизвестный формат. Попросите новый файл или код.")
+        "library" => tr(s, "Not enough space or a conflicting design. Check your saved layouts and characters.",
+            "Недостаточно места или конфликт макетов. Проверьте сохранённые макеты и персонажей.")
+        "changed" => tr(s, "Your setup changed. Open the design again.", "Настройки изменились. Откройте макет ещё раз.")
         "artwork" => tr(s, "Artwork unavailable. Choose a different design.", "Рисунок недоступен. Выберите другой дизайн.")
         "exists" => tr(s, "That file exists. Choose a new name.", "Такой файл уже есть. Укажите другое имя.")
         "clipboard" => tr(s, "Install wl-clipboard or xclip to copy images.", "Для копирования нужен wl-clipboard или xclip.")
@@ -92,10 +98,26 @@ fn studio_failure(mut s: Model, error: str) {
     }
 }
 
-fn preview_design(mut s: Model, move d: Design) {
+fn discard_import(mut s: Model, error: str) {
+    studio_clear(mut s)
+    s.studio.page = .Designs
+    studio_failure(mut s, error)
+}
+
+fn preview_design(mut s: Model, move doc: WidgetDocument, digest: str = "") {
+    let prefs = s.prefs.clone()
+    // A file has no consent to change goals, appearance or notifications.
+    doc.setup.appearance = prefs.appearance.clone()
+    doc.setup.reviewTarget = prefs.reviewTarget
+    doc.setup.newTarget = prefs.newTarget
+    doc.setup.streakTarget = prefs.streakTarget
+    doc.setup.milestone = prefs.milestone.clone()
+    doc.setup.animate = prefs.animate.clone()
+    if !merge_device_setup(mut prefs, doc.setup) { return discard_import(mut s, "library") }
+    s.serial += 1
     s.studio.page = .Import
-    s.studio.incoming = .Some(move d)
-    s.studio.preview_id = s.serial
+    s.studio.local = setup_text(s)
+    s.studio.incoming = .Some(PendingStyle { prefs, media: move doc.media, ticket: s.serial, digest: digest.clone() })
     set_field(mut s, "")
     sync_portraits(mut s)
 }
@@ -115,7 +137,12 @@ fn studio_action(mut s: Model, msg: StudioMsg) {
     let page = s.studio.page
     if page is .Import {
         if msg is .Cancel { let _ = studio_back(mut s) }
-        if msg is .Apply && studio_art_ready(s, design_frame(s)) { confirm_design(mut s) }
+        if msg is .Next(id) && s.studio.incoming is .Some(pending) && id == pending.ticket {
+            s.serial += 1
+            next_preview(mut s.studio.incoming, s.serial)
+        }
+        if msg is .Apply(id) && s.studio.incoming is .Some(pending) && id == pending.ticket
+            && pending.ready(s) && studio_art_ready(s, design_frame(s)) { confirm_design(mut s) }
         return
     }
     if page is .Review {
@@ -152,7 +179,7 @@ fn studio_action(mut s: Model, msg: StudioMsg) {
                 if msg is .SendDesign && !(s.platform is .Android) { return }
                 if !studio_art_ready(s, studio_frame(s)) { return studio_failure(mut s, "artwork") }
                 let action = if msg is .SendDesign { "sendDesign" } else { "saveDesign" }
-                let style = std.json.encode(print_style(studio_frame(s)))
+                let style = std.json.encode(export_style(s.prefs))
                 let text = tr(s, "Save widget design", "Сохранить оформление")
                 studio_issue(mut s, StudioRequest { action, style, text })
             }
@@ -162,7 +189,7 @@ fn studio_action(mut s: Model, msg: StudioMsg) {
             }
             .CheckCode => {
                 let .Some(d) = read_remix(s.editor.value) else { return studio_failure(mut s, "invalid") }
-                preview_design(mut s, move d)
+                preview_design(mut s, legacy_document(move d))
             }
             _ => {}
         }
@@ -195,23 +222,18 @@ fn studio_action(mut s: Model, msg: StudioMsg) {
 }
 
 fn studio_reply(mut s: Model, data: std.json.Value) {
+    let ticket = s.studio.id
     let action = std.mem.replace(mut s.studio.operation, "")
     s.studio.id = 0
     let ok = integer(data, "status", 0) == 200 && string(data, "error").is_empty()
     if action == "saving" { return studio_saved(mut s, ok) }
-    if !(s.page is .Studio) && action != "installDesign" { return }
-    if !ok && action == "installDesign" && !(s.page is .Studio) { studio_clear(mut s) }
+    if !(s.page is .Studio) { return }
     if !ok { return studio_failure(mut s, string(data, "error")) }
     if action == "openDesign" && s.studio.page is .Designs {
-        let body = string(data, "body")
-        if body.len() > DESIGN_LIMIT { return studio_failure(mut s, "invalid") }
-        let .Some(d) = decode_design(body) else { return studio_failure(mut s, "invalid") }
-        return preview_design(mut s, move d)
-    }
-    if action == "installDesign" && s.studio.page is .Import {
-        let id = string(data, "body")
-        if !custom_id(id) || known_character(s.prefs, id) { return studio_failure(mut s, "invalid") }
-        return apply_design(mut s, id)
+        if string(data, "body") != "document" { return studio_failure(mut s, "invalid") }
+        s.studio.id = ticket
+        s.studio.operation = "reading"
+        return
     }
     s.notice = match action {
         "copyImage" => tr(s, "Image copied", "Картинка скопирована")

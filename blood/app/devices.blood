@@ -39,6 +39,7 @@ fn DevicePort.commit(mut port: DevicePort, root: str, body: str) -> bool
     let frame = std.mem.replace(mut port.packet, [])
     let .Ok(commit) = try std.json.decode<streak.DeviceCommit>(body) else { return false }
     if port.id == 0 || port.id != commit.id { return false }
+    if !commit.digest.is_empty() && streak.document_digest(frame.view_of()) != commit.digest { return false }
     // This synchronous operation runs on the sole owner of both the
     // connection and desktop-blood.json, like an acknowledged Agent save.
     let .Some(files) = streak.receive_device_frame(root, commit.manifest, frame.view_of(),
@@ -146,6 +147,10 @@ fn Desktop.device_poll(mut d: Desktop) needs { Link, std.sys.Clock, std.sys.Env,
             if frame[0] == 0 {
                 d.device.packet = move frame
                 d.device_event("data")
+                if streak.pending_bytes(d.model) is .Some(source) && !source.file {
+                    streak.supply_bytes(mut d.model, source, d.device.packet.view_of())
+                    d.main.scene.invalidate()
+                }
             } else if n <= streak.DEVICE_CONTROL_BYTES {
                 d.device_event("frame", std.text.from_utf8(frame) ?? "")
             } else { d.device_event("lost") }

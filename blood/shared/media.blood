@@ -86,7 +86,7 @@ pub fn art_active(s: Model, index: u64) -> bool {
 pub fn art_needed(s: Model, index: u64) -> bool {
     if index >= art_count(s) { return false }
     if !s.widget_only && s.page is .Studio && s.studio.incoming is .Some(d) {
-        if preview_slot(s, index) || (index < ART_COUNT && d.waiting.is_empty() && CHARACTERS[index / 2].key == d.palette) { return true }
+        if preview_slot(s, index) || (index < ART_COUNT && builtin(d.prefs.character) && CHARACTERS[index / 2].key == d.prefs.character) { return true }
     }
     if art_active(s, index) { return true }
     if s.widget_only || !(s.page is .Characters) || index % 2 == 0 { return false }
@@ -98,7 +98,7 @@ pub fn art_needed(s: Model, index: u64) -> bool {
 pub fn art_name(s: Model, index: u64) -> str {
     if index < ART_COUNT { return asset(index) }
     if index >= art_count(s) { return "" }
-    if preview_slot(s, index) { return "preview-${s.studio.preview_id}-$index" }
+    if preview_slot(s, index) { return "preview-${s.studio.document}-$index" }
     let id = s.prefs.custom[(index - ART_COUNT) / 2].id
     if index % 2 == 0 { "${id}/waiting" } else { "${id}/happy" }
 }

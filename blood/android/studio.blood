@@ -1,15 +1,15 @@
 /// JNI receives only the explicitly selected document or the local model's
-/// style projection. The document is validated before Java treats it as text.
+/// style projection. Even legacy documents cross as bounded binary data.
 namespace streak.android
 
 @export("Java_com_ankistreak_blood_Studio_limit")
-pub fn design_limit(_env: u64, _class: u64) -> i32 { streak.DESIGN_LIMIT.to_i32() }
+pub fn design_limit(_env: u64, _class: u64) -> i32 { streak.DOCUMENT_LIMIT.to_i32() }
 
 @export("Java_com_ankistreak_blood_Studio_valid")
 pub fn valid_design(_env: u64, _class: u64, raw: u64) -> bool {
     provide { Android } {
-        if raw == 0 || Android.length(raw) > streak.DESIGN_LIMIT { return false }
-        streak.decode_design(java_bytes(raw).view_of()).is_some()
+        if raw == 0 || Android.length(raw) > streak.DOCUMENT_LIMIT { return false }
+        streak.valid_document(java_bytes(raw).view_of())
     }
 }
 
@@ -17,18 +17,16 @@ pub fn valid_design(_env: u64, _class: u64, raw: u64) -> bool {
 pub fn export_design(_env: u64, _class: u64, dir: u64, style: u64) -> u64 {
     provide { Android, Artwork, std.sys.SystemFs } {
         let .Ok(p) = try std.json.decode<streak.Prefs>(java_text(style)) else { return 0 }
-        let .Some(d) = streak.load_design(p, java_text(dir), |path: str| -> std.sys.FileKind { file_kind(path) }) else { return 0 }
-        let .Some(bytes) = streak.encode_design(d) else { return 0 }
+        let .Some(bytes) = streak.export_document(p, java_text(dir), file_kind) else { return 0 }
         Android.bytes(bytes.view_of())
     }
 }
 
 @export("Java_com_ankistreak_blood_Studio_installDesign")
-pub fn install_design(_env: u64, _class: u64, dir: u64, raw: u64) -> u64 {
+pub fn install_design(_env: u64, _class: u64, dir: u64, raw: u64, digest: u64) -> u64 {
     provide { Android, Artwork, std.sys.Host } {
-        if raw == 0 || Android.length(raw) > streak.DESIGN_LIMIT { return 0 }
-        let .Some(d) = streak.decode_design(java_bytes(raw).view_of()) else { return 0 }
-        let .Some(id) = streak.install_design(d, java_text(dir), |path: str| -> std.sys.FileKind { file_kind(path) }) else { return 0 }
-        java_output(id)
+        if raw == 0 || Android.length(raw) > streak.DOCUMENT_LIMIT { return 0 }
+        let .Some(files) = streak.install_document(java_text(dir), java_text(digest), java_bytes(raw).view_of(), file_kind) else { return 0 }
+        std.hot.box_new<streak.DeviceFiles>(move files)
     }
 }

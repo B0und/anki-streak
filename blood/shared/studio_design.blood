@@ -24,7 +24,7 @@ fn read_remix(code: str) -> Option<Design> {
 }
 
 fn custom_preview(s: Model) -> bool {
-    if s.page is .Studio && s.studio.incoming is .Some(d) { return !d.waiting.is_empty() }
+    if s.page is .Studio && s.studio.incoming is .Some(d) { return custom_id(d.prefs.character) }
     false
 }
 
@@ -36,33 +36,20 @@ fn preview_slot(s: Model, index: u64) -> bool {
 /// identifier or filename ever reaches the filesystem or the art loader.
 pub fn studio_pixels(s: Model, index: u64) -> Vec<u8> {
     if preview_slot(s, index) && s.studio.incoming is .Some(d) {
-        if index % 2 == 0 { return d.waiting.clone() }
-        return d.happy.clone()
+        let pose = if index % 2 == 0 { "waiting" } else { "happy" }
+        return d.media.read("${d.prefs.character}/$pose")
     }
     []
-}
-
-fn remix_portrait(s: Model, d: Design, id: str) -> CustomCharacter {
-    let n = s.prefs.custom.len() + 1
-    CustomCharacter {
-        id: id.clone(), name: tr(s, "Remix $n", "Вариант $n"), palette: d.palette.clone()
-        waitingWidth: std.bytes.load_u32_le(d.waiting.view_of(), 0).to_i64()
-        waitingHeight: std.bytes.load_u32_le(d.waiting.view_of(), 4).to_i64()
-        happyWidth: std.bytes.load_u32_le(d.happy.view_of(), 0).to_i64()
-        happyHeight: std.bytes.load_u32_le(d.happy.view_of(), 4).to_i64()
-    }
 }
 
 fn design_frame(s: Model) -> Print {
     let .Some(d) = s.studio.incoming else { return studio_frame(s) }
     let p = Print {
-        character: d.palette.clone(), compact: d.compact.clone(), large: d.tall.clone()
-        transparency: d.transparency, ru: russian(s)
+        character: d.prefs.character.clone(), compact: d.prefs.compactLayout.clone(), large: d.prefs.tallLayout.clone()
+        transparency: d.prefs.transparency, ru: russian(s)
     }
-    if !d.waiting.is_empty() {
-        // Only a slot in the isolated renderer, never a storage key.
-        p.character = "custom-00000000000000000000000000000000"
-        p.portrait = .Some(remix_portrait(s, d, p.character))
+    for item in d.prefs.custom {
+        if item.id == p.character { p.portrait = .Some(item.clone()) }
     }
     move p
 }
@@ -99,51 +86,52 @@ fn shared_style(p: Prefs) -> SharedStyle {
         transparency: p.transparency, tall: p.tall }
 }
 
-fn confirm_design(mut s: Model) {
-    let .Some(d) = s.studio.incoming else { return }
-    if d.waiting.is_empty() { return apply_design(mut s, "") }
-    let .Some(wire) = encode_design(d) else { return studio_failure(mut s, "invalid") }
-    let style = std.text.from_utf8(wire) ?? ""
-    studio_issue(mut s, StudioRequest { action: "installDesign", style })
+@derive(std.Json)
+pub struct StyleCommit {
+    pub id: u64
+    pub digest: str
+    pub settings: str
 }
 
-fn apply_design(mut s: Model, id: str) {
-    let .Some(d) = std.mem.replace(mut s.studio.incoming, .None) else { return }
-    let previous = shared_style(s.prefs)
-    if !d.waiting.is_empty() {
-        let item = remix_portrait(s, d, id)
-        s.prefs.custom.push(move item)
-        s.prefs.character = id.clone()
-    } else { s.prefs.character = d.palette.clone() }
-    s.prefs.compactLayout = d.compact.clone()
-    s.prefs.tallLayout = d.tall.clone()
-    s.prefs.transparency = d.transparency
-    sync_portraits(mut s)
-    let body = std.json.encode(s.prefs)
-    let ticket = request(mut s, "save", body)
-    s.studio = Studio { id: ticket, operation: "saving", previous: .Some(move previous), reference: .Some(shared_style(s.prefs)) }
+priv fn apply_style(mut p: Prefs, incoming: Prefs) {
+    p.character = incoming.character.clone()
+    p.custom = incoming.custom.clone()
+    p.compactLayout = incoming.compactLayout.clone()
+    p.tallLayout = incoming.tallLayout.clone()
+    p.transparency = incoming.transparency
+    p.library = incoming.library.clone()
+}
+
+fn confirm_design(mut s: Model) {
+    if s.studio.local != setup_text(s) || agent_is_writing(s) || s.device.phase is .Saving {
+        return discard_import(mut s, "changed")
+    }
+    let .Some(pending) = s.studio.incoming else { return }
+    let next = s.prefs.clone()
+    apply_style(mut next, pending.prefs)
+    let id = s.studio.document
+    let settings = std.json.encode(next)
+    let body = if id == 0 { settings.clone() } else { std.json.encode(StyleCommit { id, digest: pending.digest.clone(), settings }) }
+    let ticket = request(mut s, if id == 0 { "save" } else { "saveImport" }, body)
+    s.studio.operation = "saving"
+    s.studio.id = ticket
 }
 
 fn studio_saved(mut s: Model, ok: bool) {
     let state = std.mem.replace(mut s.studio, Studio {})
-    if !ok {
-        // A later edit can race the Android storage reply. Revert only
-        // values that still belong to this particular operation.
-        if state.previous is .Some(old) && state.reference is .Some(applied) {
-            if custom_id(applied.character) {
-                let keep: Vec<CustomCharacter> = []
-                for item in s.prefs.custom { if item.id != applied.character { keep.push(item.clone()) } }
-                s.prefs.custom = move keep
-            }
-            if s.prefs.character == applied.character { s.prefs.character = old.character.clone() }
-            if s.prefs.compactLayout == applied.compact { s.prefs.compactLayout = old.compact.clone() }
-            if s.prefs.tallLayout == applied.large { s.prefs.tallLayout = old.large.clone() }
-            if s.prefs.transparency == applied.transparency { s.prefs.transparency = old.transparency }
-        }
-        sync_portraits(mut s)
+    if ok && state.incoming is .Some(pending) {
+        apply_style(mut s.prefs, pending.prefs)
+        s.designer.trial = ""
+        s.portrait_page = 0
+        s.flip = false
+        s.drag_alpha = .None
+        if s.page is .Studio { enter(mut s, .Widget) }
+        s.notice = tr(s, "Design applied", "Оформление применено")
+    } else {
+        s.studio.page = .Designs
         s.storage_error = true
-        return
+        studio_failure(mut s, "save")
     }
-    if s.page is .Studio { enter(mut s, .Widget) }
-    s.notice = tr(s, "Design applied", "Оформление применено")
+    sync_portraits(mut s)
+    if state.dirty { save(mut s) }
 }

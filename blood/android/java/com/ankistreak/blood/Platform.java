@@ -129,16 +129,23 @@ final class Platform {
         } catch (JSONException error) { return false; }
     }
 
-    private boolean installSetup(String body) throws JSONException {
+    byte[] peekDevice(long id) { return device.peek(id); }
+
+    private boolean saveSettings(String settings) {
+        String previous = store.getString("state", null);
+        if (store.edit().putString("state", settings).commit()) return true;
+        // SharedPreferences can change its memory cache even if the disk write failed.
+        store.edit().putString("state", previous).apply();
+        return false;
+    }
+
+    private boolean installSetup(String body, boolean file) throws JSONException {
         JSONObject commit = new JSONObject(body);
         String settings = commit.getString("settings");
-        return device.commit(commit.getLong("id"), bytes(commit.getString("manifest")), () -> {
-            String previous = store.getString("state", null);
-            if (store.edit().putString("state", settings).commit()) return true;
-            // SharedPreferences can change its memory cache even if the disk write failed.
-            store.edit().putString("state", previous).apply();
-            return false;
-        });
+        long id = commit.getLong("id");
+        byte[] digest = bytes(commit.getString("digest"));
+        if (file) return activity != null && activity.studio.commit(id, digest, () -> saveSettings(settings));
+        return device.commit(id, bytes(commit.getString("manifest")), digest, () -> saveSettings(settings));
     }
 
     static void redraw(Context context, Runnable done) { refresh(context, null, done); }
@@ -216,8 +223,9 @@ final class Platform {
             case "deviceSend", "deviceFiles" -> device.send(id, op.equals("deviceFiles"), data);
             case "deviceDrop" -> device.take(id);
             case "deviceStop" -> device.stop(id);
-            case "saveDevice" -> {
-                if (!installSetup(body)) return null;
+            case "dropDocument" -> { if (activity != null) activity.studio.drop(Long.parseLong(body)); }
+            case "saveDevice", "saveImport" -> {
+                if (!installSetup(body, op.equals("saveImport"))) return null;
                 redraw(app, () -> {});
             }
             case "api", "poll", "disconnect" -> account.request(op, new JSONObject(body), callback);
@@ -225,16 +233,11 @@ final class Platform {
             case "media" -> account.media.request(data, callback);
             case "studio" -> {
                 if (activity == null || id == 0) return null;
-                activity.studio.request(body, callback);
+                activity.studio.request(id, body, callback);
             }
             case "clear" -> account.clear();
             case "save" -> {
-                String previous = store.getString("state", null);
-                if (!store.edit().putString("state", body).commit()) {
-                    // A failed commit still changed SharedPreferences in memory.
-                    store.edit().putString("state", previous).apply();
-                    return null;
-                }
+                if (!saveSettings(body)) return null;
                 if (activity != null) redraw(app, () -> {});
             }
             case "schedule" -> RefreshJob.schedule(app, body.equals("on"));

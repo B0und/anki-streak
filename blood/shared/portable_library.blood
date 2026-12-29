@@ -1,0 +1,72 @@
+/// Portable styles include the entire activation table and only the
+/// documents it uses. Hidden gallery drafts never accompany a transfer.
+namespace streak
+
+fn active_library(library: DesignLibrary) -> Option<DesignLibrary> {
+    if library.fallback.is_empty() && library.sizes.is_empty() { return .None }
+    let active = DesignLibrary { sizes: library.sizes.clone(), fallback: library.fallback.clone() }
+    for saved in library.saved {
+        if library.in_use(saved.id) { active.saved.push(saved.clone()) }
+    }
+    .Some(move active)
+}
+
+fn DesignLibrary.characters(library: DesignLibrary) -> Vec<str> {
+    let ids: Vec<str> = []
+    for saved in library.saved {
+        for layer in saved.design.layers {
+            if custom_id(layer.image) && !ids.contains(layer.image) { ids.push(layer.image.clone()) }
+        }
+    }
+    move ids
+}
+
+fn valid_active_library(library: DesignLibrary, characters: [str]) -> bool {
+    if !library.within_limits() || (library.fallback.is_empty() && library.sizes.is_empty()) { return false }
+    // Local recovery may salvage valid entries. At an interchange boundary
+    // require the canonical parser to preserve every document and rule.
+    let .Ok(raw) = try std.json.Value.parse(std.json.encode(library)) else { return false }
+    if read_library(raw) != library { return false }
+    for saved in library.saved {
+        if !library.in_use(saved.id) { return false }
+        for rule in library.sizes {
+            if rule.source == saved.id && !design_visible(saved.design, WidgetBounds { width: rule.width, height: rule.height }) {
+                return false
+            }
+        }
+    }
+    for id in library.characters() {
+        if !(for key in characters { if key == id { break true } } else { false }) { return false }
+    }
+    true
+}
+
+// Both formats replace the active choices, including an empty v1 table.
+// Preserve the local gallery. Never replace a different immutable document.
+fn merged_library(local: DesignLibrary, incoming: Option<DesignLibrary>) -> Option<DesignLibrary> {
+    let next = DesignLibrary { saved: local.saved.clone() }
+    if incoming is .Some(active) {
+        next.fallback = active.fallback.clone()
+        next.sizes = active.sizes.clone()
+        for saved in active.saved {
+            if next.saved.contains(saved) { continue }
+            if next.known(saved.id) { return .None }
+            next.saved.push(saved.clone())
+        }
+    }
+    if !next.within_limits() { return .None }
+    .Some(move next)
+}
+
+fn DeviceSetup.referenced(s: DeviceSetup, key: str) -> bool {
+    if key == s.character { return true }
+    if s.library is .Some(active) { return active.characters().contains(key) }
+    false
+}
+
+fn DeviceSetup.asset_keys(s: DeviceSetup) -> Vec<str> {
+    let .Some(library) = s.library else { return [] }
+    let keys = library.assets(false)
+    for key in library.assets(true) { keys.push(key.clone()) }
+    move keys
+}

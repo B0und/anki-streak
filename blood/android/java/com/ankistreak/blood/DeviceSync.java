@@ -34,8 +34,8 @@ final class DeviceSync {
     }
 
     private native byte[] pack(byte[] root, byte[] manifest);
-    private native long install(long id, byte[] root, byte[] manifest, byte[] frame);
-    private native void finish(long files, boolean saved);
+    private native long install(long id, byte[] root, byte[] manifest, byte[] frame, byte[] digest);
+    static native void finish(long files, boolean saved);
 
     synchronized boolean current(long id) { return peer != null && id == epoch && foreground; }
 
@@ -86,7 +86,7 @@ final class DeviceSync {
                     }
                     if (!events.post(id, "data", "")) throw new IOException();
                 } else {
-                    if (frame.length > 65_664) throw new IOException();
+                    if (frame.length > 2 * 256 * 1024 + 128) throw new IOException();
                     String body = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(frame)).toString();
                     if (!current(id) || !events.post(id, "frame", body)) throw new IOException();
                 }
@@ -109,6 +109,8 @@ final class DeviceSync {
         } catch (RejectedExecutionException full) { failed(id, "lost"); }
     }
 
+    synchronized byte[] peek(long id) { return current(id) ? packet : null; }
+
     synchronized byte[] take(long id) {
         if (!current(id)) return null;
         byte[] frame = packet;
@@ -116,10 +118,10 @@ final class DeviceSync {
         return frame;
     }
 
-    boolean commit(long id, byte[] manifest, Save save) {
+    boolean commit(long id, byte[] manifest, byte[] digest, Save save) {
         byte[] frame = take(id);
         if (frame == null) return false;
-        long files = install(id, root, manifest, frame);
+        long files = install(id, root, manifest, frame, digest);
         if (files == 0) return false;
         boolean saved = false;
         try {

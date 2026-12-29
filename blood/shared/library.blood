@@ -111,9 +111,11 @@ fn DesignLibrary.in_use(library: DesignLibrary, id: str) -> bool {
     false
 }
 
-fn source_name(s: Model, source: str) -> str {
+fn source_name(s: Model, source: str) -> str { design_name(s, s.prefs.library, source) }
+
+fn design_name(s: Model, library: DesignLibrary, source: str) -> str {
     for i in 0..DESIGNS.len() { if source == DESIGNS[i] { return layout_name(s, i) } }
-    for saved in s.prefs.library.saved { if saved.id == source { return saved.design.name.clone() } }
+    for saved in library.saved { if saved.id == source { return saved.design.name.clone() } }
     tr(s, "Automatic", "Автоматически")
 }
 

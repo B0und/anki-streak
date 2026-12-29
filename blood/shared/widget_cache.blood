@@ -8,6 +8,7 @@ struct MountedFrame {
 
 pub struct WidgetCache {
     resources: WidgetResources = WidgetResources {}
+    incoming: u64 = 0
     slots: Vec<MountedFrame> = []
 }
 
@@ -40,6 +41,8 @@ pub fn WidgetCache.fits(cache: WidgetCache) -> bool {
 
 fn visible_scenes(s: Model, placed: Option<WidgetBounds>) -> Vec<WidgetScene> {
     if placed is .Some(b) { return [publication_scene(s, b)] }
+    if s.page is .Studio && s.studio.incoming is .Some(pending) { return pending_scene(s, pending, true) }
+    if s.page is .Devices && s.device.incoming is .Some(pending) { return pending_scene(s, pending, false) }
     let scenes: Vec<WidgetScene> = []
     let b = target_bounds(s)
     if s.page is .Widget && !s.designer.choosing {
@@ -68,7 +71,13 @@ fn visible_scenes(s: Model, placed: Option<WidgetBounds>) -> Vec<WidgetScene> {
 pub fn WidgetCache.prepare(mut cache: WidgetCache, s: Model, placed: Option<WidgetBounds>,
     read: |str| -> Vec<u8> from { read }) -> Vec<WidgetUpload> {
     let desired = visible_scenes(s, placed)
-    let review = if placed.is_none() && s.page is .Agent && s.agent.phase is .Review { s.agent.ticket } else { 0 }
+    let incoming = if placed.is_none() { transfer_ticket(s) } else { 0u64 }
+    if cache.incoming != incoming {
+        // Unapproved bytes may use a key that already exists locally.
+        cache.resources = WidgetResources {}
+        cache.incoming = incoming
+    }
+    let review = if placed.is_none() && s.page is .Agent && s.agent.phase is .Review { s.agent.ticket } else { incoming }
     let changes: Vec<WidgetUpload> = []
     while cache.slots.len() > desired.len() {
         let index = cache.slots.len() - 1
@@ -82,12 +91,17 @@ pub fn WidgetCache.prepare(mut cache: WidgetCache, s: Model, placed: Option<Widg
             if cache.slots[i].scene == desired[i] && cache.slots[i].visual.review == review { continue }
             previous = cache.slots[i].visual.image
         }
-        let frame = render_widget(mut cache.resources, desired[i], read)
+        let frame = render_widget(mut cache.resources, desired[i], |key: str| -> Vec<u8> {
+            if incoming != 0 && (key.starts_with("custom-") || key.starts_with("image-") || key.starts_with("font-")) {
+                return transfer_pixels(s, key)
+            }
+            read(key)
+        })
         let fits = false
         let missing = true
         let empty = false
         if frame is .Some(output) { fits = output.fits(); missing = output.missing; empty = !output.visible() }
-        let visual = WidgetVisual { image: ui.ImageId.none(), description: desired[i].description.clone(), missing, empty, review }
+        let visual = WidgetVisual { image: ui.ImageId.none(), description: desired[i].description.clone(), missing, empty, review, bounds: .Some(desired[i].bounds) }
         let slot = MountedFrame { scene: desired[i].clone(), visual, fits }
         if i < cache.slots.len() { cache.slots[i] = move slot }
         else { cache.slots.push(move slot) }

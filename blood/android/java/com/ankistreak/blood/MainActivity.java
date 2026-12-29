@@ -59,6 +59,10 @@ public final class MainActivity extends Activity {
         else if (link.length() <= 2048) host.event("invite", link);
     }
 
+    byte[] incoming(long id, boolean file) {
+        return file ? studio.peek(id) : host.peekDevice(id);
+    }
+
     private void deviceLink(String link) {
         if (!isFinishing() && !isDestroyed()) host.event("deviceLink", DeviceLink.valid(link) ? link : "");
     }

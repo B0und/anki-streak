@@ -125,10 +125,21 @@ fn save_export(dialog: str, id: u64, title: str, ext: str, bytes: [u8]) -> Resul
     ResultBody { id, status: 200 }
 }
 
-fn read_design_file(path: str) -> Option<str> needs { std.sys.Fs } {
-    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(path, streak.DESIGN_LIMIT) else { return .None }
-    if streak.decode_design(bytes.view_of()).is_none() { return .None }
-    (try bytes.to_str()).ok()
+fn read_design_file(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(path, streak.DOCUMENT_LIMIT) else { return .None }
+    if !streak.valid_document(bytes.view_of()) { return .None }
+    .Some(std.bytes.Bytes.into_vec(move bytes))
+}
+
+fn Desktop.commit_document(mut d: Desktop, body: str) -> bool needs { std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let raw = std.mem.replace(mut d.document, [])
+    let id = std.mem.replace(mut d.document_id, 0)
+    let .Ok(commit) = try std.json.decode<streak.StyleCommit>(body) else { return false }
+    if id == 0 || id != commit.id { return false }
+    let .Some(files) = streak.install_document(d.config, commit.digest, raw.view_of(), studio_kind) else { return false }
+    if write(std.path.join(d.config, "desktop-blood.json"), commit.settings, true) { return true }
+    streak.DeviceFiles.rollback(move files)
+    false
 }
 
 fn studio_kind(path: str) -> std.sys.FileKind needs { std.sys.Fs } {
@@ -157,23 +168,15 @@ fn studio_io(r: streak.Request, png: [u8], config: str, tools: StudioTools = Stu
         }
         "saveDesign" => {
             let .Ok(p) = try std.json.decode<streak.Prefs>(req.style) else { return move invalid }
-            let .Some(d) = streak.load_design(p, config, |path: str| -> std.sys.FileKind { studio_kind(path) })
-                else { return move invalid }
-            let .Some(bytes) = streak.encode_design(d) else { return move invalid }
+            let .Some(bytes) = streak.export_document(p, config, studio_kind) else { return move invalid }
             save_export(tools.dialog, id, req.text, "ankistyle", bytes.view_of())
         }
         "openDesign" => match choose_file(tools.dialog, req.text, "ankistyle", false) {
             .Err(error) => ResultBody { id, error }
             .Ok(path) => {
-                let .Some(body) = read_design_file(path) else { return move invalid }
-                ResultBody { id, status: 200, body }
+                let .Some(document) = read_design_file(path) else { return move invalid }
+                ResultBody { id, status: 200, body: "document", document }
             }
-        }
-        "installDesign" => {
-            let .Some(d) = streak.decode_design(req.style) else { return move invalid }
-            let .Some(body) = streak.install_design(d, config, |path: str| -> std.sys.FileKind { studio_kind(path) })
-                else { return ResultBody { id, error: "unavailable" } }
-            ResultBody { id, status: 200, body }
         }
         _ => move invalid
     }

@@ -33,7 +33,7 @@ test "exclusive exports survive conflicts and a bounded import refuses links and
         let data = "ANKISTYLE1000000000000000000000000D19F934F"
         publish_export(path, data)?
         assert (std.sys.Fs.lstat(path)?.mode & 0o777u16) == 0o600u16
-        assert read_design_file(path) == .Some(data.clone())
+        assert read_design_file(path) == .Some(std.bytes.of_str(data))
         assert (try publish_export(path, "replacement")).is_err()
         assert std.sys.Fs.read_text(path)? == data
         std.sys.Fs.symlink(path, "$dir/link.ankistyle")?
@@ -42,7 +42,7 @@ test "exclusive exports survive conflicts and a bounded import refuses links and
         assert std.sys.Fs.read_text(path)? == data
         std.sys.write_text(path, "${data}x")?
         assert read_design_file(path).is_none()
-        std.sys.Fs.write(path, Vec.filled(streak.DESIGN_LIMIT + 1, 0u8))?
+        std.sys.Fs.write(path, Vec.filled(streak.DOCUMENT_LIMIT + 1, 0u8))?
         assert read_design_file(path).is_none()
         assert std.sys.Fs.list(dir)?.len() == 2
     }
@@ -104,17 +104,19 @@ test "the picker can create a new filename and round-trip the exact design witho
             assert saved.status == 200
             assert studio_io(request, [], dir, tools).error == "exists"
             let read = studio_io(studio_job("openDesign"), [], dir, tools)
-            assert read.status == 200 && read.body == "ANKISTYLE1000000000000000000000000D19F934F"
+            assert read.status == 200 && read.body == "document" && std.bytes.eq(read.document.view_of(), "ANKISTYLE1000000000000000000000000D19F934F")
             std.sys.Fs.remove(path)?
             let file = "ANKISTYLE1040403250001000100020001FF4500FF01020380000000001AD3F36A"
             std.sys.write_text(path, file)?
             let config = "$dir/user-$name"
             std.sys.Fs.make_dir_all(config)?
             let incoming = studio_io(studio_job("openDesign"), [], config, tools)
-            assert incoming.body == file && std.sys.Fs.list(config)?.is_empty()
-            let installed = studio_io(studio_job("installDesign", incoming.body), [], config, tools)
-            assert installed.status == 200 && streak.custom_id(installed.body)
-            let id = installed.body
+            assert incoming.body == "document" && std.bytes.eq(incoming.document.view_of(), file) && std.sys.Fs.list(config)?.is_empty()
+            let hash = streak.document_digest(incoming.document.view_of())
+            let .Some(_) = streak.install_document(config, hash, incoming.document.view_of(), studio_kind) else { fail NotFound {} }
+            let items = std.sys.Fs.list("$config/characters")?
+            assert items.len() == 1 && streak.custom_id(items[0].name)
+            let id = items[0].name
             let settings = r#"{"compactLayout":"studyPulse","tallLayout":"dailyQuests","transparency":37,"profile":"PRIVATE","character":""#
             settings.push("$id\",\"custom\":[{\"id\":\"$id\",")
             settings.push(r#""name":"private portrait","palette":"roxy","waitingWidth":1,"waitingHeight":1,"happyWidth":2,"happyHeight":1}]}"#)

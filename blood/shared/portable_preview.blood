@@ -1,0 +1,143 @@
+/// A package stays in memory during review. Native hosts retain the exact
+/// bounded input until commit so a picker path is never opened twice.
+namespace streak
+
+struct PendingStyle {
+    prefs: Prefs
+    media: WidgetMedia
+    ticket: u64
+    digest: str
+    index: u64 = 0
+}
+
+pub struct IncomingBytes { pub id: u64, pub file: bool }
+
+pub fn pending_bytes(s: Model) -> Option<IncomingBytes> {
+    if s.device.phase is .Inspect { return .Some(IncomingBytes { id: s.device.id, file: false }) }
+    if s.studio.operation == "reading" { return .Some(IncomingBytes { id: s.studio.id, file: true }) }
+    .None
+}
+
+pub fn supply_bytes(mut s: Model, source: IncomingBytes, raw: [u8]) {
+    let .Some(want) = pending_bytes(s) else { return }
+    if source.id != want.id || source.file != want.file { return }
+    if source.file {
+        s.studio.id = 0
+        s.studio.operation = ""
+        s.studio.document = source.id
+        let .Some(doc) = parse_document(raw) else { return discard_import(mut s, "invalid") }
+        return preview_design(mut s, move doc, document_digest(raw))
+    }
+    let .Some(setup) = s.device.proposed else { return disconnect_device(mut s, .Unsupported) }
+    let .Some(media) = device_media(raw, s.device.manifest, setup) else {
+        return disconnect_device(mut s, .MediaFailed)
+    }
+    let .Some(prefs) = received_prefs(s) else { return disconnect_device(mut s, .Library) }
+    s.serial += 1
+    s.device.review = s.serial
+    s.device.incoming = .Some(PendingStyle { prefs, media, ticket: s.serial, digest: document_digest(raw) })
+    s.device.phase = .Preview
+    s.device.activity = s.clock.at
+}
+
+fn preview_sizes(s: Model, prefs: Prefs) -> Vec<WidgetBounds> {
+    let items: Vec<WidgetBounds> = [target_bounds(s)]
+    for pin in candidates(s) { if !items[0].same(pin) { items.push(pin) } }
+    for rule in prefs.library.sizes {
+        let b = WidgetBounds { width: rule.width, height: rule.height }
+        if !(for item in items { if item.same(b) { break true } } else { false }) { items.push(b) }
+    }
+    // Include both legacy layouts, even on a device with only one widget.
+    for h in [142u64, 212u64] {
+        let b = WidgetBounds { width: 344, height: h }
+        if !(for item in items { if item.same(b) { break true } } else { false }) { items.push(b) }
+    }
+    move items
+}
+
+fn next_preview(mut incoming: Option<PendingStyle>, ticket: u64) {
+    let .Some(pending) = std.mem.replace(mut incoming, .None) else { return }
+    pending.ticket = ticket
+    pending.index += 1
+    incoming = .Some(move pending)
+}
+
+fn PendingStyle.bounds(pending: PendingStyle, s: Model) -> WidgetBounds {
+    let sizes = preview_sizes(s, pending.prefs)
+    sizes[pending.index % sizes.len()]
+}
+
+fn PendingStyle.ready(pending: PendingStyle, s: Model) -> bool {
+    if s.designer.visuals.len() != 1 { return false }
+    let frame = s.designer.visuals[0]
+    frame.review == pending.ticket && frame.bounds == .Some(pending.bounds(s)) && usable_frame(frame)
+}
+
+fn pending_scene(s: Model, pending: PendingStyle, file: bool) -> Vec<WidgetScene> {
+    let b = pending.bounds(s)
+    let prefs = pending.prefs
+    let .Some(design) = resolve_design(prefs, b, design_source(prefs, b)) else { return [] }
+    let model = create(s.platform)
+    model.prefs = prefs.clone()
+    model.ru = s.ru
+    if !file {
+        model.activity = s.activity.clone()
+        recalculate(mut model)
+    }
+    [scene_for(model, b, design, WidgetDisplay { sample: file || s.activity.is_none() })]
+}
+
+fn transfer_pixels(s: Model, key: str) -> Vec<u8> {
+    if s.page is .Studio && s.studio.incoming is .Some(p) { return p.media.read(key) }
+    if s.page is .Devices && s.device.incoming is .Some(p) { return p.media.read(key) }
+    []
+}
+
+fn transfer_ticket(s: Model) -> u64 {
+    if s.page is .Studio && s.studio.incoming is .Some(p) { return p.ticket }
+    if s.page is .Devices && s.device.incoming is .Some(p) { return p.ticket }
+    0
+}
+
+fn layout_summary(s: Model, library: DesignLibrary) -> str {
+    let sizes = library.sizes.len()
+    let art = library.assets(false).len()
+    let fonts = library.assets(true).len()
+    let name = if library.fallback.is_empty() { tr(s, "Automatic", "Автоматически") }
+        else { design_name(s, library, library.fallback) }
+    tr(s, "Default · $name   Sizes · $sizes   Images · $art   Fonts · $fonts",
+        "По умолчанию · $name   Размеры · $sizes   Рисунки · $art   Шрифты · $fonts")
+}
+
+fn preview_style(mut v: ui.View<Msg>, s: Model, p: Colors, pending: PendingStyle, width: f32, file: bool) {
+    let b = pending.bounds(s)
+    let lib = pending.prefs.library
+    let name = design_source(pending.prefs, b)
+    let source = design_name(s, lib, name)
+    let sizes = preview_sizes(s, pending.prefs)
+    let n = pending.index % sizes.len() + 1
+    let id = pending.ticket
+    let sample = file || s.activity.is_none()
+    let title = if sample { tr(s, "Sample numbers", "Условные данные") } else { tr(s, "Your numbers", "Ваши данные") }
+    label(mut v, "name", "$source · ${b.label()}", p.text, 17.0, true)
+    label(mut v, "where", "${target_title(s, b)} · $title", p.muted, 14.0)
+    preview_stage(mut v, s, p, b, name, width, if width >= 480.0 { 220.0 } else { 162.0 })
+    let step = tr(s, "Next size", "Другой размер")
+    let next = if file { Msg.Studio(.Next(id)) } else { Msg.Device(.Next(id)) }
+    button(mut v, p, "size-$id", "$step   $n / ${sizes.len()}", next)
+    if !lib.fallback.is_empty() || !lib.sizes.is_empty() {
+        label(mut v, "counts", layout_summary(s, lib), p.muted, 14.0)
+        if lib.exact(b.width, b.height).is_empty() && name != lib.fallback {
+            let note = if lib.fallback.is_empty() {
+                tr(s, "No override here. Size-specific layouts apply only at matching dimensions.",
+                    "Здесь нет отдельного макета. Особые макеты действуют только для своего размера.")
+            } else {
+                tr(s, "The default has no visible layers at this size. The automatic layout is shown.",
+                    "При этом размере слои макета по умолчанию скрыты. Показан автоматический макет.")
+            }
+            label(mut v, "automatic", note, p.text, 14.0)
+        }
+    }
+    label(mut v, "replace", tr(s, "Replaces the default and all size rules. Saved layouts and widget positions stay here.",
+        "Заменит основной макет и все правила размеров. Сохранённые макеты и положение виджетов останутся."), p.muted, 14.0)
+}

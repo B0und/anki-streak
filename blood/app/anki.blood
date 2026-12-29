@@ -39,6 +39,7 @@ fn Collection.changed(mut c: Collection) -> bool needs { std.sys.Fs } {
 
 struct ResultBody {
     id: u64
+    document: Vec<u8> = []
     op: str = ""
     body: str = ""
     error: str = ""

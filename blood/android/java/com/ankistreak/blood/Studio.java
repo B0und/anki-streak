@@ -31,12 +31,38 @@ final class Studio {
     private Pending pending;
     volatile boolean resumed;
 
-    private record Pending(byte[] output, Account.Reply reply) {}
+    private record Pending(long id, byte[] output, Account.Reply reply) {}
+    private long review;
+    private byte[] document;
 
     private static native int limit();
     private static native boolean valid(byte[] file);
     private static native byte[] exportDesign(byte[] root, byte[] style);
-    private static native byte[] installDesign(byte[] root, byte[] file);
+    private static native long installDesign(byte[] root, byte[] file, byte[] digest);
+
+    private synchronized void retain(long id, byte[] bytes) {
+        review = id;
+        document = bytes;
+    }
+
+    synchronized byte[] peek(long id) { return review == id ? document : null; }
+
+    synchronized void drop(long id) {
+        if (review == id) { review = 0; document = null; }
+    }
+
+    boolean commit(long id, byte[] digest, DeviceSync.Save save) {
+        byte[] bytes = peek(id);
+        if (bytes == null) return false;
+        drop(id);
+        long handle = installDesign(root(), bytes, digest);
+        if (handle == 0) return false;
+        boolean saved = false;
+        try {
+            saved = save.write();
+            return saved;
+        } finally { DeviceSync.finish(handle, saved); }
+    }
 
     Studio(MainActivity activity) {
         this.activity = activity;
@@ -51,7 +77,7 @@ final class Studio {
         return activity.getNoBackupFilesDir().getAbsolutePath().getBytes(StandardCharsets.UTF_8);
     }
 
-    void request(String body, Account.Reply reply) {
+    void request(long id, String body, Account.Reply reply) {
         files.execute(() -> {
             if (!resumed) { reply.send(0, "", "cancelled"); return; }
             try {
@@ -59,12 +85,7 @@ final class Studio {
                 String action = request.getString("action");
                 String text = request.optString("text");
                 switch (action) {
-                    case "openDesign" -> pick(reply, text, null, null);
-                    case "installDesign" -> {
-                        byte[] id = installDesign(root(), request.getString("style").getBytes(StandardCharsets.UTF_8));
-                        if (id == null) throw new IOException();
-                        reply.send(200, new String(id, StandardCharsets.US_ASCII), "");
-                    }
+                    case "openDesign" -> pick(id, reply, text, null, null);
                     case "copyText" -> ui(reply, () -> copy(ClipData.newPlainText(activity.getString(R.string.name), text)));
                     case "saveDesign", "sendDesign" -> {
                         byte[] bytes = exportDesign(root(), request.getString("style").getBytes(StandardCharsets.UTF_8));
@@ -108,7 +129,7 @@ final class Studio {
 
     private void output(Account.Reply reply, String action, String text, String type, byte[] bytes) throws IOException {
         if ("saveImage".equals(action) || "saveDesign".equals(action)) {
-            pick(reply, text, type, bytes);
+            pick(0, reply, text, type, bytes);
             return;
         }
         File item = StudioFiles.stage(cache, STYLE.equals(type), bytes);
@@ -131,14 +152,14 @@ final class Studio {
         });
     }
 
-    private void pick(Account.Reply reply, String title, String type, byte[] output) {
+    private void pick(long id, Account.Reply reply, String title, String type, byte[] output) {
         ui(reply, () -> {
             Intent intent = new Intent(output == null ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
                 .setType(output == null ? "*/*" : type)
                 .putExtra(Intent.EXTRA_TITLE, output == null ? title : filename(type));
             activity.startActivityForResult(intent, PICK);
-            pending = new Pending(output, reply);
+            pending = new Pending(id, output, reply);
         });
     }
 
@@ -172,7 +193,8 @@ final class Studio {
                     raw = StudioFiles.read(stream, limit());
                 }
                 if (!valid(raw)) throw new IllegalArgumentException();
-                job.reply.send(200, new String(raw, StandardCharsets.US_ASCII), "");
+                retain(job.id, raw);
+                job.reply.send(200, "document", "");
             } else {
                 try (OutputStream stream = resolver.openOutputStream(uri, "wt")) {
                     if (stream == null) throw new IOException();

@@ -231,7 +231,7 @@ impl ui.App<Msg> for Model {
     fn on(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         // The approved pair of files and its settings are being committed
         // together. The host still delivers read, lifecycle and save replies.
-        if s.device.phase is .Saving && !(msg is .Host || msg is .Device(.Stop)) { return }
+        if (s.device.phase is .Saving || s.studio.operation == "saving") && !(msg is .Host || msg is .Device(.Stop)) { return }
         let had_reward = s.celebrated || !s.award.is_empty()
         let page = s.page
         match msg {

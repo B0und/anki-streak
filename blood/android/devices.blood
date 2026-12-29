@@ -14,10 +14,12 @@ pub fn pack_device(_env: u64, _host: u64, root: u64, text: u64) -> u64 {
 }
 
 @export("Java_com_ankistreak_blood_DeviceSync_install")
-pub fn install_device(_env: u64, host: u64, id: u64, root: u64, text: u64, data: u64) -> u64 {
+pub fn install_device(_env: u64, host: u64, id: u64, root: u64, text: u64, data: u64, digest: u64) -> u64 {
     provide { DeviceHost, Android, Artwork, std.sys.Host } {
         if Android.length(data) > streak.DEVICE_PACKET_BYTES + 1 || !DeviceHost.current(host, id) { return 0 }
         let frame = java_bytes(data)
+        let approved = java_text(digest)
+        if !approved.is_empty() && streak.document_digest(frame.view_of()) != approved { return 0 }
         let .Some(files) = streak.receive_device_frame(java_text(root), java_text(text), frame.view_of(),
             |path: str| -> std.sys.FileKind { file_kind(path) },
             || -> bool { DeviceHost.current(host, id) }) else { return 0 }

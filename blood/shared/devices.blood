@@ -4,10 +4,10 @@
 namespace streak
 
 @derive(Copy, Eq)
-pub enum DeviceMsg { Start, Scan, Paste, Join, Copy, Confirm(u64), Send, OtherThemes, KeepGoals, Apply(u64), Decline(u64), Stop }
+pub enum DeviceMsg { Start, Scan, Paste, Join, Copy, Confirm(u64), Send, OtherThemes, KeepGoals, Next(u64), Apply(u64), Decline(u64), Stop }
 
 @derive(Copy, Eq)
-enum DevicePhase { Off, Opening, Invite, Check, Waiting, Ready, Offered, Review, Receiving, Sending, Saving }
+enum DevicePhase { Off, Opening, Invite, Check, Waiting, Ready, Offered, Review, Receiving, Inspect, Preview, Sending, Saving }
 
 @derive(Copy, Eq)
 enum DeviceNote { None, Ended, NoLan, BadLink, Camera, Permission, Lost, Expired, Busy, Unsupported, Conflict,
@@ -31,6 +31,8 @@ struct Device {
     other_themes: bool = true
     transfer: u64 = 0
     review: u64 = 0
+    proposed: Option<DeviceSetup> = .None
+    incoming: Option<PendingStyle> = .None
     save_id: u64 = 0
     dirty: bool = false
 }
@@ -47,9 +49,10 @@ pub struct DeviceCommit {
     pub id: u64
     pub manifest: str
     pub settings: str
+    pub digest: str = ""
 }
 
-pub const DEVICE_CONTROL_BYTES: u64 = 2 * DEVICE_MANIFEST_BYTES + 128
+pub const DEVICE_CONTROL_BYTES: u64 = 2 * STYLE_MANIFEST_BYTES + 128
 
 pub fn device_request(op: str) -> bool {
     op == "deviceOpen" || op == "deviceSend" || op == "deviceFiles" || op == "deviceDrop" || op == "deviceStop"
@@ -97,7 +100,8 @@ fn device_tick(mut s: Model) {
     if s.device.id == 0 || s.device.phase is .Saving { return }
     let limit = match s.device.phase {
         .Opening | .Invite | .Check | .Waiting => 5 * 60_000i64
-        .Sending | .Receiving => 90_000i64
+        .Receiving | .Inspect => 90_000i64
+        .Sending => if s.device.proposed is .Some(setup) && setup.version == 2 { 15 * 60_000i64 } else { 90_000i64 }
         _ => 15 * 60_000i64
     }
     if s.clock.at < s.device.activity || s.clock.at - s.device.activity >= limit {
@@ -152,8 +156,17 @@ fn device_action(mut s: Model, action: DeviceMsg) {
             s.device.note = .None
         }
         .KeepGoals => if phase is .Review { s.device.keep_goals = !s.device.keep_goals }
-        .Apply(review) => if phase is .Review && review == s.device.review { accept_setup(mut s) }
-        .Decline(review) => if phase is .Review && review == s.device.review {
+        .Next(review) => if phase is .Preview && s.device.incoming is .Some(p) && review == p.ticket {
+            s.serial += 1
+            s.device.review = s.serial
+            next_preview(mut s.device.incoming, s.serial)
+        }
+        .Apply(review) => if review == s.device.review {
+            if phase is .Review { accept_setup(mut s) }
+            else if phase is .Preview && s.device.incoming is .Some(p) && p.ready(s) { install_setup(mut s) }
+        }
+        .Decline(review) => if (phase is .Review || phase is .Preview) && review == s.device.review {
+            if phase is .Preview { device_command(mut s, "deviceDrop") }
             tell_device(mut s, "decline")
             device_ready(mut s, .Kept)
         }
@@ -178,8 +191,10 @@ fn device_event(mut s: Model, op: str, body: str) {
             s.device.activity = s.clock.at
         }
         "frame" => device_control(mut s, body)
-        "data" => if phase is .Receiving { install_setup(mut s) }
-            else { disconnect_device(mut s, .Unsupported) }
+        "data" => if phase is .Receiving {
+            if s.device.proposed is .Some(proposal) && proposal.version == 2 { s.device.phase = .Inspect }
+            else { install_setup(mut s) }
+        } else { disconnect_device(mut s, .Unsupported) }
         "permission" => if phase is .Opening {
             let url = s.device.url.clone()
             disconnect_device(mut s, .Permission)
@@ -192,17 +207,27 @@ fn device_event(mut s: Model, op: str, body: str) {
 }
 
 fn agent_is_writing(s: Model) -> bool {
-    s.agent.write.is_some() || s.agent.transfer is .Create || s.agent.transfer is .Saving
+    if s.studio.operation == "saving" || s.writing.is_some() || s.agent.write.is_some()
+        || s.agent.transfer is .Create || s.agent.transfer is .Saving || s.agent.transfer is .Asset { return true }
+    for key in s.agent.assets {
+        if !s.prefs.library.assets(key.starts_with("font-")).contains(key) { return true }
+    }
+    false
 }
 
-fn setup_text(s: Model) -> str { std.json.encode(device_setup(s.prefs)) }
+// Include inactive gallery edits in the local conflict check only.
+fn setup_text(s: Model) -> str {
+    let setup = device_setup(s.prefs)
+    setup.library = .Some(s.prefs.library.clone())
+    std.json.encode(setup)
+}
 
 fn outgoing_setup(s: Model) -> DeviceSetup {
     let setup = device_setup(s.prefs)
     if !s.device.other_themes {
         setup.custom.clear()
         for item in s.prefs.custom {
-            if item.id == setup.character { setup.custom.push(item.clone()) }
+            if setup.referenced(item.id) { setup.custom.push(item.clone()) }
         }
     }
     move setup
@@ -211,7 +236,7 @@ fn outgoing_setup(s: Model) -> DeviceSetup {
 fn offer_setup(mut s: Model) {
     if agent_is_writing(s) { s.device.note = .Busy; return }
     let manifest = std.json.encode(outgoing_setup(s))
-    if parse_device_setup(manifest).is_none() {
+    let .Some(setup) = parse_device_setup(manifest) else {
         s.device.note = .TooLarge
         return
     }
@@ -219,6 +244,7 @@ fn offer_setup(mut s: Model) {
     s.device.transfer = s.serial
     s.device.activity = s.clock.at
     s.device.phase = .Offered
+    s.device.proposed = .Some(move setup)
     s.device.note = .None
     s.device.local = setup_text(s)
     tell_device(mut s, "offer", manifest)
@@ -245,6 +271,7 @@ fn review_setup(mut s: Model, packet: Control) {
     s.serial += 1
     s.device.review = s.serial
     s.device.manifest = packet.manifest.clone()
+    s.device.proposed = .Some(move setup)
     s.device.local = setup_text(s)
     s.device.note = if !s.device.last.is_empty() && s.device.local != s.device.last { .Changed } else { .None }
     s.device.phase = .Review
@@ -300,13 +327,14 @@ fn device_control(mut s: Model, raw: str) {
         s.device.last = s.device.local.clone()
         return device_ready(mut s, .Sent)
     }
+    if phase is .Sending && packet.kind == "decline" { return device_ready(mut s, .Declined) }
     if phase is .Sending && packet.kind == "reject" { return device_ready(mut s, .RemoteSaveFailed) }
     if (phase is .Receiving || phase is .Sending) && packet.kind == "changed" { return device_ready(mut s, .Changed) }
     disconnect_device(mut s, .Unsupported)
 }
 
 fn received_prefs(s: Model) -> Option<Prefs> {
-    let .Some(setup) = parse_device_setup(s.device.manifest) else { return .None }
+    let .Some(setup) = s.device.proposed.clone() else { return .None }
     if s.device.keep_goals {
         setup.reviewTarget = s.prefs.reviewTarget
         setup.newTarget = s.prefs.newTarget
@@ -326,7 +354,8 @@ fn install_setup(mut s: Model) {
         return device_ready(mut s, .Changed)
     }
     let .Some(next) = received_prefs(s) else { return disconnect_device(mut s, .Library) }
-    let commit = DeviceCommit { id: s.device.id, manifest: s.device.manifest.clone(), settings: std.json.encode(next) }
+    let digest = if s.device.incoming is .Some(preview) { preview.digest.clone() } else { "" }
+    let commit = DeviceCommit { id: s.device.id, manifest: s.device.manifest.clone(), settings: std.json.encode(next), digest }
     s.device.phase = .Saving
     let ticket = request(mut s, "saveDevice", std.json.encode(commit))
     s.device.save_id = ticket
@@ -339,6 +368,7 @@ fn device_saved(mut s: Model, ok: bool) {
         s.prefs = move next
         sync_portraits(mut s)
         s.portrait_page = 0
+        s.designer.trial = ""
         s.flip = false
         s.drag_alpha = .None
         dismiss(mut s)

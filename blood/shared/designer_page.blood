@@ -6,6 +6,7 @@ struct WidgetVisual {
     missing: bool = false
     empty: bool = false
     review: u64 = 0
+    bounds: Option<WidgetBounds> = .None
 }
 
 fn preview_source(s: Model, b: WidgetBounds) -> str {
@@ -47,7 +48,7 @@ fn preview_stage(mut v: ui.View<Msg>, s: Model, p: Colors, b: WidgetBounds, sour
     }
 }
 
-priv fn target_title(s: Model, b: WidgetBounds) -> str {
+fn target_title(s: Model, b: WidgetBounds) -> str {
     if !b.pinned() { return if b.alternate { tr(s, "Other orientation", "При повороте") } else { tr(s, "Preview only", "Пример размера") } }
     if s.platform is .Linux { return tr(s, "On desktop", "На рабочем столе") }
     let count = 0u64

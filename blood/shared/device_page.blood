@@ -11,7 +11,8 @@ fn device_status(s: Model) -> str {
             else { tr(s, "Phone connected", "Телефон подключён") }
         .Offered => tr(s, "Waiting for approval", "Ждём решения")
         .Review => tr(s, "Review changes", "Проверьте изменения")
-        .Receiving => tr(s, "Receiving setup…", "Получаем настройки…")
+        .Preview => tr(s, "Review the widget", "Проверьте виджет")
+        .Receiving | .Inspect => tr(s, "Receiving setup…", "Получаем настройки…")
         .Saving => tr(s, "Saving changes…", "Сохраняем изменения…")
         .Sending => tr(s, "Sending setup…", "Отправляем настройки…")
     }
@@ -115,6 +116,7 @@ fn device_summary(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
             summary_layout(mut v, p, "compact", tr(s, "Compact", "Компактный"), setup_layout(s, s.prefs.compactLayout))
             summary_layout(mut v, p, "tall", tr(s, "Tall", "Высокий"), setup_layout(s, s.prefs.tallLayout))
         }
+        if active_library(s.prefs.library) is .Some(lib) { label(mut v, "layouts-summary", layout_summary(s, lib), p.text, 14.0, true) }
         label(mut v, "settings", tr(s, "Includes appearance, transparency, goals and celebrations.",
             "Также передаются оформление, прозрачность, цели и награды."), p.text)
         let n = outgoing_setup(s).custom.len()
@@ -278,7 +280,7 @@ fn change_row(mut v: ui.View<Msg>, p: Colors, key: str, name: str, values: Compa
 
 fn device_review(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     let a = device_setup(s.prefs)
-    let .Some(b) = parse_device_setup(s.device.manifest) else { return }
+    let .Some(b) = s.device.proposed else { return }
     let wide = width >= 575.0
     let title = if s.platform is .Android { tr(s, "From your computer", "С компьютера") }
         else { tr(s, "From your phone", "С телефона") }
@@ -293,6 +295,14 @@ fn device_review(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
         label(mut v, "files", library, p.muted, 14.0)
         label(mut v, "details", tr(s, "Both poses transfer after you approve. Your own themes stay in the library.",
             "Оба портрета загрузятся после подтверждения. Ваши темы останутся в библиотеке."), p.text, 14.0)
+    }
+    if b.library is .Some(lib) {
+        label(mut v, "layouts", layout_summary(s, lib), p.text, 15.0, true)
+        label(mut v, "preview", tr(s, "Receive up to 16 MiB for a preview. Nothing changes until you approve it.",
+            "Загрузить до 16 МиБ для просмотра. Изменения вступят в силу после подтверждения."), p.muted, 14.0)
+    } else if a.library.is_some() {
+        label(mut v, "clear", tr(s, "Replaces the default and clears size rules. Saved layouts stay in your library.",
+            "Заменит основной макет и сбросит правила размеров. Сохранённые макеты останутся."), p.text, 14.0)
     }
     if a == b {
         label(mut v, "same", tr(s, "Your settings already match.", "Настройки уже совпадают."), p.text)
@@ -323,7 +333,8 @@ fn device_review(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
         toggle(mut v, p, "keep", tr(s, "Keep my goals and celebrations", "Оставить мои цели и награды"), s.device.keep_goals, .Device(.KeepGoals))
     }
     let id = s.device.review
-    let apply = tr(s, "Apply changes", "Применить изменения")
+    let apply = if b.version == 2 { tr(s, "Receive preview", "Получить для просмотра") }
+        else { tr(s, "Apply changes", "Применить изменения") }
     let keep = tr(s, "Keep mine", "Оставить свои")
     if wide {
         v.row("choice", ui.Box { gap: 12.0 }) { mut v =>
@@ -378,6 +389,14 @@ fn device_panel(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
             .Invite => device_invite(mut v, s, p, width)
             .Check | .Waiting => device_check(mut v, s, p)
             .Review => device_review(mut v, s, p, width)
+            .Preview => if s.device.incoming is .Some(pending) {
+                let id = pending.ticket
+                preview_style(mut v, s, p, pending, width - 32.0, false)
+                if pending.ready(s) {
+                    button(mut v, p, "apply-$id", tr(s, "Apply changes", "Применить изменения"), .Device(.Apply(id)), true)
+                }
+                button(mut v, p, "decline-$id", tr(s, "Keep mine", "Оставить свои"), .Device(.Decline(id)))
+            }
             _ => device_connected(mut v, s, p)
         }
         if !(phase is .Off) {

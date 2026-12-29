@@ -13,7 +13,7 @@ extern int32_t blood_android_register_view(uint64_t);
 static JavaVM *vm;
 static jmethodID current, exchange, preview, device_current;
 static jmethodID post, icons, asset, snapshot_asset, execute, facts, clock_id;
-static jmethodID pixels;
+static jmethodID pixels, clip, rect, image, text;
 
 void streak_pixel_report(const uint8_t *text, uint64_t len) {
 #if __has_include(<android/log.h>)
@@ -144,6 +144,35 @@ uint64_t streak_execute(uint64_t host, uint64_t id, const uint8_t *name, uint64_
     return result(env, (*env)->CallObjectMethod(env, (jobject)(uintptr_t)host, execute, (jlong)id, op, data));
 }
 
+void streak_clip(uint64_t target, float x, float y, float w, float h, float radius) {
+    JNIEnv *env = current_env();
+    if (!(*env)->ExceptionCheck(env))
+        (*env)->CallVoidMethod(env, (jobject)(uintptr_t)target, clip, x, y, w, h, radius);
+}
+
+void streak_rect(uint64_t target, float x, float y, float w, float h,
+                 float radius, uint32_t color, float line, uint32_t ink) {
+    JNIEnv *env = current_env();
+    if (!(*env)->ExceptionCheck(env))
+        (*env)->CallVoidMethod(env, (jobject)(uintptr_t)target, rect, x, y, w, h, radius, (jint)color, line, (jint)ink);
+}
+
+void streak_image(uint64_t target, float x, float y, float w, float h,
+                  float alpha, uint64_t raw) {
+    JNIEnv *env = current_env();
+    if (!(*env)->ExceptionCheck(env))
+        (*env)->CallVoidMethod(env, (jobject)(uintptr_t)target, image, x, y, w, h, alpha, (jbyteArray)(uintptr_t)raw);
+}
+
+void streak_text(uint64_t target, float x, float y, float w, float h, float size,
+                 uint32_t weight, uint32_t align, uint32_t color, const uint8_t *src, uint64_t len) {
+    JNIEnv *env = current_env();
+    jbyteArray data = bytes(env, src, len);
+    if (!data) return;
+    (*env)->CallVoidMethod(env, (jobject)(uintptr_t)target, text, x, y, w, h, size, (jint)weight, (jint)align, (jint)color, data);
+    (*env)->DeleteLocalRef(env, data);
+}
+
 bool streak_pixels(uint64_t target, uint32_t width, uint32_t height,
                    const uint8_t *rgba, uint64_t len, const uint8_t *description, uint64_t size) {
     JNIEnv *env = current_env();
@@ -180,6 +209,10 @@ int32_t streak_register(uint64_t java_vm) {
     execute = (*env)->GetMethodID(env, host, "execute", "(J[B[B)[B");
     facts = (*env)->GetMethodID(env, host, "facts", "(ZZ)[B");
     clock_id = (*env)->GetMethodID(env, host, "clock", "()[B");
+    clip = (*env)->GetMethodID(env, bitmap, "clip", "(FFFFF)V");
+    rect = (*env)->GetMethodID(env, bitmap, "rect", "(FFFFFIFI)V");
+    image = (*env)->GetMethodID(env, bitmap, "image", "(FFFFF[B)V");
+    text = (*env)->GetMethodID(env, bitmap, "text", "(FFFFFIII[B)V");
     pixels = (*env)->GetMethodID(env, bitmap, "pixels", "(II[B[B)Z");
     return (*env)->ExceptionCheck(env) ? JNI_ERR : version;
 }

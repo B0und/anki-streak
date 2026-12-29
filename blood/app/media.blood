@@ -116,3 +116,29 @@ fn media_worker(q: MediaQueue, results: std.sync.Channel<ResultBody>, origin: st
         let _ = results.try_send(move result)
     }
 }
+
+// Local exports own a headless surface and an isolated
+// model. Nothing from the live dashboard or its GPU slots is used here.
+fn render_frame(art: str, config: str, mut model: streak.Model, path: str, width: u64, height: u64) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost, SampleFrame }
+{
+    if width == 0 || height == 0 || width > 1024 || height > 1024 || width * height > 1_000_000 { return false }
+    let w = width.to_f32()
+    let h = height.to_f32()
+    let surface = Surface {
+        window: ui.Window.open(w, h, "anki-streak-blood-sample", .Light, .Headless {})
+        scene: ui.Scene.open_in<streak.Msg>(4, 256, w, h)
+    }
+    if !surface.window.is_open() { return false }
+    defer surface.window.close()
+    surface.load_art(art)
+    surface.bind(mut model, config)
+    for i in 0..surface.images.len() {
+        if streak.art_active(model, i) && surface.images[i].image.is_none() { return false }
+    }
+    if SampleFrame.transparent(surface.window.host_handle()) == 0 { return false }
+    surface.frame(model)
+    let size = surface.window.pixel_size()
+    size.w.to_u64() == width * 2 && size.h.to_u64() == height * 2
+        && surface.window.screenshot(path)
+}

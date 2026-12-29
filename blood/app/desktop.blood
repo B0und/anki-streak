@@ -87,9 +87,13 @@ fn upload(mut window: ui.Window, path: str, previous: ui.ImageId, limit: u64) ->
     let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return ui.ImageId.none() }
     if !(stat.kind is .File) || stat.len > 8 + limit * limit * 4 { return ui.ImageId.none() }
     let data = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return ui.ImageId.none() }
+    upload_pixels(mut window, data.view_of(), previous, limit)
+}
+
+fn upload_pixels(mut window: ui.Window, data: [u8], previous: ui.ImageId, limit: u64) -> ui.ImageId needs { ui.WindowHost } {
     if data.len() < 8 { return ui.ImageId.none() }
-    let w = std.bytes.load_u32_le(data.view_of(), 0).to_u64()
-    let h = std.bytes.load_u32_le(data.view_of(), 4).to_u64()
+    let w = std.bytes.load_u32_le(data, 0).to_u64()
+    let h = std.bytes.load_u32_le(data, 4).to_u64()
     if w == 0 || h == 0 || w > limit || h > limit || data.len() != 8 + w * h * 4 {
         return ui.ImageId.none()
     }
@@ -164,7 +168,9 @@ fn Surface.bind(mut surface: Surface, mut model: streak.Model, config: str) need
         if !surface.images[i].name.is_empty() || !streak.art_needed(model, i) { continue }
         let name = streak.art_name(model, i)
         let previous = spare.pop() ?? ui.ImageId.none()
-        let image = custom_texture(mut surface.window, config, name, previous)
+        let image = if name.starts_with("preview-") {
+            upload_pixels(mut surface.window, streak.studio_pixels(model, i).view_of(), previous, streak.PORTRAIT_EDGE)
+        } else { custom_texture(mut surface.window, config, name, previous) }
         if image.is_none() && !previous.is_none() { surface.window.release_image(previous) }
         surface.images[i] = Texture { name, image }
         changed = true

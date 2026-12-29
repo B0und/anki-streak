@@ -1,0 +1,394 @@
+namespace streak
+
+priv const SEEDLING: str = "ANKISTYLE1040403250001000100020001FF4500FF01020380000000001AD3F36A"
+priv const LOCAL_ID: str = "custom-12345678901234567890123456789012"
+
+priv fn sharing(platform: Platform) -> Model {
+    let m = create(platform)
+    m.prefs = Prefs {
+        profile: "PRIVATE_PROFILE", sharedProfile: "PRIVATE_PROFILE", pinned: true, excluded: ["921543"]
+        revision: "PRIVATE_REVISION", snapshot: "PRIVATE_HISTORY", reviewTarget: 433, newTarget: 51
+        left: 222, top: 333, character: "roxy", compactLayout: "studyPulse", tallLayout: "current"
+    }
+    let history = Vec.filled<i64>(119, 999)
+    for i in 0..7u64 { history[112 + i] = 100 + i.to_i64() }
+    m.activity = .Some(streak.core.Snapshot {
+        kind: "ready", today: 106, new_today: 11, due_reviews: 132, streak: 21
+        clock: m.clock.study(), history: streak.core.History { counts: move history, today_row: 2 }
+        active_exclusions: ["919119"], configured_exclusions: m.prefs.excluded.clone(), older_days: .None
+        reward_day: "", expires_at: 1, queue_cleared: false, daily_reviewed: 92, daily_learned: 13, celebrate: false
+    })
+    m.status = .Ready
+    recalculate(mut m)
+    app_step(mut m, .Go(.Widget))
+    app_step(mut m, .Go(.Studio))
+    move m
+}
+
+priv fn open_style(mut s: Model, raw: str) {
+    app_step(mut s, .Studio(.Designs))
+    app_step(mut s, .Studio(.OpenDesign))
+    let _ = take_requests(mut s)
+    let id = s.studio.id
+    host_response(mut s, id, raw)
+}
+
+test "sample by default, post only from a reviewed caption, and no clipboard reads" {
+    for platform in [Platform.Android, .Linux] {
+        let s = sharing(platform)
+        assert s.requests.is_empty()
+        app_step(mut s, .Studio(.PostX))
+        app_step(mut s, .Studio(.SendImage))
+        app_step(mut s, .Studio(.Apply))
+        app_step(mut s, .Studio(.Review))
+        assert s.studio.page is .Review && s.requests.is_empty()
+        app_step(mut s, .Studio(.Remix))
+        let p = studio_frame(s)
+        assert !p.personal && p.figures.today == 37
+        let post = caption(s, p)
+        assert post.contains(GET_APP) && post.contains(remix_code(p)) && post.contains("Sample stats")
+        app_step(mut s, .Studio(.Alt(true)))
+        app_step(mut s, .Studio(.Alt(true)))
+        app_step(mut s, .Studio(.PostX))
+        app_step(mut s, .Studio(.SendImage))
+        assert s.requests.is_empty()
+        app_step(mut s, .Studio(.CopyText))
+        let copy = take_requests(mut s)
+        assert copy.len() == 1 && copy[0].op == "studio"
+        let text = std.json.decode<StudioRequest>(copy[0].body)?
+        assert text.action == "copyText" && text.frame.is_empty() && text.text == alt_text(s, p)
+        assert text.text.contains("37 cards today") && !text.text.contains("http")
+        host_response(mut s, copy[0].id)
+        app_step(mut s, .Studio(.Alt(false)))
+        app_step(mut s, .Studio(.Link))
+        app_step(mut s, .Studio(.PostX))
+        app_step(mut s, .Studio(.PostX))
+        let jobs = take_requests(mut s)
+        assert jobs.len() == 1 && jobs[0].op == "studio" && jobs[0].id != 0
+        let req = std.json.decode<StudioRequest>(jobs[0].body)?
+        assert req.action == "postX" && req.text == caption(s, p) && !req.text.contains("http")
+        assert req.width == 380 && req.height == 165 && req.style.is_empty()
+        assert print_model(platform, req.frame).is_some()
+        for value in ["PRIVATE", "921543", "919119", "999", "433", "106", "132"] { assert !jobs[0].body.contains(value) }
+        host_response(mut s, jobs[0].id)
+        app_step(mut s, .Studio(.SendImage))
+        assert (s.requests.len() == 1) == (platform is .Android)
+        if platform is .Android {
+            let other = std.json.decode<StudioRequest>(s.requests[0].body)?
+            assert other.action == "sendImage" && other.text == req.text && other.frame == req.frame
+        }
+    }
+}
+
+test "personal numbers are scoped to one preview, frozen across reads, and expire on access change" {
+    for platform in [Platform.Android, .Linux] {
+        let m = sharing(platform)
+        app_step(mut m, .Studio(.Personal))
+        let before = studio_frame(m)
+        assert before.personal && before.figures.today == 106 && before.figures.reviews == 92
+        assert before.figures.streak == 21 && before.figures.new_cards == 0
+        assert before.figures.days == Vec.filled<i64>(7, 0)
+        if m.activity is .Some(a) {
+            let changed = a.clone()
+            changed.today = 333
+            m.activity = .Some(move changed)
+        }
+        app_step(mut m, .Studio(.Review))
+        assert studio_frame(m).figures.today == 106
+        let persisted = session(m)
+        assert !persisted.contains("PRIVATE") && !persisted.contains("106") && !persisted.contains("studio")
+        let restored = create(platform)
+        restore_session(mut restored, persisted)
+        assert restored.page is .Studio && restored.studio.page is .Images && !studio_frame(restored).personal
+        app_step(mut m, .Back)
+        assert studio_frame(m).personal
+        app_step(mut m, .Studio(.Choose(.Week)))
+        assert !studio_frame(m).personal
+        app_step(mut m, .Studio(.Personal))
+        let week = studio_frame(m)
+        assert week.personal && week.figures.days == [100, 101, 102, 103, 104, 105, 106]
+        assert week.figures.row == 2 && week_total(week.figures) == 721 && week.figures.streak == 0
+        assert alt_text(m, week).contains("thu 100.") && alt_text(m, week).contains("wed 106.")
+        app_step(mut m, .Studio(.Choose(.Streak)))
+        app_step(mut m, .Studio(.Personal))
+        let streak = studio_frame(m)
+        assert streak.personal && streak.figures.streak == 21 && week_total(streak.figures) == 0
+        app_step(mut m, .Studio(.Review))
+        app_step(mut m, .Host(r#"{"event":"pause"}"#))
+        assert !studio_frame(m).personal && m.studio.page is .Images
+        app_step(mut m, .Studio(.CopyImage))
+        assert m.requests.is_empty()
+        m.background = false
+        app_step(mut m, .Studio(.Personal))
+        app_step(mut m, .Host(r#"{"event":"tick","access":"permission"}"#))
+        assert !studio_frame(m).personal
+        app_step(mut m, .Studio(.Personal))
+        assert !studio_frame(m).personal
+    }
+}
+
+test "changing the widget, profile or selected picture invalidates consent and prepared social actions" {
+    for action in 0..5 {
+        let s = sharing(.Linux)
+        app_step(mut s, .Studio(.Personal))
+        app_step(mut s, .Studio(.Review))
+        match action {
+            0 => app_step(mut s, .Set(.Character(1)))
+            1 => app_step(mut s, .Place(0, 0, 320, 260))
+            2 => app_step(mut s, .Set(.Transparency(43)))
+            3 => {
+                s.prefs.profile = "a different profile"
+                app_step(mut s, .Host(r#"{"event":"changed"}"#))
+            }
+            _ => {
+                app_step(mut s, .Go(.Widget))
+                app_step(mut s, .Go(.Studio))
+            }
+        }
+        let _ = take_requests(mut s)
+        app_step(mut s, .Studio(.PostX))
+        assert !studio_frame(s).personal && s.studio.page is .Images && s.requests.is_empty()
+    }
+    for kind in [Picture.Moods, .Sizes, .Challenge] {
+        let s = sharing(.Android)
+        app_step(mut s, .Studio(.Choose(kind)))
+        app_step(mut s, .Studio(.Personal))
+        assert !studio_frame(s).personal
+    }
+}
+
+test "an actual screenshot inherits launcher bounds and goals only where visible" {
+    let s = sharing(.Android)
+    s.widgets = [WidgetBounds { id: 8, width: 340, height: 223 }, WidgetBounds { id: 9, width: 350, height: 244 }]
+    s.selected_widget = 9
+    s.prefs.tall = true
+    app_step(mut s, .Studio(.Personal))
+    let current = studio_frame(s)
+    assert current.tall && current.width == 350 && current.height == 244
+    assert current.figures.days == [1,1,1,0,0,0,0] && current.figures.review_goal != 433
+    s.prefs.tallLayout = "dailyQuests"
+    app_step(mut s, .Host(r#"{"event":"tick"}"#))
+    assert !studio_frame(s).personal
+    app_step(mut s, .Studio(.Personal))
+    let goals = studio_frame(s)
+    assert goals.figures.review_goal == 433 && goals.figures.new_goal == 51 && goals.figures.new_cards == 11
+    assert goals.figures.streak == 0 && week_total(goals.figures) == 0
+    assert describe_widget(s, goals).contains("106/433")
+    app_step(mut s, .Studio(.Personal))
+    assert !describe_widget(s, studio_frame(s)).contains("433")
+}
+
+test "remix codes accept only complete built-in designs and preserve local settings until apply" {
+    for c in CHARACTERS {
+        for compact in LAYOUTS {
+            for tall in LAYOUTS {
+                if !valid_layout(tall, true) { continue }
+                let p = Print { character: c.key.clone(), compact: compact.clone(), large: tall.clone(), transparency: 71 }
+                let code = remix_code(p)
+                assert code.len() == 21
+                assert read_remix(code) == .Some(Design { palette: c.key.clone(), compact: compact.clone(),
+                    tall: tall.clone(), transparency: 71 })
+            }
+        }
+    }
+    for bad in ["AS1-00000000-D19F934", "AS1-00000000-D19F934F ", "AS1-00000000-d19f934f", "AS1-00000000-019F934F",
+        "AS1-0000000ЯD19F934F", "AS1-../hello-D19F934F", "https://example.test/"] {
+        assert read_remix(bad).is_none()
+    }
+    let m = sharing(.Android)
+    app_step(mut m, .Studio(.Designs))
+    app_step(mut m, .Text("AS1-00000000-D19F934F"))
+    assert !session(m).contains("AS1")
+    app_step(mut m, .Submit)
+    assert m.studio.page is .Import && m.requests.is_empty() && m.prefs.character == "roxy"
+    app_step(mut m, .Studio(.Apply))
+    assert m.requests.len() == 1 && m.requests[0].op == "save"
+    assert m.prefs.character == "miku" && m.prefs.pinned && m.prefs.left == 222 && m.prefs.reviewTarget == 433
+    let save_id = m.studio.id
+    app_step(mut m, .Go(.Widget))
+    app_step(mut m, .Set(.Transparency(28)))
+    host_response(mut m, save_id, "", 500)
+    assert m.storage_error && m.prefs.character == "roxy" && m.prefs.transparency == 28
+}
+
+test "import has temporary slots, does not commit on back, and rejects late and malformed replies" {
+    for platform in [Platform.Android, .Linux] {
+        let s = sharing(platform)
+        let before = std.json.encode(s.prefs)
+        open_style(mut s, "${SEEDLING}00")
+        assert s.studio.incoming.is_none() && s.requests.is_empty() && std.json.encode(s.prefs) == before
+        app_step(mut s, .Studio(.OpenDesign))
+        let first = s.studio.id
+        app_step(mut s, .Go(.Widget))
+        app_step(mut s, .Go(.Studio))
+        host_response(mut s, first, SEEDLING)
+        assert s.studio.incoming.is_none()
+        open_style(mut s, SEEDLING)
+        assert s.studio.page is .Import && custom_preview(s) && s.requests.is_empty()
+        assert std.json.encode(s.prefs) == before && !session(s).contains("ANKISTYLE")
+        assert art_count(s) == ART_COUNT + 2 && art_name(s, ART_COUNT).starts_with("preview-")
+        assert art_needed(s, ART_COUNT) && !art_active(s, ART_COUNT)
+        assert studio_pixels(s, ART_COUNT) == [1,0,0,0,1,0,0,0,255,69,0,255]
+        assert studio_pixels(s, ART_COUNT + 1).len() == 16 && studio_pixels(s, 0).is_empty()
+        let frame = design_frame(s)
+        let preview = studio_preview(s, frame)
+        assert preview.prefs.custom.len() == 1 && preview.prefs.custom[0].happyWidth == 2
+        assert !frame.personal && frame.transparency == 37 && frame.large == "dailyQuests"
+        app_step(mut s, .Back)
+        assert !custom_preview(s) && art_count(s) == ART_COUNT && s.studio.page is .Designs
+        assert s.requests.is_empty() && std.json.encode(s.prefs) == before
+    }
+}
+
+test "custom import validates local ID, applies once, and re-exports neither history nor local display names" {
+    for platform in [Platform.Android, .Linux] {
+        let s = sharing(platform)
+        open_style(mut s, SEEDLING)
+        let image = s.images[ART_COUNT]
+        set_image(mut s, ART_COUNT, ui.ImageId.none())
+        app_step(mut s, .Studio(.Apply))
+        assert s.requests.is_empty()
+        set_image(mut s, ART_COUNT, image)
+        app_step(mut s, .Studio(.Apply))
+        app_step(mut s, .Studio(.Apply))
+        let pending = take_requests(mut s)
+        assert pending.len() == 1 && s.prefs.custom.is_empty()
+        let install = std.json.decode<StudioRequest>(pending[0].body)?
+        assert install.action == "installDesign" && install.style == SEEDLING && !pending[0].body.contains("PRIVATE")
+        host_response(mut s, pending[0].id, "../invalid")
+        assert s.prefs.custom.is_empty() && s.requests.is_empty()
+        app_step(mut s, .Studio(.Apply))
+        let id = s.studio.id
+        let _ = take_requests(mut s)
+        host_response(mut s, id, LOCAL_ID)
+        assert s.prefs.custom.len() == 1 && s.prefs.character == LOCAL_ID && s.prefs.snapshot == "PRIVATE_HISTORY"
+        assert s.prefs.custom[0].happyWidth == 2 && s.prefs.custom[0].palette == "roxy"
+        assert s.requests.len() == 1 && s.requests[0].op == "save"
+        let save_id = s.studio.id
+        host_response(mut s, save_id)
+        assert s.page is .Widget && !s.storage_error
+        let _ = take_requests(mut s)
+        s.prefs.custom[0].name = "PRIVATE_NAME"
+        app_step(mut s, .Go(.Studio))
+        app_step(mut s, .Studio(.Designs))
+        app_step(mut s, .Studio(.CopyCode))
+        assert s.requests.is_empty()
+        app_step(mut s, .Studio(.SaveDesign))
+        let jobs = take_requests(mut s)
+        assert jobs.len() == 1 && !jobs[0].body.contains("PRIVATE") && !jobs[0].body.contains("921543")
+        let req = std.json.decode<StudioRequest>(jobs[0].body)?
+        assert req.action == "saveDesign" && req.frame.is_empty()
+        let style = std.json.decode<Prefs>(req.style)?
+        assert style.custom.len() == 1 && style.profile.is_empty() && style.snapshot.is_empty()
+    }
+}
+
+test "print envelopes have fixed formats, bounded metrics and no public deserializer crossover" {
+    for platform in [Platform.Android, .Linux] {
+        let s = sharing(platform)
+        for kind in [Picture.Widget, .Moods, .Sizes, .Week, .Streak, .Challenge] {
+            app_step(mut s, .Studio(.Choose(kind)))
+            for format in [Format.Wide, .Square, .Story] {
+                app_step(mut s, .Studio(.Size(format)))
+                for duration in [7i64, 14, 30, -1, 200] {
+                    app_step(mut s, .Studio(.Duration(duration)))
+                    for language in ["ru", "en"] {
+                        s.prefs.language = language.clone()
+                        let p = studio_frame(s)
+                        assert p.challenge == if duration < 1 || duration > 30 { 30 } else { duration }
+                        assert !caption(s, p).is_empty() && !alt_text(s, p).is_empty()
+                        let (w, h) = print_size(p)
+                        assert w * h <= 1_000_000 && w <= 1000 && h <= 1000
+                        let .Some(m) = print_model(platform, std.json.encode(p)) else { fail NotFound {} }
+                        assert m.prefs.profile.is_empty() && m.activity.is_none() && m.prefs.snapshot.is_empty()
+                        assert decode_design(std.json.encode(p)).is_none()
+                    }
+                }
+            }
+        }
+        assert print_model(platform, SEEDLING).is_none()
+        let p = Print {}
+        p.figures.row = 7
+        assert print_model(platform, std.json.encode(p)).is_none()
+        p.figures.row = 0
+        p.width = 4096
+        p.height = 4096
+        assert print_size(p) == (1000u64, 1000u64)
+        p.width = 4097
+        assert print_model(platform, std.json.encode(p)).is_none()
+        p.width = 80
+        p.character = "../../"
+        assert print_model(platform, std.json.encode(p)).is_none()
+    }
+}
+
+test "Android exported widget has the same Canvas primitives as the live widget in all nine layouts" {
+    for tall in [false, true] {
+        for layout in LAYOUTS {
+            if !valid_layout(layout, tall) { continue }
+            for language in ["ru", "en"] {
+                let s = sharing(.Android)
+                s.prefs.language = language.clone()
+                s.prefs.transparency = 45
+                s.prefs.tall = tall
+                if tall { s.prefs.tallLayout = layout.clone() } else { s.prefs.compactLayout = layout.clone() }
+                app_step(mut s, .Studio(.Personal))
+                app_step(mut s, .Studio(.CopyImage))
+                let request = std.json.decode<StudioRequest>(s.requests[0].body)?
+                let .Some(image) = print_model(.Android, request.frame) else { fail NotFound {} }
+                s.widget_only = true
+                let w = request.width.to_f32()
+                let h = request.height.to_f32()
+                let widget_scene = ui.Scene.open<Msg>(256, w, h)
+                let print_scene = ui.Scene.open<Msg>(256, w, h)
+                widget_scene.prefer(.Instant)
+                print_scene.prefer(.Instant)
+                let widget_window = ui.Window.headless(.Light)
+                let print_window = ui.Window.headless(.Light)
+                let _ = widget_scene.step(s, mut widget_window, ui.OutlineText {})
+                let _ = print_scene.step(image, mut print_window, ui.OutlineText {})
+                let a = widget_window.core.fb
+                let b = print_window.core.fb
+                assert a.quads.len() == b.quads.len() && !a.quads.is_empty()
+                for i in 0..a.quads.len() {
+                    assert std.simd.f32x4.to_array(a.quads[i].rect) == std.simd.f32x4.to_array(b.quads[i].rect)
+                    for j in 0..4u64 {
+                        assert std.simd.f16x4.to_array(a.quads[i].fill)[j].to_f32() == std.simd.f16x4.to_array(b.quads[i].fill)[j].to_f32()
+                        assert std.simd.f16x4.to_array(a.quads[i].radii)[j].to_f32() == std.simd.f16x4.to_array(b.quads[i].radii)[j].to_f32()
+                    }
+                }
+                assert a.images.len() == 1 && b.images.len() == 1 && a.images[0].image == b.images[0].image
+                assert std.simd.f32x4.to_array(a.images[0].rect) == std.simd.f32x4.to_array(b.images[0].rect)
+                assert a.runs.len() == b.runs.len() && !a.runs.is_empty()
+                let data_a = if a.text.is_empty() { widget_scene.slab.v.decl.bytes.view_of() } else { a.text.view_of() }
+                let data_b = if b.text.is_empty() { print_scene.slab.v.decl.bytes.view_of() } else { b.text.view_of() }
+                for i in 0..a.runs.len() {
+                    let x = a.runs[i]
+                    let y = b.runs[i]
+                    let at = x.byte_off.to_u64()
+                    let bt = y.byte_off.to_u64()
+                    assert std.bytes.eq(data_a[at..(at + x.byte_len.to_u64())], data_b[bt..(bt + y.byte_len.to_u64())])
+                    assert std.simd.f32x4.to_array(x.rect) == std.simd.f32x4.to_array(y.rect)
+                    assert x.rgba == y.rgba && x.face == y.face && x.size_milli == y.size_milli
+                }
+            }
+        }
+    }
+}
+
+test "both maximum-size poses fit the native reply and confirmation envelopes" {
+    let pose: Vec<u8> = [128, 1, 0, 0, 128, 1, 0, 0]
+    pose.append_copy(Vec.filled<u8>(384 * 384 * 4, 255))
+    let source = Design { palette: "miku", compact: "current", tall: "first", transparency: 12,
+        waiting: pose.clone(), happy: move pose }
+    let .Some(raw) = encode_design(source) else { fail NotFound {} }
+    let file = std.text.from_utf8(raw)?
+    let m = sharing(.Android)
+    open_style(mut m, file)
+    assert m.studio.page is .Import && m.studio.incoming == .Some(move source)
+    assert m.prefs.custom.is_empty() && session(m).len() < 1024
+    app_step(mut m, .Studio(.Apply))
+    let req = std.json.decode<StudioRequest>(m.requests[0].body)?
+    assert req.action == "installDesign" && req.style == file
+    assert req.style.len() == DESIGN_LIMIT && req.style.len() + 1024 > m.requests[0].body.len()
+}

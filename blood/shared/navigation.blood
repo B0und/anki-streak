@@ -1,7 +1,7 @@
 namespace streak
 
-const PAGES: [Page; 20] = [.Home, .Progress, .Widget, .Friends, .Settings, .Goals, .Decks, .Agent, .Profile, .Invite,
-    .Leaders, .Appearance, .Language, .Sync, .Celebrations, .Layouts, .Characters, .Award, .Interval, .Devices]
+const PAGES: [Page; 21] = [.Home, .Progress, .Widget, .Friends, .Settings, .Goals, .Decks, .Agent, .Profile, .Invite,
+    .Leaders, .Appearance, .Language, .Sync, .Celebrations, .Layouts, .Characters, .Award, .Interval, .Devices, .Studio]
 
 fn page_id(page: Page) -> u64 {
     for i in 0..PAGES.len() {
@@ -17,6 +17,7 @@ fn page_title(s: Model, page: Page) -> str {
         .Home => tr(s, "Home", "Главная")
         .Progress => tr(s, "Progress", "Прогресс")
         .Widget => tr(s, "Widget", "Виджет")
+        .Studio => tr(s, "Share widget", "Поделиться виджетом")
         .Friends => tr(s, "Friends", "Друзья")
         .Settings => tr(s, "Settings", "Настройки")
         .Goals => tr(s, "Study goals", "Цели")
@@ -54,6 +55,7 @@ fn set_field(mut s: Model, text: str) {
 }
 
 fn enter(mut s: Model, to: Page) {
+    if s.page is .Studio { studio_clear(mut s) }
     if !top_level(to) && (top_level(s.page) || s.page is .Friends) { s.parent = s.page }
     if to is .Friends && s.parent is .Friends { s.parent = .Settings }
     if to is .Interval { s.parent = .Celebrations }
@@ -65,6 +67,10 @@ fn enter(mut s: Model, to: Page) {
     }
     s.designer.choosing = false
     if !(to is .Widget || to is .Layouts || to is .Characters) { s.designer.trial = "" }
+    if to is .Studio {
+        s.parent = .Widget
+        dismiss(mut s)
+    }
     if !(to is .Friends || to is .Profile) { s.friends.pending = "" }
     s.page = to
     s.discard = .None
@@ -106,6 +112,7 @@ pub fn can_back(s: Model) -> bool {
 }
 
 fn back(mut s: Model) {
+    if studio_back(mut s) { return }
     if s.page is .Widget && s.designer.choosing { designer_action(mut s, .Sizes) }
     else if s.page is .Widget && !s.designer.trial.is_empty() { designer_action(mut s, .Cancel) }
     else if !(s.friends.confirm is .None) { s.friends.confirm = .None }
@@ -151,6 +158,7 @@ fn select_goal(mut s: Model, index: u64) {
 }
 
 fn edited(mut s: Model) {
+    if s.page is .Studio && s.editor.value.len() > 64 { set_field(mut s, "") }
     if s.page is .Invite && s.friends.code != streak.core.invite_code(s.editor.value) {
         s.friends.code = ""
         s.friends.preview = ""
@@ -262,7 +270,9 @@ pub fn session(s: Model) -> str {
     let size = s.designer.preview ?? WidgetBounds { width: 0, height: 0 }
     std.json.encode(Session {
         page: page_id(s.page), parent: page_id(s.parent), goal: s.editing, draft: s.draft.clone()
-        text: s.editor.value.clone(), anchor: s.editor.selection.anchor, caret: s.editor.selection.caret, medal: s.medal, selected, discard, profile
+        text: if s.page is .Studio { "" } else { s.editor.value.clone() }
+        anchor: if s.page is .Studio { 0 } else { s.editor.selection.anchor }
+        caret: if s.page is .Studio { 0 } else { s.editor.selection.caret }, medal: s.medal, selected, discard, profile
         widget: s.selected_widget, preview_w: size.width, preview_h: size.height
         choosing: s.designer.choosing, trial: s.designer.trial.clone(), gallery: s.designer.gallery
     })

@@ -131,7 +131,7 @@ fn perform(host: u64, req: streak.Request) -> str needs { Worker, Android, Artwo
         reply.error = if op == "save" { "storageError" } else { "unavailable" }
     } else {
         match req.op {
-            "api" | "credential" | "media" => return ""
+            "api" | "credential" | "media" | "studio" => return ""
             "save" | "saveDevice" | "clear" => reply.status = 200
             "decks" | "cards" => {
                 if body.starts_with("[") { reply.body = move body } else { reply.error = move body }

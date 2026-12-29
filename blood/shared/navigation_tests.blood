@@ -59,7 +59,7 @@ priv fn routes(platform: Platform, width: f32, height: f32) needs { std.r#test.A
     }
     // Keep silent losses of alternate entry points visible even if a page
     // remains reachable through a different screen.
-    let expected = if platform is .Android { (48u64, 326u64) } else { (63u64, 545u64) }
+    let expected = if platform is .Android { (50u64, 352u64) } else { (64u64, 573u64) }
     if states.len() != expected.0 || edges != expected.1 {
         std.r#test.fail_msg("Found ${states.len()} page and parent pairs and $edges links at width $width")
     }

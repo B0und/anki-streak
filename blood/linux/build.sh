@@ -5,10 +5,11 @@ root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 fixture=false
 case "$#:${1-}" in
     0:) prefix="$root/target/blood/linux/desktop" ;;
+    1:--verify-sharing) prefix="$root/target/studio" ;;
     1:--agent-fixture) prefix="$root/target/blood/linux/desktop"; fixture=true ;;
     2:--prefix) prefix=$(realpath -m -- "$2") ;;
     1:--prefix=*) prefix=$(realpath -m -- "${1#*=}") ;;
-    *) echo "Usage: $0 [--prefix DIR | --agent-fixture]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--prefix DIR | --agent-fixture | --verify-sharing]" >&2; exit 2 ;;
 esac
 wgpu=$(realpath -m -- "${WGPU_PREFIX:-/usr/local}")
 for path in include/webgpu/wgpu.h include/webgpu/webgpu.h lib/libwgpu_native.so; do
@@ -27,6 +28,11 @@ fi
 cd "$root"
 blood pkg fetch --frozen
 blood run streak.assets.main --frozen
+if [[ ${1-} == --verify-sharing ]]; then
+    mkdir -p "$prefix"
+    BLOOD_CC="$root/blood/linux/wgpu-cc.sh" "${sdk[@]}" blood build streak.app.capture.main --frozen -o "$prefix/compare"
+    exec env -u WAYLAND_DISPLAY -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS LD_LIBRARY_PATH="$wgpu/lib" "$prefix/compare"
+fi
 name=anki-streak-blood
 lib="$prefix/lib/$name"
 mkdir -p "$lib" "$prefix/bin"

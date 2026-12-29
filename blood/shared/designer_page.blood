@@ -72,6 +72,14 @@ fn design_link(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     v.on_click(.Go(.Agent))
     v.describe_click_label(title)
     v.describe(0, title)
+    v.row("exchange", ui.Box { gap: 8.0 }) { mut v =>
+        let half = (width - 8.0) * 0.5
+        for (key, page) in [("devices", Page.Devices), ("share", Page.Studio)] {
+            let text = page_title(s, page)
+            let size = fit(mut v, text, half - 16.0, 15.0, true)
+            button(mut v, p, key, text, .Go(page), false, .Fill, size, 48.0)
+        }
+    }
 }
 
 fn widget_rule(mut v: ui.View<Msg>, p: Colors, key: str) {

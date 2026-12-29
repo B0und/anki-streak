@@ -3,8 +3,8 @@
 namespace streak.app
 
 priv fn fixture_ui(mut d: Desktop, jobs: std.sync.Channel<streak.Request>, results: std.sync.Channel<ResultBody>,
-    social: std.sync.Channel<Operation>, epoch: std.sync.Atomic<u64>, media: MediaQueue, origin: str)
-    -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
+    social: std.sync.Channel<Operation>, epoch: std.sync.Atomic<u64>, media: MediaQueue, studio: std.sync.Channel<StudioJob>, origin: str)
+    -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, ui.WindowHost, SampleFrame, Link } {
     let dir = d.config.clone()
     let action_path = "$dir/agent-action"
     let pairing = "$dir/agent-code"
@@ -32,7 +32,7 @@ priv fn fixture_ui(mut d: Desktop, jobs: std.sync.Channel<streak.Request>, resul
             d.reply(move response)
             painted = false
         }
-        d.drain(jobs, social, epoch, media)
+        d.drain(jobs, social, epoch, media, studio)
         if !painted {
             d.main.bind(mut d.model, d.config)
             d.main.frame(d.model)
@@ -73,7 +73,7 @@ priv fn fixture_ui(mut d: Desktop, jobs: std.sync.Channel<streak.Request>, resul
     1
 }
 
-pub fn agent_fixture() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Random, ui.WindowHost, http.Client, std.tasks.Tasks } {
+pub fn agent_fixture() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Random, ui.WindowHost, SampleFrame, Link, http.Client, std.tasks.Tasks } {
     if (std.sys.Env.var("ANKI_STREAK_DESKTOP_FIXTURE") ?? "") != "1" { return 2 }
     let port = std.num.parse_u16(std.sys.Env.var("FRIENDS_E2E_PORT") ?? "") ?? 0
     let home = std.sys.Env.var("HOME") ?? ""
@@ -91,6 +91,8 @@ pub fn agent_fixture() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std
     defer std.sync.Channel.release(move social)
     let media = MediaQueue { jobs: std.sync.Channel.new<Operation>(0), epoch: std.sync.Atomic.new(0u64) }
     defer std.sync.Channel.release(move media.jobs)
+    let studio = std.sync.Channel.new<StudioJob>(0)
+    defer std.sync.Channel.release(move studio)
     let polls = std.sync.Channel.new<Poll>(0)
     defer std.sync.Channel.release(move polls)
     let epoch = std.sync.Atomic.new(0u64)
@@ -103,9 +105,9 @@ pub fn agent_fixture() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std
         let poll = fork { poll_worker(polls, results, poll_epoch) }
         let images = fork { media_worker(media, results, origin, dir, art) }
         let _ = ready.recv() ?? false
-        let code = fixture_ui(mut d, jobs, results, social, epoch, media, origin)
+        let code = fixture_ui(mut d, jobs, results, social, epoch, media, studio, origin)
         d.pause(epoch, media)
-        d.drain(jobs, social, epoch, media)
+        d.drain(jobs, social, epoch, media, studio)
         media.jobs.close()
         let _ = poll_epoch.fetch_add(1, .AcqRel)
         jobs.close()

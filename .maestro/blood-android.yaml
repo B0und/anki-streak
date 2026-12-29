@@ -68,8 +68,10 @@ env:
 - inputText: "8"
 - assertVisible: "Total cards 30 · New cards 8"
 - takeScreenshot: blood-goal-edit
-# One tap above the live keyboard must submit the edit.
-- tapOn: Save goals
+# The docked action is visible above the live keyboard without a swipe.
+- tapOn:
+    text: Save goals
+    retryTapIfNoChange: false
 # The same summary is visible in the editor. Wait for a Settings-only row
 # before checking the saved values and forcing a fresh process.
 - extendedWaitUntil:

@@ -133,7 +133,7 @@ fn target_bounds(s: Model) -> WidgetBounds {
 
 pub fn preview_check(s: Model) -> Option<WidgetBounds> {
     if s.pixel_check.is_empty() || !(s.page is .Widget) || s.designer.choosing || s.flip ||
-        !s.designer.trial.is_empty() || s.drag_alpha.is_some() { return .None }
+        !s.designer.trial.is_empty() || s.designer.example || s.drag_alpha.is_some() { return .None }
     let b = target_bounds(s)
     if b.pinned() { .Some(b) } else { .None }
 }
@@ -172,7 +172,7 @@ fn typed_size(raw: str) -> Option<WidgetBounds> {
 
 @derive(Copy, Eq)
 pub enum DesignerMsg {
-    Sizes, Preview(u64, u64), Custom, Resize, Try(u64), Apply(bool), Cancel,
+    Sizes, Preview(u64, u64), Custom, Resize, Example, Try(u64), Apply(bool), Cancel,
     Inherit, ClearDefault, Remove(u64), ConfirmRemove, Gallery(u64)
 }
 
@@ -181,6 +181,7 @@ struct Designer {
     preview: Option<WidgetBounds> = .None
     desktop: Option<WidgetBounds> = .None
     choosing: bool = false
+    example: bool = false
     trial: str = ""
     remove: str = ""
     gallery: u64 = 0
@@ -204,10 +205,26 @@ fn gallery_source(s: Model, i: u64) -> str {
 
 const GALLERY_PAGE: u64 = 6
 
+// An unconnected device can inspect a saved design. The status card is
+// still the real publication, and a sample never enters preferences.
+fn offers_example(s: Model) -> bool {
+    if !(s.page is .Widget) || s.platform is .Web || s.designer.choosing || s.activity.is_some()
+        || s.preview_face.is_some() || !s.designer.trial.is_empty() { return false }
+    let b = target_bounds(s)
+    let name = design_source(s.prefs, b)
+    if !name.starts_with("design-") { return false }
+    let .Some(d) = resolve_design(s.prefs, b, name) else { return false }
+    needs_study_data(d, b)
+}
+
 fn designer_action(mut s: Model, action: DesignerMsg) {
     if s.writing.is_some() && (action is .Apply(_) || action is .ConfirmRemove || action is .Inherit || action is .ClearDefault) { return }
     let b = target_bounds(s)
     match action {
+        .Example => if offers_example(s) {
+            s.designer.example = !s.designer.example
+            s.flip = false
+        }
         .Sizes => {
             s.designer.choosing = !s.designer.choosing
             if s.designer.choosing {

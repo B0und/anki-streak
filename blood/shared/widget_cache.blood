@@ -52,7 +52,7 @@ fn visible_scenes(s: Model, placed: Option<WidgetBounds>) -> Vec<WidgetScene> {
     let b = target_bounds(s)
     if s.page is .Widget && !s.designer.choosing {
         let name = preview_source(s, b)
-        let sample = s.activity.is_none() && !s.designer.trial.is_empty()
+        let sample = s.activity.is_none() && (s.designer.example || !s.designer.trial.is_empty())
         if resolve_design(s.prefs, b, name) is .Some(d) {
             scenes.push(scene_for(s, b, d, WidgetDisplay { preview: true, sample }))
         }

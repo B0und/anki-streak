@@ -40,8 +40,10 @@ fn display_frame(mut v: ui.View<Msg>, s: Model, b: WidgetBounds, source: str, in
     }
 }
 
-fn preview_stage(mut v: ui.View<Msg>, s: Model, p: Colors, b: WidgetBounds, source: str, width: f32, height: f32) {
-    let style = surface(mut v, if transparency(s) > 0 { 0x343b42 } else { p.background }, 12.0)
+fn preview_stage(mut v: ui.View<Msg>, s: Model, p: Colors, b: WidgetBounds, source: str, width: f32,
+    height: f32, incoming: Option<i64> = .None) {
+    let alpha = incoming ?? transparency(s)
+    let style = surface(mut v, if alpha > 0 { 0x343b42 } else { p.background }, 12.0)
     v.col("stage", ui.Box { style, h: .Fixed(height), align: .Center, justify: .Center }) { mut v =>
         display_frame(mut v, s, b, source, 0, width, height)
     }
@@ -130,7 +132,14 @@ fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, side: boo
     }
     let height = if side { 198.0f32 } else if v.height() < 710.0 { 138.0f32 } else { 174.0f32 }
     preview_stage(mut v, s, p, b, source, width, height)
-    if trial && s.activity.is_none() {
+    if offers_example(s) {
+        toggle(mut v, p, "sample", tr(s, "Preview with sample numbers", "Пример с условными данными"),
+            s.designer.example, .Designer(.Example))
+        if s.designer.example {
+            label(mut v, "offline", tr(s, "Your placed widget still needs data from Anki.",
+                "Виджету на экране нужны данные из Anki."), p.muted, 14.0)
+        }
+    } else if trial && s.activity.is_none() {
         label(mut v, "example", tr(s, "Preview with sample numbers", "Пример с вымышленными данными"), p.muted, 14.0)
     }
     let layout = tr(s, "Layout", "Макет")
@@ -148,7 +157,7 @@ fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, side: boo
         v.describe(0, layout)
         v.describe_click_label(layout)
         if preview_controls(s).mood || s.flip {
-            let happy = if s.activity is .Some(a) { a.today > 0 } else { trial }
+            let happy = if s.activity is .Some(a) { a.today > 0 } else { trial || s.designer.example }
             let face = if happy != s.flip { Icon.Smile } else { Icon.Frown }
             icon_button(mut v, p, "flip", tr(s, "Flip preview mood", "Сменить настроение"), face, .Flip, true, 48.0)
         }

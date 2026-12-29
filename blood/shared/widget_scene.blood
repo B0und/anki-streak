@@ -174,19 +174,20 @@ priv fn unavailable_scene(s: Model, b: WidgetBounds, opacity: u64) -> WidgetScen
 @derive(Copy)
 struct WidgetDisplay { preview: bool = false, sample: bool = false }
 
+fn needs_study_data(d: streak.core.WidgetDesign, b: WidgetBounds) -> bool {
+    for layer in d.layers {
+        if !streak.core.layer_visible(layer, b.width, b.height) { continue }
+        if !layer.binding.is_empty() || layer.kind == "week" || layer.kind == "quests" { return true }
+    }
+    false
+}
+
 fn scene_for(s: Model, b: WidgetBounds, d: streak.core.WidgetDesign, display: WidgetDisplay,
     figures: Option<WidgetStats> = .None) -> WidgetScene {
     let opacity = (100 - if display.preview { transparency(s) } else { s.prefs.transparency }).to_u64()
     let example = display.sample || s.preview_face.is_some()
     let live = if figures.is_some() { figures } else { widget_stats(s) }
-    if !example && live.is_none() {
-        for layer in d.layers {
-            if !streak.core.layer_visible(layer, b.width, b.height) { continue }
-            if !layer.binding.is_empty() || layer.kind == "week" || layer.kind == "quests" {
-                return unavailable_scene(s, b, opacity)
-            }
-        }
-    }
+    if !example && live.is_none() && needs_study_data(d, b) { return unavailable_scene(s, b, opacity) }
     let a = if example { sample_stats() } else { live ?? sample_stats() }
     let happy = s.preview_face ?? ((a.today > 0) != (display.preview && s.flip))
     let reviews = if example { 20i64 } else { s.prefs.reviewTarget }

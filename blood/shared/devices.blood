@@ -383,6 +383,7 @@ fn device_saved(mut s: Model, ok: bool) {
     let applied = false
     if ok && received_prefs(s) is .Some(next) {
         s.prefs = move next
+        s.storage_error = false
         sync_portraits(mut s)
         s.portrait_page = 0
         s.designer.trial = ""

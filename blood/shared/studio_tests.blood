@@ -479,3 +479,32 @@ test "active layouts cannot leak a stock remix code and expire a previous person
     app_step(mut s, .Studio(.PostX))
     assert s.requests.is_empty()
 }
+
+test "a saved layout can show marked examples without ever publishing sample study data" {
+    for platform in [Platform.Android, .Linux] {
+        let s = create(platform)
+        s.prefs = portable_settings()
+        s.widgets = [WidgetBounds { id: 8, width: 350, height: 212 }]
+        s.pixel_check = "check"
+        sync_portraits(mut s)
+        app_step(mut s, .Go(.Widget))
+        let b = target_bounds(s)
+        let live = publication_scene(s, b)
+        let prefs = std.json.encode(s.prefs)
+        assert offers_example(s) && !s.designer.example && visible_scenes(s, .None) == [live.clone()]
+        app_step(mut s, .Designer(.Example))
+        let sample = visible_scenes(s, .None)
+        assert s.designer.example && sample.len() == 1 && sample[0] != live && sample[0].description.contains("12")
+        assert preview_check(s).is_none() && visible_scenes(s, .Some(b)) == [live.clone()]
+        assert std.json.encode(s.prefs) == prefs && s.requests.is_empty()
+        app_step(mut s, .Go(.Studio))
+        assert !s.designer.example && publication_scene(s, b) == live
+        app_step(mut s, .Back)
+        assert visible_scenes(s, .None) == [live.clone()]
+        app_step(mut s, .Designer(.Example))
+        s.activity = sharing(platform).activity.clone()
+        app_step(mut s, .Dismiss)
+        assert !s.designer.example && !offers_example(s)
+        assert visible_scenes(s, .None) == [publication_scene(s, b)]
+    }
+}

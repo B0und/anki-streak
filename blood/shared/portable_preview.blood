@@ -177,7 +177,8 @@ fn preview_style(mut v: ui.View<Msg>, s: Model, p: Colors, pending: PendingStyle
         else if name == lib.fallback { tr(s, "Default", "По умолчанию") }
         else { tr(s, "Automatic", "Автоматически") }
     label(mut v, "where", "${target_title(s, b)} · $scope · $title", p.muted, 14.0)
-    preview_stage(mut v, s, p, b, name, width, if width >= 480.0 { 220.0 } else { 162.0 })
+    preview_stage(mut v, s, p, b, name, width, if width >= 480.0 { 220.0 } else { 162.0 },
+        .Some(pending.prefs.transparency))
     let copy = if file { Msg.Studio(.Adapt(id)) } else { Msg.Device(.Adapt(id)) }
     if pending.extra is .Some(to) {
         let size = to.label()

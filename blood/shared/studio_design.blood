@@ -124,6 +124,7 @@ fn studio_saved(mut s: Model, ok: bool) {
     let state = std.mem.replace(mut s.studio, Studio {})
     if ok && state.incoming is .Some(pending) {
         apply_style(mut s.prefs, pending.prefs)
+        s.storage_error = false
         s.designer.trial = ""
         s.portrait_page = 0
         s.flip = false

@@ -13,7 +13,7 @@ assert(["chromium", "firefox", "webkit"].includes(engine))
 const playwright = load("playwright")
 const pages = { journey: "index.html", press: "press.html", orbit: "orbit.html", pocket: "pocket.html", desk: "desk.html" }
 const release = "https://github.com/B0und/anki-streak/releases/download/v1.14.4/"
-const downloads = ["Anki-Streak.apk", "anki-streak-blood-linux-x86_64.tar.gz", "anki-streak-blood-linux-arm64.tar.gz"]
+const downloads = ["Anki-Streak.apk", "anki-streak-blood-linux-x86_64-r2.tar.gz", "anki-streak-blood-linux-arm64-r2.tar.gz"]
 const web = join(out, "web")
 const hosted = "https://streak.test/nested/site/"
 const captures = join(out, engine === "chromium" ? "checks" : "checks-" + engine)

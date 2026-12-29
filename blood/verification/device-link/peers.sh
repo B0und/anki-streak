@@ -115,7 +115,7 @@ if [[ -n $captures ]]; then
     cp "$tmp/run-1/linux"/linux-*.png "$captures/"
     if [[ -n $design ]]; then
         cp "$tmp/run-2/linux"/linux-preview-*.png "$tmp/run-2/android"/preview-*.png "$captures/"
-        cp "$tmp/run-2/android/trial.ankistyle" "$captures/"
+        cp "$tmp/run-2/android/"trial.{ankistyle,packet} "$captures/"
     fi
 fi
 echo 'PASS: desktop applied the return transfer after a fresh review.'

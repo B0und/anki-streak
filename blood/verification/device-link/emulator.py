@@ -6,6 +6,7 @@ are ever written here. Both synthetic portraits stay in memory.
 """
 import hashlib
 import json
+import os
 import secrets
 import socket
 import ssl
@@ -58,9 +59,9 @@ def read(peer, count):
     return bytes(data)
 
 
-def receive(peer):
+def receive(peer, limit=1024 * 1024):
     size, = struct.unpack(">I", read(peer, 4))
-    if not 0 < size <= 1024 * 1024:
+    if not 0 < size <= limit:
         raise ValueError("Unexpected frame size")
     return read(peer, size)
 
@@ -74,12 +75,29 @@ def fixture():
                 milestone="firstReview", animate="on", custom=[theme])
 
 
-def exchange(peer, digits):
-    setup = fixture()
+def trial():
+    # A synthetic packet from the isolated Agent + native peer journey.
+    path = os.environ.get("SYNC_PACKET")
+    if not path:
+        return fixture(), portrait(False) + portrait(True)
+    with Path(path).open("rb") as source:
+        raw = source.read(16 * 1024 * 1024 + 1)
+    if not 5 < len(raw) <= 16 * 1024 * 1024 or raw[0] != 0:
+        raise ValueError("Invalid trial.packet size or signature")
+    end = 5 + struct.unpack_from("<I", raw, 1)[0]
+    setup = json.loads(raw[5:end])
+    if (end > 5 + 256 * 1024 or setup.get("version") != 2 or text(setup).encode() != raw[5:end]
+            or setup.get("character") != fixture()["character"]
+            or [item["name"] for item in setup["custom"]] != ["Orbit", "Orbit 1"]
+            or [entry["design"]["name"] for entry in setup["library"]["saved"]] != ["Night sky"] * 2):
+        raise ValueError("Use trial.packet from the isolated native peer journey")
+    return setup, raw[end:]
 
+
+def exchange(peer, digits, setup, assets):
     def packet():
         manifest = text(setup).encode()
-        return b"\0" + struct.pack("<I", len(manifest)) + manifest + portrait(False) + portrait(True)
+        return b"\0" + struct.pack("<I", len(manifest)) + manifest + assets
 
     send(peer, digits.encode())
     if receive(peer) != control("confirm"):
@@ -91,23 +109,26 @@ def exchange(peer, digits):
     send(peer, packet())
     if receive(peer) != control("applied", 1):
         raise ValueError("Expected durable phone save")
-    # Maestro selects a built-in on Android. The unselected custom theme
-    # and both original files must still come back byte for byte.
-    setup["character"] = "miku"
+    # The v1 flow changes the selected character on Android. The v2 flow
+    # returns the whole design, including the exact layout and all assets.
+    if setup["version"] == 1:
+        setup["character"] = "miku"
     frame = receive(peer)
     transfer = json.loads(frame)["transfer"]
     if not isinstance(transfer, int) or transfer <= 0 or frame != control("offer", transfer, text(setup)):
         raise ValueError("Unexpected settings or private fields in the phone's offer")
     send(peer, control("accept", transfer))
-    if receive(peer) != packet():
-        raise ValueError("Expected changed settings and both unchanged images")
+    expected = packet()
+    if receive(peer, len(expected)) != expected:
+        raise ValueError("Expected the approved settings and all original media")
     send(peer, control("applied", transfer))
     if peer.recv(1):
         raise ValueError("Unexpected traffic after disconnect")
-    print("OK: approved, saved, changed on Android, both images returned, disconnected.")
+    print(f"OK: v{setup['version']} approved, saved, all {len(assets)} media bytes returned, disconnected.")
 
 
 def main(root):
+    setup, assets = trial()
     pem, key = root / "leaf.pem", root / "key.pem"
     subprocess.run(["openssl", "req", "-new", "-x509", "-nodes", "-days", "1",
                     "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
@@ -132,7 +153,7 @@ def main(root):
     with client:
         client.settimeout(90)
         with context.wrap_socket(client, server_side=True) as peer:
-            exchange(peer, digits)
+            exchange(peer, digits, setup, assets)
 
 
 if __name__ == "__main__":

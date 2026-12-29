@@ -122,6 +122,7 @@ pub fn trial_review(mut s: Model, data: [u8], root: str, art: str) -> str needs 
     supply_bytes(mut s, source, data)
     if !(s.device.phase is .Preview) || !s.prefs.library.saved.is_empty() { return "" }
     let .Some(pending) = s.device.incoming else { return "" }
+    if !(try std.sys.Fs.write("$root/trial.packet", data.to_vec())).is_ok() { return "" }
     let digest = pending.digest.clone()
     let exact = pending.prefs.library.sizes[0]
     s.widgets = [

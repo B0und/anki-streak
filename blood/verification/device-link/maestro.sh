@@ -19,6 +19,8 @@ for ((i = 0; i < 200; i++)); do
     sleep 0.05
 done
 mapfile -t pair < "$tmp/pair"
-maestro "$@" test -e PAIR_URL="${pair[0]}" -e PAIR_CODE="${pair[1]}" .maestro/blood-device-sync.yaml
+flow=blood-device-sync
+if [[ -n ${SYNC_PACKET:-} ]]; then flow=blood-portable; fi
+maestro "$@" test -e PAIR_URL="${pair[0]}" -e PAIR_CODE="${pair[1]}" ".maestro/$flow.yaml"
 wait "$pid"
 pid=

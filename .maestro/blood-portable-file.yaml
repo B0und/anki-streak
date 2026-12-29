@@ -1,0 +1,69 @@
+appId: com.ankistreak.blood
+env:
+  TRIAL: "${typeof MAESTRO_STYLE === 'undefined' ? 'trial[.]ankistyle' : MAESTRO_STYLE}"
+---
+# Use a disposable English debug fixture with trial.ankistyle in Downloads.
+# Cancel the first preview, approve the second and reload the saved layout.
+- launchApp:
+    clearState: true
+    permissions:
+      com.ichi2.anki.permission.READ_WRITE_DATABASE: allow
+- extendedWaitUntil:
+    visible: Cards today
+    timeout: 30000
+- tapOn: Widget
+- scrollUntilVisible:
+    element: Share widget
+    direction: DOWN
+- tapOn: Share widget
+- tapOn: Design exchange
+- repeat:
+    times: 2
+    commands:
+      - scrollUntilVisible:
+          element: Open .ankistyle
+          direction: DOWN
+      - tapOn: Open .ankistyle
+      - runFlow:
+          when:
+            notVisible: "${TRIAL}"
+          commands:
+            - tapOn: Show roots
+            - tapOn: Downloads
+      - tapOn: "${TRIAL}"
+      - extendedWaitUntil:
+          visible: "Next size.*"
+          timeout: 30000
+      - assertVisible: "Layout [12] · .*"
+      - assertNotVisible: "Some artwork or fonts are missing.*"
+      - tapOn: "Next size.*"
+      - assertVisible: "Layout [12] · .*"
+      - takeScreenshot: blood-portable-file-preview
+      - scrollUntilVisible:
+          element: Apply design
+          direction: DOWN
+      - runFlow:
+          when:
+            true: ${!output.cancelled}
+          commands:
+            - scrollUntilVisible:
+                element: Cancel
+                direction: DOWN
+            - tapOn: Cancel
+            - evalScript: ${output.cancelled = true}
+            - assertNotVisible: Apply design
+- tapOn: Apply design
+- extendedWaitUntil:
+    visible: Design applied
+    timeout: 30000
+- takeScreenshot: blood-portable-file-saved
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: Cards today
+    timeout: 30000
+- tapOn: Widget
+- assertVisible: "Layout [12]"
+- assertNotVisible: "Some artwork or fonts are missing.*"
+- assertNotVisible: Flip preview mood
+- takeScreenshot: blood-portable-file-restarted

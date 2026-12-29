@@ -11,23 +11,16 @@ env:
     visible: Cards today
     timeout: 30000
 - tapOn: Widget
-- tapOn: Compact
-- tapOn: Layout
-- scrollUntilVisible:
-    element: Daily Progress
-    direction: UP
-- tapOn: Daily Progress
-- tapOn: Back
 - scrollUntilVisible:
     element: Share widget
     direction: DOWN
 - tapOn: Share widget
 - assertVisible: Sample stats
-- assertVisible: "37"
+- assertVisible: ".*37.*"
 - takeScreenshot: blood-share-sample
 - tapOn: Use my widget stats
 - assertVisible: Your stats
-- assertVisible: "${TODAY}"
+- assertVisible: ".*${TODAY}.*"
 - takeScreenshot: blood-share-personal
 - tapOn: Copy image
 - extendedWaitUntil:
@@ -90,5 +83,5 @@ env:
 - assertVisible: Preview with sample stats
 - tapOn: Back
 - scrollUntilVisible:
-    element: Home widget preview
+    element: Layout
     direction: UP

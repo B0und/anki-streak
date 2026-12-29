@@ -1,0 +1,53 @@
+appId: com.ankistreak.blood
+---
+# Run via blood/verification/device-link/maestro.sh on a disposable English
+# emulator. This clears only the debug application's own data.
+- launchApp:
+    clearState: true
+    permissions:
+      com.ichi2.anki.permission.READ_WRITE_DATABASE: allow
+- extendedWaitUntil:
+    visible: Settings
+    timeout: 30000
+- tapOn: Settings
+- scrollUntilVisible:
+    element: Device sync
+    direction: DOWN
+- tapOn: Device sync
+- assertVisible: Scan QR code
+- assertVisible: Paste pairing link
+- takeScreenshot: blood-sync-start
+- openLink: "${PAIR_URL}"
+# Other installed variants can handle the same scheme. If Android already
+# shows “Open with Anki Streak · Blood”, only the second choice is needed.
+- runFlow:
+    when:
+      visible: "^Anki Streak · Blood$"
+    commands:
+      - tapOn: "^Anki Streak · Blood$"
+- runFlow:
+    when:
+      visible: "(?i)^Just once$"
+    commands:
+      - tapOn: "(?i)^Just once$"
+- extendedWaitUntil:
+    visible: "Connect to this computer[?]"
+    timeout: 15000
+- takeScreenshot: blood-sync-connect
+- tapOn: Connect
+- runFlow:
+    when:
+      visible:
+        id: ".*:id/permission_allow_button"
+    commands:
+      - tapOn:
+          id: ".*:id/permission_allow_button"
+- extendedWaitUntil:
+    visible: "${PAIR_CODE}"
+    timeout: 15000
+- assertNotVisible: Orbit
+- takeScreenshot: blood-sync-code
+- tapOn: Codes match
+- extendedWaitUntil:
+    visible: From your computer
+    timeout: 15000

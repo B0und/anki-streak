@@ -35,6 +35,30 @@ exec 9>deploy.lock
 flock -n 9
 old=$(docker inspect -f '{{.Config.Image}}' "$name")
 [[ $old == "$name:"* && $expected == "${old#*:}"* && -s backend.env ]]
+ready() {
+  docker exec "$1" bun -e '
+    const api = await fetch("http://127.0.0.1:3000/.well-known/oauth-authorization-server")
+    const transfer = await fetch("http://127.0.0.1:3001/v1/transfer/health")
+    if (!api.ok || (await api.json()).issuer !== process.env.LEADERBOARD_URL || transfer.status !== 404) process.exit(1)
+  '
+}
+
+# Check the final image as its runtime user before stopping the live service.
+# Only loopback is available and the test database disappears with /tmp.
+probe=$(docker run -d --network none --read-only --tmpfs /tmp --env-file backend.env \
+  -e LEADERBOARD_DB=/tmp/preflight.db "$name:$revision")
+trap 'docker rm -f "$probe" >/dev/null' EXIT
+for attempt in {1..20}; do
+  if ready "$probe" 2>/dev/null; then break; fi
+  if [[ $(docker inspect -f '{{.State.Running}}' "$probe") != true || $attempt == 20 ]]; then
+    echo "The image failed its private startup test. The live service is unchanged." >&2
+    exit 1
+  fi
+  sleep 1
+done
+docker rm -f "$probe" >/dev/null
+trap - EXIT
+
 backup=$(mktemp -d "$HOME/anki-backup-XXXXXXXX")
 previous="$name-previous-${backup##*-}"
 recover() {
@@ -51,11 +75,7 @@ docker rename "$name" "$previous"
 docker run -d --name "$name" --restart unless-stopped --network radicale_radicale-net \
   --read-only --tmpfs /tmp --env-file backend.env -v "$name-data:/data" "$name:$revision"
 for attempt in {1..20}; do
-  if docker exec "$name" bun -e '
-    const api = await fetch("http://127.0.0.1:3000/.well-known/oauth-authorization-server")
-    const transfer = await fetch("http://127.0.0.1:3001/v1/transfer/health")
-    if (!api.ok || (await api.json()).issuer !== process.env.LEADERBOARD_URL || transfer.status !== 404) process.exit(1)
-  ' && curl -fsS --max-time 5 https://192.145.45.73/.well-known/oauth-authorization-server >/dev/null; then
+  if ready "$name" && curl -fsS --max-time 5 https://192.145.45.73/.well-known/oauth-authorization-server >/dev/null; then
     trap - EXIT
     docker rm "$previous"
     exit 0

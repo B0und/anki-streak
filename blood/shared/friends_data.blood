@@ -122,6 +122,7 @@ struct Friends {
     study_sent: i64 = -1
     study_sending: i64 = -1
     study_failed: bool = false
+    study_unavailable: bool = false
     received_at: i64 = -1
     offline: bool = false
     checked_at: i64 = -1

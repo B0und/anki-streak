@@ -1,7 +1,10 @@
 namespace streak
 
+@derive(Copy, Eq)
+pub enum DemoGroup { Original, Expired, NoScores, Tie, Offline }
+
 pub enum BoardMsg {
-    Demo, Exit, Practice, Restart
+    Demo, Exit, Practice, Restart, Group(DemoGroup)
     View(u64), Period(Period), Metric(Metric)
     WaitingFirst, ChaseLeader, Target(u64), Partner(str), Nearby, Details, Rows(u64)
     Nudge(str), Phrase(i64), Send, Cancel, Mute(str, bool)
@@ -20,6 +23,7 @@ struct BoardOptions {
     demo_view: u64 = 0
     practice: i64 = 0
     demo_sent: bool = false
+    group: DemoGroup = .Original
 }
 
 fn board_view(s: Model) -> u64 {
@@ -37,11 +41,13 @@ fn sample_stats(at: i64, today: i64, month: i64, all: i64, mature: i64) -> strea
 // pipeline, and a sample review never reaches the study snapshot or rewards.
 fn sample_board(s: Model) -> Board {
     let now = 1_798_500_000_000i64
-    let done = s.friends.options.practice
+    let group = s.friends.options.group
+    let done = s.friends.options.practice + if group is .Tie { 18i64 } else { 0i64 }
+    let waiting = group is .NoScores && done == 0
     let owner = Profile {
         name: "Kit", sharing: true, shareCounts: true, nudges: true
-        report: .Some(StreakReport { observedAt: now, streak: if done > 0 { 14 } else { 13 } })
-        stats: .Some(sample_stats(now, done, 305 + done, 2480 + done, done / 2))
+        report: if waiting { .None } else { .Some(StreakReport { observedAt: now, streak: if done > 0 { 14 } else { 13 } }) }
+        stats: if waiting { .None } else { .Some(sample_stats(now, done, 305 + done, 2480 + done, done / 2)) }
     }
     let names = if russian(s) { ["Юки", "Мира", "Лев", "Ника", "Илья", "Сэм"] }
         else { ["Yuki", "Mira", "Leo", "Nika", "Ilya", "Sam"] }
@@ -50,15 +56,16 @@ fn sample_board(s: Model) -> Board {
         sample_stats(now - 120_000, 42, 803, 6430, 27)
         sample_stats(now - 420_000, 28, 932, 5238, 24)
         sample_stats(now - 660_000, 18, 409, 8271, 5)
-        sample_stats(now - 60_000, 0, 186, 1284, 0)
+        sample_stats(now - (if group is .Expired { 7_200_000i64 } else { 60_000i64 }),
+            if group is .Tie { 18 } else { 0 }, 186, 1284, 0)
         sample_stats(now - 10_800_000, 23, 460, 6310, 8)
     ]
     let streaks: [i64; 5] = [41, 28, 73, 9, 15]
     for i in 0..5u64 {
         friends.push(Member {
-            id: "sample-$i", name: names[i].clone(), stats: .Some(scores[i])
-            report: .Some(StreakReport { streak: streaks[i], observedAt: scores[i].observedAt })
-            canNudge: i == 3 && !s.friends.options.demo_sent
+            id: "sample-$i", name: names[i].clone(), stats: if group is .NoScores { .None } else { .Some(scores[i]) }
+            report: if group is .NoScores { .None } else { .Some(StreakReport { streak: streaks[i], observedAt: scores[i].observedAt }) }
+            canNudge: i == 3 && group is .Original && !s.friends.options.demo_sent
         })
     }
     friends.push(Member { id: "sample-5", name: names[5].clone(), report: .None })
@@ -142,13 +149,20 @@ fn board_action(mut s: Model, action: BoardMsg) {
             s.friends.saved_options = .Some(std.mem.replace(mut s.friends.options, BoardOptions {}))
         }
         .Exit => if s.friends.sample { exit_sample(mut s) }
-        .Practice => if s.friends.sample {
+        .Group(group) => if s.friends.sample {
+            let view = s.friends.options.demo_view
+            s.friends.options = BoardOptions { group, demo_view: view, target: s.friends.options.target }
+            s.friends.recipient = ""
+            s.friends.response = ""
+        }
+        .Practice => if s.friends.sample && !(s.friends.options.group is .Offline) {
             s.friends.options.practice = std.num.min<i64>(100, s.friends.options.practice + 5)
             s.friends.response = ""
         }
         .Restart => if s.friends.sample {
             s.friends.options.practice = 0
             s.friends.options.demo_sent = false
+            s.friends.options.group = .Original
             s.friends.response = ""
         }
         .View(i) => if i < 5 {

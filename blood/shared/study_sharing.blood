@@ -21,6 +21,7 @@ fn stop_study_sharing(mut s: Model) {
     s.friends.study_sent = -1
     s.friends.study_sending = -1
     s.friends.study_failed = false
+    s.friends.study_unavailable = false
     s.friends.inbox = Inbox { allowed: s.friends.inbox.allowed }
 }
 

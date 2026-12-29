@@ -34,6 +34,13 @@ fn scene_box(mut v: ui.View<Msg>, bg: u32) -> ui.Box {
     ui.Box { style, align: .Center }
 }
 
+// Never interpolate the score itself or carry a position into an unknown
+// state. Blood jumps to the final position under reduced motion.
+fn board_progress(mut v: ui.View<Msg>, s: Model, ratio: f32) -> f32 {
+    if s.prefs.animate != "on" { return ratio }
+    std.num.clamp<f32>(v.spring("position", ratio, motion.SETTLE), 0.0, 1.0)
+}
+
 fn scene_caption(mut v: ui.View<Msg>, s: Model, p: Colors, title: str, hint: str, width: f32) {
     v.col("caption", ui.Box { gap: 6.0, pad: ui.Insets { left: 18.0, right: 18.0, top: 10.0, bottom: 18.0 } }) { mut v =>
         let size = std.num.max<f32>(21.0, fit(mut v, title, width - 38.0, if width > 380.0 { 30.0 } else { 27.0 }, true))

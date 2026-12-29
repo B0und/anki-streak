@@ -9,6 +9,7 @@ fn render_leaderboard() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Stdio,
         else if has_flag("--compact") { (WIDTH, HEIGHT) }
         else { (1068.0f32, 880.0f32) }
     let surface = Surface { scene: ui.Scene.open_in<streak.Msg>(1, 512, width, height) }
+    surface.scene.prefer(.Instant)
     let app = streak.create(.Linux)
     app.prefs.appearance = if has_flag("--dark") { "dark" } else { "light" }
     app.prefs.language = if has_flag("--ru") { "ru" } else { "en" }
@@ -31,6 +32,10 @@ fn render_leaderboard() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Stdio,
     for i in 0..modes.len() {
         if has_flag(modes[i]) { ui.dispatch(mut surface.scene, mut app, .Board(.View(i))) }
     }
+    if has_flag("--expired") { ui.dispatch(mut surface.scene, mut app, .Board(.Group(.Expired))) }
+    if has_flag("--no-scores") { ui.dispatch(mut surface.scene, mut app, .Board(.Group(.NoScores))) }
+    if has_flag("--tie") { ui.dispatch(mut surface.scene, mut app, .Board(.Group(.Tie))) }
+    if has_flag("--offline") { ui.dispatch(mut surface.scene, mut app, .Board(.Group(.Offline))) }
     if has_flag("--month") { ui.dispatch(mut surface.scene, mut app, .Board(.Period(.Month))) }
     if has_flag("--all-time") { ui.dispatch(mut surface.scene, mut app, .Board(.Period(.All))) }
     if has_flag("--mature") { ui.dispatch(mut surface.scene, mut app, .Board(.Metric(.Mature))) }

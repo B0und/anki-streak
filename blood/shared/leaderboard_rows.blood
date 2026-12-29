@@ -38,13 +38,19 @@ fn display_order(s: Model, table: Standings) -> Vec<u64> {
     move order
 }
 
+fn roster_group(table: Standings, row: Ranking) -> u64 {
+    if table.metric is .Streak && !table.offline && table.reviewed + table.waiting == 0 {
+        return if row.score.is_some() { 3 } else { 4 }
+    }
+    check_group(row)
+}
+
 fn check_title(s: Model, table: Standings, group: u64) -> str {
     let count = table.rows.len() - table.waiting - table.reviewed
     if group == 0 { return tr(s, "Reviewed today · ${table.reviewed}", "Уже занимались · ${table.reviewed}") }
     if group == 1 { return tr(s, "Still to go · ${table.waiting}", "Ещё не начали · ${table.waiting}") }
-    if table.metric is .Streak && table.known < table.rows.len() && table.reviewed + table.waiting == 0 {
-        return tr(s, "Waiting for streaks", "Ждём сведения о сериях")
-    }
+    if group == 3 { return tr(s, "Current streaks", "Текущие серии") }
+    if group == 4 { return tr(s, "Waiting for streaks", "Ждём сведения о сериях") }
     tr(s, "No check-in · $count", "Нет данных за день · $count")
 }
 
@@ -103,32 +109,32 @@ fn roster_row(mut v: ui.View<Msg>, s: Model, p: Colors, table: Standings, i: u64
     let ink = if mine { p.accent } else { p.text }
     let rank_w = if table.rows.len() > 99 { 34.0f32 } else { 22.0f32 }
     let racing = mode == 1 && r.score.is_some()
-    let face_w = if racing { 0.0f32 } else if width >= 374.0 { 44.0f32 } else { 36.0f32 }
     let tight = width < 330.0
     let can_nudge = r.nudge && s.friends.id == 0
+    let avatar = !racing && !(tight && can_nudge && partner)
+    let face_w = if !avatar { 0.0f32 } else if width >= 374.0 { 44.0f32 } else { 36.0f32 }
     let wide_bell = width >= 468.0 && mode != 2 && score_w < 116.0
     let score = score_text(s, table, r, width)
     let inset = if tight { 6.0f32 } else { 10.0f32 }
     let gap = if tight { 5.0f32 } else { 8.0f32 }
-    let actions = if can_nudge { (if wide_bell { 124.0f32 } else { 48.0f32 }) + gap }
-        else if partner { 20.0 + gap } else { 0.0f32 }
+    let bell_w = if can_nudge { (if wide_bell { 124.0f32 } else { 48.0f32 }) + gap } else { 0.0f32 }
+    let actions = bell_w + if partner { 20.0 + gap } else { 0.0f32 }
     let split = mode == 2 && table.total > 0 && r.score.is_some() && width >= 384.0
     let share_w = if split { 44.0 + gap } else { 0.0f32 }
     let name_w = width - 2.0 * inset - 3.0 * gap - rank_w - face_w - score_w - actions - share_w
     let name = short_name(mut v, r.name, name_w)
-    let subtitle = if mode == 0 && r.stats is .Some(a) { last_seen(s, a.observedAt, table.now) }
-        else { ranking_summary(s, table, r) }
+    let subtitle = ranking_summary(mut v, s, table, r, name_w)
     v.col_ix(i, ui.Box { style: tint, pad: ui.Insets.xy(inset, 7.0), gap: 5.0 }) { mut v =>
         v.row("row", ui.Box { min_h: 48.0, align: .Center, gap }) { mut v =>
             v.row("member", ui.Box { min_h: 48.0, align: .Center, gap }) { mut v =>
                 rank_number(mut v, p, r, rank_w)
-                if !racing { face(mut v, "face", r, face_w) }
+                if avatar { face(mut v, "face", r, face_w) }
                 v.col("identity", ui.Box { gap: 2.0 }) { mut v =>
                     label(mut v, "name", name, ink, 16.0, true)
                     if name != r.name { v.describe_label(r.name) }
                     label(mut v, "time", subtitle, p.muted, 13.0)
                 }
-                if partner && !can_nudge { icon(mut v, "partner", if selected { .Check } else { .Next }, p.accent, 20.0) }
+                if partner { icon(mut v, "partner", if selected { .Check } else { .Next }, p.accent, 20.0) }
             }
             if partner {
                 let title = tr(s, "Study with ${r.name}", "В пару · ${r.name}")
@@ -164,12 +170,12 @@ fn roster(mut v: ui.View<Msg>, s: Model, p: Colors, table: Standings, width: f32
                 label(mut v, "private", tr(s, "Only you see this pairing.", "Ваш выбор виден только вам."), p.muted, 14.0)
             }
         }
-        let group = 3u64
+        let group = 5u64
         for n in from..end {
             let i = order[n]
             let row = table.rows[i]
-            if mode == 0 && group != check_group(row) {
-                group = check_group(row)
+            if mode == 0 && group != roster_group(table, row) {
+                group = roster_group(table, row)
                 roster_heading(mut v, s, p, table, group, n == from)
             }
             roster_row(mut v, s, p, table, i, width - 14.0, score_w)

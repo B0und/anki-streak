@@ -29,6 +29,7 @@ struct Read {
     queries: Vec<Search> = []
     observed: Option<streak.core.Observed> = .None
     study: Option<streak.core.StudyStats> = .None
+    study_unavailable: bool = false
     days: Vec<i64> = []
 }
 
@@ -239,7 +240,9 @@ fn next_history(mut s: Model) {
 
 fn install_snapshot(mut s: Model, snapshot: streak.core.Snapshot, reward: Option<streak.core.RewardDecision>) {
     // Recheck consent after all asynchronous profile, revision and clock checks.
-    s.friends.study = if s.access == "ready" && study_enabled(s, s.read.profile) { s.read.study } else { .None }
+    let counts = s.access == "ready" && study_enabled(s, s.read.profile)
+    s.friends.study = if counts { s.read.study } else { .None }
+    s.friends.study_unavailable = counts && s.read.study_unavailable
     s.activity = .Some(snapshot.clone())
     s.fallback = .Some(snapshot.streak)
     s.prefs.snapshot = streak.core.encode_snapshot(snapshot)
@@ -357,6 +360,7 @@ fn study_reply(mut s: Model, body: str, error: str) -> Result<(), str> {
             // the collection itself still invalidates the entire read.
             if error == "permission" || error == "missing" || error == "profile" { return .Err(error.clone()) }
             if error.is_empty() { s.read.study = study_counts(s, body) }
+            s.read.study_unavailable = s.read.study.is_none()
             return finish_counts(mut s)
         }
         .History => {

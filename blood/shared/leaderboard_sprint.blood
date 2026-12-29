@@ -104,9 +104,10 @@ fn sprint_scene(mut v: ui.View<Msg>, s: Model, p: Colors, table: Standings, widt
     }
     let bg = scene_box(mut v, 0x231e50)
     v.col("sprint", bg) { mut v =>
+        let distance = if progress { board_progress(mut v, s, ratio) } else { 0.0f32 }
         v.canvas_static("race", ui.Size { w: width, h: 152.0 * scene.k }) { mut c =>
             c.set_clip(ui.Rect.new(0.0, 0.0, width, 152.0 * scene.k))
-            speedway(mut c, scene, ratio, mark, progress, rival)
+            speedway(mut c, scene, distance, mark, progress, rival)
         }
         v.decorative()
         scene_caption(mut v, s, palette, title, hint, width)

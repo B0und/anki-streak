@@ -2,8 +2,22 @@ namespace streak
 
 fn podium_score(r: Ranking) -> bool { r.rank <= 3 && r.score is .Some(n) && n > 0 }
 
+// A tie can cross the end of the three illustrated slots. Keep the full
+// number of winners visible even for groups larger than the first page.
+fn shared_podium(s: Model, table: Standings) -> Option<str> {
+    if table.known <= 3 || !podium_score(table.rows[3]) { return .None }
+    let place = table.rows[3].rank
+    let count = 0u64
+    for r in table.rows { if r.rank == place { count += 1 } }
+    .Some(tr(s, "$count people share place $place", "Место $place делят · $count"))
+}
+
 fn league_caption(s: Model, table: Standings) -> (str, str) {
     if table.offline { return (group_title(s, table), group_invite(s, table)) }
+    if table.known == 0 {
+        return (tr(s, "Waiting for scores", "Ждём результаты"),
+            tr(s, "No current shared scores yet.", "Пока нет свежих результатов."))
+    }
     if table.total == 0 {
         return (tr(s, "The podium is open", "Пьедестал свободен"),
             tr(s, "First points take the lead.", "Первый результат займёт верхнюю ступень."))
@@ -105,6 +119,9 @@ fn league_scene(mut v: ui.View<Msg>, s: Model, p: Colors, table: Standings, widt
             v.row("top", ui.Box { align: .End, h: .Fill, gap: 5.0, pad: ui.Insets.xy(16.0, 5.0) }) { mut v =>
                 for j in [1u64, 0u64, 2u64] { step(mut v, table, j, (width - 42.0) / 3.0) }
             }
+        }
+        if shared_podium(s, table) is .Some(shared) {
+            label(mut v, "shared", shared, palette.muted, 15.0, true, .Center)
         }
         scene_caption(mut v, s, palette, title, hint, width)
     }

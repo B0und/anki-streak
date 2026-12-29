@@ -1,5 +1,10 @@
 namespace streak
 
+const BOARD_COLUMNS: f32 = 670.0
+const BOARD_GAP: f32 = 18.0
+
+fn challenge_width(width: f32) -> f32 { width * 0.43 }
+
 fn leaderboard_welcome(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     let w = std.num.min<f32>(width, 504.0)
     let scene = Landscape { k: w / 360.0 }
@@ -42,9 +47,21 @@ fn leaderboard_welcome(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
 
 fn ranking_details(mut v: ui.View<Msg>, s: Model, p: Colors) {
     let details = s.friends.options.details
-    let title = if details { tr(s, "Hide scoring rules", "Скрыть правила") } else { tr(s, "How scores work", "Как считаются баллы") }
+    let title = if details { tr(s, "Hide details", "Скрыть подробности") }
+        else if s.friends.sample { tr(s, "Scoring and demo options", "Правила и примеры") }
+        else { tr(s, "How scores work", "Как считаются баллы") }
     button(mut v, p, "rules", title, .Board(.Details))
     if !details { return }
+    if s.friends.sample {
+        heading(mut v, "cases", tr(s, "Try another situation", "Другие примеры"), p, 17.0)
+        label(mut v, "reset", tr(s, "Start again with today’s card counts in the same view.",
+            "Начните заново с числа карт за сегодня в этом же режиме."), p.muted, 14.0)
+        button(mut v, p, "expired", tr(s, "Nika’s update expires", "Данные Ники устарели"), .Board(.Group(.Expired)))
+        button(mut v, p, "unknown", tr(s, "Nobody has shared scores", "Никто не поделился результатом"), .Board(.Group(.NoScores)))
+        button(mut v, p, "tie", tr(s, "Three people tie for third", "Трое делят третье место"), .Board(.Group(.Tie)))
+        button(mut v, p, "offline", tr(s, "Lose connection", "Пропадает связь"), .Board(.Group(.Offline)))
+        button(mut v, p, "original", tr(s, "Original group", "Исходная группа"), .Board(.Group(.Original)))
+    }
     label(mut v, "how", tr(s, "Each card counts once per period across all decks in the shared profile. Deleted cards don’t count. Mature cards have a current interval of at least 21 days.",
         "За выбранный период каждая карта из всех колод профиля учитывается один раз. Удалённые карты не считаются. У зрелых карт текущий интервал от 21 дня."), p.text)
     label(mut v, "when", tr(s, "A day starts at 4 am for each person. Counts expire at the end of their day or after two hours. Streaks are current runs, shown for up to 48 hours.",
@@ -77,14 +94,16 @@ fn ranking_intro(mut v: ui.View<Msg>, s: Model, p: Colors, board: Board, table: 
         } else if board.me is .None || (board.me is .Some(me) && !me.shareCounts) {
             label(mut v, "sharing", tr(s, "To share your card counts or receive nudges, open Friends and edit your profile.",
                 "Чтобы делиться числом карт или получать напоминания, откройте свой профиль в «Друзьях»."), p.muted, 14.0)
+        } else if s.friends.study_unavailable {
+            label(mut v, "unavailable", tr(s, "Couldn’t read all the card counts from Anki. Refresh to try again.",
+                "Не удалось получить все данные из Anki. Обновите рейтинг, чтобы повторить попытку."), p.muted)
         } else if s.friends.study_failed {
             label(mut v, "sync", tr(s, "Your new counts haven’t synced yet.", "Новые данные пока не отправлены."), p.muted)
         }
     }
 }
 
-fn ranking_content(mut v: ui.View<Msg>, s: Model, p: Colors, board: Board, table: Standings, width: f32) {
-    if board.edition >= 2 { filters(mut v, s, p, table, width) }
+fn ranking_content(mut v: ui.View<Msg>, s: Model, p: Colors) {
     ranking_details(mut v, s, p)
     if !s.friends.sample && s.friends.id == 0 { demo_button(mut v, s, p) }
 }
@@ -104,22 +123,21 @@ fn ranking_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     }
     if table.rows.is_empty() { return leaderboard_welcome(mut v, s, p, width) }
     mode_tabs(mut v, s, p, width)
-    if width >= 670.0 {
-        let left = width * 0.43
-        v.row("board", ui.Box { gap: 18.0 }) { mut v =>
+    if board.edition >= 2 { filters(mut v, s, p, table, width) }
+    if width >= BOARD_COLUMNS {
+        let left = challenge_width(width)
+        v.row("board", ui.Box { gap: BOARD_GAP }) { mut v =>
             v.col("challenge", ui.Box { w: .Fixed(left), gap: 12.0 }) { mut v =>
                 ranking_intro(mut v, s, p, board, table, left)
-                ranking_content(mut v, s, p, board, table, left)
+                ranking_content(mut v, s, p)
             }
             v.col("standings", ui.Box { gap: 12.0 }) { mut v =>
-                roster(mut v, s, p, table, width - left - 18.0)
+                roster(mut v, s, p, table, width - left - BOARD_GAP)
             }
         }
     } else {
         ranking_intro(mut v, s, p, board, table, width)
-        if board.edition >= 2 { filters(mut v, s, p, table, width) }
         roster(mut v, s, p, table, width)
-        ranking_details(mut v, s, p)
-        if !s.friends.sample && s.friends.id == 0 { demo_button(mut v, s, p) }
+        ranking_content(mut v, s, p)
     }
 }

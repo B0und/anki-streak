@@ -58,6 +58,39 @@ test "the five boards compare the same people while practice changes check-ins a
     assert s.requests.is_empty()
 }
 
+test "a zero expiring cannot make the team reach a lower summit" {
+    let s = demo()
+    let b = sample_board(s)
+    let first = standings(s, b)
+    b.friends[3].stats = .Some(sample_stats(b.asOf - 7_200_000, 0, 186, 1284, 0))
+    let last = standings(s, b)
+    assert first.known == 5 && last.known == 4 && first.total == 88 && last.total == first.total
+    for level in 0..3u64 { assert summit_target(last, level) == summit_target(first, level) }
+    let target = summit_target(last, 1)
+    assert target == 100 && summit_caption(s, last, target).1 == "12 more to reach the summit."
+    assert share_percent(42, 88) == "48%" && share_percent(28, 88) == "32%" && share_percent(18, 88) == "20%"
+    assert share_percent(1, 1000) == "<1%" && share_percent(999, 1000) == ">99%"
+    assert share_percent(0, 1000) == "0%" && share_percent(1000, 1000) == "100%"
+}
+
+test "the league distinguishes shared podium places, nonparticipation and a real zero" {
+    let s = demo()
+    let b = sample_board(s)
+    assert shared_podium(s, standings(s, b)).is_none()
+    b.friends[3].stats = .Some(sample_stats(b.asOf, 18, 186, 1284, 0))
+    let tie = standings(s, b)
+    assert tie.rows[3].rank == 3 && shared_podium(s, tie) == .Some("2 people share place 3")
+    b.friends.clear()
+    assert league_caption(s, standings(s, b)).0 == "The podium is open"
+    b.me = .None
+    b.friends.push(Member { id: "reader", name: "Reader", report: .None })
+    assert league_caption(s, standings(s, b)).0 == "Waiting for scores"
+    b.friends.push(Member { id: "learner", name: "Learner",
+        report: .Some(StreakReport { observedAt: b.asOf, streak: 12 }) })
+    let streaks = standings(s, b)
+    assert roster_group(streaks, streaks.rows[0]) == 3 && roster_group(streaks, streaks.rows[1]) == 4
+}
+
 test "generated competition ranks and check-in groups match an independent pairwise count" (seed: u64, mut t: std.Tape) {
     let now = 1_798_500_000_000i64
     let size = t.uint_span(1, 18)

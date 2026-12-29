@@ -102,6 +102,36 @@ test "all five layouts expose working actions at phone, rail and desktop widths 
     }
 }
 
+test "demo situations are reachable inside the app and do not touch an account" {
+    let s = demo(.Android)
+    app_step(mut s, .Board(.View(4)))
+    app_step(mut s, .Board(.Details))
+    let groups: Vec<DemoGroup> = []
+    for action in controls(s, 320.0, 760.0) {
+        if action is .Group(group) { groups.push(group) }
+    }
+    assert groups == [DemoGroup.Expired, .NoScores, .Tie, .Offline, .Original]
+    for group in groups {
+        app_step(mut s, .Board(.Group(group)))
+        let board = sample_board(s)
+        let table = standings(s, board)
+        assert board_view(s) == 4 && !s.friends.options.details
+        match group {
+            .Expired => assert table.known == 4 && table.total == 88 && summit_target(table, 1) == 100
+            .NoScores => assert table.known == 0 && !table.offline
+            .Tie => assert shared_podium(s, table) == .Some("3 people share place 3")
+            .Offline => assert table.known == 0 && table.offline
+            .Original => assert table.known == 5 && table.total == 88
+        }
+        if !(group is .Original) {
+            for action in controls(s, 390.0, 844.0) { assert !(action is .Nudge(_)) }
+        }
+    }
+    app_step(mut s, .Board(.Exit))
+    app_step(mut s, .Board(.Group(.Tie)))
+    assert !s.friends.sample && s.friends.options.group is .Original && s.requests.is_empty()
+}
+
 test "signed-out exploration needs no account and an offline board cannot offer a nudge" {
     let s = create(.Android)
     app_step(mut s, .Go(.Leaders))

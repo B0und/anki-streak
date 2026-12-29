@@ -106,8 +106,11 @@ test "malformed and unsupported optional reads leave Home ready and never post z
             let id = s.read.id
             app_step(mut s, .Host("{\"event\":\"reply\",\"id\":$id,\"error\":\"$error\",\"body\":${std.json.encode(body)}}"))
             finish_read(mut s)
-            assert s.friends.study.is_none() && s.friends.study_id == 0
+            assert s.friends.study.is_none() && s.friends.study_id == 0 && s.friends.study_unavailable
             for r in take_requests(mut s) { assert !r.body.contains("/v1/friends/study") }
+            app_step(mut s, .Refresh)
+            finish_read(mut s)
+            assert !s.friends.study_unavailable && s.friends.study.is_some()
         }
     }
 }

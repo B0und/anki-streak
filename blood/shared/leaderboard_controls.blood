@@ -49,6 +49,7 @@ fn segment(mut v: ui.View<Msg>, key: str, text: str, p: Colors, selected: bool, 
     let style = v.style(ui.Style {
         font: typeface(size, true, .Center), color: .Some(rgb(if selected { p.text } else { p.muted }))
         bg: .Some(if selected { rgb(p.surface) } else { ui.Color.clear() }), radius: 10.0
+        border: if selected { .Some(rgb(p.accent)) } else { .None }, border_w: if selected { 1.5 } else { 0.0 }
         hover_bg: .Some(rgb(p.surface, 0.8)), pressed_bg: .Some(rgb(p.hero))
         pad: ui.Insets.xy(2.0, (48.0 - size * 1.3) * 0.5)
     })
@@ -59,13 +60,15 @@ fn segment(mut v: ui.View<Msg>, key: str, text: str, p: Colors, selected: bool, 
 fn filters(mut v: ui.View<Msg>, s: Model, p: Colors, table: Standings, width: f32) {
     let style = surface(mut v, p.subtle, 13.0)
     let group = ui.Box { style, pad: ui.Insets.all(3.0), gap: 2.0 }
-    let size = if width < 318.0 { 13.0f32 } else { 14.0f32 }
+    let columns = width >= BOARD_COLUMNS
+    let size = if width < 318.0 || (columns && challenge_width(width) < 318.0) { 13.0f32 } else { 14.0f32 }
     let wide = width >= 624.0
-    let wrap = if wide { v.open_row("filters", ui.Box { gap: 16.0 }) }
+    let wrap = if wide { v.open_row("filters", ui.Box { gap: BOARD_GAP }) }
         else { v.open_col("filters", ui.Box { gap: 6.0 }) }
     defer v.end(move wrap)
     if !(table.metric is .Streak) {
-        v.row("period", group) { mut v =>
+        let period = ui.Box { w: if columns { .Fixed(challenge_width(width)) } else { .Fill }, ..group }
+        v.row("period", period) { mut v =>
             segment(mut v, "day", tr(s, "Today", "Сегодня"), p, table.period is .Today, .Period(.Today), size)
             segment(mut v, "month", tr(s, "This month", "Месяц"), p, table.period is .Month, .Period(.Month), size)
             segment(mut v, "all", tr(s, "All time", "Всё время"), p, table.period is .All, .Period(.All), size)
@@ -101,13 +104,17 @@ fn last_seen(s: Model, at: i64, now: i64) -> str {
     tr(s, "${age / 60}h ago", "${age / 60} ч назад")
 }
 
-fn ranking_summary(s: Model, table: Standings, row: Ranking) -> str {
+fn ranking_summary(mut v: ui.View<Msg>, s: Model, table: Standings, row: Ranking, width: f32) -> str {
     if table.offline { return tr(s, "Offline", "Нет связи") }
     if row.stats is .Some(a) {
-        let state = if a.today == 0 { tr(s, "Not yet", "Ещё нет") } else { tr(s, "Reviewed", "В деле") }
+        let today = tr(s, "Today ${a.today}", "Сегодня ${a.today}")
         let time = last_seen(s, a.observedAt, table.now)
-        return "$state · $time"
+        let update = tr(s, "Updated $time", "Обновлено $time")
+        if board_view(s) == 0 && table.metric is .Cards && table.period is .Today { return update }
+        let both = "$today · $update"
+        return if v.measure_text(both, typeface(13.0, false)) <= width { both } else { today }
     }
+    if table.metric is .Streak && row.streak.is_some() { return tr(s, "Today unknown", "Сегодня нет данных") }
     if row.expired_counts || row.section is .Stale { return tr(s, "Update needed", "Данные устарели") }
     if row.streak is .Some(n) && !(table.metric is .Streak) { return streak_label(s, n) }
     tr(s, "No check-in", "Нет данных")
@@ -115,6 +122,9 @@ fn ranking_summary(s: Model, table: Standings, row: Ranking) -> str {
 
 fn study_button(mut v: ui.View<Msg>, s: Model, p: Colors) {
     if s.friends.sample {
+        if s.friends.options.group is .Offline {
+            return button(mut v, p, "reconnect", tr(s, "Reconnect demo", "Вернуть связь в демо"), .Board(.Restart), true)
+        }
         if s.friends.options.practice >= 100 {
             return button(mut v, p, "reset", tr(s, "Play again", "Ещё раз"), .Board(.Restart), true)
         }

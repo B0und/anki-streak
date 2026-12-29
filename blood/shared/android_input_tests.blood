@@ -1,0 +1,70 @@
+namespace streak
+
+test "one Android tap above the IME submits exactly once through an intervening frame" {
+    for page in [Page.Goals, .Profile, .Invite] {
+        let s = create(.Android)
+        s.friends.account = true
+        s.friends.social = true
+        s.friends.board = .Some(Board { asOf: 1000, me: .None, friends: [] })
+        let surface = ui.android.Surface.new<Msg>(1024, .Light)
+        let window = ui.FakeShell {}
+        surface.inner.window.prefer(.Instant)
+        android_input(mut surface.inner.window, mut s, ui.engine.HostEvent {
+            kind: ui.engine.EV_RESIZE, a: 411 * 16, b: 914 * 16, mods: 0, t_ns: 1
+        })
+        if page is .Goals { ui.dispatch(mut surface.inner.window, mut s, .Go(.Settings)) }
+        ui.dispatch(mut surface.inner.window, mut s, .Go(page))
+        if page is .Goals { ui.dispatch(mut surface.inner.window, mut s, .Preset(0, 30)) }
+        let _ = surface.inner.window.step(s, mut window, ui.OutlineText {})
+        let field = surface.inner.window.slab.v.fields[if page is .Goals { 1u64 } else { 0u64 }].id
+        surface.inner.window.input(mut s, .Focus { id: field })
+        s.insets = ui.Insets { top: 48.0, bottom: 292.0 }
+        let text = if page is .Goals { "8" } else if page is .Profile { "Bob" } else { "abcdefghijklmnopqrstuv" }
+        ui.dispatch(mut surface.inner.window, mut s, .Text(text.clone()))
+        surface.inner.window.invalidate()
+        let _ = surface.inner.window.step(s, mut window, ui.OutlineText {})
+        assert surface.overlay(field)
+        let label = if page is .Goals { "Save goals" } else if page is .Profile { "Create profile" } else { "Check invite" }
+        let action = spoken_action(surface.inner.window, label)
+        let .Some(box) = surface.inner.window.rect_of(action) else { return std.r#test.fail_msg("No $label above keyboard") }
+        let down = ui.engine.HostEvent {
+            kind: ui.engine.EV_DOWN, mods: 0, t_ns: 10_000_000
+            a: ((box.x + box.w * 0.5) * 16.0).to_i32(), b: ((box.y + box.h * 0.5) * 16.0).to_i32()
+        }
+        let _ = take_requests(mut s)
+        android_input(mut surface.inner.window, mut s, down)
+        let _ = surface.inner.window.step(s, mut window, ui.OutlineText {})
+        android_input(mut surface.inner.window, mut s, ui.engine.HostEvent {
+            kind: ui.engine.EV_UP, a: 12, b: 12, t_ns: 12_000_000, ..down
+        })
+        let _ = surface.inner.window.step(s, mut window, ui.OutlineText {})
+        assert s.page == page && s.requests.is_empty() && surface.overlay(field)
+        down.t_ns = 30_000_000
+        android_input(mut surface.inner.window, mut s, down)
+        let _ = surface.inner.window.step(s, mut window, ui.OutlineText {})
+        assert s.page == page && s.requests.is_empty() && surface.inner.window.pressed() == action
+        // Hiding the native field now would collapse the keyboard and move
+        // the submit row out from under the pointer before release.
+        assert surface.overlay(field)
+        android_input(mut surface.inner.window, mut s, ui.engine.HostEvent {
+            kind: ui.engine.EV_UP, t_ns: 80_000_000, ..down
+        })
+        let _ = surface.inner.window.step(s, mut window, ui.OutlineText {})
+        assert !surface.overlay(field)
+        if page is .Goals {
+            assert s.page is .Settings && s.undo.is_some()
+            ui.dispatch(mut surface.inner.window, mut s, .Submit)
+            let writes = 0u64
+            for req in s.requests {
+                if req.op != "save" { continue }
+                let saved = load_prefs("", req.body)
+                assert saved.reviewTarget == 30 && saved.newTarget == 8
+                writes += 1
+            }
+            assert writes == 1
+        } else {
+            assert s.friends.op == if page is .Profile { .Update } else { .Preview }
+            assert s.requests.len() == 1 && s.requests[0].op == "api"
+        }
+    }
+}

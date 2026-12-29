@@ -155,7 +155,7 @@ priv fn route(mut s: Activity, ev: ui.engine.HostEvent, data: [u8]) {
         }
     } else {
         streak.day_pointer(mut s.surface.inner.window, mut s.model, ev)
-        ui.android.route(mut s.surface.inner.window, mut s.model, ev)
+        streak.android_input(mut s.surface.inner.window, mut s.model, ev)
     }
 }
 

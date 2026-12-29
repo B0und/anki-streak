@@ -7,25 +7,20 @@ appId: com.ankistreak.blood
     permissions:
       com.ichi2.anki.permission.READ_WRITE_DATABASE: allow
 - extendedWaitUntil:
-    visible: "Cards today"
+    visible: "Total cards"
     timeout: 30000
 - tapOn: Settings
 - repeat:
     times: 2
     commands:
       - tapOn: Study goals
-      - tapOn: "30|Reviews 30"
+      - tapOn: "30|Total cards 30"
       - tapOn:
           text: "5"
           index: 0
       - eraseText: 4
       - inputText: "8"
-      - assertVisible: "30 reviews · 8 new"
-      - runFlow:
-          when:
-            notVisible: Save goals
-          commands:
-            - hideKeyboard
+      - assertVisible: "Total cards 30 · New cards 8"
       - tapOn: Save goals
       - tapOn: Celebrations
       - extendedWaitUntil:
@@ -42,5 +37,5 @@ appId: com.ankistreak.blood
           timeout: 6000
       - assertNotVisible: "Study goals"
       - tapOn: Back
-- assertVisible: "20 reviews · 5 new"
+- assertVisible: "Total cards 20 · New cards 5"
 - takeScreenshot: blood-reader-complete

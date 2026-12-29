@@ -68,12 +68,13 @@ env:
 - inputText: "8"
 - assertVisible: "Total cards 30 · New cards 8"
 - takeScreenshot: blood-goal-edit
-- runFlow:
-    when:
-      notVisible: Save goals
-    commands:
-      - hideKeyboard
+# One tap above the live keyboard must submit the edit.
 - tapOn: Save goals
+# The same summary is visible in the editor. Wait for a Settings-only row
+# before checking the saved values and forcing a fresh process.
+- extendedWaitUntil:
+    visible: Celebrations
+    timeout: 6000
 - assertVisible: "Total cards 30 · New cards 8"
 - launchApp
 - tapOn: Progress

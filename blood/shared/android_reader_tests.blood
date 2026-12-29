@@ -45,10 +45,13 @@ test "Android publishes Celebrations on reader resume after a goal save without 
     // There may be no later frame until the user performs another action.
     reader.configure(mut surface, ui.engine.HostEvent { mods: 1, ..enabled })
     let after = reader.write(surface, mut query)
-    assert after > 0 && after <= data.len() && reader.write(surface, mut data) == after
-    assert projected_text(data[0..after], "Streak milestone · 7")
-    assert !projected_text(data[0..after], "Goals saved")
-    assert !projected_text(data[0..after], "Study goals")
+    assert after > 0 && after <= data.len()
+    // The JNI reader allocates exactly the length returned by the size query.
+    let exact = Vec.filled<u8>(after, 0)
+    assert reader.write(surface, mut exact[0..after]) == after
+    assert projected_text(exact.view_of(), "Streak milestone · 7")
+    assert !projected_text(exact.view_of(), "Goals saved")
+    assert !projected_text(exact.view_of(), "Study goals")
     reader.configure(mut surface, ui.engine.HostEvent { a: 0, ..enabled })
     assert reader.write(surface, mut query) == 0 && reader.write(surface, mut data) == 0
 }

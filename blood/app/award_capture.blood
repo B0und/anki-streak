@@ -1,0 +1,139 @@
+/// Separate headless entry point. Stream actual Linux framebuffer pixels to
+/// ffmpeg on a fixed 60 Hz clock. No desktop config, network, or live profile.
+namespace streak.app.capture
+
+priv fn fixture_cards(query: str, gap: bool) -> str {
+    let count = if (try query.strip_prefix("prop:rated=-")) is .Ok(age) {
+        let ago = std.num.parse_u64(age) ?? 0
+        if ago >= 5 && ago <= 34 && !(gap && ago == 18) { 4 + ago * 23 % 45 } else { 0 }
+    } else if query == "prop:rated=0" { 24 }
+    else if query == "introduced:1" { 6 }
+    else if query.starts_with("introduced:") { 75 }
+    else { 2 }
+    let cards: Vec<u64> = []
+    for i in 0..count { cards.push(i + 1) }
+    std.json.encode(cards)
+}
+
+priv fn fixture_reply(body: str, gap: bool) -> str {
+    let doc = std.json.Value.parse(body) ?? .Null
+    let params = doc.get("params") ?? .Null
+    let .List { items } = params.get("actions") ?? .Null else { return "" }
+    let replies: Vec<str> = []
+    for i in 0..items.len() {
+        let a = items[i]
+        let action = (a.get("action") ?? .Null).as_str() ?? ""
+        let query = ((a.get("params") ?? .Null).get("query") ?? .Null).as_str() ?? ""
+        let result = match action {
+            "getActiveProfile" => "\"Demo\""
+            "deckNamesAndIds" => "{\"Study\":7}"
+            "getMediaDirPath" => "\"\""
+            "findCards" => fixture_cards(query, gap)
+            _ => return ""
+        }
+        replies.push("{\"result\":$result,\"error\":null}")
+    }
+    "{\"result\":[${std.text.join(replies, ",")}],\"error\":null}"
+}
+
+priv fn demo_profile(mut scene: ui.Scene<streak.Msg>, mut model: streak.Model, style: u64, language: str, gap: bool) {
+    // On Dec 5 the active streak is one. Nov 1–30 is a historical achievement.
+    let clock = streak.Clock { at: 1_796_472_000_000, zone: "UTC" }
+    let settings = streak.Prefs { profile: "Demo", awardStyle: style, language: language.clone() }
+    if gap { settings.awardBooks = [streak.AwardBook { profile: "Demo", unverified: ["monthStreak"] }] }
+    let event = streak.app.Event { event: "start", clock: clock.clone(), settings: std.json.encode(settings), background: true, social: false }
+    ui.dispatch(mut scene, mut model, .Host(std.json.encode(event)))
+    for _ in 0..12 {
+        let requests = streak.take_requests(mut model)
+        if requests.is_empty() { break }
+        for r in requests {
+            if r.op != "anki" { continue }
+            let reply = streak.app.Event { event: "reply", clock: clock.clone(), id: r.id, body: fixture_reply(r.body, gap) }
+            ui.dispatch(mut scene, mut model, .Host(std.json.encode(reply)))
+        }
+    }
+    ui.dispatch(mut scene, mut model, .Go(.Progress))
+}
+
+priv fn fixture_matches(model: streak.Model, style: u64, gap: bool) -> bool {
+    if model.prefs.awardBooks.is_empty() || model.prefs.awardBooks[0].proofs.is_empty() { return false }
+    let verified = false
+    let book = model.prefs.awardBooks[0]
+    for e in book.proofs {
+        if e.id == "monthStreak" && e.day == book.through - 5 && e.counts.len() == 30 && !e.counts.contains(0) {
+            verified = true
+        }
+    }
+    verified != gap && model.prefs.awardStyle == style
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { ui.WindowHost } {
+        let style = std.num.parse_u64(std.sys.Env.arg(0) ?? "0")?
+        let frames = std.num.parse_u64(std.sys.Env.arg(1) ?? "180")?
+        let width = std.num.parse_u64(std.sys.Env.arg(2) ?? "360")?
+        let height = std.num.parse_u64(std.sys.Env.arg(3) ?? "760")?
+        let language = std.sys.Env.arg(4) ?? "en"
+        let page = std.sys.Env.arg(5) ?? "award"
+        let density = std.num.parse_u64(std.sys.Env.arg(6) ?? "3")?
+        let group = std.num.parse_u64(std.sys.Env.arg(7) ?? "0")?
+        let medal = std.num.parse_u64(std.sys.Env.arg(8) ?? "3")?
+        if style >= 3 || frames == 0 || width < 280 || width > 1600 || height < 300 || height > 1200
+            || density < 2 || density > 3 || group >= 4 || medal >= 32 { return 2 }
+        let w = width.to_f32()
+        let h = height.to_f32()
+        let window = ui.Window.open(w, h, "achievements", .Dark, .Headless {})
+        if !window.is_open() { std.sys.Stdio.eprintln("Headless renderer unavailable"); return 1 }
+        defer window.close()
+        if density != 2 && !window.set_ui_scale(density * 500) { std.sys.Stdio.eprintln("Unsupported backing scale"); return 1 }
+        let size = window.pixel_size()
+        if size.w.to_u64() != width * density || size.h.to_u64() != height * density {
+            std.sys.Stdio.eprintln("Unexpected pixel dimensions ${size.w} x ${size.h}")
+            return 1
+        }
+        let scene = ui.Scene.open<streak.Msg>(512, w, h)
+        let model = streak.create(.Linux)
+        let empty = page == "empty" || page == "preview"
+        if empty {
+            model.prefs.language = language.clone()
+            model.prefs.awardStyle = style
+            ui.dispatch(mut scene, mut model, .Go(if page == "empty" { .Progress } else { .Celebrations }))
+        } else {
+            demo_profile(mut scene, mut model, style, language, page == "legacy")
+            if !fixture_matches(model, style, page == "legacy") {
+                std.sys.Stdio.eprintln("Unexpected award or style in the demonstration data")
+                return 1
+            }
+        }
+        ui.dispatch(mut scene, mut model, .AwardGroup(group))
+        if page == "still" { scene.prefer(.Instant); model.reduced_motion = true }
+        let base = 1_000_000_000u64
+        scene.rebase_clock(base)
+        scene.input(mut model, .Tick { now_ns: base })
+        let kind = scene.step_host(model, mut window)
+        let _ = window.present_offscreen(mut scene, kind, false)
+        if !empty && page != "progress" && page != "legacy" {
+            ui.dispatch(mut scene, mut model, .Medal(medal))
+            if page == "evidence" { ui.dispatch(mut scene, mut model, .EvidencePage(group)) }
+        }
+        let len = size.byte_len()
+        let buf_pixels = std.buf.filled<u8>(len, 0)
+        for i in 0..frames {
+            if page == "switch" {
+                if i == 30 { ui.dispatch(mut scene, mut model, .Replay) }
+                if i == 90 { ui.dispatch(mut scene, mut model, .AwardStyle(1)) }
+                if i == 180 { ui.dispatch(mut scene, mut model, .AwardStyle(2)) }
+            }
+            scene.input(mut model, .Tick { now_ns: base + i * 1_000_000_000 / 60 })
+            let frame = scene.step_host(model, mut window)
+            if !(frame is .Idle) { let _ = window.present_offscreen(mut scene, frame, false) }
+            for record in scene.slab.v.decl.canvases {
+                if record.dropped > 0 { std.sys.Stdio.eprintln("Canvas overflow at frame $i"); return 1 }
+            }
+            let pixels = std.buf.slice_u8_mut(mut buf_pixels, 0, len)
+            if window.read_pixels(mut pixels) != len { std.sys.Stdio.eprintln("No pixels at frame $i"); return 1 }
+            std.sys.Stdio.write_out(pixels)?
+        }
+        0
+    }
+}

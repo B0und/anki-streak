@@ -190,7 +190,7 @@ env:
 - assertVisible: Emilia
 - takeScreenshot: blood-character-picker
 - assertScreenshot:
-    path: baselines/blood-miku.png
+    path: baselines/blood-miku-full.png
     cropOn: Miku
     thresholdPercentage: 99
 - tapOn: Emilia

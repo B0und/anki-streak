@@ -1,0 +1,75 @@
+namespace streak
+
+pub const SHELL_FACE: u8 = ui.FACE_USER + 2u8
+
+@derive(Copy)
+pub enum PanelBorder {
+    Solid(ui.Color)
+    Gradient(ui.Color, ui.Color, f32)
+    Bevel(ui.Color, ui.Color, ui.Color, ui.Color)
+}
+
+// Only the Linux host reads Omarchy's files. Keep the resolved surface separate
+// from preferences so a theme switch never saves a palette or a font path.
+pub struct DesktopTheme {
+    pub active: bool = false
+    pub name: str = "Tokyo Night"
+    pub font: str = "monospace"
+    pub base: f32 = 12.0
+    pub padding: f32 = 14.0
+    pub radius: f32 = 0.0
+    pub width: f32 = 2.0
+    pub panel: ui.Color = ui.Color.from_rgb(0x1a1b26, 1.0)
+    pub ink: ui.Color = ui.Color.from_rgb(0xa9b1d6, 1.0)
+    pub muted: ui.Color = ui.Color.from_rgb(0x929abe, 1.0)
+    pub accent: ui.Color = ui.Color.from_rgb(0x7aa2f7, 1.0)
+    pub learned: ui.Color = ui.Color.from_rgb(0x9ece6a, 1.0)
+    pub border: PanelBorder = .Solid(ui.Color.from_rgb(0x7aa2f7, 1.0))
+    pub stripes: Option<(ui.Color, ui.Color, f32)> = .None
+}
+
+fn desktop_layout(p: Prefs) -> view str from { p } {
+    if p.tall { p.tallLayout } else { p.compactLayout }
+}
+
+pub fn portrait_free(p: Prefs) -> bool {
+    let layout = desktop_layout(p)
+    layout.starts_with("omarchy") || layout == "iris"
+}
+
+pub fn desktop_panel(s: Model) -> bool { s.platform is .Linux && portrait_free(s.prefs) }
+
+pub fn desktop_preview(s: Model) -> bool {
+    s.widget_only || s.page is .Widget || s.page is .Layouts
+}
+
+pub fn needs_eye(s: Model) -> bool {
+    (!s.widget_only && s.page is .Layouts) || (desktop_preview(s) && desktop_layout(s.prefs) == "iris")
+}
+
+pub fn eye_progress(s: Model) -> f32 {
+    if s.activity is .Some(a) {
+        return std.num.clamp<f32>(a.today.to_f32() / s.prefs.reviewTarget.to_f32(), 0.0, 1.0)
+    }
+    if !s.widget_only && s.page is .Layouts { return std.f32.min(1.0, 16.0 / s.prefs.reviewTarget.to_f32()) }
+    0.0
+}
+
+// Both the optical projection and the stats reserve this same aperture.
+@derive(Copy)
+pub struct Aperture {
+    pub x: f32
+    pub y: f32
+    pub radius: f32
+    pub vertical: bool
+}
+
+pub fn aperture(w: f32, h: f32) -> Aperture {
+    let vertical = h >= w * 0.86
+    if vertical {
+        let y = h * 0.5 - std.f32.min(h * 0.23, w * 0.51)
+        return Aperture { x: 0.5 * w, y, radius: std.f32.min(w * 0.43, h * 0.23), vertical }
+    }
+    let x = w * 0.5 - std.f32.min(w * 0.27, h * 1.18)
+    Aperture { x, y: 0.5 * h, radius: std.f32.min(w * 0.20, h * 0.43), vertical }
+}

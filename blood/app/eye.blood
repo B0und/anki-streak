@@ -1,0 +1,113 @@
+namespace streak.app
+
+// The live layer follows its own pointer. Previews and reduced motion render
+// one centered frame. The clock stops between gestures, so even a long-lived
+// pinned eye never keeps a refresh-rate timer running in the background.
+struct Eye {
+    optics: Optics = Optics {}
+    image: ui.ImageId = ui.ImageId.none()
+    wakeup: ui.Wakeup = .Idle
+    cursor: Option<(f32, f32)> = .None
+    moved: bool = false
+    moving: bool = false
+    held: bool = false
+    start: u64 = 0
+    rest: u64 = 0
+    drawn: u64 = 0
+    seconds: f32 = 0.0
+    x: f32 = 0.0
+    y: f32 = 0.0
+}
+
+fn Eye.look(mut eye: Eye, cursor: Option<(f32, f32)>) {
+    eye.cursor = cursor
+    eye.moved = true
+}
+
+@derive(Copy)
+enum EyeMotion { Still, Follow }
+
+fn Eye.advance(mut eye: Eye, now: u64, lens: streak.Aperture, motion: EyeMotion, changed: bool) -> bool {
+    if motion is .Still {
+        let reset = eye.moving
+        eye.moving = false
+        eye.wakeup = .Idle
+        eye.x = 0.0
+        eye.y = 0.0
+        eye.seconds = 0.0
+        return reset || changed
+    }
+    // Keep the lens still while the same pointer is moving the layer.
+    // A resize still needs a new, correctly proportioned texture.
+    if eye.held {
+        eye.wakeup = .Idle
+        eye.moved = true
+        return changed
+    }
+    let fresh = !eye.moving || changed
+    if fresh || eye.moved {
+        eye.rest = now + if fresh { 3_600_000_000u64 } else { 1_800_000_000u64 }
+        if fresh || eye.wakeup is .Idle { eye.start = now }
+        if eye.wakeup is .Idle { eye.wakeup = .Now }
+        eye.moving = true
+        eye.moved = false
+    }
+    if !fresh && (eye.wakeup is .Idle || eye.wakeup.wait_ms(now, 1) != 0) { return false }
+    let dt = std.f32.min(0.08, now.saturating_sub(eye.drawn).to_f32() * 1.0e-9)
+    let t = now.saturating_sub(eye.start).to_f32() * 1.0e-9
+    let x = 0.0f32
+    let y = 0.0f32
+    if eye.cursor is .Some((px, py)) {
+        let dx = px - lens.x
+        let dy = py - lens.y
+        let distance = std.f32.sqrt(dx * dx + dy * dy + 0.55 * lens.radius * lens.radius)
+        x = dx / distance
+        y = dy / distance
+    } else {
+        let scan = std.f32.max(0.0, 1.0 - t / 1.5)
+        x = 0.95 * std.f32.sin(t * 5.2) * scan
+        y = 0.55 * std.f32.sin(t * 8.0) * scan
+    }
+    let ease = 1.0 - std.f32.exp(-18.0 * dt)
+    eye.x += ease * (x - eye.x)
+    eye.y += ease * (y - eye.y)
+    eye.seconds += dt
+    eye.drawn = now
+    eye.wakeup = if now >= eye.rest { .Idle } else { .At { deadline_ns: now + 33_333_333 } }
+    true
+}
+
+fn texture_size(w: f32, h: f32) -> (u64, u64) {
+    // At most a double-density image and about 2 MiB per upload, even for
+    // the largest legal widget. Keep both axes at the same scale.
+    let scale = std.f32.min(2.0, std.f32.min(2048.0 / std.f32.max(w, h), std.f32.sqrt(512000.0 / (w * h))))
+    (std.f32.max(1.0, std.f32.round(w * scale)).to_u64(), std.f32.max(1.0, std.f32.round(h * scale)).to_u64())
+}
+
+fn Surface.bind_eye(mut surface: Surface, mut model: streak.Model, pinned: bool) needs { ui.WindowHost } {
+    if !streak.needs_eye(model) {
+        if !surface.eye.image.is_none() {
+            surface.window.release_image(surface.eye.image)
+            surface.eye = Eye {}
+        }
+        model.eye = ui.ImageId.none()
+        return
+    }
+    let (width, height) = streak.widget_size(model.prefs)
+    let viewport = surface.scene.vp()
+    let w = if pinned { viewport.w } else { width.to_f32() }
+    let h = if pinned { viewport.h } else { height.to_f32() }
+    if w < 1.0 || h < 1.0 { return }
+    let (tw, th) = texture_size(w, h)
+    let progress = streak.eye_progress(model)
+    let changed = surface.eye.image.is_none() || tw != surface.eye.optics.width || th != surface.eye.optics.height
+        || progress != surface.eye.optics.progress
+    let motion: EyeMotion = if pinned && model.prefs.eyeMotion && !model.reduced_motion { .Follow } else { .Still }
+    if surface.eye.advance(ui.WindowHost.now_ns(), streak.aperture(w, h), motion, changed) {
+        let lens = streak.aperture(tw.to_f32(), th.to_f32())
+        surface.eye.optics.render(tw, th, lens.x, lens.y, lens.radius, surface.eye.seconds, surface.eye.x, surface.eye.y, progress)
+        surface.eye.image = surface.window.replace_image(surface.eye.image, surface.eye.optics.pixels.view_of(), tw, th)
+        surface.scene.invalidate()
+    }
+    model.eye = surface.eye.image
+}

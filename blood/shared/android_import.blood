@@ -89,7 +89,7 @@ priv fn linux_kind(path: str) -> std.sys.FileKind needs { std.sys.Fs } {
 pub fn import_linux(legacy: str, root: str, settings: str = "") -> str needs { std.sys.Fs } {
     if !root.starts_with("/") || !(linux_kind(root) is .Dir) { return settings.clone() }
     if !settings.is_empty() && !(try std.json.decode<Prefs>(settings)).is_ok() { return settings.clone() }
-    let prefs = load_prefs(legacy, settings)
+    let prefs = load_prefs(legacy, settings, .Linux)
     let count = prefs.custom.len()
     import_characters(mut prefs, root, ".png", |path: str| -> std.sys.FileKind { linux_kind(path) })
     if prefs.custom.len() == count { return settings.clone() }

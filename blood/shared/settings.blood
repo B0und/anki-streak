@@ -1,6 +1,8 @@
 namespace streak
 
-const LAYOUTS: [str; 5] = ["current", "focus", "first", "dailyQuests", "studyPulse"]
+const LAYOUTS: [str; 9] = ["current", "focus", "first", "dailyQuests", "studyPulse",
+    "omarchyHistory", "omarchyGoals", "omarchyWeek", "iris"]
+const DESKTOP_START: u64 = 5
 const MILESTONES: [str; 5] = ["firstReview", "reviewTarget", "newTarget", "finishDue", "streakTarget"]
 const AWARDS: [str; 4] = ["firstReview", "clearQueue", "weekStreak", "monthStreak"]
 
@@ -29,9 +31,10 @@ fn one_of(value: str, choices: [str], fallback: str) -> str {
     fallback.clone()
 }
 
-fn valid_layout(value: str, tall: bool) -> bool {
+fn valid_layout(value: str, tall: bool, platform: Platform = .Android) -> bool {
     if tall && value == "studyPulse" { return false }
-    one_of(value, LAYOUTS, "") != ""
+    let end = if platform is .Linux { LAYOUTS.len() } else { DESKTOP_START }
+    one_of(value, LAYOUTS[0..end], "") != ""
 }
 
 fn deck_id(id: str) -> bool {
@@ -61,7 +64,7 @@ fn legacy_dimension(pair: std.json.Value, index: u64, min: i64, fallback: i64) -
 
 /// Read partial settings from the previous Linux app and from this workspace's
 /// original flat preferences. Never inherit a request to pin a second widget.
-fn read_prefs(mut p: Prefs, text: str, legacy: bool) {
+fn read_prefs(mut p: Prefs, text: str, legacy: bool, platform: Platform) {
     if text.is_empty() { return }
     let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return }
     if !(v is .Object { .. }) { return }
@@ -77,8 +80,9 @@ fn read_prefs(mut p: Prefs, text: str, legacy: bool) {
     }
     let compact = string(v, "compactLayout", string(v, "layout-compact"))
     let tall = string(v, "tallLayout", string(v, "layout-tall"))
-    if valid_layout(compact, false) { p.compactLayout = compact }
-    if valid_layout(tall, true) { p.tallLayout = tall }
+    if valid_layout(compact, false, platform) { p.compactLayout = compact }
+    if valid_layout(tall, true, platform) { p.tallLayout = tall }
+    if platform is .Linux { p.eyeMotion = flag(v, "eyeMotion", p.eyeMotion) }
     p.transparency = std.num.clamp<i64>(integer(v, "transparency", p.transparency), 0, 100)
     p.reviewTarget = goal_setting(v, "reviewTarget", p.reviewTarget)
     p.newTarget = goal_setting(v, "newTarget", p.newTarget)
@@ -134,10 +138,10 @@ fn read_prefs(mut p: Prefs, text: str, legacy: bool) {
     p.tallHeight = std.num.clamp<i64>(integer(v, "tallHeight", p.tallHeight), 150, MAX_WIDGET_SIDE)
 }
 
-fn load_prefs(legacy: str, settings: str) -> Prefs {
+fn load_prefs(legacy: str, settings: str, platform: Platform = .Android) -> Prefs {
     let p = Prefs {}
-    read_prefs(mut p, legacy, true)
-    read_prefs(mut p, settings, false)
+    read_prefs(mut p, legacy, true, platform)
+    read_prefs(mut p, settings, false, platform)
     move p
 }
 

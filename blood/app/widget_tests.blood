@@ -100,7 +100,7 @@ test "generated drag previews keep their bounds and opposite corner after saving
         let y = if moving { h / 2 } else if t.bool() { 8 } else { h - 8 }
         let down = press(x, y, origin)
         let drag = down.motion(origin, origin, 1, 2, t.int_span(-7680, 7680), t.int_span(-4320, 4320))
-        let p = drag.location(bounds, tall)
+        let p = drag.location(bounds, tall, if t.bool() { .Panel } else { .Portrait })
         t.show("width", p.w)
         t.show("height", p.h)
         if p.x < 20 || p.y < 20 || p.x + p.w > bounds.w - 20 || p.y + p.h > bounds.h - 20 { return false }
@@ -116,4 +116,14 @@ test "generated drag previews keep their bounds and opposite corner after saving
         ui.App.on(mut model, .Place(p.x, p.y, p.w, p.h), mut cmds)
         fit(model.prefs, bounds) == p
     }
+}
+
+test "native panels shrink to the imported bounds without changing portrait minimums" {
+    let p = Placement { x: 100, y: 120, w: 380, h: 225 }
+    let bounds = Placement { w: 1024, h: 720 }
+    let down = press(12, 12, p)
+    let drag = Drag { dx: 900, dy: 900, ..down }
+    assert drag.location(bounds, false, .Panel) == Placement { x: 340, y: 275, w: 140, h: 70 }
+    assert drag.location(bounds, true, .Panel) == Placement { x: 340, y: 195, w: 140, h: 150 }
+    assert drag.location(bounds, false) == Placement { x: 176, y: 213, w: 304, h: 132 }
 }

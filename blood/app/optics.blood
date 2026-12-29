@@ -1,0 +1,322 @@
+namespace streak.app
+
+// The frame and the glass stay put. Only the iris below the glass rotates.
+struct Optics {
+    pixels: Vec<u8> = []
+    plate: Vec<u8> = []
+    iris: Vec<Light> = []
+    width: u64 = 0
+    height: u64 = 0
+    cx: f32 = 0.0
+    cy: f32 = 0.0
+    radius: f32 = 0.0
+    progress: f32 = 0.0
+}
+
+@derive(Copy)
+priv struct Light { r: f32, g: f32, b: f32 }
+
+priv fn light(r: f32, g: f32, b: f32) -> Light { Light { r, g, b } }
+
+priv fn Light.add(c: Light, tint: Light, amount: f32) -> Light {
+    light(c.r + tint.r * amount, c.g + tint.g * amount, c.b + tint.b * amount)
+}
+
+priv fn Light.mix(c: Light, other: Light, a: f32) -> Light {
+    light(c.r + (other.r - c.r) * a, c.g + (other.g - c.g) * a, c.b + (other.b - c.b) * a)
+}
+
+priv fn channel(c: f32) -> u8 { std.num.min(c.to_u32_sat(), 255).to_u8() }
+
+priv fn Light.put(c: Light, mut pixels: Vec<u8>, i: u64) {
+    pixels[i] = channel(c.r)
+    pixels[i + 1] = channel(c.g)
+    pixels[i + 2] = channel(c.b)
+    pixels[i + 3] = 255
+}
+
+priv fn square(x: f32) -> f32 { x * x }
+
+priv fn glow(x: f32) -> f32 { 1.0 / (1.0 + x * x) }
+
+priv fn saturate(x: f32) -> f32 { std.f32.max(0.0, std.f32.min(1.0, x)) }
+
+// Stable speckle. The same seed also selects the glyphs in each column.
+priv fn grain(seed: u32) -> f32 {
+    let a = (seed ^ (seed >> 16)).wrapping_mul(0x7feb352d)
+    let b = (a ^ (a >> 15)).wrapping_mul(0x846ca68b)
+    b.to_f32() * (1.0 / 4294967296.0)
+}
+
+priv fn fiber(turn: f32, frequency: u32) -> f32 {
+    let x = turn * frequency.to_f32()
+    let i = x.to_u32()
+    let t = x - i.to_f32()
+    let a = grain(frequency + (i % frequency))
+    let b = grain(frequency + ((i + 1) % frequency))
+    a + (b - a) * (t * t * (3.0 - 2.0 * t))
+}
+
+// A radial weave with shorter strands curling around the edge of the pupil.
+// The material is sampled once, independently of the size of the widget.
+priv fn iris_color(x: f32, y: f32) -> Light {
+    let r = std.f32.sqrt(x * x + y * y)
+    let dark = light(1.0, 4.0, 9.0)
+    if r >= 0.91 { return dark }
+    let a = 1.0 + std.f32.atan2(y, x) / std.f32.TAU
+    if r < 0.285 {
+        let blade = std.f32.fract(a * 12.0 + r * 2.4)
+        let aperture = glow((r - 0.268) * 112.0) * (0.25 + 0.75 * blade)
+        return dark.add(light(6.0, 49.0, 38.0), aperture)
+    }
+    let lobe = fiber(a, 21)
+    let bend = fiber(a + 0.047 * r, 82) - 0.5
+    let u = a + 0.008 * bend + 0.025 * (r - 0.5) * (lobe - 0.5)
+    let broad = fiber(u, 73)
+    let medium = fiber(u + 0.018 * r, 182)
+    let fine = fiber(u + 0.004 * broad - 0.012 * r, 441)
+    let hair = fiber(u - 0.018 * r + 0.004 * medium, 627)
+    let thread = 0.41 * broad + 0.3 * medium + 0.27 * fine + 0.17 * hair
+    let d = r - 0.45 - 0.19 * (broad - 0.5) - 0.13 * (medium - 0.5) - 0.04 * fine
+    let gold = glow(d * 43.0)
+    let halo = glow((r - 0.304) * 26.0)
+    let edge = saturate((0.79 - r) * 5.0)
+    let base = light(2.0, 77.0, 115.0).mix(light(28.0, 242.0, 121.0), lobe)
+    let ink = dark.add(base, (0.09 + 2.14 * square(thread) * thread) * edge)
+    ink = ink.add(light(209.0, 209.0, 67.0), gold * (0.12 + 1.8 * square(hair)))
+    ink = ink.add(light(78.0, 159.0, 81.0), glow((d + 0.025) * 7.0) * square(fine))
+    ink = ink.add(light(12.0, 140.0, 136.0), glow((r - 0.665) * 15.0) * square(medium))
+    ink = ink.add(light(26.0, 181.0, 128.0), halo * (0.1 + medium))
+    ink = ink.add(light(128.0, 245.0, 163.0), glow((r - 0.306) * 190.0))
+    let limbus = glow((r - 0.771) * 95.0) * (0.18 + square(fine))
+    ink = ink.add(light(2.0, 138.0, 160.0), limbus)
+    dark.mix(ink, saturate((r - 0.285) * 90.0))
+}
+
+priv const IRIS_SIDE: u64 = 384
+
+priv fn sample_iris(iris: [Light], x: f32, y: f32) -> Light {
+    let size = (IRIS_SIDE - 2).to_f32() * 0.5
+    let u = saturate(0.5 + 0.5 * x) * (2.0 * size)
+    let v = saturate(0.5 + 0.5 * y) * (2.0 * size)
+    let a = u.to_u64()
+    let b = v.to_u64()
+    let dx = u - a.to_f32()
+    let dy = v - b.to_f32()
+    let i = a + b * IRIS_SIDE
+    let j = i + IRIS_SIDE
+    iris[i].mix(iris[i + 1], dx).mix(iris[j].mix(iris[j + 1], dx), dy)
+}
+
+
+priv const LENS: f32 = 0.79
+// A nickel bezel, the iris seal, and an engraved scale. Angles start at
+// twelve o'clock so the illuminated arc reads as today's goal completion.
+priv fn housing(x: f32, y: f32, r: f32, progress: f32) -> Light {
+    let a = 0.5 + std.f32.atan2(-x, y) / std.f32.TAU
+    let shine = glow((x - y * 0.78) * 4.0)
+    let reflection = 0.24 + 0.42 * saturate(0.5 - x - y) + 1.24 * shine
+    let chrome = light(112.0, 144.0, 161.0)
+    let led = light(36.0, 255.0, 190.0)
+    let steel = light(3.0, 9.0, 14.0)
+    let glow_ring = glow((r - 0.808) * 178.0)
+    let c = steel.add(led, glow_ring * (0.25 + 0.67 * shine))
+    let fine = std.f32.fract(a * 80.0)
+    let sector = std.f32.fract(a * 8.0)
+    let plate = saturate((0.058 - std.f32.abs(r - 0.881)) * 160.0)
+    let shade = 0.09 + 0.56 * glow((r - 0.831) * 225.0) + 0.48 * glow((r - 0.929) * 209.0)
+    if sector > 0.025 {
+        c = c.add(chrome, reflection * shade * plate)
+        let mark = saturate((0.17 - std.f32.abs(fine - 0.5)) * 15.0)
+        let height = if std.f32.fract(a * 16.0) < 0.2 { 0.028f32 } else { 0.016f32 }
+        let tick = saturate((height - std.f32.abs(r - 0.872)) * 135.0)
+        c = c.add(chrome, (0.28 + 0.69 * shine) * mark * tick)
+    }
+    let slot = glow((r - 0.912) * 343.0) * saturate((sector - 0.1) * 50.0)
+    c = c.add(led, slot * (0.22 + 0.55 * shine))
+    let strength = if a < progress { 1.0f32 } else { 0.1f32 }
+    let strip = saturate((0.013 - std.f32.abs(r - 0.963)) * 150.0)
+    let lit = strip * saturate((std.f32.fract(a * 40.0) - 0.14) * 17.0)
+    c = c.add(led, strength * (lit + 0.22 * glow((r - 0.96) * 34.0)))
+        .add(chrome, reflection * glow((r - 0.992) * 258.0) * 0.57)
+
+    // Four countersunk amber guide lights.
+    let u = (std.f32.fract(a * 4.0) - 0.5) * 1.36
+    let v = r - 0.878
+    let d = std.f32.sqrt(u * u + v * v)
+    let bevel = glow((d - 0.043) * 185.0) * (0.53 - 5.2 * (u + v))
+    c.mix(steel, saturate((0.052 - d) * 170.0)).add(chrome, bevel)
+        .add(light(255.0, 179.0, 62.0), 1.7 * glow(d * 66.0))
+}
+priv fn glass(x: f32, y: f32, r: f32) -> Light {
+    let h = (x + 0.42) * 0.82 - (y + 0.50) * 0.57
+    let v = (x + 0.42) * 0.57 + (y + 0.50) * 0.82 - h * h * 0.68
+    let window = saturate((0.28 - std.f32.abs(h)) * 37.0) * saturate((0.071 - std.f32.abs(v)) * 77.0)
+    let panes = saturate(0.47 + 4.7 * std.f32.sin(h * 73.0)) * 0.26 + 0.74
+    let shine = panes * window * (0.10 + 0.69 * glow(h * 6.0)) + 0.29 * glow(h * 4.0) * glow(v * 7.0)
+    let pin = 2.4 / (1.0 + square((x + 0.196) * 35.0) + square((y + 0.211) * 35.0))
+    let rim = glow((r - 0.908) * 67.0) * glow((x - 0.42) * 3.0) * saturate(2.5 * y)
+    let sky = 0.11 * saturate((0.045 - 0.38 * r * r - y) * 5.0)
+    let glass = light(0.0, 0.0, 0.0).add(light(110.0, 218.0, 255.0), shine + sky + rim * 1.12)
+    let crown = glow((r - 0.845) * 157.0) * glow((x + 0.37) * 3.0) * saturate(-2.5 * y)
+    let edge = glow((r - 0.967) * 102.0) * (0.16 + 0.7 * glow((x - y) * 3.0))
+    let caustic = glow((r - 0.883) * 77.0) * glow((x - 0.51) * 6.0) * saturate(2.5 * y)
+    glass.add(light(232.0, 255.0, 249.0), pin + crown * 0.82)
+        .add(light(26.0, 135.0, 189.0), edge)
+        .add(light(162.0, 255.0, 188.0), caustic)
+}
+// Four by six cells. Each nibble is a row of one miniature terminal glyph.
+priv const GLYPHS: [u32; 24] = [
+    0x699996, 0x262227, 0x69168f, 0xe1611e, 0x99f111, 0xf8e11e, 0x68e996, 0xf12444,
+    0x696996, 0x699716, 0x4e4596, 0x2f2a64, 0xf24f44, 0x4f4524, 0xaaf2a6, 0x27a264,
+    0x248421, 0x842124, 0x6f9422, 0x2f2272, 0x89f994, 0x99f117, 0x12f444, 0xff42ff,
+]
+
+priv fn Optics.rain(mut o: Optics, time: f32) {
+    let dot = std.num.clamp<u64>((std.num.min(o.width, o.height) + 82) / 165, 1, 3)
+    let cols = o.width / (7 * dot)
+    let rows = o.height / (9 * dot)
+    for col in 1..cols {
+        let x = col * 7 * dot
+        if x + 9 * dot >= o.width { break }
+        let seed = col.to_u32() * 983
+        let speed = grain(seed) * 5.0 + 3.0
+        let phase = grain(seed + 1) * 17.0 + time * speed
+        let dy = (grain(seed + 2) * (8 * dot).to_f32()).to_u64()
+        for row in 1..rows {
+            let y = row * 9 * dot + dy
+            if y + 11 * dot >= o.height { break }
+            let distance = square(x.to_f32() + 2.0 * dot.to_f32() - o.cx) + square(y.to_f32() + 3.0 * dot.to_f32() - o.cy)
+            if distance < square(o.radius + 3.7 * dot.to_f32()) { continue }
+            let lag = std.f32.rem_euclid(phase - row.to_f32(), 17.0)
+            if lag > 13.0 { continue }
+            let t = (time * 3.0 + grain(seed) * 90.0).to_u32_sat() % 1024
+            let key = seed + row.to_u32() * 193 + t / (1 + row.to_u32() % 5)
+            let code = GLYPHS[(grain(key) * 23.99).to_u64()]
+            let art = if o.cx * o.height.to_f32() < o.cy * o.width.to_f32() { x.to_f32() < o.cx + o.radius * 1.08 }
+                else { y.to_f32() < o.cy + o.radius * 1.08 }
+            let trail = square(1.0 - lag / 13.0) * (0.26 + grain(key + 3) * 0.74)
+            let power = if art { 0.80f32 } else { 0.14f32 }
+            let intensity = (trail + 0.4 * glow((lag - 0.3) * 4.0)) * power
+            let red = channel(110.0 * intensity * intensity)
+            let green = channel(188.0 * intensity)
+            let blue = channel(125.0 * intensity)
+            for bit in 0..24u64 {
+                if code & (0x800000u32 >> bit.to_u32()) == 0 { continue }
+                let index = (y + bit / 4 * dot) * o.width + x + bit % 4 * dot
+                for j in 0..dot {
+                    for i in 0..dot {
+                        let p = (index + j * o.width + i) * 4
+                        o.pixels[p] = o.pixels[p].saturating_add(red)
+                        o.pixels[p + 1] = o.pixels[p + 1].saturating_add(green)
+                        o.pixels[p + 2] = o.pixels[p + 2].saturating_add(blue)
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+// Both rails are distance fields. The chamfers and inlaid contacts scale
+// with the shorter side rather than stretching with the rectangle.
+priv fn backplate(x: f32, y: f32, r: f32, w: f32, h: f32) -> Light {
+    let a = std.f32.min(x, w - x)
+    let b = std.f32.min(y, h - y)
+    let corner = a + b
+    let d = std.f32.min(std.f32.min(a, b), (corner - 9.0) * 0.707)
+    let tint = light(16.0, 242.0, 157.0).mix(light(14.0, 172.0, 240.0), (x / w + y / h) * 0.5)
+    let aura = glow((r - 0.97) * 4.0)
+    let c = light(2.0, 10.0, 14.0).add(tint, 0.067 * aura)
+    if d < -0.5 { return c }
+    let length = if b < a { a } else { b }
+    let bracket = saturate((25.0 - length) * 1.8)
+    let rail = saturate((0.98 - std.f32.abs(d - 1.2)) * 1.9)
+    let edge = glow((d - 1.6) * 0.34)
+    let inner = glow((d - 4.3) * 2.8)
+    let contacts = if length > 25.0 && length < 44.0 && b < a {
+        saturate((std.f32.fract((length + d) / 3.2) - 0.5) * 4.0)
+    } else { 0.0f32 }
+    let flare = glow((x - 0.17 * w) * 0.05) + glow((x - 0.93 * w) * 0.08)
+    let power = 0.29 + bracket * 0.64 + contacts * 0.45 + flare * 0.56
+    c.add(tint, power * (rail + 0.19 * edge + 0.34 * inner))
+        .add(light(138.0, 216.0, 224.0), rail * square(flare) * 0.62)
+}
+
+
+priv fn Optics.prepare(mut o: Optics) {
+    if o.iris.is_empty() {
+        o.iris.reserve(IRIS_SIDE * IRIS_SIDE)
+        let step = 2.0f32 / (IRIS_SIDE - 2).to_f32()
+        for y in 0..IRIS_SIDE {
+            for x in 0..IRIS_SIDE {
+                o.iris.push(iris_color(x.to_f32() * step - 1.0, y.to_f32() * step - 1.0))
+            }
+        }
+    }
+    o.plate.resize_u8(o.width * o.height * 4, 0)
+    let unit = std.f32.clamp(std.num.min(o.width, o.height).to_f32() / 165.0, 0.7, 3.5)
+    for j in 0..o.height {
+        let y = (j.to_f32() + 0.5 - o.cy) / o.radius
+        for i in 0..o.width {
+            let x = (i.to_f32() + 0.5 - o.cx) / o.radius
+            let r = std.f32.sqrt(x * x + y * y)
+            let ink = if r < LENS { glass(x / LENS, y / LENS, r / LENS) }
+                else if r < 1.0 { housing(x, y, r, o.progress) }
+                else { backplate((i.to_f32() + 0.5) / unit, (j.to_f32() + 0.5) / unit, r, o.width.to_f32() / unit, o.height.to_f32() / unit) }
+            let pixel = (j * o.width + i) * 4
+            ink.put(mut o.plate, pixel)
+            let corner = std.num.min(i, o.width - 1 - i) + std.num.min(j, o.height - 1 - j)
+            let coverage = saturate((corner.to_f32() + 1.0 - 9.0 * unit) * 0.707 + 0.5)
+            o.plate[pixel + 3] = channel(coverage * 255.0)
+        }
+    }
+}
+
+fn Optics.render(mut o: Optics, w: u64, h: u64, cx: f32, cy: f32, radius: f32, time: f32,
+    gaze_x: f32, gaze_y: f32, progress: f32) {
+    let size = std.f32.max(1.0, radius)
+    if w != o.width || h != o.height || cx != o.cx || cy != o.cy || size != o.radius || progress != o.progress {
+        o.width = w
+        o.height = h
+        o.cx = cx
+        o.cy = cy
+        o.radius = size
+        o.progress = progress
+        o.prepare()
+    }
+    o.pixels.clear()
+    o.pixels.push_bytes(o.plate.view_of())
+    o.rain(time)
+    let lens = size * LENS
+    let dx = std.f32.clamp(gaze_x, -1.0, 1.0) * 0.32
+    let dy = std.f32.clamp(gaze_y, -1.0, 1.0) * 0.27
+    let dz = 1.0 / (1.0 + std.f32.sqrt(1.0 - dx * dx - dy * dy))
+    let focus = 0.16 * std.f32.sin(time * 2.6) + 0.06 * std.f32.cos(time * 4.3)
+    let scan = std.f32.sin(time * 1.65) * 0.83
+    let x0 = std.f32.max(0.0, cx - lens).to_u64()
+    let y0 = std.f32.max(0.0, cy - lens).to_u64()
+    let x1 = std.f32.min(w.to_f32(), cx + lens + 1.0).to_u64()
+    let y1 = std.f32.min(h.to_f32(), cy + lens + 1.0).to_u64()
+    for j in y0..y1 {
+        let y = (j.to_f32() + 0.5 - cy) / lens
+        for i in x0..x1 {
+            let x = (i.to_f32() + 0.5 - cx) / lens
+            let depth = 1.0 - x * x - y * y
+            if depth <= 0.0 { continue }
+            // Inverse rotation on the sphere and pupil dilation. The outside edge
+            // of the iris stays fixed as the pupil contracts.
+            let z = std.f32.sqrt(depth) + (x * dx + y * dy) * dz
+            let u = x - z * dx
+            let v = y - z * dy
+            let d = u * u + v * v
+            let dilation = 1.0 + focus * saturate(1.12 - 2.5 * d)
+            let c = sample_iris(o.iris.view_of(), u * dilation, v * dilation)
+            let i4 = (j * w + i) * 4
+            let surface = light(o.plate[i4].to_f32(), o.plate[i4 + 1].to_f32(), o.plate[i4 + 2].to_f32())
+            let caustic = glow((x + y * 0.35 - scan) * 12.0)
+            let power = saturate(depth * 7.0) * (0.94 + y * 0.32 + caustic * 0.31)
+            surface.add(c, power).put(mut o.pixels, i4)
+        }
+    }
+}

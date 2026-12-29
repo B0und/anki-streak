@@ -1,0 +1,141 @@
+namespace streak
+
+test "Linux opts into Omarchy only on first run and keeps both existing layout choices" {
+    let fresh = create(.Linux)
+    fresh.shell.active = true
+    user(mut fresh, .Host(r#"{"event":"start"}"#))
+    assert desktop_layout(fresh.prefs) == "omarchyHistory" && fresh.prefs.tallLayout == "omarchyHistory"
+    assert !fresh.prefs.pinned
+    for (field, layout) in [("legacy", "first"), ("settings", "studyPulse")] {
+        let app = create(.Linux)
+        app.shell.active = true
+        let serialized = std.json.encode("{\"compactLayout\":\"$layout\",\"tallLayout\":\"focus\",\"character\":\"emilia\"}")
+        user(mut app, .Host("{\"event\":\"start\",\"$field\":$serialized}"))
+        assert app.prefs.compactLayout == layout && app.prefs.tallLayout == "focus"
+        user(mut app, .Set(.Layout(8)))
+        user(mut app, .Set(.EyeMotion))
+        user(mut app, .Set(.Tall(true)))
+        user(mut app, .Set(.Layout(7)))
+        let saved = load_prefs("", std.json.encode(app.prefs), .Linux)
+        assert saved.compactLayout == "iris" && saved.tallLayout == "omarchyWeek"
+        assert !saved.eyeMotion && saved.character == "emilia"
+        user(mut app, .Set(.Layout(4)))
+        assert desktop_layout(app.prefs) == "omarchyWeek"
+        user(mut app, .Set(.Layout(1)))
+        assert !desktop_panel(app) && selected_character(app).key == "emilia"
+    }
+}
+
+test "desktop layouts cannot replace Android and web widgets" {
+    for platform in [Platform.Android, Platform.Web] {
+        let app = create(platform)
+        let settings = r#"{"compactLayout":"iris","tallLayout":"omarchyWeek","eyeMotion":false}"#
+        app.prefs = load_prefs("", settings, platform)
+        for i in DESKTOP_START..LAYOUTS.len() { user(mut app, .Set(.Layout(i))) }
+        assert app.prefs.compactLayout == "current" && app.prefs.tallLayout == "current"
+        assert app.prefs.eyeMotion && !desktop_panel(app)
+    }
+}
+
+priv fn panel_lines(app: Model, w: f32, h: f32) -> Vec<str> needs { std.r#test.Asserts } {
+    let scene = ui.Scene.open<Msg>(512, w, h)
+    scene.prefer(.Instant)
+    let window = ui.Window.headless(.Dark)
+    let _ = scene.step(app, mut window, ui.OutlineText {})
+    let fb = window.core.fb
+    assert fb.images.is_empty()
+    let bytes = if fb.text.len() > 0 { fb.text } else { scene.slab.v.decl.bytes }
+    let lines: Vec<str> = []
+    for i in 0..fb.runs.len() {
+        let line = check_widget_line(fb.runs[i], bytes, w, h)
+        let r = std.simd.f32x4.to_array(fb.runs[i].rect)
+        for j in 0..i {
+            let b = std.simd.f32x4.to_array(fb.runs[j].rect)
+            if r[0] + r[2] > b[0] + 0.1 && b[0] + b[2] > r[0] + 0.1
+                && r[1] + r[3] > b[1] + 0.1 && b[1] + b[3] > r[1] + 0.1 {
+                std.r#test.fail_msg("Overlapping '$line' and '${lines[j]}' at ${w}x$h")
+            }
+        }
+        lines.push(line)
+    }
+    move lines
+}
+
+test "the three native panels and Iris fit English, Cyrillic, wide, narrow, square and oversized layers" {
+    let app = create(.Linux)
+    app.widget_only = true
+    app.status = .Ready
+    for (w, h) in [(140.0f32, 70.0f32), (140.0, 150.0), (172.0, 142.0), (210.0, 210.0),
+        (219.0, 70.0), (263.0, 112.0), (240.0, 420.0), (380.0, 165.0), (380.0, 225.0),
+        (520.0, 134.0), (710.0, 400.0), (4096.0, 70.0), (140.0, 4096.0), (4096.0, 4096.0)] {
+        for layout in LAYOUTS[DESKTOP_START..LAYOUTS.len()] {
+            app.prefs.compactLayout = layout.clone()
+            for locale in ["en", "ru"] {
+                app.prefs.language = locale.clone()
+                for today in [0i64, 1, 99999] {
+                    let a = panel_example(app)
+                    a.today = today
+                    a.new_today = today
+                    a.history.counts[118] = today
+                    app.activity = .Some(move a)
+                    let lines = panel_lines(app, w, h)
+                    assert !lines.is_empty()
+                    if layout == "iris" || layout == "omarchyHistory" {
+                        assert lines.contains("$today")
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "even headerless layouts mark cached counts and keep picker examples separate" {
+    let app = create(.Linux)
+    app.widget_only = true
+    app.status = .Offline
+    assert !saved_activity(app)
+    app.activity = .Some(panel_example(app))
+    for locale in ["en", "ru"] {
+        app.prefs.language = locale.clone()
+        for layout in LAYOUTS[DESKTOP_START..LAYOUTS.len()] {
+            app.prefs.compactLayout = layout.clone()
+            let label = if layout == "iris" { tr(app, "SAVED", "СОХРАНЕНО") } else { tr(app, "Saved", "Сохранено") }
+            for (w, h) in [(140.0f32, 70.0f32), (140.0, 150.0), (380.0, 165.0), (1024.0, 96.0)] {
+                let lines = panel_lines(app, w, h)
+                assert lines.contains(label)
+            }
+        }
+    }
+}
+
+test "live data, saved streak and offline state stay distinct from picker samples" {
+    let app = create(.Linux)
+    app.widget_only = true
+    app.page = .Layouts
+    app.status = .Offline
+    for layout in LAYOUTS[DESKTOP_START..LAYOUTS.len()] {
+        app.prefs.compactLayout = layout.clone()
+        for locale in ["en", "ru"] {
+            app.prefs.language = locale.clone()
+            app.fallback = .None
+            let missing = panel_lines(app, 140.0, 70.0)
+            let (start, end) = status_parts(app)
+            assert missing.contains(status_label(app)) || (missing.contains(start) && missing.contains(end))
+            assert !missing.contains("16")
+            app.fallback = .Some(21)
+            let saved = panel_lines(app, 380.0, 165.0)
+            assert saved.contains(last_streak_title(app)) && saved.contains(day_count(app, 21))
+        }
+    }
+    app.status = .Ready
+    app.prefs.language = "en"
+    app.prefs.compactLayout = "omarchyWeek"
+    for row in 0..7i64 {
+        let a = panel_example(app)
+        a.history.today_row = row
+        app.activity = .Some(move a)
+        let lines = panel_lines(app, 380.0, 165.0)
+        assert lines[lines.len() - 1] == weekday(app, row.to_u64(), false)
+        assert lines[lines.len() - 2] == "16"
+    }
+}

@@ -56,6 +56,7 @@ fn Widget.close(mut w: Widget) needs { ui.WindowHost, WidgetLayer } {
     w.resize_after = 0
     w.configure_by = 0
     w.hover = false
+    w.surface.eye = Eye {}
     w.surface.window.close()
     w.placement = Placement {}
 }
@@ -95,7 +96,7 @@ fn Widget.sync(mut w: Widget, prefs: streak.Prefs, art: str) -> bool
         std.sys.Stdio.eprintln("Wayland did not supply the widget work area.")
         return false
     }
-    w.surface.load_art(art)
+    w.surface.load_art(art, !streak.portrait_free(prefs))
     w.surface.scene = ui.Scene.open_in<streak.Msg>(2, 128, 1.0, 1.0)
     true
 }
@@ -178,10 +179,19 @@ fn axis(pos: i64, length: i64, delta: i64, side: i64, limit: i64, minimum: i64) 
     }
 }
 
-fn Drag.location(d: Drag, bounds: Placement, tall: bool) -> Placement {
+@derive(Copy)
+enum ResizeLimit { Portrait, Panel }
+
+priv fn resize_limit(model: streak.Model) -> ResizeLimit {
+    if streak.desktop_panel(model) { .Panel } else { .Portrait }
+}
+
+fn Drag.location(d: Drag, bounds: Placement, tall: bool, limit: ResizeLimit = .Portrait) -> Placement {
     let p = d.origin
-    let (x, w) = axis(p.x, p.w, d.dx, d.side_x, bounds.w, 304)
-    let (y, h) = axis(p.y, p.h, d.dy, d.side_y, bounds.h, if tall { 180 } else { 132 })
+    let desktop = limit is .Panel
+    let (x, w) = axis(p.x, p.w, d.dx, d.side_x, bounds.w, if desktop { 140 } else { 304 })
+    let minimum = if desktop { if tall { 150 } else { 70 } } else if tall { 180 } else { 132 }
+    let (y, h) = axis(p.y, p.h, d.dy, d.side_y, bounds.h, minimum)
     Placement { x, y, w, h }
 }
 
@@ -194,7 +204,9 @@ priv fn Widget.resize(mut w: Widget, mut model: streak.Model) needs { ui.WindowH
     w.surface.scene.invalidate()
 }
 
-fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str) needs { std.sys.Fs, ui.WindowHost, WidgetLayer } {
+fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str, art: str)
+    needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost, WidgetLayer }
+{
     if w.configure_by != 0 {
         if ui.WindowHost.now_ns() < w.configure_by { return }
         // A compositor may accept the requested geometry without echoing
@@ -206,7 +218,7 @@ fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str) needs { std.
     }
     let p = fit(model.prefs, w.viewport)
     if w.drag is .Some(d) && d.active && !model.prefs.positionLocked {
-        p = d.location(w.viewport, model.prefs.tall)
+        p = d.location(w.viewport, model.prefs.tall, resize_limit(model))
     }
     // Resizing reallocates the swapchain. Coalesce motion while previewing,
     // but always apply the final placement on release.
@@ -234,7 +246,12 @@ fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str) needs { std.
         }
     }
     model.widget_handles = (w.hover || w.dragging()) && !model.prefs.positionLocked
-    w.surface.bind(mut model, config)
+    if w.surface.images.is_empty() && !streak.desktop_panel(model) {
+        w.surface.load_portraits(art)
+        w.surface.scene.invalidate()
+    }
+    w.surface.eye.held = w.dragging() && !model.prefs.positionLocked
+    w.surface.bind(mut model, config, true)
     w.surface.frame(model)
     if changed && resize_preview { w.resize_after = ui.WindowHost.now_ns() + 33_333_333 }
     if moving {
@@ -257,6 +274,7 @@ fn Widget.poll(mut w: Widget, wait: u64, mut events: [ui.engine.HostEvent], mut 
         if event.kind == ui.engine.EV_BLUR {
             w.drag = .None
             w.released = .None
+            w.surface.eye.look(.None)
         }
         if event.kind == ui.engine.EV_RESIZE || event.kind == ui.engine.EV_TICK {
             if event.kind == ui.engine.EV_RESIZE && w.configure_by != 0
@@ -276,6 +294,9 @@ fn Widget.poll(mut w: Widget, wait: u64, mut events: [ui.engine.HostEvent], mut 
         if event.kind == ui.engine.EV_MOVE {
             w.released = .None
             let inside = x >= 0 && y >= 0 && x < w.placement.w && y < w.placement.h
+            if !w.surface.eye.image.is_none() {
+                w.surface.eye.look(if inside { .Some((x.to_f32(), y.to_f32())) } else { .None })
+            }
             if inside != w.hover {
                 w.hover = inside
                 w.surface.scene.invalidate()
@@ -290,7 +311,7 @@ fn Widget.poll(mut w: Widget, wait: u64, mut events: [ui.engine.HostEvent], mut 
             if event.kind == ui.engine.EV_UP && ui.engine.button_from_mods(event.mods) is .Left {
                 action = if !d.active { Gesture.Open }
                     else if model.prefs.positionLocked { Gesture.None }
-                    else { Gesture.Place(d.location(w.viewport, model.prefs.tall)) }
+                    else { Gesture.Place(d.location(w.viewport, model.prefs.tall, resize_limit(model))) }
                 w.drag = .None
                 w.released = .Some(d.pointer())
                 w.surface.scene.invalidate()

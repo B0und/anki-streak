@@ -1,0 +1,133 @@
+namespace streak.app
+
+priv const DARK: str = r##"background = "#101315"
+foreground = "#cacccc"
+accent = "#798186"
+green = "#59cc77"
+"##
+
+priv const LIGHT: str = r##"background = "#eff1f5"
+foreground = "#4c4f69"
+accent = "#1e66f5"
+"##
+
+test "Omarchy staged popup tokens win over the terminal palette and unsafe font paths" {
+    provide { std.sys.MemFs } {
+        let shell = r##"[font]
+family = "ChicagoFLF"
+file = "../x.ttf"
+base-size = 16
+[popups]
+background = "#dddddd"
+text = "#000000"
+border = "bevel(#000000 #ffffff #999999 #000000)"
+border-width = 2
+background-texture = "stripes(#f7f7f7 #ececec 2)"
+"##
+        let files = ThemeFiles { name: "omac-os-9\n", palette: DARK, shell, radius: 8.0 }
+        let .Some(theme) = resolve_theme("/home/t", files) else { assert false; return }
+        assert theme.name == "Omac OS 9" && theme.font == "ChicagoFLF"
+        assert theme.base == 16.0 && theme.padding == 19.0
+        assert theme.panel == ui.Color.from_rgb(0xdddddd, 1.0)
+        assert theme.ink == ui.Color.from_rgb(0, 1.0)
+        assert theme.border is .Bevel(_, _, _, _) && theme.stripes is .Some(_)
+        for ink in [theme.ink, theme.accent, theme.learned, theme.muted] { assert contrast(theme.panel, ink) >= 4.5 }
+    }
+}
+
+test "active border alias resolves the stock two-stop Hyprland gradient" {
+    provide { std.sys.MemFs } {
+        let shell = r##"[hyprland]
+active-border = "rgba(26a269ee) rgba(2ec27eee) 45deg"
+[popups]
+border = "hyprland.active-border"
+"##
+        let files = ThemeFiles { name: "hackerman", palette: DARK, shell }
+        let .Some(theme) = resolve_theme("", files) else { assert false; return }
+        let .Gradient(a, b, angle) = theme.border else { assert false; return }
+        assert a == ui.Color.from_rgb(0x26a269, 238.0 / 255.0)
+        assert b == ui.Color.from_rgb(0x2ec27e, 238.0 / 255.0)
+        assert angle == 45.0
+    }
+}
+
+test "an active widget follows a theme directory swap, malformed write, repair and animation toggle" {
+    provide { std.sys.MemFs } {
+        let root = "/fake/.local/state/omarchy"
+        let active = "$root/current/theme"
+        let model = streak.create(.Linux)
+        let watch = ThemeWatch { home: "/fake" }
+        assert !watch.refresh(mut model) && !model.shell.active
+        std.sys.Fs.make_dir_all(active)?
+        std.sys.write_text("$active/colors.toml", DARK)?
+        std.sys.write_text("$active.name", "solitude")?
+        assert watch.refresh(mut model) && model.shell.name == "Solitude"
+        assert !watch.refresh(mut model)
+        std.sys.Fs.rename(active, "$root/current/old")?
+        assert !watch.refresh(mut model) && model.shell.name == "Solitude"
+        let next = "$root/current/next-theme"
+        std.sys.Fs.make_dir_all(next)?
+        std.sys.write_text("$next/colors.toml", LIGHT)?
+        std.sys.Fs.rename(next, active)?
+        std.sys.write_text("$active.name", "catppuccin-latte")?
+        assert watch.refresh(mut model) && model.shell.name == "Catppuccin Latte"
+        assert model.shell.panel == ui.Color.from_rgb(0xeff1f5, 1.0)
+        std.sys.write_text("$active/colors.toml", "foreground = '")?
+        assert !watch.refresh(mut model) && model.shell.panel == ui.Color.from_rgb(0xeff1f5, 1.0)
+        std.sys.write_text("$active/colors.toml", DARK)?
+        assert watch.refresh(mut model) && model.shell.panel == ui.Color.from_rgb(0x101315, 1.0)
+        std.sys.Fs.make_dir_all("$root/toggles/hypr")?
+        std.sys.write_text("$root/toggles/hypr/no-animations.lua", "")?
+        assert watch.refresh(mut model) && model.reduced_motion
+        std.sys.Fs.remove("$root/toggles/hypr/no-animations.lua")?
+        assert watch.refresh(mut model) && !model.reduced_motion
+        assert streak.take_requests(mut model).is_empty()
+    }
+}
+test "desktop text stays readable even when popup and palette modes disagree" {
+    verify.property(name: "custom theme contrast", seed: 1579, trials: 256) { mut t =>
+        let fill = t.int_span(0, 0xffffff).to_u32()
+        let ink = t.int_span(0, 0xffffff).to_u32()
+        let accent = t.int_span(0, 0xffffff).to_u32()
+        let p = ui.Color.from_rgb(fill, 1.0)
+        let black = ui.Color.from_rgb(0, 1.0)
+        let white = ui.Color.from_rgb(0xffffff, 1.0)
+        let fallback = if contrast(p, white) > contrast(p, black) { white } else { black }
+        let fg = readable(p, ui.Color.from_rgb(ink, 1.0), fallback)
+        let selected = readable(p, ui.Color.from_rgb(accent, 1.0), fg)
+        t.show("surface", fill)
+        t.show("foreground", ink)
+        t.show("accent", accent)
+        contrast(p, fg) >= 4.5 && contrast(p, selected) >= 4.5
+    }
+}
+
+test "stock stripes, theme fonts and font scaling survive the live file path" {
+    provide { std.sys.MemFs } {
+        let home = "/fake"
+        let folder = "$home/.local/state/omarchy/current/theme"
+        std.sys.Fs.make_dir_all("$folder/fonts")?
+        std.sys.write_text("$folder/fonts/ChicagoFLF.ttf", "fixture")?
+        std.sys.write_text("$folder/colors.toml", DARK)?
+        std.sys.write_text("$folder/shell.toml", r##"[font]
+file = "ChicagoFLF.ttf"
+base-size = 16
+[spacing]
+scale-with-font = false
+[popups]
+background-texture = "stripes(#f7f7f7 #ececec 2)"
+"##)?
+        std.sys.write_text("$folder/theme.toml", "[hyprland]\nrounding = 8\n")?
+        let watch = ThemeWatch { home: home.clone(), software: "/fake/cpu" }
+        let model = streak.create(.Linux)
+        assert watch.refresh(mut model)
+        assert model.shell.font == "$folder/fonts/ChicagoFLF.ttf"
+        assert model.shell.padding == 14.0 && model.shell.width == 2.0
+        assert model.shell.radius == 8.0 && model.shell.stripes.is_some()
+        std.sys.write_text("/fake/cpu", "")?
+        assert watch.refresh(mut model) && model.reduced_motion
+        std.sys.Fs.make_dir_all("$home/.local/state/omarchy/toggles")?
+        std.sys.write_text("$home/.local/state/omarchy/toggles/animations-without-gpu", "")?
+        assert watch.refresh(mut model) && !model.reduced_motion
+    }
+}

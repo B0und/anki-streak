@@ -320,6 +320,10 @@ priv fn unavailable_card(mut v: ui.View<Msg>, s: Model, c: Character, width: f32
 fn widget_layout(mut v: ui.View<Msg>, s: Model, logical_w: f32, logical_h: f32, tall: bool, layout: str, alpha: f32, k: f32) {
     let width = logical_w * k
     let height = logical_h * k
+    if s.platform is .Linux && (layout.starts_with("omarchy") || layout == "iris") {
+        desktop_widget(mut v, s, layout, width, height, k)
+        return
+    }
     let c = selected_character(s)
     let frame = v.style(ui.Style { radius: if layout == "studyPulse" { 11.0 * k } else { 20.0 * k }, clip_children: true })
     v.stack("widget", ui.Box { w: .Fixed(width), h: .Fixed(height), style: frame }) { mut v =>

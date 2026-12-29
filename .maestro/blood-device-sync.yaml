@@ -1,0 +1,82 @@
+appId: com.ankistreak.blood
+---
+# Run via blood/verification/device-link/maestro.sh on a disposable English
+# emulator. This clears only the debug application's own data.
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: Settings
+    timeout: 30000
+- tapOn: Settings
+- scrollUntilVisible:
+    element: Device sync
+    direction: DOWN
+- tapOn: Device sync
+- assertVisible: Scan QR code
+- assertVisible: Paste pairing link
+- takeScreenshot: blood-sync-start
+- openLink: "${PAIR_URL}"
+- extendedWaitUntil:
+    visible: "Connect to this computer[?]"
+    timeout: 15000
+- takeScreenshot: blood-sync-connect
+- tapOn: Connect
+- runFlow:
+    when:
+      visible:
+        id: ".*:id/permission_allow_button"
+    commands:
+      - tapOn:
+          id: ".*:id/permission_allow_button"
+- extendedWaitUntil:
+    visible: "${PAIR_CODE}"
+    timeout: 15000
+- assertNotVisible: Orbit
+- takeScreenshot: blood-sync-code
+- tapOn: Codes match
+- extendedWaitUntil:
+    visible: From your computer
+    timeout: 15000
+- assertVisible: Orbit
+- assertVisible: Study Pulse
+- assertVisible: Daily Focus
+- takeScreenshot: blood-sync-review
+- scrollUntilVisible:
+    element: Apply changes
+    direction: DOWN
+- tapOn: Apply changes
+- extendedWaitUntil:
+    visible: View widget
+    timeout: 15000
+- takeScreenshot: blood-sync-received
+- tapOn: View widget
+- assertVisible: Orbit
+- assertVisible: "30%"
+- takeScreenshot: blood-sync-waiting
+- tapOn: Flip preview mood
+- takeScreenshot: blood-sync-happy
+- tapOn: Character
+- tapOn: Miku
+- tapOn: Back
+- assertVisible: Miku
+- tapOn: Computer connected
+- tapOn: Send to computer
+- extendedWaitUntil:
+    visible: "Saved on your computer[.]"
+    timeout: 15000
+- takeScreenshot: blood-sync-return
+- tapOn: Disconnect
+- assertVisible: "Disconnected[.] Pair again to sync[.]"
+- launchApp
+- tapOn: Widget
+- assertVisible: Miku
+- assertVisible: "30%"
+- tapOn: Character
+- scrollUntilVisible:
+    element: Orbit
+    direction: DOWN
+- tapOn: Orbit
+- tapOn: Back
+- assertVisible: Orbit
+- assertNotVisible: Disconnect
+- takeScreenshot: blood-sync-restored

@@ -114,3 +114,22 @@ test "a character ID collision keeps the entire older device setup intact" {
     assert !merge_device_setup(mut dest, setup)
     assert std.json.encode(dest) == saved
 }
+
+test "the local library can grow past one packet by syncing only the selected theme" {
+    let source = create(.Linux)
+    let target = Prefs {}
+    for i in 0..15u64 {
+        let id = "custom-${std.enc.hex_str(Vec.filled<u8>(16, i.to_u8()).view_of())}"
+        source.prefs.custom.push(CustomCharacter { id: id.clone(), name: "Theme $i", palette: "miku",
+            waitingWidth: 384, waitingHeight: 384, happyWidth: 384, happyHeight: 384 })
+        source.prefs.character = move id
+        source.device.other_themes = false
+        let single = outgoing_setup(source)
+        assert single.custom.len() == 1 && merge_device_setup(mut target, single)
+    }
+    assert target.custom == source.prefs.custom && target.custom.len() == 15
+    source.device.other_themes = true
+    assert parse_device_setup(std.json.encode(outgoing_setup(source))).is_none()
+    source.device.other_themes = false
+    assert parse_device_setup(std.json.encode(outgoing_setup(source))).is_some()
+}

@@ -3,6 +3,8 @@
 # A local JVM supplies Android's event and preference callbacks for DeviceSync.
 set -euo pipefail
 cd "$(dirname -- "$0")/../../.."
+captures=${SYNC_CAPTURE_DIR:-}
+if [[ -n $captures ]]; then captures=$(realpath -m -- "$captures"); fi
 source_dir="$PWD/blood/verification/device-link"
 peers="$source_dir/peers"
 wgpu=$(realpath -m -- "${WGPU_PREFIX:-/usr/local}")
@@ -74,9 +76,13 @@ export LD_LIBRARY_PATH="$wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export HOME="$tmp/runtime" XDG_RUNTIME_DIR="$tmp/runtime" ANKI_STREAK_CONFIG_DIR="$tmp/linux"
 unset DISPLAY WAYLAND_DISPLAY
 cd "$tmp"
-"$tmp/desktop" --headless-render "$tmp/frame.png" --frames 1 > "$tmp/render.log" 2>&1 &
+"$tmp/desktop" &
 pid=$!
 timeout 40 java -ea -cp "$tmp/classes" com.ankistreak.blood.Journey "$tmp/phone.so" "$tmp"
 wait "$pid"
 pid=
+if [[ -n $captures ]]; then
+    mkdir -p -- "$captures"
+    cp "$tmp/linux"/linux-*.png "$captures/"
+fi
 echo 'PASS: desktop applied the return transfer after a fresh review.'

@@ -160,7 +160,9 @@ test "each declined or failed transfer requires a fresh review and a durable sav
     assert std.json.encode(b.prefs) == prior
     host_response(mut b, failed.id, "", 500)
     wire(mut b, mut a)
-    assert std.json.encode(b.prefs) == prior && !(a.device.note is .Sent)
+    assert std.json.encode(b.prefs) == prior && a.device.note is .RemoteSaveFailed
+    assert b.device.note is .SaveFailed && device_note(b).contains("from your computer")
+    assert device_note(a).contains("Your phone")
     offer(mut a, mut b)
     let saved = pending_save(mut a, mut b)
     host_response(mut b, failed.id)

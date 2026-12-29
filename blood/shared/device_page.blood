@@ -48,8 +48,20 @@ fn device_note(s: Model) -> str {
             "Настройки изменились во время передачи. Отправьте новую версию ещё раз.") }
         .Declined => tr(s, "The other device kept its settings.", "На другом устройстве сохранили свои настройки.")
         .Kept => tr(s, "You kept your settings.", "Ваши настройки сохранены.")
-        .SaveFailed => tr(s, "Setup wasn’t saved. Check free space and the images, then retry.",
-            "Не удалось сохранить настройки. Проверьте свободное место и изображения, затем повторите попытку.")
+        .SaveFailed => if s.platform is .Android {
+            tr(s, "Couldn’t save here. Check free space and the images, then send again from your computer.",
+                "Не удалось сохранить настройки. Проверьте свободное место и изображения, затем отправьте ещё раз с компьютера.")
+        } else {
+            tr(s, "Couldn’t save here. Check free space and the images, then send again from your phone.",
+                "Не удалось сохранить настройки. Проверьте свободное место и изображения, затем отправьте ещё раз с телефона.")
+        }
+        .RemoteSaveFailed => if s.platform is .Android {
+            tr(s, "Your computer couldn’t save. Check free space there, then send again.",
+                "Компьютер не сохранил настройки. Проверьте свободное место на нём и повторите отправку.")
+        } else {
+            tr(s, "Your phone couldn’t save. Check free space there, then send again.",
+                "Телефон не сохранил настройки. Проверьте свободное место на нём и повторите отправку.")
+        }
         .Sent => if s.platform is .Android { tr(s, "Saved on your computer.", "Сохранено на компьютере.") }
             else { tr(s, "Saved on your phone.", "Сохранено на телефоне.") }
         .Received => tr(s, "Settings saved on this device.", "Настройки сохранены на этом устройстве.")
@@ -334,7 +346,7 @@ fn device_connected(mut v: ui.View<Msg>, s: Model, p: Colors) {
         let fresh = s.device.note is .Received && setup_text(s) == s.device.last
         if fresh {
             button(mut v, p, "widget", tr(s, "View widget", "Посмотреть виджет"), .Go(.Widget), true)
-        } else {
+        } else if !(s.device.note is .SaveFailed || s.device.note is .RemoteSaveFailed) {
             label(mut v, "how", tr(s, "Send from either device. Review the changes on the receiving device before you save.",
                 "Отправьте настройки с любого устройства. На втором вы сможете проверить изменения перед сохранением."), p.text)
         }
@@ -345,7 +357,7 @@ fn device_connected(mut v: ui.View<Msg>, s: Model, p: Colors) {
         }
         let title = if s.platform is .Android { tr(s, "Send to computer", "Отправить на компьютер") }
             else { tr(s, "Send to phone", "Отправить на телефон") }
-        button(mut v, p, "send", title, .Device(.Send), !fresh)
+        button(mut v, p, "send", title, .Device(.Send), !fresh && !(s.device.note is .SaveFailed))
     } else if s.device.phase is .Offered {
         label(mut v, "hint", tr(s, "Review the changes on your other device. No images have been sent yet.",
             "Проверьте изменения на другом устройстве. Изображения ещё не отправлены."), p.text)

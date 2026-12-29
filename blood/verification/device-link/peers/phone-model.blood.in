@@ -59,7 +59,7 @@ pub fn phase_check(s: Model) -> str {
         .Off => "off"
         .Invite => "invite"
         .Check => "check"
-        .Ready => if s.device.note is .SaveFailed { "retry" } else if s.device.note is .Received { "received" }
+        .Ready => if s.device.note is .RemoteSaveFailed { "retry" } else if s.device.note is .Received { "received" }
             else if s.device.note is .Sent { "sent" } else { "ready" }
         .Review => "review"
         _ => "wait"

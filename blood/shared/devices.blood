@@ -11,7 +11,7 @@ enum DevicePhase { Off, Opening, Invite, Check, Waiting, Ready, Offered, Review,
 
 @derive(Copy, Eq)
 enum DeviceNote { None, Ended, NoLan, BadLink, Camera, Permission, Lost, Expired, Busy, Unsupported, Conflict,
-    Library, Changed, Declined, Kept, SaveFailed, Sent, Received, TooLarge, MediaFailed }
+    Library, Changed, Declined, Kept, SaveFailed, RemoteSaveFailed, Sent, Received, TooLarge, MediaFailed }
 
 struct Device {
     id: u64 = 0
@@ -300,7 +300,7 @@ fn device_control(mut s: Model, raw: str) {
         s.device.last = s.device.local.clone()
         return device_ready(mut s, .Sent)
     }
-    if (phase is .Sending || phase is .Offered) && packet.kind == "reject" { return device_ready(mut s, .SaveFailed) }
+    if phase is .Sending && packet.kind == "reject" { return device_ready(mut s, .RemoteSaveFailed) }
     if (phase is .Receiving || phase is .Sending) && packet.kind == "changed" { return device_ready(mut s, .Changed) }
     disconnect_device(mut s, .Unsupported)
 }

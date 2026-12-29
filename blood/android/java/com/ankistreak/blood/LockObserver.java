@@ -17,8 +17,9 @@ import android.view.accessibility.AccessibilityEvent;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -26,7 +27,10 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  * pending read on another window, screen-off, timeout or disconnect. */
 final class LockObserver {
     private static final long MAX_AGE = 1500;
-    private static final ExecutorService checks = Executors.newSingleThreadExecutor();
+    // A provider can ignore cancellation. Retain at most the one newer
+    // foreground check while the previous call unwinds.
+    private static final ThreadPoolExecutor checks = new ThreadPoolExecutor(
+        1, 1, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(1), new ThreadPoolExecutor.DiscardOldestPolicy());
     private static native byte[] query();
     private static native byte[] prompt(byte[] facts);
 
@@ -82,6 +86,10 @@ final class LockObserver {
     void reset() {
         selected = "";
         pending = null;
+        cancelRead();
+    }
+
+    private void cancelRead() {
         if (reading != null) {
             reading.cancel();
             reading = null;
@@ -104,7 +112,9 @@ final class LockObserver {
         String activity = event.getClassName().toString();
         CancellationSignal signal = new CancellationSignal();
         reading = signal;
-        timer.postAtTime(() -> { if (reading == signal) reset(); }, at + MAX_AGE);
+        // A timeout or free launch is a pass for this visit. A subsequent
+        // screen in the same app must not become a fresh launch.
+        timer.postAtTime(() -> { if (reading == signal) cancelRead(); }, at + MAX_AGE);
         checks.execute(() -> check(id, activity, at, plan, signal));
     }
 

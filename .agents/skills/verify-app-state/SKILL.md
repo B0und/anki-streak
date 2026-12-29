@@ -10,10 +10,10 @@ A delayed response must respect the current request, study day, edit and login. 
 Run from the workspace root with Bash and Blood 0.0.26. No account, emulator or server is needed.
 
 ```bash
-blood test --frozen blood/shared/{access,agent_design,navigation,refresh_state,widget_selection}_tests.blood blood/verification/{policy,streak,widget,design}_tests.blood blood/server/lifecycle_tests.blood
+blood test --frozen blood/shared/{access,agent_design,navigation,refresh_state,widget_selection,widget_controls}_tests.blood blood/verification/{policy,streak,widget,design}_tests.blood blood/server/lifecycle_tests.blood
 ```
 
-Expect 57 tests with zero failures, refusals or skips. Add `-k` with a test name fragment to isolate a failure. Use `BLOOD_NO_VERDICT_CACHE=1` for a fresh run.
+Expect 61 tests with zero failures, refusals or skips. Add `-k` with a test name fragment to isolate a failure. Use `BLOOD_NO_VERDICT_CACHE=1` for a fresh run.
 
 ## Coverage under `blood/`
 
@@ -27,7 +27,8 @@ Expect 57 tests with zero failures, refusals or skips. Add `-k` with a test name
 | `verification/policy_tests.blood` | Check `core/lib.blood` refresh and restore for six offsets, eight clock changes and 480 milestone cases. |
 | `shared/refresh_state_tests.blood` | Drive `events.blood` receive and notification replies through `refresh.blood` retry and snapshot installation. Cover 192 stale-reply orders, clock rollback, expiry during in-flight reads, revoked Android access and delivery acknowledgments on Android and Linux. |
 | `shared/access_tests.blood` | Exercise overlapping board reads, invitations, sharing edits and account expiry in `friends.blood` with `agent.blood` closure at six stages. |
-| `shared/widget_selection_tests.blood` | Check that `targets.blood` follows a selected launcher ID across resizes, groups equal sizes, distinguishes alternate orientations, preserves density and restores legacy layout selections. Try and cancel stay local. An exact assignment wins over the default. |
+| `shared/widget_selection_tests.blood` | Check that `targets.blood` follows a selected launcher ID across resizes, groups equal sizes, distinguishes alternate orientations, preserves density for pinned and unplaced previews and restores legacy layout selections. Try and cancel stay local. An exact assignment wins over the default. |
+| `shared/widget_controls_tests.blood` | Compare the character, mood, palette and transparency controls in `widget_scene.blood` with the layers visible at a given size, including a status card. Measure the centered circle raster in both axes. |
 | `server/lifecycle_tests.blood` | Exercise `friends_store.blood` redemption and removal in SQLite across all 625 four-action histories and `main.blood` housekeeping in 24 cases. |
 
 These bounds exclude hit testing, real provider timing and external authentication.
@@ -42,6 +43,6 @@ Exercise generated consent and storage orderings separately with `BLOOD_TEST_TIM
 
 ## When behavior changes
 
-Last checked against product commit `eff06bbcb8f8226b7d8a3bcc3d6f97ecd2a11046`. Compare `git diff eff06bb -- blood` with the mappings above. Replay the failing events in order and check the emitted requests and saved values against the user-visible contract. For example, save 42 reviews, edit the new-card goal, undo and submit. The review goal must stay undone.
+Last checked against product commit `0012f6859d80b75344c9b247ee33ccdf4a624917`. Compare `git diff 0012f68 -- blood` with the mappings above. Replay the failing events in order and check the emitted requests and saved values against the user-visible contract. For example, save 42 reviews, edit the new-card goal, undo and submit. The review goal must stay undone.
 
 Report a real failure with its steps. For an intended change, update the contract, fixtures and bounds together. In an ignored `target/` source copy, remove the late-reply guard in `shared/events.blood` and the mounted ticket check in `shared/agent_review.blood`. Run the native tests matching `superseded replies at every read phase` and `approval requires the same proposal`. Require two assertion failures. Restore both guards and require two passes. Advance the sync commit only after confirming the tests describe the new code.

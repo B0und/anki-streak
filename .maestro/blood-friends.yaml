@@ -205,8 +205,18 @@ appId: com.ankistreak.blood.e2e
     visible: Bob
     timeout: 20000
 - tapOn: Ranking
+- assertVisible: "No current review counts for today[.]"
+- scrollUntilVisible:
+    element: Waiting for streaks
+    direction: DOWN
 - assertVisible: Waiting for streaks
+- scrollUntilVisible:
+    element: Bob
+    direction: DOWN
 - assertVisible: Bob
+- scrollUntilVisible:
+    element: Add friends
+    direction: UP
 - tapOn: Add friends
 - assertVisible: Refresh
 - tapOn: Remove

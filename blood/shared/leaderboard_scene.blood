@@ -57,7 +57,14 @@ fn group_title(s: Model, table: Standings) -> str {
     if table.offline { return tr(s, "You’re offline", "Нет связи") }
     if count > 0 { return tr(s, "$count studied today", "Сегодня занимались · $count") }
     if table.waiting > 0 { return tr(s, "Who’s first today?", "Кто сегодня первый?") }
-    tr(s, "A fresh start", "Новый день")
+    if table.metric is .Streak && table.known > 0 {
+        if table.me is .Some(i) && table.rows[i].streak is .Some(n) {
+            let days = day_count(s, n)
+            return tr(s, "Your streak · $days", "Ваша серия · $days")
+        }
+        return tr(s, "Shared streaks · ${table.known}", "Открытые серии · ${table.known}")
+    }
+    tr(s, "Today’s activity", "Занятия сегодня")
 }
 
 fn checked(r: Ranking) -> bool { r.stats is .Some(a) && a.today > 0 }
@@ -74,7 +81,7 @@ fn group_invite(s: Model, table: Standings) -> str {
         return tr(s, "One card gets you started.", "Начните с одной карты.")
     }
     if table.reviewed + table.waiting == 0 {
-        return tr(s, "No recent check-ins to show.", "Пока нет свежих данных о занятиях.")
+        return tr(s, "No current review counts for today.", "Нет свежих данных о повторениях за сегодня.")
     }
     tr(s, "Time for a round of Anki?", "Пора заглянуть в Anki?")
 }

@@ -89,6 +89,11 @@ test "the league distinguishes shared podium places, nonparticipation and a real
         report: .Some(StreakReport { observedAt: b.asOf, streak: 12 }) })
     let streaks = standings(s, b)
     assert roster_group(streaks, streaks.rows[0]) == 3 && roster_group(streaks, streaks.rows[1]) == 4
+    assert group_title(s, streaks) == "Shared streaks · 1"
+    b.me = .Some(Profile { name: "Me", sharing: true, report: .Some(StreakReport { observedAt: b.asOf, streak: 1 }) })
+    let mine = standings(s, b)
+    assert group_title(s, mine) == "Your streak · 1 day"
+    assert group_invite(s, mine) == "No current review counts for today."
 }
 
 test "generated competition ranks and check-in groups match an independent pairwise count" (seed: u64, mut t: std.Tape) {

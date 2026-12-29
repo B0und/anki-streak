@@ -117,6 +117,7 @@ env:
 - assertVisible: "Streak milestone · 7"
 - tapOn: First review
 - tapOn: Back
+- runFlow: blood-achievement-preview.yaml
 - launchApp
 - tapOn: Settings
 - tapOn: Language

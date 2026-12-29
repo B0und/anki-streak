@@ -15,14 +15,14 @@ priv fn start_counts(mut s: Model, today: i64, force: bool) needs { std.r#test.A
     host_response(mut s, s.read.id, "[$today,0,0,2]")
 }
 
-priv fn history_response(mut s: Model, start: u64, length: u64) needs { std.r#test.Asserts } {
+priv fn history_response(mut s: Model, start: u64, length: u64, count: i64 = 12) needs { std.r#test.Asserts } {
     for _ in 0..16 {
         if s.read.phase is .Idle { break }
         assert s.read.phase is .History
         let batch: Vec<i64> = []
         for i in 0..s.read.queries.len() {
             let ago = s.read.days.len() + i + 1
-            batch.push(if ago >= start && ago < start + length { 12 } else { 0 })
+            batch.push(if ago >= start && ago < start + length { count } else { 0 })
         }
         host_response(mut s, s.read.id, std.json.encode(batch))
     }

@@ -1,0 +1,36 @@
+appId: com.ankistreak.blood
+---
+# A fresh process with any collection, including zero reviews today.
+- launchApp:
+    stopApp: true
+- tapOn: Settings
+- scrollUntilVisible:
+    element: Celebrations
+    direction: DOWN
+- tapOn: Celebrations
+- scrollUntilVisible:
+    element: Bloom
+    direction: DOWN
+- assertVisible: Achievement preview
+- assertNotVisible: View activity
+- tapOn: Orbit
+- assertVisible:
+    text: Orbit
+    checked: true
+- runFlow:
+    when:
+      visible: Replay
+    commands:
+      - tapOn: Replay
+- waitForAnimationToEnd
+- takeScreenshot: blood-achievement-preview
+- tapOn: Bloom
+- assertVisible:
+    text: Bloom
+    checked: true
+- tapOn: Medal
+- assertVisible:
+    text: Medal
+    checked: true
+- assertNotVisible: View activity
+- tapOn: Back

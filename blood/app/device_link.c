@@ -53,7 +53,7 @@ static bool choose_interface(Link *link) {
     if (getifaddrs(&list) != 0) return false;
     int best = 0;
     for (struct ifaddrs *it = list; it; it = it->ifa_next) {
-        const int required = IFF_UP | IFF_RUNNING | IFF_BROADCAST;
+        const unsigned int required = IFF_UP | IFF_RUNNING | IFF_BROADCAST;
         if (!it->ifa_addr || !it->ifa_netmask || it->ifa_addr->sa_family != AF_INET ||
             (it->ifa_flags & required) != required || (it->ifa_flags & (IFF_LOOPBACK | IFF_POINTOPOINT))) continue;
         uint32_t ip = ntohl(((struct sockaddr_in *)it->ifa_addr)->sin_addr.s_addr);
@@ -185,7 +185,7 @@ static bool retry(void) {
 }
 
 static int accept_peer(Link *link) {
-    struct sockaddr_in peer;
+    struct sockaddr_in peer = {0};
     socklen_t size = sizeof(peer);
     int fd = accept4(link->fd, (struct sockaddr *)&peer, &size, SOCK_NONBLOCK | SOCK_CLOEXEC);
     if (fd < 0) return retry() ? 0 : -1;
@@ -194,7 +194,7 @@ static int accept_peer(Link *link) {
 #ifdef STREAK_LINK_LOOPBACK_TEST
     allowed = ip == INADDR_LOOPBACK;
 #endif
-    if (!allowed) {
+    if (size != sizeof(peer) || peer.sin_family != AF_INET || !allowed) {
         close(fd);
         return 0;
     }
@@ -257,6 +257,7 @@ static int handshake(Link *link) {
 static int receive(Link *link) {
     Frame *in = &link->in;
     const bool header = link->header_at < 4;
+    if (!header && (!in->data || in->offset >= in->size)) return -1;
     uint8_t *dest = header ? (uint8_t *)&link->header + link->header_at : in->data + in->offset;
     size_t n, remaining = header ? 4 - link->header_at : in->size - in->offset;
     ERR_clear_error();

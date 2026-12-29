@@ -64,6 +64,17 @@ test "a second press at the same screen point grabs the moved corner" {
     assert back.motion(moved, moved, 3, 4, -32, -32).location(bounds, false) == start
 }
 
+test "a queued Hyprland resize waits for a new sample or a pause" {
+    let p = Placement { x: 440, y: 342, w: 460, h: 260 }
+    let down = press(8, 8, p)
+    let pending = down.motion(p, p, 1, 25_000_000, 28, 28)
+    assert !pending.preview_ready(.Hyprland, 33_333_333, 34_000_000)
+    assert pending.preview_ready(.Layer, 33_333_333, 34_000_000)
+    assert pending.preview_ready(.Hyprland, 33_333_333, 75_000_000)
+    let fresh = pending.motion(p, p, 1, 38_000_000, 38, 38)
+    assert fresh.preview_ready(.Hyprland, 33_333_333, 38_000_000)
+}
+
 test "a Sway grab uses the press origin across repeated layer commits" {
     let start = Placement { x: 40, y: 42, w: 380, h: 165 }
     let bounds = Placement { w: 1440, h: 900 }

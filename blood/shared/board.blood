@@ -14,24 +14,57 @@ priv fn monogram(mut v: ui.View<Msg>, p: Theme, name: str, mine: bool) {
     v.decorative()
 }
 
-priv fn profile_summary(mut v: ui.View<Msg>, s: Model, p: Theme, me: Profile, width: f32) {
+priv fn name_width(mut v: ui.View<Msg>, p: Theme, name: str, role: TypeRole = .Label) -> f32 {
+    let longest = 0.0f32
+    let font = type_style(p, role)
+    if p.cjk && needs_cjk(name) { font.face = CJK_FACE + 1u8 }
+    for word in name.split(" ") {
+        longest = std.num.max(longest, v.measure_text(word, font))
+    }
+    std.f32.ceil(longest) + 2.0
+}
+
+priv fn profile_summary(mut v: ui.View<Msg>, s: Model, p: Theme, me: Profile, width: f32, now: i64) {
     let shared = me.sharing && !s.prefs.profile.is_empty() && s.prefs.sharedProfile == s.prefs.profile
     let status = if shared { tr(s, "Sharing the streak for ${s.prefs.profile}", "Передаётся серия для ${s.prefs.profile}") }
         else { tr(s, "This device isn’t sharing your streak.", "Серия с этого устройства не передаётся.") }
     let invite = page_title(s, .Invite)
     let edit = tr(s, "Edit profile", "Изменить профиль")
+    let inside = width - p.inset * 2.0
+    let full = inside >= 56.0 + 108.0 * p.scale + press_width(mut v, p, edit, .Some(.Edit)) + 12.0
+    let caption = if full { edit } else { tr(s, "Edit", "Изменить") }
+    let glyph: Option<Icon> = if full { .Some(.Edit) } else { .None }
+    let size = press_width(mut v, p, caption, glyph)
+    let need = name_width(mut v, p, me.name, .Title)
+    let room = inside - size - 12.0
+    let beside = room >= need && v.measure_text(me.name, type_style(p, .Title)) <= 2.0 * room
+    let portrait = p.scale < 1.6 && inside >= need + 56.0 + if beside { size + 12.0 } else { 0.0 }
     let code = tr(s, "Use invite code", "Ввести код")
     let inline = press_width(mut v, p, invite, .Some(.Mail)) + press_width(mut v, p, code, .Some(.Link))
         + 8.0 + p.inset * 2.0 <= width
     let box = panel(mut v, p, p.inset, 16.0)
     v.col("profile", box) { mut v =>
-        v.row("identity", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-            if p.scale < 1.6 { monogram(mut v, p, me.name, true) }
-            v.col("summary", ui.Box { gap: 4.0 }) { mut v =>
+        v.col("identity", ui.Box { gap: 8.0 }) { mut v =>
+            v.row("person", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                if portrait { monogram(mut v, p, me.name, true) }
                 heading(mut v, "name", me.name, p)
-                copy(mut v, p, "sharing", status, .Note, p.muted)
+                if beside {
+                    press(mut v, p, "edit", caption, .Go(.Profile), .Quiet, glyph, .Hug, true, edit)
+                }
             }
-            icon_button(mut v, p, "edit", edit, .Edit, .Go(.Profile))
+            copy(mut v, p, "sharing", status, .Note, p.muted)
+            if me.sharing && me.report is .Some(report) {
+                let days = day_count(s, report.streak)
+                let streak = if now - report.observedAt >= STALE_SCORE_MS {
+                    tr(s, "Last shared · $days", "Прошлый результат · $days")
+                } else { tr(s, "Friends see $days", "Друзья видят · $days") }
+                v.row("shared", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    icon(mut v, "fire", .Fire, p.warm, 18.0)
+                    v.decorative()
+                    copy(mut v, p, "streak", streak, .Label, p.text)
+                }
+            }
+            if !beside { press(mut v, p, "edit", edit, .Go(.Profile), .Quiet) }
         }
         adaptive(mut v, "actions", inline, ui.Box { gap: 8.0 }) { mut v =>
             press(mut v, p, "invite", invite, .Go(.Invite), .Primary, .Some(.Mail))
@@ -41,11 +74,13 @@ priv fn profile_summary(mut v: ui.View<Msg>, s: Model, p: Theme, me: Profile, wi
 }
 
 priv fn friend_row(mut v: ui.View<Msg>, s: Model, p: Theme, member: Member, index: u64, now: i64, width: f32) {
+    let managing = s.friends.tools is .Manage
     let remove = tr(s, "Remove", "Удалить")
-    let speak = tr(s, "Remove ${member.name} from friends", "Удалить ${member.name} из друзей")
-    let action = press_width(mut v, p, remove, .Some(.Unfriend))
-    let inline = width - p.inset * 2.0 - 8.0 - action >= 90.0 * p.scale
-    let photo = width >= (if inline { action + 202.0 } else { 202.0 }) && p.scale < 1.6
+    let inner = width - p.inset * 2.0
+    let action = if managing { press_width(mut v, p, remove, .Some(.Unfriend)) + 8.0 } else { 0.0f32 }
+    let need = std.num.max<f32>(104.0 * p.scale, name_width(mut v, p, member.name))
+    let inline = !managing || inner >= action + need
+    let photo = !managing && inner >= need + 48.0 && p.scale < 1.6
     adaptive(mut v, "peer-$index", inline, ui.Box {
         min_h: 64.0, align: if inline { .Center } else { .Start }, gap: 8.0, pad: ui.Insets.xy(p.inset, 12.0)
     }) { mut v =>
@@ -61,8 +96,11 @@ priv fn friend_row(mut v: ui.View<Msg>, s: Model, p: Theme, member: Member, inde
                 copy(mut v, p, "streak", detail, .Note, p.muted)
             }
         }
-        press(mut v, p, "remove", remove, .Social(.Remove(index)), .Danger,
-            .Some(.Unfriend), .Hug, s.friends.id == 0, speak)
+        if managing {
+            let speak = tr(s, "Remove ${member.name} from friends", "Удалить ${member.name} из друзей")
+            press(mut v, p, "remove", remove, .Social(.Remove(index)), .Quiet,
+                .Some(.Unfriend), .Hug, s.friends.id == 0, speak)
+        }
     }
 }
 
@@ -77,12 +115,16 @@ fn friends_page(mut v: ui.View<Msg>, s: Model, p: Theme, board: Board, width: f3
             feature_text(mut v, p, width, title, detail)
             press(mut v, p, "new", tr(s, "Create profile", "Создать профиль"), .Go(.Profile), .Primary, .Some(.Plus))
         }
+        account_actions(mut v, s, p, width)
         return
     }
     let split = width >= 620.0 * p.scale
     let span = if split { (width - p.gap) / 2.0 } else { width }
     adaptive(mut v, "directory", split, ui.Box { gap: p.gap }) { mut v =>
-        profile_summary(mut v, s, p, me, span)
+        v.col("self", ui.Box { gap: 12.0 }) { mut v =>
+            profile_summary(mut v, s, p, me, span, board.asOf)
+            if split { account_actions(mut v, s, p, span) }
+        }
         if board.friends.is_empty() {
             v.col("empty", ui.Box { gap: 12.0, align: .Center, pad: ui.Insets.all(p.inset) }) { mut v =>
                 spot(mut v, s, p, .Invitation, if split { 128.0 } else { 96.0 })
@@ -93,9 +135,18 @@ fn friends_page(mut v: ui.View<Msg>, s: Model, p: Theme, board: Board, width: f3
         } else {
             let count = board.friends.len()
             let box = group_box(mut v, p)
+            let managing = s.friends.tools is .Manage
+            let title = tr(s, "Friends · $count", "Друзья · $count")
+            let edit = if managing { tr(s, "Done", "Готово") } else { tr(s, "Manage", "Управлять") }
+            let across = span >= v.measure_text(title, type_style(p, .Title)) + 8.0 + press_width(mut v, p, edit) + p.inset * 2.0
             v.col("people", box) { mut v =>
-                v.row("title", ui.Box { pad: ui.Insets.xy(p.inset, 12.0) }) { mut v =>
-                    heading(mut v, "count", tr(s, "Friends · $count", "Друзья · $count"), p)
+                adaptive(mut v, "title", across, ui.Box {
+                    align: if across { .Center } else { .Start }, pad: ui.Insets.xy(p.inset, 8.0), gap: 8.0
+                }) { mut v =>
+                    heading(mut v, "count", title, p)
+                    let label = if managing { edit } else { tr(s, "Manage friends", "Изменить список друзей") }
+                    press(mut v, p, "manage", edit, .Social(.Manage), if managing { .Secondary } else { .Quiet },
+                        .None, .Hug, s.friends.id == 0, label)
                 }
                 for i in 0..count {
                     rule(mut v, p, "divider-$i", p.inset)
@@ -104,6 +155,7 @@ fn friends_page(mut v: ui.View<Msg>, s: Model, p: Theme, board: Board, width: f3
             }
         }
     }
+    if !split { account_actions(mut v, s, p, width) }
 }
 
 priv fn score_row(mut v: ui.View<Msg>, s: Model, p: Theme, score: Ranking, index: u64, width: f32) {
@@ -113,8 +165,9 @@ priv fn score_row(mut v: ui.View<Msg>, s: Model, p: Theme, score: Ranking, index
     let name = if score.me { tr(s, "You", "Вы") } else { score.name.clone() }
     let days = day_count(s, score.streak)
     let position = std.num.max<f32>(32.0, v.measure_text(rank, type_style(p, .Title)))
-    let room = width - p.inset * 2.0 - position - 24.0
-    let row = v.measure_text(days, type_style(p, .Label)) + 96.0 * p.scale <= room
+    let room = width - p.inset * 2.0 - position - 12.0
+    let need = std.num.max<f32>(72.0 * p.scale, name_width(mut v, p, name))
+    let row = v.measure_text(days, type_style(p, .Label)) + need + 12.0 <= room
     v.row_ix(index, ui.Box { style: bg, align: .Center, min_h: 60.0, gap: 12.0, pad: ui.Insets.xy(p.inset, 12.0) }) { mut v =>
         copy(mut v, p, "rank", rank, .Title, ink, .Center, .Fixed(position))
         adaptive(mut v, "result", row, ui.Box { gap: if row { 12.0 } else { 4.0 } }) { mut v =>

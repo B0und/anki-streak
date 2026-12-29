@@ -46,12 +46,12 @@ fn complete_text(s: Model) -> str {
 }
 
 priv fn study_cue(s: Model, a: streak.core.Snapshot) -> str {
+    if s.status is .Offline { return tr(s, "Anki unavailable · Saved progress", "Нет связи с Anki · Сохранённые данные") }
     if !(s.status is .Ready) { return status_label(s) }
     if a.queue_cleared { return complete_text(s) }
     if a.due_reviews > 0 {
         let n = a.due_reviews
-        let noun = ru_form(n, "повторение", "повторения", "повторений")
-        return tr(s, if n == 1 { "1 review due" } else { "$n reviews due" }, "$n $noun на сегодня")
+        return tr(s, "$n due in Anki", "В Anki ещё $n ${cards_ru(n)}")
     }
     if a.today == 0 {
         return tr(s, "Review a card today.", "Повторите карту.")
@@ -60,7 +60,7 @@ priv fn study_cue(s: Model, a: streak.core.Snapshot) -> str {
 }
 
 priv fn study_action(s: Model, side: bool) -> str {
-    if side && s.platform is .Linux { tr(s, "Study now", "Заниматься") } else { study_label(s) }
+    if side && s.platform is .Linux && !(s.status is .Offline) { tr(s, "Study now", "Заниматься") } else { study_label(s) }
 }
 
 priv fn streak_heading(mut v: ui.View<Msg>, p: Theme, title: str, width: f32, phase: f32) {
@@ -95,7 +95,7 @@ priv fn queue_summary(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sn
                 icon(mut v, "warning", .Alert, p.warm, 18.0)
                 v.decorative()
             }
-            copy(mut v, p, "text", status_label(s), .Body, p.text)
+            copy(mut v, p, "text", study_cue(s, a), .Body, p.text)
             v.describe_live_polite()
         }
     } else if a.queue_cleared {
@@ -121,7 +121,7 @@ priv fn study_summary(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sn
     let headline = if a.streak > 0 { streak_label(s, a.streak) } else { tr(s, "Start a streak", "Начните серию") }
     let across = !flow && left < v.measure_text(headline, type_style(p, .Headline)) + type_size(p, .Headline) + 12.0
     let title = study_action(s, side)
-    let glyph = if side { Icon.Play } else { Icon.External }
+    let glyph = if side && !(s.status is .Offline) { Icon.Play } else { Icon.External }
     let action = press_width(mut v, p, title, .Some(glyph))
     let inner = width - 2.0 * inset
     let cue = v.measure_text(study_cue(s, a), type_style(p, .Body)) +
@@ -147,7 +147,13 @@ priv fn study_summary(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sn
                     countdown(mut v, s, p, left)
                     if !footer_cue { queue_summary(mut v, s, p, a) }
                     if inside && !(s.platform is .Web) {
-                        press(mut v, p, "study", title, .Study, .Primary, .Some(glyph))
+                        let retry = tr(s, "Try again", "Повторить")
+                        if s.status is .Offline && left >= action + 8.0 + press_width(mut v, p, retry, .Some(.Refresh)) {
+                            v.row("recover", ui.Box { gap: 8.0 }) { mut v =>
+                                press(mut v, p, "retry", retry, .Refresh, .Primary, .Some(.Refresh))
+                                press(mut v, p, "study", title, .Study, .Secondary, .Some(glyph))
+                            }
+                        } else { press(mut v, p, "study", title, .Study, .Primary, .Some(glyph)) }
                     }
                 }
             }
@@ -155,12 +161,18 @@ priv fn study_summary(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sn
         }
         if !inside && !(s.platform is .Web) {
             let foot = surface(mut v, p.surface)
-            v.row("footer", ui.Box { style: foot, pad: ui.Insets.xy(inset, 12.0), align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
+            v.row("footer", ui.Box { style: foot, pad: ui.Insets.xy(inset, 8.0), align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
                 if footer_cue { queue_summary(mut v, s, p, a) }
                 press(mut v, p, "study", title, .Study, .Primary, .Some(glyph))
             }
         }
     }
+}
+
+fn personal_goal(s: Model, count: i64, target: i64) -> str {
+    if count >= target { return tr(s, "Goal met", "Цель достигнута") }
+    let remaining = target - count
+    tr(s, "$remaining to goal", "До цели $remaining")
 }
 
 priv fn daily_metric(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, learned: bool, width: f32) {
@@ -174,23 +186,54 @@ priv fn daily_metric(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sna
     let fill = if count >= target { p.good } else if learned { p.info } else { p.accent }
     let value = "$count"
     let goal = "/ $target"
-    let inline = v.measure_text(value, type_style(p, .Number)) + v.measure_text(goal, type_style(p, .Body)) + 8.0 <= width
-    v.col(if learned { "learned" } else { "reviewed" }, ui.Box { gap: 8.0 }) { mut v =>
+    let note = personal_goal(s, count, target)
+    let ink = if count >= target { p.good } else { p.text }
+    let figures = v.measure_text(value, type_style(p, .Number)) + v.measure_text(goal, type_style(p, .Body)) + 4.0
+    let inline = figures + 8.0 + v.measure_text(note, type_style(p, .Note)) <= width
+    v.col(if learned { "learned" } else { "reviewed" }, ui.Box { gap: 4.0 }) { mut v =>
         copy(mut v, p, "name", name, .Label, p.text)
-        if inline {
-            v.row("count", ui.Box { gap: 8.0, align: .Baseline }) { mut v =>
+        if figures <= width {
+            v.row("count", ui.Box { gap: 4.0, align: .Baseline }) { mut v =>
                 copy(mut v, p, "value", value, .Number, p.text, .Left, .Hug)
-                copy(mut v, p, "target", goal, .Body, p.muted)
+                copy(mut v, p, "target", goal, .Body, p.muted, .Left, .Hug)
+                if inline { copy(mut v, p, "remaining", note, .Note, ink, .Right) }
             }
         } else {
             copy(mut v, p, "value", "$count / $target", .Title, p.text)
         }
         bar(mut v, "target", count, target, fill, width, 6.0)
+        if !inline { copy(mut v, p, "remaining", note, .Note, ink) }
         let detailed = tr(s, "30-day avg. $average", "Среднее за 30 дней — $average")
-        let brief = tr(s, "Avg. $average / day", if compact { "Ср. $average в день" } else { "В среднем $average в день" })
-        let avg = if v.measure_text(detailed, type_style(p, .Note)) <= width { detailed } else { brief }
+        let daily = tr(s, "Avg. $average / day", "В среднем $average в день")
+        let brief = tr(s, "Avg. $average", "В среднем $average")
+        let avg = if v.measure_text(detailed, type_style(p, .Note)) <= width { detailed }
+            else if v.measure_text(daily, type_style(p, .Note)) <= width { daily }
+            else { brief }
         copy(mut v, p, "daily", avg, .Note, p.muted)
         v.describe_label(tr(s, "30-day average, $average per day", "В среднем за 30 дней — $average в день"))
+    }
+}
+
+priv fn goal_heading(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let full = tr(s, "Daily goals", "Цели на день")
+    let short = tr(s, "Goals", "Цели")
+    let edit = tr(s, "Edit", "Изменить")
+    let target = tr(s, "Edit goals", "Изменить цели")
+    let space = width - v.measure_text(edit, type_style(p, .Action)) - 40.0
+    let title = if v.measure_text(full, type_style(p, .Title)) <= space { full } else { short }
+    let side = v.measure_text(title, type_style(p, .Title)) <= space
+    adaptive(mut v, "head", side, ui.Box { gap: 4.0, align: if side { .Center } else { .Start } }) { mut v =>
+        heading(mut v, "title", title, p)
+        let style = row_style(mut v, p, false, p.control)
+        v.row("edit", ui.Box { style, min_h: p.hit, min_w: p.hit, w: .Hug, align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+            icon(mut v, "pencil", .Edit, p.accent, 16.0)
+            v.decorative()
+            copy(mut v, p, "title", edit, .Action, p.accent, .Left, .Hug)
+            v.decorative()
+        }
+        v.on_click(.Go(.Goals))
+        v.describe_label(target)
+        v.describe_click_label(target)
     }
 }
 
@@ -198,15 +241,11 @@ priv fn daily_goals(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snap
     let inner = width - p.inset * 2.0
     let paired = !beside && inner >= 228.0 * p.scale
     let span = if paired { (inner - p.gap) / 2.0 } else { inner }
-    let panel_box = panel(mut v, p, p.inset, 8.0)
+    let panel_box = panel(mut v, p, p.inset, if beside { 8.0 } else { 4.0 })
     let h = if beside { ui.Sizing.Fill } else { ui.Sizing.Hug }
-    v.col("goals", ui.Box { w: .Fixed(width), h, ..panel_box }) { mut v =>
-        if beside {
-            v.row("head", ui.Box { gap: 4.0, min_h: p.hit, align: .Center }) { mut v =>
-                heading(mut v, "title", tr(s, "Daily goals", "Цели на день"), p)
-                icon_button(mut v, p, "edit", tr(s, "Edit goals", "Изменить цели"), .Edit, .Go(.Goals))
-            }
-        }
+    let pad = if beside { panel_box.pad } else { ui.Insets { left: p.inset, right: p.inset, top: 4.0, bottom: p.inset } }
+    v.col("goals", ui.Box { w: .Fixed(width), h, pad, ..panel_box }) { mut v =>
+        goal_heading(mut v, s, p, inner)
         adaptive(mut v, "metrics", paired, ui.Box { h, gap: if beside { 8.0 } else { p.gap }, justify: .SpaceAround }) { mut v =>
             daily_metric(mut v, s, p, a, false, span)
             if beside { rule(mut v, p, "divider") }

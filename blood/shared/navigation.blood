@@ -22,7 +22,7 @@ fn page_title(s: Model, page: Page) -> str {
         .Goals => tr(s, "Study goals", "Цели")
         .Decks => tr(s, "Review decks", "Колоды")
         .Agent => tr(s, "Agent mode", "Режим агента")
-        .Leaders => tr(s, "Leaderboards", "Рейтинг")
+        .Leaders => tr(s, "Ranking", "Рейтинг")
         .Appearance => tr(s, "Appearance", "Тема")
         .Language => tr(s, "Language", "Язык")
         .Sync => if s.platform is .Android { "AnkiDroid" } else { "AnkiConnect" }
@@ -117,6 +117,7 @@ pub fn can_back(s: Model) -> bool {
 
 fn back(mut s: Model) {
     if !(s.friends.confirm is .None) { s.friends.confirm = .None }
+    else if !(s.friends.tools is .None) { s.friends.tools = .None }
     else if s.discard.is_some() { s.discard = .None; s.friends.pending = "" }
     else if s.selected_day.is_some() { s.selected_day = .None }
     else if !top_level(s.page) {

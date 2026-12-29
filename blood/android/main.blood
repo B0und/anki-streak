@@ -136,9 +136,11 @@ priv fn route(mut s: Activity, ev: ui.engine.HostEvent, data: [u8]) {
         let field = ui.engine.a11y_event_id(ev)
         if ev.mods == ui.android.SET_TEXT && !field.is_none() && ui.engine.current_field(s.surface.inner.window, field) is .Some(_) {
             let .Ok(input) = try std.text.from_utf8_slice(data) else { return }
+            s.surface.inner.window.input(mut s.model, .Focus { id: field })
+            if s.surface.inner.window.focused() != field { return }
             ui.dispatch(mut s.surface.inner.window, mut s.model, .Text(move input))
             s.surface.inner.window.invalidate()
-        } else {
+        } else if !streak.widget_access(mut s.surface.inner.window, mut s.model, ev, data) {
             let _ = s.surface.scroll_page(ev)
         }
     } else if ev.kind == ui.android.EV_EDIT || ev.kind == ui.android.EV_EDITOR_HEIGHT {

@@ -64,6 +64,7 @@ fn report_reply(mut s: Model, data: std.json.Value) {
 
 fn open_social(mut s: Model) {
     s.friends.confirm = .None
+    s.friends.tools = .None
     if s.page is .Profile {
         s.editor.placeholder = tr(s, "Display name", "Имя")
         s.friends.profile = s.prefs.profile.clone()
@@ -168,6 +169,13 @@ fn social_action(mut s: Model, action: SocialMsg) {
     match action {
         .SignIn => {}
         .Reload => load_board(mut s)
+        .Manage => if s.page is .Friends && s.friends.confirm is .None && s.friends.board is .Some(board)
+            && !board.friends.is_empty() {
+            s.friends.tools = if s.friends.tools is .Manage { .None } else { .Manage }
+        }
+        .Account => if s.page is .Friends && s.friends.confirm is .None {
+            s.friends.tools = if s.friends.tools is .Account { .None } else { .Account }
+        }
         .Toggle => if s.page is .Profile {
             s.friends.profile = s.prefs.profile.clone()
             s.friends.sharing = !s.friends.sharing
@@ -253,6 +261,7 @@ fn accept_board(mut s: Model, op: FriendsOp, move board: Board) {
         }
     }
     s.friends.rankings = rank_board(board)
+    if s.friends.tools is .Manage && board.friends.is_empty() { s.friends.tools = .None }
     s.friends.board = .Some(move board)
     if (op is .Update && s.page is .Profile) || (!(op is .Board) && s.page is .Invite) {
         // Already have the current board. No extra GET required on return.
@@ -281,6 +290,7 @@ fn social_reply(mut s: Model, data: std.json.Value) {
             return lookup_invite(mut s, code, true)
         }
         s.friends.failure = service_error(s, op, status, error)
+        if op is .SignOut && s.page is .Friends { s.friends.tools = .Account }
         return
     }
     s.friends.failure = ""

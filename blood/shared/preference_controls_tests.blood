@@ -152,3 +152,236 @@ test "a desktop preset accepts the Save shortcut while invalid targets cannot be
     scene.input(mut s, save)
     assert s.page is .Settings && s.prefs.reviewTarget == 30 && s.undo.is_some()
 }
+
+test "Android goal inputs share the native editor but retain independent field semantics and values" {
+    let s = create(.Android)
+    let scene = ui.Scene.open<Msg>(512, 390.0, 844.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Settings))
+    ui.dispatch(mut scene, mut s, .Go(.Goals))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert scene.slab.v.fields.len() == 2
+    let reviews = scene.slab.v.fields[0].id
+    let fresh = scene.slab.v.fields[1].id
+    for target in [fresh, reviews] {
+        let .Some(field) = scene.a11y.node(target) else { return std.r#test.fail_msg("No accessible goal input") }
+        assert field.role is .TextField
+        let .Some(r) = scene.rect_of(target) else { return std.r#test.fail_msg("No goal field") }
+        let x = r.x + r.w * 0.5
+        let y = r.y + r.h * 0.5
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Up { x, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert scene.focused() == target
+        assert s.editing == if target == fresh { 1u64 } else { 0u64 }
+        assert s.editor.value == if target == fresh { "5" } else { "20" }
+        ui.dispatch(mut scene, mut s, .Text(if target == fresh { "8" } else { "30" }))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+    }
+    assert s.draft.reviews == "30" && s.draft.new_cards == "8"
+    let outgoing = s.editor.clone()
+    scene.input(mut s, .Focus { id: fresh })
+    ui.dispatch(mut scene, mut s, .Edit(move outgoing))
+    assert s.editing == 1 && s.editor.value == "8"
+    ui.dispatch(mut scene, mut s, .Text("15"))
+    assert s.draft.reviews == "30" && s.draft.new_cards == "15"
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    for _ in 0..scene.node_count() {
+        if scene.focused() == reviews { break }
+        scene.input(mut s, .Key { key: .Tab })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+    }
+    assert scene.focused() == reviews && s.editing == 0 && s.editor.value == "30"
+    assert s.prefs.reviewTarget == 20 && s.prefs.newTarget == 5 && s.requests.is_empty()
+}
+
+priv fn reader_action(id: ui.Id, op: u32) -> ui.engine.HostEvent {
+    ui.engine.HostEvent {
+        kind: ui.android.EV_ACCESS_ACTION, mods: op, t_ns: 1
+        a: id.bits.to_u32().to_i32(), b: (id.bits >> 32).to_u32().to_i32()
+    }
+}
+
+test "Android accessibility can set and adjust only the active transparency slider" {
+    let s = create(.Android)
+    let scene = ui.Scene.open<Msg>(512, 390.0, 844.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Widget))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let slider = preference_control(scene, { msg => msg is .Set(.Transparency(_)) })
+    let flip = preference_control(scene, { msg => msg is .Flip })
+    let set = reader_action(slider, ui.android.SET_PROGRESS)
+    let amount = std.bytes.of_str("46.75")
+    assert !widget_access(mut scene, mut s, reader_action(flip, ui.android.SET_PROGRESS), amount.view_of())
+    assert !widget_access(mut scene, mut s, set, std.bytes.of_str("NaN").view_of())
+    assert s.requests.is_empty()
+    assert widget_access(mut scene, mut s, set, amount.view_of())
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.prefs.transparency == 47 && take_requests(mut s).len() == 1
+    let marked = false
+    for mark in scene.slab.v.decl.marks {
+        if mark.extra == ui.engine.MARK_SLIDER && scene.slab.v.decl.id[mark.node.to_u64()] == slider {
+            marked = mark.aux0 == 47.0f32.to_bits() && mark.aux1 == 0.0f32.to_bits() && mark.aux2 == 100.0f32.to_bits()
+        }
+    }
+    assert marked
+    assert widget_access(mut scene, mut s, reader_action(slider, ui.android.SCROLL_FORWARD), [])
+    assert s.prefs.transparency == 52
+    assert widget_access(mut scene, mut s, reader_action(slider, ui.android.SCROLL_BACKWARD), [])
+    assert s.prefs.transparency == 47
+    ui.dispatch(mut scene, mut s, .Go(.Characters))
+    assert !widget_access(mut scene, mut s, set, std.bytes.of_str("10").view_of())
+    assert s.prefs.transparency == 47
+}
+
+test "desktop widget placement actions follow visibility and preserve a saved lock" {
+    let s = create(.Linux)
+    let scene = ui.Scene.open<Msg>(512, 830.0, 635.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Widget))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let show = preference_control(scene, { msg => msg is .Pin })
+    assert !show.is_none() && !s.prefs.pinned
+    assert preference_control(scene, { msg => msg is .Set(.Lock) }).is_none()
+    assert preference_control(scene, { msg => msg is .Set(.ResetPosition) }).is_none()
+    scene.input(mut s, .Activate { id: show })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let lock = preference_control(scene, { msg => msg is .Set(.Lock) })
+    assert !lock.is_none() && s.prefs.pinned
+    assert !preference_control(scene, { msg => msg is .Set(.ResetPosition) }).is_none()
+    assert !preference_control(scene, { msg => msg is .Set(.ResetSize) }).is_none()
+    scene.input(mut s, .Activate { id: lock })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.prefs.positionLocked
+    assert preference_control(scene, { msg => msg is .Set(.ResetPosition) }).is_none()
+    assert preference_control(scene, { msg => msg is .Set(.ResetSize) }).is_none()
+    for _ in 0..2u64 {
+        scene.input(mut s, .Activate { id: show })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.prefs.positionLocked && s.prefs.pinned == scene.a11y.node(lock).is_some()
+    }
+    assert s.prefs.pinned
+    ui.dispatch(mut scene, mut s, .PinFailed(.Layer))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !s.prefs.pinned && scene.a11y.node(lock).is_none() && scene.a11y.node(show).is_some()
+}
+
+priv fn preferences_phone() -> Model {
+    let s = create(.Android)
+    s.prefs.language = "ru"
+    s.insets = ui.Insets { top: 28.0, bottom: 24.0 }
+    s.status = .Ready
+    s.activity = .Some(streak.core.Snapshot {
+        kind: "ready", today: 36, new_today: 8, due_reviews: 5, streak: 12
+        clock: s.clock.study(), history: streak.core.History { counts: [8, 24, 36], today_row: 2 }
+        active_exclusions: [], configured_exclusions: [], older_days: .None
+        reward_day: "", expires_at: 1, queue_cleared: false
+        daily_reviewed: 31, daily_learned: 5, celebrate: false
+    })
+    move s
+}
+
+test "small Russian phones keep goal presets, Defaults and Save reachable above navigation" {
+    let s = preferences_phone()
+    let scene = ui.Scene.open<Msg>(512, 320.0, 680.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Settings))
+    ui.dispatch(mut scene, mut s, .Go(.Goals))
+    ui.dispatch(mut scene, mut s, .Preset(0, 50))
+    ui.dispatch(mut scene, mut s, .Preset(1, 10))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let reset = preference_control(scene, { msg => msg is .Defaults })
+    let save = preference_control(scene, { msg => msg is .Submit })
+    let tab = preference_control(scene, { msg => msg is .Go(.Home) })
+    let .Some(nav) = scene.rect_of(tab) else { return std.r#test.fail_msg("No bottom navigation") }
+    for action in [reset, save] {
+        let .Some(button) = scene.rect_of(action) else { return std.r#test.fail_msg("Missing goal action") }
+        assert button.y >= 28.0 && button.y + button.h + 8.0 <= nav.y && button.h >= 48.0
+    }
+    scene.input(mut s, .Activate { id: reset })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.draft == targets(Prefs {})
+    for (field, n) in [(0u64, 30i64), (1u64, 15i64)] {
+        let target = preference_control(scene, { msg => msg is .Preset(i, value) && i == field && value == n })
+        let .Some(r) = scene.rect_of(target) else { return std.r#test.fail_msg("No preset") }
+        let x = r.x + r.w * 0.5
+        let y = r.y + r.h * 0.5
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Up { x, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+    }
+    assert s.draft.reviews == "30" && s.draft.new_cards == "15"
+    scene.input(mut s, .Activate { id: save })
+    assert s.page is .Settings && s.prefs.reviewTarget == 30 && s.prefs.newTarget == 15
+    ui.dispatch(mut scene, mut s, .Undo)
+    assert s.prefs.reviewTarget == 20 && s.prefs.newTarget == 5
+}
+
+test "landscape phone keeps both widget size choices and slider visible across rotation" {
+    let s = preferences_phone()
+    s.prefs.compactLayout = "studyPulse"
+    s.prefs.tallLayout = "dailyQuests"
+    let scene = ui.Scene.open<Msg>(512, 915.0, 412.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Widget))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let tall = preference_control(scene, { msg => msg is .Set(.Tall(true)) })
+    let slider = preference_control(scene, { msg => msg is .Set(.Transparency(_)) })
+    let flip = preference_control(scene, { msg => msg is .Flip })
+    for id in [tall, slider, flip] {
+        let .Some(r) = scene.rect_of(id) else { return std.r#test.fail_msg("Missing widget action") }
+        assert r.y >= 28.0 && r.y + r.h <= 388.0 && r.h >= 48.0
+    }
+    scene.input(mut s, .Activate { id: tall })
+    scene.input(mut s, .Resize { width: 412.0, height: 915.0 })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.prefs.tall
+    let compact = preference_control(scene, { msg => msg is .Set(.Tall(false)) })
+    assert scene.a11y.node(compact).is_some()
+    scene.input(mut s, .Activate { id: compact })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let .Some(r) = scene.rect_of(compact) else { return std.r#test.fail_msg("Missing Compact") }
+    assert !s.prefs.tall && s.prefs.compactLayout == "studyPulse" && s.prefs.tallLayout == "dailyQuests"
+    assert r.h >= 48.0 && r.y + r.h < 915.0
+}
+
+test "screen readers get the complete Add widget name even where only Add fits" {
+    let s = preferences_phone()
+    let scene = ui.Scene.open<Msg>(512, 320.0, 680.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Widget))
+    for (language, name) in [(2u64, "Добавить виджет"), (1u64, "Add widget")] {
+        ui.dispatch(mut scene, mut s, .Set(.Language(language)))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let pin = preference_control(scene, { msg => msg is .Pin })
+        assert !pin.is_none() && spoken_action(scene, name) == pin
+    }
+}
+
+test "access recovery on Android routes to permission or install from each data-dependent page" {
+    for page in [Page.Sync, .Decks, .Widget] {
+        for error in ["permission", "missing", "unsupported"] {
+            let s = create(.Android)
+            let scene = ui.Scene.open<Msg>(512, 390.0, 844.0)
+            let window = ui.Window.headless(.Light)
+            scene.prefer(.Instant)
+            ui.dispatch(mut scene, mut s, .Host("{\"event\":\"start\",\"access\":\"$error\"}"))
+            ui.dispatch(mut scene, mut s, .Go(page))
+            let _ = take_requests(mut s)
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let permission = error == "permission"
+            let button = preference_control(scene, { msg => if permission { msg is .Study } else { msg is .Install } })
+            assert scene.a11y.node(button).is_some()
+            scene.input(mut s, .Activate { id: button })
+            let requests = take_requests(mut s)
+            assert requests.len() == 1 && requests[0].op == "open"
+            assert requests[0].body == if permission { "permission" } else { "install" }
+        }
+    }
+}

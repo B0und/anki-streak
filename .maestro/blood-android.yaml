@@ -29,6 +29,9 @@ env:
     timeout: 30000
 - assertVisible: "17 weeks"
 - takeScreenshot: blood-dashboard
+- scrollUntilVisible:
+    element: "Today, ${TODAY} cards? reviewed"
+    direction: DOWN
 - tapOn: "Today, ${TODAY} cards? reviewed"
 - assertVisible: "${TODAY} cards? reviewed"
 - tapOn: "Yesterday, 0 cards reviewed"
@@ -83,7 +86,10 @@ env:
     when:
       true: ${Number(TODAY) > 0}
     commands:
-      - tapOn: First Steps
+      - scrollUntilVisible:
+          element: "First Steps(, Review your first card[.])?"
+          direction: DOWN
+      - tapOn: "First Steps(, Review your first card[.])?"
       - assertVisible: Review your first card.
       - waitForAnimationToEnd
       - takeScreenshot: blood-first-steps

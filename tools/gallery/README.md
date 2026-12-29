@@ -52,6 +52,10 @@ Enter on Language, then semantic focus and activation of Goals. A failed
 route saves its last frame as `*-smoke.png` and exits nonzero.
 `--bottom` sends a wheel event to the page body.
 `--tabs N` then sends N Tab presses before the screenshot.
+The `friends-long` and `leaders-long` cases use the 40-character name limit
+with spaces, Cyrillic, accents, and an unbroken identifier. The current
+app's `friends-manage` and `friends-account` cases activate controls by
+their accessible names. These two cases are omitted from comparisons.
 
 ## Reading the results
 
@@ -67,6 +71,10 @@ Match the platform, font scale, scroll and keyboard options in both runs.
 Individual PNGs are 2× native renders. Their JSON siblings contain logical
 coordinates for semantic controls, click labels, live announcements,
 keyboard focus, screen-reader focus requests, text runs, icons and scrolling.
+Blood records the base role separately from its slider mark. For example,
+the transparency control has the base role `Role.Button`, `slider: true`
+and a range of `[minimum, current, maximum]`. Android projects that mark
+as a SeekBar.
 `diagnostics.json` collects Blood layout and contrast findings. Inspect
 those in context, especially small chart cells and transparent hit areas.
 

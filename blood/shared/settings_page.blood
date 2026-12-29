@@ -20,7 +20,7 @@ fn appearance_name(s: Model, value: str) -> str {
     }
 }
 
-priv fn checked_at(s: Model) -> str {
+fn checked_at(s: Model) -> str {
     let time = ((s.prefs.lastCheck + s.clock.offset) / 60_000) % 1440
     "${padded(time / 60)}:${padded(time % 60)}"
 }
@@ -213,6 +213,26 @@ fn celebrations(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     }
 }
 
+// Reuse the connection guide on every surface where the study data can
+// disappear. Keep the last known streak distinct from today's totals.
+fn source_status(mut v: ui.View<Msg>, s: Model, p: Theme) {
+    let tone: Tone = match s.status {
+        .Ready => .Success
+        .Reading => .Working
+        .Waiting => .Info
+        .Offline => if s.activity.is_some() { .Warning } else { .Error }
+        _ => .Warning
+    }
+    let summary = if s.status is .Reading { setup_detail(s) } else { connection_summary(s) }
+    feedback(mut v, p, "connection", summary, tone)
+    if !(s.status is .Ready || s.status is .Reading) {
+        copy(mut v, p, "guide", setup_detail(s), .Body, p.muted)
+        if s.activity.is_none() && s.fallback is .Some(last) {
+            copy(mut v, p, "last", "${last_streak_title(s)} · ${day_count(s, last)}", .Label, p.warm)
+        }
+    }
+}
+
 fn source_actions(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let install = p.touch && (s.status is .Missing || s.status is .Unsupported)
     let study = if install {
@@ -220,34 +240,30 @@ fn source_actions(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         else { tr(s, "Update AnkiDroid", "Обновить AnkiDroid") }
     } else { study_label(s) }
     let reload = if s.page is .Decks { tr(s, "Reload decks", "Обновить") } else { tr(s, "Refresh", "Обновить") }
-    let connect = install || s.status is .Permission || (s.activity.is_none() && !(s.status is .Reading))
+    // Until Android has access, Refresh would repeat the permission
+    // request or immediately fail before reading a collection.
+    if install || s.status is .Permission {
+        press(mut v, p, "connect", study, if install { .Install } else { .Study }, .Primary)
+        return
+    }
+    let connect = !(s.status is .Reading) && (s.activity.is_none() || !(s.status is .Ready))
     let pair = press_width(mut v, p, study) + press_width(mut v, p, reload, .Some(.Refresh)) + 8.0 <= width
     adaptive(mut v, "actions", pair, ui.Box { gap: 8.0 }) { mut v =>
-        if connect { press(mut v, p, "connect", study, if install { .Install } else { .Study }, .Primary) }
+        if connect { press(mut v, p, "connect", study, .Study, .Primary) }
         press(mut v, p, "refresh", reload, .Refresh, if connect { .Quiet } else { .Primary }, .Some(.Refresh), .Hug, !(s.status is .Reading))
     }
 }
 
 fn sync_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let box = panel(mut v, p)
-    let has_data = s.activity.is_some()
     let wide = width >= 600.0 * p.scale
     let inner = (if wide { (width - p.gap) * 0.5 } else { width }) - p.inset * 2.0
     adaptive(mut v, "sync", wide, ui.Box { gap: p.gap }) { mut v =>
         v.col("status", box) { mut v =>
-            let tone: Tone = match s.status {
-                .Ready => .Success
-                .Reading => .Working
-                .Waiting => .Info
-                _ => .Warning
-            }
-            feedback(mut v, p, "connection", connection_summary(s), tone)
+            source_status(mut v, s, p)
             if !s.prefs.profile.is_empty() && !p.touch && !(s.status is .Waiting) {
                 let profile = s.prefs.profile
                 copy(mut v, p, "profile", tr(s, "Anki profile · $profile", "Профиль Anki · $profile"), .Label, p.text)
-            }
-            if !has_data && !(s.status is .Reading || s.status is .Missing || s.status is .Unsupported) {
-                copy(mut v, p, "guide", guide(s), .Body, p.muted)
             }
             source_actions(mut v, s, p, inner)
             if s.platform is .Web && s.prefs.connect {
@@ -292,15 +308,16 @@ fn deck_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                 let app = if p.touch { "AnkiDroid" } else { "Anki" }
                 feedback(mut v, p, "none", tr(s, "Add a deck in $app, then reload your decks.", "Создайте колоду в $app и обновите список."))
             } else {
-                feedback(mut v, p, "status", status_label(s), if s.status is .Reading { .Working } else { .Warning })
+                source_status(mut v, s, p)
             }
             if !(s.status is .Reading) { source_actions(mut v, s, p, width - p.inset * 2.0) }
             if !s.prefs.excluded.is_empty() { press(mut v, p, "all", all, .IncludeAll) }
         }
         return
     }
+    let stale = !(s.status is .Ready || s.status is .Reading)
     let reload = tr(s, "Reload decks", "Обновить")
-    let tools = press_width(mut v, p, all) + press_width(mut v, p, reload, .Some(.Refresh)) + 8.0
+    let tools = press_width(mut v, p, all) + if stale { 0.0f32 } else { press_width(mut v, p, reload, .Some(.Refresh)) + 8.0 }
     let total = tr(s, "$included of $count included", "Включено $included из $count")
     let together = v.measure_text(total, type_style(p, .Label)) + tools + 12.0 <= width
     v.col("filters", ui.Box { gap: 12.0 }) { mut v =>
@@ -317,14 +334,18 @@ fn deck_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             v.describe_live_polite()
             adaptive(mut v, "actions", tools <= width, ui.Box { gap: 8.0, w: .Hug }) { mut v =>
                 press(mut v, p, "all", all, .IncludeAll, .Secondary)
-                press(mut v, p, "reload", reload, .Refresh, .Quiet, .Some(.Refresh), .Hug, !(s.status is .Reading))
+                if !stale { press(mut v, p, "reload", reload, .Refresh, .Quiet, .Some(.Refresh), .Hug, !(s.status is .Reading)) }
             }
         }
     }
     // A refresh follows every filter change. Keep the deck rows still
     // while it runs, so a second tap cannot toggle a neighbouring deck.
-    if !(s.status is .Ready || s.status is .Reading) {
-        feedback(mut v, p, "status", status_label(s), .Warning)
+    if stale {
+        let box = panel(mut v, p)
+        v.col("reconnect", box) { mut v =>
+            source_status(mut v, s, p)
+            source_actions(mut v, s, p, width - p.inset * 2.0)
+        }
     }
     if !matched.is_empty() {
         let box = panel(mut v, p, 0.0, 0.0)

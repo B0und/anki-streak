@@ -144,7 +144,8 @@ appId: com.ankistreak.blood.e2e
       ACTION: lose-acceptance
 - tapOn: Add friend
 - assertVisible: Alice
-- assertVisible: Remove
+- assertVisible: Manage friends
+- assertNotVisible: Remove Alice from friends
 - tapOn: Refresh
 - assertVisible: Refresh
 - assertVisible: Alice
@@ -178,12 +179,13 @@ appId: com.ankistreak.blood.e2e
 - assertVisible: Bob
 - tapOn: Add friends
 - assertVisible: Refresh
-- tapOn: Remove
+- tapOn: Manage friends
+- tapOn: Remove Bob from friends
 - assertVisible: "Remove Bob[?]"
 - tapOn: Cancel
 - assertVisible: Bob
 - assertNotVisible: "Remove Bob[?]"
-- tapOn: Remove
+- tapOn: Remove Bob from friends
 - assertVisible: "Remove Bob[?]"
 - tapOn: Remove
 - assertVisible: "No friends yet[.]"
@@ -274,6 +276,11 @@ appId: com.ankistreak.blood.e2e
 - assertVisible: Carol
 - tapOn: Create profile
 - assertVisible: Carol
+- assertNotVisible: Delete account
+- scrollUntilVisible:
+    element: Account
+    direction: DOWN
+- tapOn: Account
 - scrollUntilVisible:
     element: Delete account
     direction: DOWN

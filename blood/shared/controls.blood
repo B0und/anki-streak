@@ -51,8 +51,9 @@ fn press(mut v: ui.View<Msg>, p: Theme, key: str, text: str, move msg: Msg, kind
         v.decorative()
     }
     if enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
-    v.describe_label(text)
-    if enabled { v.describe_click_label(if spoken_action.is_empty() { text } else { spoken_action }) }
+    let name = if spoken_action.is_empty() { text } else { spoken_action }
+    v.describe_label(name)
+    if enabled { v.describe_click_label(name) }
 }
 
 fn icon_button(mut v: ui.View<Msg>, p: Theme, key: str, title: str, glyph: Icon, move msg: Msg,
@@ -70,8 +71,8 @@ fn icon_button(mut v: ui.View<Msg>, p: Theme, key: str, title: str, glyph: Icon,
 
 fn option(mut v: ui.View<Msg>, p: Theme, id: str, text: str, selected: bool, move message: Msg) {
     let style = v.style(ui.Style {
-        bg: .Some(if selected { rgb(p.surface) } else { ui.Color.clear() })
-        border_w: 1.0, border: .Some(if selected { rgb(p.line) } else { ui.Color.clear() })
+        bg: .Some(if selected { rgb(p.subtle) } else { ui.Color.clear() })
+        border_w: 1.5, border: .Some(if selected { rgb(p.accent) } else { ui.Color.clear() })
         hover_bg: .Some(rgb(if selected { p.surface } else { p.subtle }))
         pressed_border: .Some(rgb(p.accent)), pressed_bg: .Some(rgb(p.hero)), radius: p.control
     })

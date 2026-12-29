@@ -8,14 +8,14 @@ priv fn setup_title(s: Model) -> str {
         .Permission => tr(s, "See your study streak", "Узнайте свою серию")
         .Reading => tr(s, "Reading your collection", "Загружаем коллекцию")
         _ => if s.platform is .Android {
-            tr(s, "Reconnect AnkiDroid", "Подключите AnkiDroid снова")
+            tr(s, "Couldn’t load reviews", "Данные недоступны")
         } else if s.prefs.profile.is_empty() {
             tr(s, "Connect to Anki", "Подключите Anki")
-        } else { tr(s, "Reconnect to Anki", "Снова подключите Anki") }
+        } else { tr(s, "Couldn’t reach Anki", "Нет связи с Anki") }
     }
 }
 
-priv fn setup_detail(s: Model) -> str {
+fn setup_detail(s: Model) -> str {
     match s.status {
         .Missing => tr(s, "Install AnkiDroid and open your collection. Then return here to connect it.",
             "Установите AnkiDroid и откройте коллекцию. Затем вернитесь сюда и подключите её.")
@@ -25,6 +25,13 @@ priv fn setup_detail(s: Model) -> str {
             "Разрешите доступ к AnkiDroid, чтобы видеть цели на день, серию и историю занятий.")
         .ProfileChanged => tr(s, "Open the Anki profile you want to track, then refresh to load its reviews.",
             "Откройте нужный профиль Anki и обновите данные, чтобы увидеть его статистику.")
+        .Offline => if s.platform is .Android {
+            tr(s, "Open your collection in AnkiDroid, then come back and try again.",
+                "Откройте коллекцию в AnkiDroid, затем вернитесь сюда и повторите попытку.")
+        } else if s.platform is .Linux && !s.prefs.profile.is_empty() {
+            tr(s, "Open your profile in Anki and check that AnkiConnect is enabled. Then try again.",
+                "Откройте свой профиль в Anki. Проверьте, что AnkiConnect включён, и повторите попытку.")
+        } else { guide(s) }
         .Reading => match s.read.phase {
             .History => {
                 let n = s.read.days.len().to_i64()
@@ -66,11 +73,17 @@ priv fn setup_buttons(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         press(mut v, p, "connect", label, .Study, .Primary, .Some(.Layers))
         return
     }
-    let refresh = tr(s, "Refresh", "Обновить")
+    let recover = s.status is .Offline && (s.platform is .Android || !s.prefs.profile.is_empty())
+    let refresh = if recover { tr(s, "Try again", "Повторить") } else { tr(s, "Refresh", "Обновить") }
     let both = press_width(mut v, p, label, .Some(.External)) + 8.0 + press_width(mut v, p, refresh, .Some(.Refresh))
     adaptive(mut v, "actions", width >= both, ui.Box { gap: 8.0, align: if width >= 440.0 { .Start } else { .Center } }) { mut v =>
-        press(mut v, p, "open", label, .Study, .Primary, .Some(.External))
-        press(mut v, p, "refresh", refresh, .Refresh, .Secondary, .Some(.Refresh))
+        if recover {
+            press(mut v, p, "refresh", refresh, .Refresh, .Primary, .Some(.Refresh))
+            press(mut v, p, "open", label, .Study, .Secondary, .Some(.External))
+        } else {
+            press(mut v, p, "open", label, .Study, .Primary, .Some(.External))
+            press(mut v, p, "refresh", refresh, .Refresh, .Secondary, .Some(.Refresh))
+        }
     }
 }
 
@@ -100,9 +113,14 @@ priv fn setup_text(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, wide: bo
 priv fn setup_hint(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let android = s.platform is .Android
     let private = android || s.platform is .Web
-    let title = if private { tr(s, "About access", "О доступе к данным") }
+    let retry = android && s.status is .Offline
+    let title = if retry { tr(s, "Check access", "Проверьте доступ") }
+        else if private { tr(s, "About access", "О доступе к данным") }
         else { tr(s, "Set up AnkiConnect", "Настройте AnkiConnect") }
-    let info = if android {
+    let info = if retry {
+        tr(s, "In Android settings, check that Anki Streak has permission to read AnkiDroid data.",
+            "В настройках Android проверьте, есть ли у Anki Streak доступ к данным AnkiDroid.")
+    } else if android {
         tr(s, "Anki Streak reads study counts without editing your cards. You can track your streak without signing in.",
             "Anki Streak читает статистику и не меняет карты. Следить за серией можно без входа в аккаунт.")
     } else if s.platform is .Web {
@@ -131,7 +149,11 @@ fn connect_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let wide = width >= 600.0 * p.scale
     let inset = if wide { 32.0f32 } else { p.inset }
     let span = width - inset * 2.0
-    let edge = if wide { std.num.min<f32>(span * 0.41, 304.0) } else { std.num.clamp<f32>(span * 0.62, 120.0, 216.0) }
+    let recovering = s.status is .Offline && (s.platform is .Android || !s.prefs.profile.is_empty())
+    let compact = recovering || p.scale >= 1.5 || v.height() < 620.0
+    let edge = if wide { std.num.min<f32>(span * 0.41, 304.0) }
+        else if compact { std.num.clamp<f32>(span * 0.43, 96.0, 144.0) }
+        else { std.num.clamp<f32>(span * 0.62, 120.0, 216.0) }
     let body = if wide { span - edge - p.gap } else { span }
     let bg = v.style(ui.Style {
         radius: p.radius, bg: .Some(rgb(p.surface))

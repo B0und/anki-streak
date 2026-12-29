@@ -89,6 +89,47 @@ priv fn size_tabs(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
 
 fn transparency(s: Model) -> i64 { s.drag_alpha ?? s.prefs.transparency }
 
+// The art is scaled as a unit to match the launcher. Repeat its small
+// labels in actual app type so they also respect the user's text size.
+priv fn preview_caption(s: Model, layout: str, bounds: WidgetBounds) -> str {
+    let .Some(a) = widget_stats(s) else { return status_label(s) }
+    let today = "${a.today} ${cards_today(s, a.today)}"
+    let streak = streak_label(s, a.streak)
+    if layout == "focus" { return today }
+    if layout == "first" { return "$streak · $today" }
+    if layout == "dailyQuests" {
+        let n = if s.score is .Some(score) { score.completed } else { 0i64 }
+        let count = tr(s, "$n of 4 daily quests", "Задания за день · $n из 4")
+        if !s.prefs.tall { return count }
+        let cards = "${std.num.min(a.today, s.prefs.reviewTarget)}/${s.prefs.reviewTarget}"
+        let fresh = "${std.num.min(a.new_today, s.prefs.newTarget)}/${s.prefs.newTarget}"
+        return tr(s, "$count\nCards $cards · New $fresh", "$count\nКарты $cards · Новые $fresh")
+    }
+    let summary = "$today · $streak"
+    if layout == "studyPulse" && bounds.width >= 220.0 {
+        let reviews = a.daily_reviewed
+        let fresh = a.daily_learned
+        let count = if reviews == 1 { "1 review" } else { "$reviews reviews" }
+        let adjective = ru_form(fresh, "новая", "новых", "новых")
+        let average = tr(s, "Daily average · $count · $fresh new",
+            "В среднем · $reviews ${cards_ru(reviews)} · $fresh $adjective")
+        return "$summary\n$average"
+    }
+    if s.prefs.tall && layout == "current" {
+        let days = ""
+        for i in 0..(a.row + 1) {
+            if a.week[i] {
+                if !days.is_empty() { days.push(" · ") }
+                days.push(weekday(s, i, false))
+            }
+        }
+        let week = if days.is_empty() { tr(s, "No reviews this week", "На этой неделе занятий нет") }
+            else { tr(s, "Studied · $days", "Занятия · $days") }
+        return "$summary\n$week"
+    }
+    summary
+}
+
 /// Keep the launcher's logical dimensions. Fit the resulting artwork on a
 /// tinted background with enough contrast for a fully transparent widget.
 fn widget_backdrop(mut v: ui.View<Msg>, s: Model, p: Theme, bounds: WidgetBounds, width: f32, height: f32) {
@@ -103,11 +144,18 @@ fn widget_backdrop(mut v: ui.View<Msg>, s: Model, p: Theme, bounds: WidgetBounds
     v.col("sample", ui.Box { style: bg, h: .Fixed(height), align: .Center, justify: .Center }) { mut v =>
         draw_widget(mut v, s, bounds.width, bounds.height, scale)
     }
+    // Keep individual widget metrics available to the screen reader.
+    // The app-size caption is a visual transcript of those same labels.
+    if s.activity.is_some() || s.page is .Language {
+        let selected = if s.prefs.tall { s.prefs.tallLayout } else { s.prefs.compactLayout }
+        copy(mut v, p, "caption", preview_caption(s, selected, bounds), .Note, p.muted, .Center)
+        v.decorative()
+    }
 }
 
 priv fn widget_extent(bounds: WidgetBounds) -> str { "${bounds.width.to_i64()} × ${bounds.height.to_i64()}" }
 
-priv fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, wide: bool) {
+priv fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, height: f32, landscape: bool) {
     let choices = candidates(s)
     let bounds = selected_bounds(s, choices)
     let live = if s.activity is .Some(a) { a.today > 0 } else { false }
@@ -115,15 +163,18 @@ priv fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, wide:
         heading(mut v, "title", tr(s, "Desktop widget preview", "Виджет на рабочем столе"), p)
     } else {
         let title = tr(s, "Home widget preview", "Виджет на экране")
-        let add = if s.platform is .Web { tr(s, "Open widget", "Открыть") } else { tr(s, "Add widget", "Добавить") }
-        let together = press_width(mut v, p, add, .Some(.Plus)) + 132.0 * p.scale <= width
+        let action = if s.platform is .Web { tr(s, "Open widget", "Открыть виджет") } else { tr(s, "Add widget", "Добавить виджет") }
+        let compact = if s.platform is .Web { tr(s, "Open widget", "Открыть") } else { tr(s, "Add widget", "Добавить") }
+        let together = press_width(mut v, p, compact, .Some(.Plus)) + 132.0 * p.scale <= width
+        let full = press_width(mut v, p, action, .Some(.Plus)) + v.measure_text(title, type_style(p, .Title)) + 8.0
+        let add = if together && full > width { compact } else { action }
         adaptive(mut v, "heading", together, ui.Box { align: if together { .Center } else { .Start }, gap: 8.0 }) { mut v =>
             heading(mut v, "title", title, p)
-            press(mut v, p, "add", add, .Pin, .Primary, .Some(.Plus))
+            press(mut v, p, "add", add, .Pin, .Primary, .Some(.Plus), .Hug, true, action)
         }
     }
-    widget_backdrop(mut v, s, p, bounds, width, if wide { 232.0 } else { 184.0 })
-    size_tabs(mut v, s, p, width)
+    if !landscape { size_tabs(mut v, s, p, width) }
+    widget_backdrop(mut v, s, p, bounds, width, height)
     if choices.len() > 1 {
         let box = group_box(mut v, p)
         v.col("instances", box) { mut v =>
@@ -141,11 +192,36 @@ priv fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, wide:
         press(mut v, p, "flip", label, .Flip, .Quiet, .Some(face))
         if show_extent { copy(mut v, p, "size", dimensions, .Note, p.muted, .Right) }
     }
-    if s.activity.is_none() {
-        copy(mut v, p, "status", status_label(s), .Body, p.muted)
-        v.describe_live_polite()
+    if s.activity.is_none() || !(s.status is .Ready || s.status is .Reading) {
+        source_status(mut v, s, p)
         if !(s.status is .Reading) { source_actions(mut v, s, p, width) }
     }
+}
+
+/// Android sends the slider's virtual node ID and a UTF-8 float. Leave
+/// accessibility scrolling of the rest of the page to Surface.scroll_page.
+pub fn widget_access(mut scene: ui.Scene<Msg>, mut s: Model, ev: ui.engine.HostEvent, data: [u8]) -> bool {
+    if !(s.page is .Widget) || ev.kind != ui.android.EV_ACCESS_ACTION { return false }
+    let id = ui.engine.a11y_event_id(ev)
+    if id.is_none() || scene.a11y.node(id).is_none() { return false }
+    let slider = for mark in scene.slab.v.decl.marks {
+        if mark.extra == ui.engine.MARK_SLIDER && scene.slab.v.decl.id[mark.node.to_u64()] == id { break true }
+    } else { false }
+    if !slider { return false }
+    let current = transparency(s)
+    let target = if ev.mods == ui.android.SET_PROGRESS {
+        let .Ok(amount) = try std.json.decode_bytes<f32>(data) else { return false }
+        if !std.f32.is_finite(amount) { return false }
+        std.f32.round(std.num.clamp<f32>(amount, 0.0, 100.0)).to_i64()
+    } else if ev.mods == ui.android.SCROLL_FORWARD { current + 5 }
+        else if ev.mods == ui.android.SCROLL_BACKWARD { current - 5 }
+        else { return false }
+    let value = std.num.clamp<i64>(target, 0, 100)
+    if value != current {
+        ui.dispatch(mut scene, mut s, .Set(.Transparency(value)))
+        scene.invalidate()
+    }
+    true
 }
 
 /// Keep pointer motion local. Persist once on release so moving a thumb never
@@ -212,7 +288,8 @@ priv fn widget_link(mut v: ui.View<Msg>, s: Model, p: Theme, character: bool) {
         for i in 0..LAYOUTS.len() { if LAYOUTS[i] == selected { name = layout_name(s, i) } }
     }
     let style = row_style(mut v, p)
-    v.row_ix(page_id(dest), ui.Box { style, min_h: p.hit, gap: 12.0, align: .Center, pad: ui.Insets.xy(p.inset, 12.0) }) { mut v =>
+    let inset = if p.touch && v.height() <= 800.0 { 8.0f32 } else { 12.0f32 }
+    v.row_ix(page_id(dest), ui.Box { style, min_h: p.hit, gap: 12.0, align: .Center, pad: ui.Insets.xy(p.inset, inset) }) { mut v =>
         let tile = surface(mut v, if character { p.hero } else { p.soft }, p.control)
         v.row("tile", ui.Box { style: tile, w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center }) { mut v =>
             if character {
@@ -248,13 +325,20 @@ priv fn desktop_options(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             }
             feedback(mut v, p, "pin-error", message, .Error)
         }
+        if !s.prefs.pinned {
+            if s.pin_error.is_none() {
+                copy(mut v, p, "hint", tr(s, "Turn this on to move, resize or lock your desktop widget.",
+                    "Включите виджет, чтобы перемещать его, менять размер и закреплять на рабочем столе."), .Note, p.muted)
+            }
+            return
+        }
         rule(mut v, p, "line")
         let locked = s.prefs.positionLocked
         toggle(mut v, p, "lock", tr(s, "Lock position", "Закрепить положение"), locked, .Set(.Lock))
         if locked {
             copy(mut v, p, "locked", tr(s, "Unlock to move or resize the widget.",
                 "Снимите блокировку, чтобы переместить виджет или изменить размер."), .Note, p.muted)
-        } else if s.prefs.pinned {
+        } else {
             copy(mut v, p, "move", tr(s, "Drag the desktop widget to move it. Drag a corner to resize it.",
                 "Перетащите виджет на рабочем столе. Чтобы изменить размер, потяните за угол."), .Note, p.muted)
         }
@@ -271,19 +355,28 @@ priv fn desktop_options(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
 fn widget_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let wide = width >= 2.0 * (196.0 * p.scale + 96.0) + p.gap
     let span = if wide { (width - p.gap) * 0.5 } else { width }
+    let frame = frame_for(s, v.width(), v.height())
+    let landscape = p.touch && wide && frame.height < 480.0
+    let gap = if p.touch { 8.0f32 } else { 12.0f32 }
+    let height = if landscape {
+        std.num.clamp<f32>(frame.height - frame.header - p.hit * 2.0 - 72.0, 120.0, 212.0)
+    } else if wide { 224.0f32 }
+    else if s.prefs.tall { 184.0f32 }
+    else { std.num.clamp<f32>((span - 24.0) * 0.34 + 24.0, 128.0, 184.0) }
     let group = group_box(mut v, p)
-    adaptive(mut v, "widget", wide, ui.Box { gap: p.gap }) { mut v =>
-        v.col("preview", ui.Box { gap: 12.0 }) { mut v =>
-            widget_sample(mut v, s, p, span, wide)
+    adaptive(mut v, "widget", wide, ui.Box { gap: if p.touch && !wide { 8.0 } else { p.gap } }) { mut v =>
+        v.col("preview", ui.Box { gap }) { mut v =>
+            widget_sample(mut v, s, p, span, height, landscape)
         }
-        v.col("settings", ui.Box { gap: p.gap }) { mut v =>
+        v.col("settings", ui.Box { gap: if landscape { gap } else { p.gap } }) { mut v =>
+            if landscape { size_tabs(mut v, s, p, span) }
             if s.platform is .Linux { desktop_options(mut v, s, p, span) }
             v.col("appearance", group) { mut v =>
                 widget_link(mut v, s, p, true)
                 rule(mut v, p, "after-character", p.inset + 56.0)
                 widget_link(mut v, s, p, false)
                 rule(mut v, p, "after-layout", p.inset)
-                v.col("slider", ui.Box { pad: ui.Insets { left: p.inset, right: p.inset, top: 16.0, bottom: 4.0 } }) { mut v =>
+                v.col("slider", ui.Box { pad: ui.Insets { left: p.inset, right: p.inset, top: if p.touch { 12.0 } else { 16.0 }, bottom: 4.0 } }) { mut v =>
                     alpha_control(mut v, s, p, span - p.inset * 2.0)
                 }
             }
@@ -395,6 +488,8 @@ fn layout_picker(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                 }
                 if s.activity.is_some() {
                     widget_layout(mut v, s, bounds.width, bounds.height, s.prefs.tall, LAYOUTS[i], 1.0, scale)
+                    v.decorative()
+                    copy(mut v, p, "summary", preview_caption(s, LAYOUTS[i], bounds), .Note, p.muted, .Center)
                 } else {
                     copy(mut v, p, "summary", layout_detail(s, i), .Body, p.muted)
                 }

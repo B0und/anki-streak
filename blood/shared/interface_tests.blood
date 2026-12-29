@@ -116,3 +116,102 @@ test "invitation and profile routes retain the originating mobile tab through re
         }
     }
 }
+
+fn semantic_node(scene: ui.Scene<Msg>, title: str, role: ui.engine.Role) -> ui.Id {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let removed: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
+    for node in nodes {
+        if node.role != role.raw() { continue }
+        let at = node.label_at.to_u64()
+        let text = std.text.from_utf8_slice(bytes.view_of()[at..(at + node.label_len.to_u64())]) ?? ""
+        if text == title { return ui.Id { bits: node.id } }
+    }
+    ui.Id.none()
+}
+
+fn spoken_action(scene: ui.Scene<Msg>, title: str) -> ui.Id {
+    semantic_node(scene, title, .Button)
+}
+
+test "Friends exposes named management actions on request, and back cancels without sending" {
+    for platform in [Platform.Android, .Linux] {
+        let s = create(platform)
+        s.friends.social = true
+        s.friends.account = true
+        app_step(mut s, .Go(.Friends))
+        let get = s.friends.id
+        host_response(mut s, get, r#"{"asOf":1000,"me":{"name":"Alice","sharing":false,"report":null},"friends":[{"id":"p1","name":"Alex Chen","report":null},{"id":"p2","name":"Bob","report":null}]}"#)
+        let _ = take_requests(mut s)
+        let phone = platform is .Android
+        let scene = ui.Scene.open<Msg>(1024, if phone { 390.0 } else { 830.0 }, if phone { 844.0 } else { 635.0 })
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert !spoken_action(scene, "Edit profile").is_none()
+        assert spoken_action(scene, "Delete account").is_none() && spoken_action(scene, "Remove Bob from friends").is_none()
+        let manage = spoken_action(scene, "Manage friends")
+        assert !manage.is_none()
+        scene.input(mut s, .Activate { id: manage })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let alex = spoken_action(scene, "Remove Alex Chen from friends")
+        let bob = spoken_action(scene, "Remove Bob from friends")
+        assert !alex.is_none() && !bob.is_none() && alex != bob && spoken_action(scene, "Remove").is_none()
+        scene.input(mut s, .Activate { id: bob })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.friends.confirm == .Remove(1)
+        scene.input(mut s, .Key { key: .Escape })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.friends.confirm is .None && s.friends.tools is .Manage
+        scene.input(mut s, .Key { key: .Escape })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.page is .Friends && s.friends.tools is .None
+        let account = spoken_action(scene, "Account")
+        assert !account.is_none()
+        scene.input(mut s, .Activate { id: account })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let delete = spoken_action(scene, "Delete account")
+        assert !delete.is_none()
+        scene.input(mut s, .Activate { id: delete })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.friends.confirm is .Delete && s.requests.is_empty()
+        app_step(mut s, .Back)
+        app_step(mut s, .Back)
+        assert s.page is .Friends && s.friends.tools is .None && s.requests.is_empty()
+    }
+}
+
+test "Home shows a local check time only for a successful read on the same calendar day" {
+    let s = create(.Android)
+    s.status = .Ready
+    s.clock.at = 86_400_000
+    s.clock.offset = 3_600_000
+    assert fresh_check(s).is_empty()
+    s.prefs.lastCheck = s.clock.at - 60_000
+    assert fresh_check(s) == "00:59"
+    s.status = .Offline
+    assert fresh_check(s).is_empty()
+    s.status = .Ready
+    s.clock.offset = 0
+    assert fresh_check(s).is_empty()
+    s.prefs.lastCheck = s.clock.at + 60_000
+    assert fresh_check(s).is_empty()
+}
+
+test "wide Linux task pages share a leading edge with the study dashboard" {
+    let s = create(.Linux)
+    let scene = ui.Scene.open<Msg>(1024, 1440.0, 900.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    let left = 0.0f32
+    for page in [Page.Home, .Settings, .Friends, .Goals, .Widget, .Profile, .Leaders, .Progress] {
+        ui.dispatch(mut scene, mut s, .Go(page))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let title = if page is .Home { "Today" } else { page_title(s, page) }
+        let id = semantic_node(scene, title, .Heading)
+        let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("No header for $title") }
+        if page is .Home { left = box.x }
+        assert left > 0.0 && left == box.x
+    }
+}

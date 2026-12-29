@@ -5,7 +5,7 @@ fn quest_name(s: Model, index: u64) -> str {
         0 => tr(s, "First review of the day", "Первое повторение за день")
         1 => tr(s, "Review cards", "Повторить карты")
         2 => tr(s, "Learn new cards", "Выучить новые карты")
-        _ => tr(s, "Clear due reviews", "Завершить повторения")
+        _ => tr(s, "Clear Anki’s queue", "Разобрать очередь Anki")
     }
 }
 
@@ -38,7 +38,7 @@ priv fn quest_detail(s: Model, a: streak.core.Snapshot, index: u64, n: i64, targ
     if done { return tr(s, "Done", "Готово") }
     if index == 3 {
         if a.due_reviews == 0 { return tr(s, "Nothing due", "Нет карт") }
-        return tr(s, "${a.due_reviews} left", "Осталось ${a.due_reviews}")
+        return tr(s, "${a.due_reviews} due", "Ещё ${a.due_reviews}")
     }
     "$n / $target"
 }
@@ -75,7 +75,17 @@ priv fn quest_list(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snaps
                         }
                         if i == 1 || i == 2 {
                             let ink = if done { p.good } else if i == 1 { p.accent } else { p.info }
-                            bar(mut v, "goal", n, goal, ink, available, 6.0)
+                            let note = personal_goal(s, n, goal)
+                            let note_w = std.f32.ceil(v.measure_text(note, type_style(p, .Note)))
+                            if !done && available - note_w >= 72.0 {
+                                v.row("pace", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                                    bar(mut v, "goal", n, goal, ink, available - note_w - 12.0, 6.0)
+                                    copy(mut v, p, "left", note, .Note, p.muted, .Right)
+                                }
+                            } else {
+                                bar(mut v, "goal", n, goal, ink, available, 6.0)
+                                if !done { copy(mut v, p, "left", note, .Note, p.muted) }
+                            }
                         }
                     }
                 }
@@ -89,8 +99,15 @@ priv fn unconnected_quests(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) 
     v.col("quests", box) { mut v =>
         progress_title(mut v, s, p, width - p.inset * 2.0, true, status_label(s))
         if !(s.status is .Reading) {
-            copy(mut v, p, "help", guide(s), .Body, p.text)
-            press(mut v, p, "settings", tr(s, "Connection settings", "Настройки подключения"), .Go(.Sync), .Secondary, .Some(.Settings))
+            copy(mut v, p, "help", setup_detail(s), .Body, p.text)
+            let retry = tr(s, "Try again", "Повторить")
+            let settings = tr(s, "Connection settings", "Настройки подключения")
+            let recover = s.status is .Offline || s.status is .ProfileChanged
+            let need = press_width(mut v, p, retry, .Some(.Refresh)) + 8.0 + press_width(mut v, p, settings, .Some(.Settings))
+            adaptive(mut v, "actions", width - p.inset * 2.0 >= need, ui.Box { gap: 8.0 }) { mut v =>
+                if recover { press(mut v, p, "retry", retry, .Refresh, .Primary, .Some(.Refresh)) }
+                press(mut v, p, "settings", settings, .Go(.Sync), .Secondary, .Some(.Settings))
+            }
         }
     }
 }
@@ -146,20 +163,38 @@ priv fn awards(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, stretch: boo
             v.row_ix(i, ui.Box { style, h, align: .Center, gap: 12.0, min_h: 72.0, pad: ui.Insets.xy(p.inset, 8.0) }) { mut v =>
                 award_badge(mut v, p, i, earned, side)
                 v.col("info", ui.Box { gap: 4.0 }) { mut v =>
-                    copy(mut v, p, "title", title, .Label, p.text)
+                    // The row supplies the name, unlock condition and replay action together.
+                    v.decorative()
+                    let replay = tr(s, "Replay", "Повторить")
+                    let extra = if earned { v.measure_text(replay, type_style(p, .Action)) + 4.0 } else { 0.0f32 }
+                    let pair = inner >= side + 12.0 + v.measure_text(title, type_style(p, .Label)) + 28.0 + extra
+                    if pair {
+                        v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                            copy(mut v, p, "title", title, .Label, p.text)
+                            replay_label(mut v, p, replay, earned)
+                        }
+                    } else { copy(mut v, p, "title", title, .Label, p.text) }
                     copy(mut v, p, "description", desc, .Note, p.muted)
+                    if !pair { replay_label(mut v, p, replay, earned) }
                 }
-                icon(mut v, "state", if earned { .Play } else { .Lock }, if earned { p.accent } else { p.muted }, 18.0)
-                v.decorative()
             }
             if earned {
                 v.on_click(.Medal(i))
                 v.describe_label(title)
+                v.describe(0, desc)
                 v.describe_click_label(tr(s, "Replay $title", "Повторить анимацию «$title»"))
             } else {
-                v.describe(ui.DISABLED, tr(s, "$title · Locked", "$title · Пока нет"))
+                v.describe_label(tr(s, "$title · Locked", "$title · Не получено"))
+                v.describe(ui.DISABLED, desc)
             }
         }
+    }
+}
+
+priv fn replay_label(mut v: ui.View<Msg>, p: Theme, text: str, earned: bool) {
+    v.row("state", ui.Box { gap: 4.0, align: .Center, w: .Hug }) { mut v =>
+        icon(mut v, "glyph", if earned { .Play } else { .Lock }, if earned { p.accent } else { p.muted }, 16.0)
+        if earned { copy(mut v, p, "label", text, .Action, p.accent, .Left, .Hug) }
     }
 }
 
@@ -174,9 +209,8 @@ fn progress_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                 }
                 quest_list(mut v, s, p, a, score, span)
             } else { unconnected_quests(mut v, s, p, span) }
-            if side { streak_record(mut v, s, p, span) }
+            streak_record(mut v, s, p, span)
         }
         awards(mut v, s, p, span, side && s.score.is_some())
-        if !side { streak_record(mut v, s, p, width) }
     }
 }

@@ -70,6 +70,12 @@ priv fn gallery_study(mut scene: ui.Scene<Msg>, mut s: Model, name: str) -> bool
 }
 
 priv fn gallery_board(name: str) -> str {
+    if name.ends_with("-long") {
+        return r#"{"asOf":1786103820000,"me":{"name":"Alexandria García Rodríguez Del Castillo","sharing":false,"report":null},"friends":[
+            {"id":"p1","name":"Анастасия Константинопольская Вишневская","report":{"streak":42,"observedAt":1786103020000}},
+            {"id":"p2","name":"Alexandria García Rodríguez Del Castillo","report":{"streak":18,"observedAt":1786099220000}},
+            {"id":"p3","name":"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCD","report":{"streak":7,"observedAt":1786103010000}}]}"#
+    }
     if name == "new-profile" { return "{\"asOf\":$GALLERY_TIME,\"me\":null,\"friends\":[]}" }
     if name == "friends-empty" || name == "leaders-empty" {
         return "{\"asOf\":$GALLERY_TIME,\"me\":{\"name\":\"Mira\",\"sharing\":false,\"report\":null},\"friends\":[]}"

@@ -25,10 +25,15 @@ fn social_status(mut v: ui.View<Msg>, s: Model, p: Theme) {
 /// phone the text comes first so the action survives the smaller viewport.
 fn feature(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, kind: Spot, body: |mut ui.View<Msg>| -> ()) {
     let wide = width >= 556.0 * p.scale
-    let inset = if wide { std.num.clamp<f32>(width * 0.045, 24.0, 40.0) } else { p.inset + 4.0 }
-    let short = v.height() - s.insets.top - s.insets.bottom < 556.0 || p.scale > 1.4
+    let height = v.height() - s.insets.top - s.insets.bottom
+    let compact = !wide && (height < 710.0 || width < 330.0 || p.scale >= 1.2)
+    let inset = if wide { std.num.clamp<f32>(width * 0.045, 24.0, 40.0) }
+        else if compact { p.inset } else { p.inset + 4.0 }
+    let short = height < 556.0 || p.scale > 1.4
+    let gap = if compact { 12.0f32 } else { 16.0f32 }
     let edge = if wide { std.num.min<f32>(width * 0.39, 320.0) }
-        else { std.num.clamp<f32>(width * 0.54, 112.0, 212.0) }
+        else if compact { std.num.clamp<f32>(height * 0.17, 84.0, 120.0) }
+        else { std.num.clamp<f32>(width * 0.47, 128.0, 190.0) }
     let style = v.style(ui.Style {
         radius: p.radius, bg: .Some(rgb(p.surface))
         gradient: .Some(ui.Gradient {
@@ -37,13 +42,13 @@ fn feature(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, kind: Spot, body
         })
     })
     let start = wide || short
-    let box = ui.Box { style, gap: 16.0, align: .Center, justify: .Center, pad: ui.Insets.all(inset) }
+    let box = ui.Box { style, gap, align: .Center, justify: .Center, pad: ui.Insets.all(inset) }
     adaptive(mut v, "feature", wide, box) { mut v =>
         if !start { spot(mut v, s, p, kind, edge) }
-        v.col("task", ui.Box { gap: 16.0, align: if wide { .Start } else { .Center }, max_w: 448.0 }) { mut v =>
+        v.col("task", ui.Box { gap, align: if wide { .Start } else { .Center }, max_w: 448.0 }) { mut v =>
             body(mut v)
         }
-        if start { spot(mut v, s, p, kind, edge) }
+        if start && (wide || !short) { spot(mut v, s, p, kind, edge) }
     }
 }
 
@@ -83,9 +88,9 @@ fn sign_in(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             else if pending { tr(s, "Sign in to see who invited you. You can decide whether to add them.",
                 "Войдите, чтобы узнать, кто вас пригласил, и решить, добавлять ли этого человека.") }
             else if leaders { tr(s, "See how your current Anki streak ranks among friends who share theirs.",
-                "Сравните свою серию в Anki с результатами друзей, которые делятся своими сериями.") }
+                "Узнайте своё место среди друзей, которые делятся сериями в Anki.") }
             else { tr(s, "Invite a friend with a link, or enter a code you received to compare your Anki streaks.",
-                "Пригласите друга по ссылке или введите полученный код, чтобы сравнить серии в Anki.") }
+                "Пригласите друга по ссылке или введите его код и сравните серии в Anki.") }
         feature_text(mut v, p, width, title, detail)
         press(mut v, p, "sign-in", tr(s, "Sign in with Google", "Войти через Google"), .Social(.SignIn),
             .Provider, .Some(.Google), .Hug, s.friends.id == 0)
@@ -105,6 +110,9 @@ fn sign_in(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                 tr(s, "Agents can’t read your study history, friends or account settings.",
                     "Агенту недоступны история занятий, друзья и настройки аккаунта."))
         } else {
+            explanation(mut v, p, "privacy", .Lock, tr(s, "Sharing is optional", "Делиться необязательно"),
+                tr(s, "If you opt in, Friends receives your streak length and the time it was checked.",
+                    "Только с вашего разрешения сервис получает длину серии и время проверки."))
             if leaders {
                 explanation(mut v, p, "ranks", .Board, tr(s, "Fresh results", "Актуальные результаты"),
                     tr(s, "Only streaks updated in the last 48 hours count toward the ranking.",
@@ -114,9 +122,6 @@ fn sign_in(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                     tr(s, "Each invite works once and expires in 24 hours.",
                         "Приглашение действует 24 часа. Им можно воспользоваться один раз."))
             }
-            explanation(mut v, p, "privacy", .Lock, tr(s, "Sharing is optional", "Вы решаете, чем делиться"),
-                tr(s, "If you opt in, Friends receives your streak length and the time it was checked.",
-                    "С вашего разрешения сервис получает длину серии и время проверки."))
         }
     }
 }

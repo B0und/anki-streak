@@ -22,6 +22,8 @@ struct Element {
     label: str
     value: str
     role: str
+    slider: bool = false
+    range: Vec<f32> = []
     flags: u8
     focus: bool
     click: str = ""
@@ -91,6 +93,10 @@ fn inspect(surface: streak.app.Surface, s: streak.Model, shot: Capture) -> Repor
             if decl.id[mark.node.to_u64()] != id { continue }
             if mark.extra == ui.engine.MARK_LIVE_POLITE { item.live = true }
             if mark.extra == ui.engine.MARK_FOCUS_REQ { item.requests_focus = true }
+            if mark.extra == ui.engine.MARK_SLIDER || mark.extra == ui.engine.MARK_RANGE || mark.extra == ui.engine.MARK_RANGE_ADJ {
+                item.slider = mark.extra == ui.engine.MARK_SLIDER
+                item.range = [std.f32.from_bits(mark.aux1), std.f32.from_bits(mark.aux0), std.f32.from_bits(mark.aux2)]
+            }
             if mark.extra == ui.engine.MARK_CLICK_LABEL {
                 let offset = mark.value_at.to_u64()
                 item.click = std.text.from_utf8_slice(decl.bytes.view_of()[offset..(offset + mark.value_len.to_u64())]) ?? ""
@@ -141,6 +147,19 @@ fn route(scene: ui.Scene<streak.Msg>, page: streak.Page) -> ui.Id {
     let bindings = scene.bindings[block]
     for action in bindings.actions {
         if bindings.msgs[action.msg.to_u64()] is .Go(to) && to == page { return ui.Id { bits: action.key } }
+    }
+    ui.Id.none()
+}
+
+fn named_button(scene: ui.Scene<streak.Msg>, en: str, ru: str) -> ui.Id {
+    let .Some(block) = scene.routing.displayed.block else { return ui.Id.none() }
+    let bytes = scene.a11y.curr.name_bytes()
+    for action in scene.bindings[block].actions {
+        let id = ui.Id { bits: action.key }
+        let .Some(node) = scene.a11y.node(id) else { continue }
+        let start = node.label_at.to_u64()
+        let name = std.text.from_utf8_slice(bytes[start..(start + node.label_len.to_u64())]) ?? ""
+        if name == en || name == ru { return id }
     }
     ui.Id.none()
 }
@@ -230,6 +249,17 @@ fn render(shot: Capture) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdi
     if !streak.gallery_fixture(mut surface.scene, mut s, name, shot.start) { return false }
     surface.bind(mut s, ".")
     surface.frame(s)
+    if shot.name == "friends-manage" || shot.name == "friends-account" {
+        let manage = shot.name == "friends-manage"
+        let id = if manage { named_button(surface.scene, "Manage friends", "Изменить список друзей") }
+            else { named_button(surface.scene, "Account", "Аккаунт") }
+        if id.is_none() || !reveal(mut surface, mut s, id) { return false }
+        surface.scene.input(mut s, .Activate { id })
+        surface.frame(s)
+        let check = if manage { named_button(surface.scene, "Remove Alex Chen from friends", "Удалить Alex Chen из друзей") }
+            else { named_button(surface.scene, "Delete account", "Удалить аккаунт") }
+        if check.is_none() || !reveal(mut surface, mut s, check) { return false }
+    }
     if shot.name == "smoke" {
         let failure = smoke(mut surface, mut s)
         if failure.is_empty() { return true }

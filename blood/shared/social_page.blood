@@ -159,30 +159,68 @@ fn confirmation_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     }
 }
 
-priv fn account_actions(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+fn account_actions(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let ready = s.friends.id == 0
+    let open = s.friends.tools is .Account
     let sign_out = tr(s, "Sign out", "Выйти")
-    let remove = tr(s, "Delete account", "Удалить аккаунт")
-    let forget = !s.friends.failure.is_empty()
-    let inline = !forget && width >= press_width(mut v, p, sign_out, .Some(.Logout))
-        + press_width(mut v, p, remove, .Some(.Trash)) + 24.0
+    let title = tr(s, "Account", "Аккаунт")
+    let settings: Icon = if open { .Close } else { .Settings }
+    let inline = width >= press_width(mut v, p, sign_out, .Some(.Logout)) + press_width(mut v, p, title, .Some(settings)) + 8.0
     v.col("account", ui.Box { gap: 8.0, pad: ui.Insets { top: 8.0 } }) { mut v =>
         rule(mut v, p, "divider")
-        adaptive(mut v, "actions", inline, ui.Box { gap: if inline { 24.0 } else { 4.0 } }) { mut v =>
+        adaptive(mut v, "actions", inline, ui.Box { gap: 8.0 }) { mut v =>
             press(mut v, p, "signout", sign_out, .Social(.SignOut), .Quiet, .Some(.Logout), .Hug, ready)
-            if forget {
-                press(mut v, p, "forget", tr(s, "Forget this device", "Забыть устройство"),
-                    .Social(.Forget), .Danger, .Some(.Close), .Hug, ready)
+            press(mut v, p, "account", title, .Social(.Account), if open { .Secondary } else { .Quiet },
+                .Some(settings), .Hug, ready)
+            if open { v.describe_click_label(tr(s, "Close account settings", "Закрыть настройки аккаунта")) }
+        }
+        if open {
+            let box = panel(mut v, p)
+            v.col("options", ui.Box { max_w: 592.0, ..box }) { mut v =>
+                if !s.friends.failure.is_empty() {
+                    press(mut v, p, "forget", tr(s, "Forget this device", "Забыть устройство"),
+                        .Social(.Forget), .Secondary, .Some(.Close), .Hug, ready)
+                }
+                copy(mut v, p, "retention", tr(s, "Signing out keeps your Friends profile. Deleting your account removes it permanently.",
+                    "При выходе профиль сохраняется. Если удалить аккаунт, восстановить его будет нельзя."), .Body, p.muted)
+                press(mut v, p, "delete", tr(s, "Delete account", "Удалить аккаунт"),
+                    .Social(.Delete), .Danger, .Some(.Trash), .Hug, ready)
             }
-            press(mut v, p, "delete", remove, .Social(.Delete), .Danger, .Some(.Trash), .Hug, ready)
+        }
+    }
+}
+
+priv fn board_pending(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let loading = s.friends.id != 0
+    let artwork: Spot = if s.page is .Leaders { .Trophy } else { .Invitation }
+    feature(mut v, s, p, width, artwork) { mut v =>
+        if !loading {
+            feature_text(mut v, p, width, tr(s, "Still signed in", "Вход сохранён"),
+                tr(s, "Check your connection to load your friends and their streaks.",
+                    "Проверьте соединение, чтобы загрузить список друзей и их серии."))
+        }
+        social_status(mut v, s, p)
+        if !loading {
+            press(mut v, p, "retry", tr(s, "Try again", "Повторить"), .Social(.Reload), .Primary, .Some(.Refresh))
         }
     }
 }
 
 fn social_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     if !s.friends.social {
-        feedback(mut v, p, "unavailable", tr(s, "Friends is unavailable on this device.",
-            "Сервис «Друзья» недоступен на этом устройстве."), .Warning)
+        feature(mut v, s, p, width, .Invitation) { mut v =>
+            feature_text(mut v, p, width, tr(s, "Friends is unavailable on this device.",
+                "Сервис «Друзья» недоступен на этом устройстве."),
+                tr(s, "You can still use Anki Streak to follow your own progress.",
+                    "В Anki Streak по-прежнему можно следить за своими результатами."))
+            press(mut v, p, "home", page_title(s, .Home), .Go(.Home), .Secondary, .Some(.Home))
+        }
+        return
+    }
+    if s.friends.account && s.friends.board.is_none() && s.friends.confirm is .None
+        && (s.page is .Friends || s.page is .Leaders) {
+        board_pending(mut v, s, p, width)
+        if s.page is .Friends && s.friends.id == 0 { account_actions(mut v, s, p, width) }
         return
     }
     social_status(mut v, s, p)
@@ -190,14 +228,11 @@ fn social_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     if !(s.friends.confirm is .None) { return confirmation_page(mut v, s, p, width) }
     if s.page is .Profile { return profile_page(mut v, s, p, width) }
     if s.page is .Invite { return invite_page(mut v, s, p, width) }
-    if s.friends.id == 0 && (!s.friends.failure.is_empty() || s.friends.board.is_none()) {
+    if s.friends.id == 0 && !s.friends.failure.is_empty() {
         press(mut v, p, "retry", tr(s, "Try again", "Повторить"), .Social(.Reload), .Secondary, .Some(.Refresh))
     }
     if s.friends.board is .Some(board) {
         if s.page is .Leaders { ranking_page(mut v, s, p, board, width) }
         else { friends_page(mut v, s, p, board, width) }
-    }
-    if s.page is .Friends && (s.friends.id == 0 || s.friends.board.is_some()) {
-        account_actions(mut v, s, p, width)
     }
 }

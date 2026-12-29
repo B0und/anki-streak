@@ -127,7 +127,7 @@ fn rank_board(board: Board) -> Vec<Ranking> {
 @derive(Copy, Eq)
 pub enum SocialMsg {
     SignIn, Reload, Toggle, Save, UseCode, NewLink, Share, Preview, Accept, Remove(u64),
-    SignOut, Forget, Delete, Confirm, Cancel
+    SignOut, Forget, Delete, Confirm, Cancel, Manage, Account
 }
 
 @derive(Copy, Eq)
@@ -135,6 +135,9 @@ enum FriendsOp { Idle, Challenge, Credential, Board, Update, Create, Preview, Ac
 
 @derive(Copy, Eq)
 enum Confirmation { None, Remove(u64), SignOut, Forget, Delete }
+
+@derive(Copy, Eq)
+enum FriendsTools { None, Manage, Account }
 
 struct Friends {
     social: bool = false
@@ -147,6 +150,7 @@ struct Friends {
     reported: i64 = -1
     sending: i64 = -1
     confirm: Confirmation = .None
+    tools: FriendsTools = .None
     board: Option<Board> = .None
     rankings: Vec<Ranking> = []
     sharing: bool = false

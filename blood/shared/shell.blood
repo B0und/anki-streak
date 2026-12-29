@@ -13,7 +13,7 @@ fn page_icon(page: Page) -> Icon {
 }
 
 fn current_tab(s: Model, desktop: bool) -> Page {
-    if s.page is .Interval { return .Settings }
+    if s.page is .Interval || lock_page(s.page) { return .Settings }
     if s.page is .Layouts || s.page is .Characters { return .Widget }
     if s.page is .Profile || s.page is .Invite { return if desktop { .Friends } else { .Leaders } }
     if s.page is .Agent || s.page is .Friends { return if desktop { s.page } else { .Settings } }
@@ -154,6 +154,10 @@ fn notices(mut v: ui.View<Msg>, s: Model, p: Colors) {
 fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
     let p = colors(s)
     let available = w - s.insets.left - s.insets.right
+    if s.lock.pause is .Some(pause) {
+        draw_pause(mut v, s, p, pause, available, h - s.insets.top - s.insets.bottom)
+        return
+    }
     let replay = s.page is .Award
     let phase = v.spring("award", if replay { 1.0 } else { 0.0 }, MEDAL_MOTION)
     if replay {
@@ -189,6 +193,9 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
                             .Characters => character_picker(mut v, s, p, width)
                             .Layouts => layout_picker(mut v, s, p, width)
                             .Settings => settings_page(mut v, s, p)
+                            .AnkiLock => lock_settings(mut v, s, p, width)
+                            .LockApps => lock_picker(mut v, s, p)
+                            .LockConsent => lock_consent(mut v, s, p)
                             .Appearance => appearance_page(mut v, s, p)
                             .Language => appearance_page(mut v, s, p)
                             .Celebrations => celebrations(mut v, s, p)

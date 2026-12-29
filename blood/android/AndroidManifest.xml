@@ -7,6 +7,10 @@
     <queries>
         <package android:name="com.ichi2.anki" />
         <provider android:authorities="com.ichi2.anki.flashcards" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
     <application android:label="@string/name" android:icon="@mipmap/icon"
         android:theme="@style/App" android:enableOnBackInvokedCallback="true"
@@ -32,6 +36,8 @@
                 <data android:scheme="ankistreak" />
             </intent-filter>
         </activity>
+        <activity android:name=".PauseActivity" android:exported="false"
+            android:taskAffinity="" android:noHistory="true" />
         <receiver android:name="${compactProvider}" android:label="@string/compact" android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

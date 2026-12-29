@@ -1,0 +1,108 @@
+/// Local Android focus rules. A break is a wall-clock interval shared by
+/// the chosen apps. No foreground durations or per-app history are needed.
+namespace streak.core
+
+@derive(std.Json, Eq)
+pub struct LockPlan {
+    pub consent: i64
+    pub apps: Vec<str>
+    pub earn: bool
+    pub cards: i64
+    pub minutes: i64
+}
+
+@derive(std.Json, Eq)
+pub struct Break {
+    pub spent: i64
+    pub started: i64
+    pub offset: i64
+    pub minutes: i64
+}
+
+@derive(Copy, Eq)
+pub enum LockStatus {
+    Unavailable
+    Goal
+    Free(i64)
+    Pause(i64, i64)
+}
+
+pub fn LockPlan.valid(p: LockPlan) -> bool {
+    if p.consent != 1 || p.apps.is_empty() || p.cards < 1 || p.cards > MAX_GOAL
+        || p.minutes < 1 || p.minutes > 60 { return false }
+    let seen: Set<str> = Set.new()
+    for name in p.apps {
+        if name.is_empty() || !seen.insert(name.clone()) { return false }
+    }
+    true
+}
+
+fn lock_clock(c: Clock) -> bool {
+    c.valid() && c.at > 0 && c.at <= 8_640_000_000_000_000 && c.offset >= -86_400_000 && c.offset <= 86_400_000
+}
+
+fn study_index(at: i64, offset: i64) -> i64 {
+    div_euclid(at + offset - ROLLOVER_HOUR * 3_600_000, 86_400_000)
+}
+
+fn spent_today(last: Option<Break>, now: Clock) -> i64 {
+    let .Some(b) = last else { return 0 }
+    if study_index(b.started, b.offset) == study_index(now.at, now.offset) { b.spent } else { 0 }
+}
+
+/// The goal is the same reviewed-card target as Progress. Changing the
+/// exchange rate never restores spent cards or extends a running break.
+pub fn lock_progress(plan: LockPlan, last: Option<Break>, today: i64, goal: i64, now: Clock) -> LockStatus {
+    if !plan.valid() || !lock_clock(now) || !count(today) || goal < 1 || goal > MAX_GOAL { return .Unavailable }
+    if today >= goal { return .Goal }
+    if last is .Some(b) {
+        if b.started < 1 || b.started > now.at || b.offset < -86_400_000 || b.offset > 86_400_000
+            || b.minutes < 1 || b.minutes > 60 || b.spent < 1 || b.spent > MAX_GOAL { return .Unavailable }
+        let until = b.started + b.minutes * 60_000
+        if spent_today(last, now) > 0 && now.at < until { return .Free(until) }
+    }
+    if !plan.earn { return .Pause(0, goal - today) }
+    let earned = std.num.max<i64>(0, today - spent_today(last, now))
+    .Pause(earned / plan.cards, std.num.min<i64>(plan.cards - earned % plan.cards, goal - today))
+}
+
+pub struct LockCheck {
+    pub app: str
+    pub eligible: bool
+    pub access: bool
+    pub started: Clock
+    pub now: Clock
+    pub today: i64
+    pub goal: i64
+}
+
+/// Only a successful, just-finished provider read can cause a pause. A
+/// cached widget snapshot, even from this same hour, is never a substitute.
+pub fn lock_check(plan: LockPlan, last: Option<Break>, read: LockCheck) -> LockStatus {
+    if !read.eligible || !read.access || !plan.apps.contains(read.app)
+        || !lock_clock(read.started) || !lock_clock(read.now) || !continuous_clock(read.started, read.now)
+        || read.now.at - read.started.at > 1500 || day_at(read.started, 0) != day_at(read.now, 0) {
+        return .Unavailable
+    }
+    lock_progress(plan, last, read.today, read.goal, read.now)
+}
+
+/// Commit only on an explicit tap. A stale or duplicate claim cannot spend
+/// another block, even if the user has several breaks available.
+pub fn claim_break(plan: LockPlan, last: Option<Break>, read: LockCheck) -> Option<Break> {
+    let .Pause(available, _) = lock_check(plan, last, read) else { return .None }
+    if available == 0 { return .None }
+    .Some(Break {
+        spent: spent_today(last, read.now) + plan.cards
+        started: read.now.at, offset: read.now.offset, minutes: plan.minutes
+    })
+}
+
+/// An offer is short lived. Its clock starts on the user's tap, which may
+/// never transfer yesterday's balance into the next study day.
+pub fn start_break(offer: Break, now: Clock) -> Option<Break> {
+    if !lock_clock(now) || offer.started < 1 || offer.started > now.at || now.at - offer.started >= 60_000
+        || offer.offset != now.offset || offer.minutes < 1 || offer.minutes > 60 || offer.spent < 1 || offer.spent > MAX_GOAL
+        || study_index(offer.started, offer.offset) != study_index(now.at, now.offset) { return .None }
+    .Some(Break { started: now.at, ..offer })
+}

@@ -1,0 +1,221 @@
+/// Android-local only. Neither Prefs, account requests nor session snapshots
+/// contain the inventory, selection or break balance.
+namespace streak
+
+pub enum LockMsg {
+    Reload
+    Pick(str)
+    Clear
+    Earn(bool)
+    Cards(i64)
+    Minutes(i64)
+    Agree
+    Save
+    Disable
+    Study
+    Continue
+    UseBreak
+}
+
+@derive(std.Json)
+struct LockApp { id: str, label: str }
+
+@derive(std.Json)
+struct LockLocal { plan: str, last: str, service: bool }
+
+@derive(std.Json)
+struct LockWrite { expected: str, plan: str }
+
+struct AnkiLock {
+    local: LockLocal = LockLocal { plan: "", last: "", service: false }
+    draft: streak.core.LockPlan = streak.core.LockPlan { consent: 0, apps: [], earn: false, cards: 10, minutes: 5 }
+    apps: Vec<LockApp> = []
+    apps_id: u64 = 0
+    save_id: u64 = 0
+    failed: bool = false
+    pause: Option<AppPause> = .None
+}
+
+fn lock_page(page: Page) -> bool { page is .AnkiLock || page is .LockApps || page is .LockConsent }
+
+fn active_plan(local: LockLocal) -> Option<streak.core.LockPlan> {
+    let .Ok(plan) = try std.json.decode<streak.core.LockPlan>(local.plan) else { return .None }
+    if plan.valid() { .Some(move plan) } else { .None }
+}
+
+fn last_break(local: LockLocal) -> Result<Option<streak.core.Break>, str> {
+    if local.last.is_empty() { return .Ok(.None) }
+    let .Ok(value) = try std.json.decode<streak.core.Break>(local.last) else { return .Err("invalid") }
+    .Ok(.Some(move value))
+}
+
+fn read_lock(mut s: Model, raw: str) {
+    let .Ok(local) = try std.json.decode<LockLocal>(raw) else { return }
+    if s.lock.local.plan != local.plan {
+        s.lock.draft = active_plan(local) ?? AnkiLock {}.draft
+    }
+    s.lock.local = move local
+}
+
+fn leave_lock(mut s: Model) {
+    s.parent = .Settings
+    s.lock.apps_id = 0
+    s.lock.apps.clear()
+    s.lock.failed = false
+    s.lock.draft = active_plan(s.lock.local) ?? AnkiLock {}.draft
+}
+
+fn load_lock_apps(mut s: Model) {
+    s.lock.failed = false
+    s.lock.apps_id = request(mut s, "lockApps", "")
+}
+
+fn save_lock(mut s: Model, plan: str) {
+    let body = std.json.encode(LockWrite { expected: s.lock.local.plan.clone(), plan: plan.clone() })
+    s.lock.save_id = request(mut s, "lockSave", body)
+}
+
+fn lock_reply(mut s: Model, data: std.json.Value, id: u64) {
+    let body = string(data, "body")
+    if id == s.lock.apps_id {
+        s.lock.apps_id = 0
+        s.lock.apps.clear()
+        let .Ok(apps) = try std.json.decode<Vec<LockApp>>(body) else { s.lock.failed = true; return }
+        // Removed or newly protected apps cannot survive a picker edit.
+        let chosen: Vec<str> = []
+        for app in apps {
+            if s.lock.draft.apps.contains(app.id) { chosen.push(app.id.clone()) }
+        }
+        s.lock.draft.apps = move chosen
+        s.lock.apps = move apps
+        return
+    }
+    s.lock.save_id = 0
+    if !string(data, "error").is_empty() || !(try std.json.decode<LockLocal>(body)).is_ok() {
+        s.notice = tr(s, "Couldn’t save Anki Lock. Try again or turn off the service in Accessibility.",
+            "Не удалось сохранить Anki Lock. Повторите попытку или отключите службу в специальных возможностях.")
+        return
+    }
+    read_lock(mut s, body)
+    if s.page is .LockConsent { enter(mut s, .AnkiLock) }
+    dismiss(mut s)
+}
+
+fn lock_action(mut s: Model, action: LockMsg) {
+    if !(s.platform is .Android) { return }
+    if s.lock.pause is .Some(prompt) {
+        match action {
+            .Continue => emit(mut s, "continue")
+            .Study => emit(mut s, "study")
+            .Disable => emit(mut s, "disable")
+            .UseBreak => if !prompt.claim.is_empty() { emit(mut s, "useBreak", prompt.claim) }
+            _ => {}
+        }
+        return
+    }
+    if !lock_page(s.page) || s.lock.save_id != 0 { return }
+    match action {
+        .Reload => if s.page is .LockApps { load_lock_apps(mut s) }
+        .Pick(id) => {
+            if !(s.page is .LockApps) || s.lock.apps_id != 0 { return }
+            let chosen: Vec<str> = []
+            for app in s.lock.apps {
+                if (app.id == id) != s.lock.draft.apps.contains(app.id) { chosen.push(app.id.clone()) }
+            }
+            s.lock.draft.apps = move chosen
+        }
+        .Clear => s.lock.draft.apps.clear()
+        .Earn(on) => s.lock.draft.earn = on
+        .Cards(n) => s.lock.draft.cards = std.num.clamp<i64>(n, 1, streak.core.MAX_GOAL)
+        .Minutes(n) => s.lock.draft.minutes = std.num.clamp<i64>(n, 1, 60)
+        .Agree | .Save => {
+            let active = active_plan(s.lock.local).is_some()
+            if action is .Agree {
+                if active || !(s.page is .LockConsent) { return }
+            } else if !active || !(s.page is .AnkiLock) { return }
+            let plan = s.lock.draft.clone()
+            plan.consent = 1
+            if plan.valid() { save_lock(mut s, std.json.encode(plan)) }
+        }
+        .Disable => save_lock(mut s, "")
+        _ => {}
+    }
+}
+
+@derive(std.Json)
+struct LockPrefs {
+    reviewTarget: i64
+    language: str
+    character: str
+    appearance: str
+}
+
+@derive(std.Json)
+struct LockLaunch {
+    started: Clock
+    clock: Clock
+    local: LockLocal
+    settings: str
+    app: LockApp
+    eligible: bool
+    access: str
+    counts: str
+    ru: bool
+    dark: bool
+}
+
+@derive(std.Json)
+struct AppPause {
+    event: str = "appPause"
+    label: str
+    today: i64
+    prefs: LockPrefs
+    ru: bool
+    dark: bool
+    earn: bool
+    minutes: i64
+    available: i64
+    next: i64
+    claim: str
+}
+
+/// One reader for both the app and the service's launch-time check.
+pub fn lock_query() -> str {
+    let queries: Vec<Search> = [review_search()]
+    std.json.encode(queries)
+}
+
+pub fn lock_prompt(raw: str) -> str {
+    let .Ok(input) = try std.json.decode<LockLaunch>(raw) else { return "" }
+    let .Some(plan) = active_plan(input.local) else { return "" }
+    let .Ok(last) = last_break(input.local) else { return "" }
+    let .Ok(prefs) = try std.json.decode<LockPrefs>(input.settings) else { return "" }
+    let .Ok(counts) = try std.json.decode<Vec<i64>>(input.counts) else { return "" }
+    if counts.len() != 1 || input.app.label.is_empty() { return "" }
+    let read = streak.core.LockCheck {
+        app: input.app.id, eligible: input.eligible, access: input.local.service && input.access == "ready"
+        started: input.started.study(), now: input.clock.study(), today: counts[0], goal: prefs.reviewTarget
+    }
+    let .Pause(available, next) = streak.core.lock_check(plan, last, read) else { return "" }
+    let claim = if streak.core.claim_break(plan, last, read) is .Some(value) { std.json.encode(value) } else { "" }
+    std.json.encode(AppPause {
+        label: input.app.label, today: read.today, prefs, ru: input.ru, dark: input.dark,
+        earn: plan.earn, minutes: plan.minutes, available, next, claim
+    })
+}
+
+pub fn lock_break(raw: str, clock: str) -> str {
+    let .Ok(now) = try std.json.decode<Clock>(clock) else { return "" }
+    let .Ok(offer) = try std.json.decode<streak.core.Break>(raw) else { return "" }
+    let .Some(value) = streak.core.start_break(offer, now.study()) else { return "" }
+    std.json.encode(value)
+}
+
+fn open_pause(mut s: Model, raw: str) {
+    if !(s.platform is .Android) { return }
+    let .Ok(prompt) = try std.json.decode<AppPause>(raw) else { return }
+    s.prefs.language = prompt.prefs.language.clone()
+    s.prefs.appearance = prompt.prefs.appearance.clone()
+    s.prefs.character = prompt.prefs.character.clone()
+    s.lock.pause = .Some(move prompt)
+}

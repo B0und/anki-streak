@@ -1,0 +1,16 @@
+namespace streak.android
+
+@export("Java_com_ankistreak_blood_LockObserver_query")
+pub fn lock_query(_env: u64, _class: u64) -> u64 {
+    provide { Android } { java_output(streak.lock_query()) }
+}
+
+@export("Java_com_ankistreak_blood_LockObserver_prompt")
+pub fn lock_prompt(_env: u64, _class: u64, facts: u64) -> u64 {
+    provide { Android } { java_output(streak.lock_prompt(java_text(facts))) }
+}
+
+@export("Java_com_ankistreak_blood_LockStore_startBreak")
+pub fn lock_break(_env: u64, _class: u64, offer: u64, clock: u64) -> u64 {
+    provide { Android } { java_output(streak.lock_break(java_text(offer), java_text(clock))) }
+}

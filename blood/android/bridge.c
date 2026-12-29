@@ -153,7 +153,7 @@ int32_t streak_register(uint64_t java_vm) {
     int32_t version = blood_android_register_view(java_vm);
     if (version == JNI_ERR) return JNI_ERR;
     JNIEnv *env = current_env();
-    jclass activity = (*env)->FindClass(env, "com/ankistreak/blood/MainActivity");
+    jclass activity = (*env)->FindClass(env, "com/ankistreak/blood/BloodActivity");
     jclass host = (*env)->FindClass(env, "com/ankistreak/blood/Platform");
     jclass bitmap = (*env)->FindClass(env, "com/ankistreak/blood/Snapshot");
     jclass media = (*env)->FindClass(env, "com/ankistreak/blood/Media");

@@ -17,6 +17,7 @@ struct Signal {
     event: str = ""
     trigger: str = ""
     settings: str = ""
+    lock: str = ""
     previous: str = ""
     widgets: std.json.Value = .Null
     origin: str = ""
@@ -120,7 +121,7 @@ fn perform(host: u64, req: streak.Request) -> str needs { Worker, Android } {
             "decks" | "cards" => {
                 if body.starts_with("[") { reply.body = move body } else { reply.error = move body }
             }
-            "notify" => reply.body = move body
+            "notify" | "lockApps" | "lockSave" => reply.body = move body
             _ => reply.error = "unsupported"
         }
     }

@@ -1,0 +1,137 @@
+namespace streak
+
+priv const LOCK_START: i64 = 1_709_265_600_000
+
+priv fn launch() -> LockLaunch {
+    let plan = streak.core.LockPlan { consent: 1, cards: 10, minutes: 5, earn: true, apps: ["test.arcade"] }
+    LockLaunch {
+        started: Clock { at: LOCK_START }, clock: Clock { at: LOCK_START + 123 }
+        local: LockLocal { plan: std.json.encode(plan), service: true, last: "" }
+        settings: std.json.encode(Prefs { language: "ru", appearance: "dark", character: "roxy" })
+        app: LockApp { label: "Orbit", id: "test.arcade" }, eligible: true, access: "ready"
+        counts: "[11]", ru: false, dark: false
+    }
+}
+
+test "a picker draft and an existing accessibility grant are not consent" {
+    let s = create(.Android)
+    s.lock.local.service = true
+    app_step(mut s, .Go(.Settings))
+    app_step(mut s, .Go(.AnkiLock))
+    app_step(mut s, .Go(.LockApps))
+    let reads = take_requests(mut s)
+    assert reads.len() == 1 && reads[0].op == "lockApps"
+    host_response(mut s, reads[0].id, r#"[{"id":"test.arcade","label":"Orbit"},{"id":"test.video","label":"Video"}]"#)
+    app_step(mut s, .Lock(.Pick("com.android.settings")))
+    assert s.lock.draft.apps.is_empty()
+    app_step(mut s, .Lock(.Pick("test.arcade")))
+    app_step(mut s, .Back)
+    app_step(mut s, .Lock(.Earn(true)))
+    app_step(mut s, .Lock(.Save))
+    app_step(mut s, .Lock(.Agree))
+    assert s.requests.is_empty() && active_plan(s.lock.local).is_none()
+    app_step(mut s, .Go(.LockConsent))
+    app_step(mut s, .Back)
+    assert s.requests.is_empty() && active_plan(s.lock.local).is_none()
+    assert !session(s).contains("test.arcade") && !std.json.encode(s.prefs).contains("test.arcade")
+    app_step(mut s, .Go(.LockConsent))
+    app_step(mut s, .Lock(.Agree))
+    app_step(mut s, .Lock(.Agree))
+    let writes = take_requests(mut s)
+    assert writes.len() == 1 && writes[0].op == "lockSave"
+    let edit = std.json.decode<LockWrite>(writes[0].body) ?? LockWrite { expected: "bad", plan: "" }
+    assert edit.expected.is_empty() && edit.plan == launch().local.plan
+    host_response(mut s, writes[0].id, std.json.encode(launch().local))
+    assert s.page is .AnkiLock && active_plan(s.lock.local).is_some()
+    app_step(mut s, .Lock(.Disable))
+    let off = take_requests(mut s)
+    assert off.len() == 1 && off[0].op == "lockSave"
+    let cleared = LockLocal { plan: "", last: "", service: true }
+    host_response(mut s, off[0].id, std.json.encode(cleared))
+    host_response(mut s, writes[0].id, std.json.encode(launch().local))
+    assert active_plan(s.lock.local).is_none() && s.lock.draft.apps.is_empty()
+}
+
+test "late picker results and non Android controls cannot select or enable apps" {
+    for platform in [Platform.Android, .Linux, .Web] {
+        let s = create(platform)
+        app_step(mut s, .Go(.Settings))
+        app_step(mut s, .Go(.AnkiLock))
+        app_step(mut s, .Go(.LockApps))
+        if platform is .Android {
+            let id = s.lock.apps_id
+            app_step(mut s, .Go(.Home))
+            host_response(mut s, id, r#"[{"id":"test.arcade","label":"Orbit"}]"#)
+        } else { assert s.page is .Settings && s.requests.is_empty() }
+        assert s.lock.apps.is_empty() && s.lock.apps_id == 0
+        let _ = take_requests(mut s)
+        app_step(mut s, .Lock(.Pick("test.arcade")))
+        app_step(mut s, .Lock(.Agree))
+        assert s.lock.draft.apps.is_empty() && s.requests.is_empty()
+    }
+}
+
+test "the real provider count and Android pause wire give a localized non trapping choice" {
+    let q = std.json.decode<Vec<Search>>(lock_query()) ?? []
+    assert q.len() == 1 && q[0].query == "prop:rated=0" && !q[0].decks
+    let input = launch()
+    let event = lock_prompt(std.json.encode(input))
+    assert !event.is_empty() && !event.contains("test.arcade")
+    let s = create(.Android)
+    app_step(mut s, .Host(event))
+    assert russian(s) && s.prefs.appearance == "dark" && s.prefs.character == "roxy"
+    assert !can_back(s) && s.requests.is_empty()
+    assert s.lock.pause is .Some(pause) && pause.available == 1 && pause.today == 11 && pause.next == 9
+    for (action, operation) in [(LockMsg.Study, "study"), (.Disable, "disable"), (.Continue, "continue"), (.UseBreak, "useBreak")] {
+        app_step(mut s, .Lock(action.clone()))
+        let requests = take_requests(mut s)
+        assert requests.len() == 1 && requests[0].op == operation
+        if operation == "useBreak" {
+            let later = Clock { at: input.clock.at + 15_000 }
+            let receipt = lock_break(requests[0].body, std.json.encode(later))
+            assert !receipt.is_empty()
+            let next = input.clone()
+            next.started = later.clone()
+            next.clock = later.clone()
+            next.local.last = receipt
+            assert lock_prompt(std.json.encode(next)).is_empty()
+            next.clock.at += 300_000
+            next.started = next.clock.clone()
+            let second = lock_prompt(std.json.encode(next))
+            assert !second.is_empty()
+            app_step(mut s, .Host(second))
+            app_step(mut s, .Lock(.UseBreak))
+            assert s.requests.is_empty()
+            later.at += 45_000
+            assert lock_break(requests[0].body, std.json.encode(later)).is_empty()
+        }
+    }
+}
+
+test "no prompt on incomplete consent, stale provider replies, malformed counts or unmet prerequisites" {
+    for change in 0..18u64 {
+        let input = launch()
+        match change {
+            0 => input.local.plan = ""
+            1 => input.local.plan = "{}"
+            2 => input.local.last = "empty"
+            3 => input.local.service = false
+            4 => input.settings = "{}"
+            5 => input.settings = std.json.encode(Prefs { reviewTarget: 0 })
+            6 => input.settings = std.json.encode(Prefs { reviewTarget: 10 })
+            7 => input.eligible = false
+            8 => input.app.id = "unselected"
+            9 => input.clock.at += 1500
+            10 => input.access = "permission"
+            11 => input.access = "missing"
+            12 => input.access = "unsupported"
+            13 => input.counts = "[]"
+            14 => input.counts = "[0,1]"
+            15 => input.counts = "[-1]"
+            16 => input.counts = "[null]"
+            _ => input.counts = "[20]"
+        }
+        assert lock_prompt(std.json.encode(input)).is_empty()
+    }
+    assert lock_prompt("{}").is_empty()
+}

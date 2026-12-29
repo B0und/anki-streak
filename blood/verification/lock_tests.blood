@@ -1,0 +1,135 @@
+namespace streak.verification
+
+priv const OPENING: i64 = 1_709_265_600_000 // 2024-03-01 04:00 UTC
+
+priv fn plan() -> streak.core.LockPlan {
+    streak.core.LockPlan { consent: 1, apps: ["test.arcade", "test.video"], earn: true, cards: 10, minutes: 5 }
+}
+
+priv fn attempt(at: i64, today: i64, offset: i64 = 0) -> streak.core.LockCheck {
+    streak.core.LockCheck {
+        app: "test.arcade", eligible: true, access: true, started: study_clock(at, offset)
+        now: study_clock(at, offset), today, goal: 20
+    }
+}
+
+test "Anki Lock only pauses explicitly chosen eligible apps on a valid live read" {
+    let count = 0u64
+    for mutation in 0..24u64 {
+        let p = plan()
+        let r = attempt(OPENING, 11)
+        let b: Option<streak.core.Break> = .None
+        match mutation {
+            0 => p.consent = 0
+            1 => p.apps.clear()
+            2 => p.apps.push("test.arcade")
+            3 => p.apps.push("")
+            4 => p.cards = 0
+            5 => p.cards = 10000
+            6 => p.minutes = 0
+            7 => p.minutes = 61
+            8 => r.eligible = false
+            9 => r.access = false
+            10 => r.app = "unselected"
+            11 => r.goal = 0
+            12 => r.goal = 10000
+            13 => r.today = -1
+            14 => r.today = std.i64.MAX
+            15 => r.started.at -= 1
+            16 => r.now.at -= 1
+            17 => r.now.at += 1501
+            18 => r.now.zone = "Elsewhere"
+            19 => r.now.changes += 1
+            20 => r.now.offset += 1
+            21 => r.now.at = std.i64.MAX
+            22 => b = .Some(streak.core.Break { spent: 10, started: OPENING + 1, offset: 0, minutes: 5 })
+            _ => b = .Some(streak.core.Break { spent: -1, started: OPENING, offset: 0, minutes: 5 })
+        }
+        assert streak.core.lock_check(p, b, r) is .Unavailable
+        assert streak.core.claim_break(p, b, r).is_none()
+        count += 1
+    }
+    assert count == 24
+    let r = attempt(OPENING, 11)
+    r.now.at += 1500
+    assert streak.core.lock_check(plan(), .None, r) is .Pause(1, 9)
+}
+
+test "the daily review goal wins in either mode, even with unspent breaks" {
+    for earn in [false, true] {
+        let p = plan()
+        p.earn = earn
+        for today in [0i64, 1, 9, 10, 11, 19, 20, 21, 100000] {
+            let r = attempt(OPENING, today)
+            let status = streak.core.lock_check(p, .None, r)
+            if today >= 20 { assert status is .Goal }
+            else if earn { assert status == .Pause(today / 10, 10 - today % 10) }
+            else { assert status == .Pause(0, 20 - today) }
+            assert streak.core.claim_break(p, .None, r).is_some() == (earn && today >= 10 && today < 20)
+        }
+    }
+}
+
+test "unused and running breaks both end at the local study rollover" {
+    for minutes in [-720i64, -210, 0, 345, 570, 840] {
+        let offset = minutes * 60_000
+        let roll = OPENING - offset
+        let p = plan()
+        let before = attempt(roll - 1, 15, offset)
+        let last = streak.core.claim_break(p, .None, before)
+        assert last.is_some()
+        assert streak.core.lock_check(p, last, before) is .Free(_)
+        let after = attempt(roll, 0, offset)
+        if last is .Some(offer) { assert streak.core.start_break(offer, after.now).is_none() }
+        assert streak.core.lock_check(p, last, after) is .Pause(0, 10)
+        assert streak.core.claim_break(p, last, after).is_none()
+        after.today = 10
+        assert streak.core.claim_break(p, last, after) is .Some(b) && b.spent == 10
+        after.started.at -= 1
+        assert streak.core.lock_check(p, last, after) is .Unavailable
+    }
+}
+
+test "all short histories of studying, spending, waiting and changing apps refine a shared card balance" {
+    // Independent model in minutes. One break costs two cards, lasts two
+    // minutes and applies to either app. A new review never extends it.
+    let p = plan()
+    p.minutes = 2
+    p.cards = 2
+    let edges = 0u64
+    for trace in 0..4096u64 {
+        let actions = trace
+        let today = 2i64
+        let balance = today
+        let minute = 0i64
+        let available_until = 0i64
+        let other = false
+        let last: Option<streak.core.Break> = .None
+        for _ in 0..6 {
+            let action = actions % 4
+            actions /= 4
+            if action == 0 { today += 1; balance += 1 }
+            if action == 1 { minute += 1 }
+            if action == 2 { other = !other }
+            let r = attempt(OPENING + minute * 60_000, today)
+            r.goal = 6
+            if other { r.app = "test.video" }
+            let status = streak.core.lock_check(p, last, r)
+            if today >= 6 { assert status is .Goal }
+            else if minute < available_until { assert status == .Free(OPENING + available_until * 60_000) }
+            else { assert status == .Pause(balance / 2, std.num.min<i64>(2 - balance % 2, 6 - today)) }
+            if action == 3 {
+                let next = streak.core.claim_break(p, last, r)
+                let can_spend = today < 6 && minute >= available_until && balance >= 2
+                assert next.is_some() == can_spend
+                if can_spend {
+                    balance -= 2
+                    available_until = minute + 2
+                    last = next
+                }
+            }
+            edges += 1
+        }
+    }
+    assert edges == 24576
+}

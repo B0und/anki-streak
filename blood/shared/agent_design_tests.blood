@@ -33,8 +33,8 @@ priv fn active_device() -> Model {
     move s
 }
 
-priv fn sample_request(design: str) -> str {
-    "{\"kind\":\"designPreview\",\"requestId\":\"preview\",\"deadline\":12000,\"width\":360,\"height\":120,\"happy\":true,\"uploadToken\":\"$ART_TOKEN\",\"design\":$design}"
+priv fn sample_request(design: str, width: u64 = 360, height: u64 = 120) -> str {
+    "{\"kind\":\"designPreview\",\"requestId\":\"preview\",\"deadline\":12000,\"width\":$width,\"height\":$height,\"happy\":true,\"uploadToken\":\"$ART_TOKEN\",\"design\":$design}"
 }
 
 priv fn proposal() -> Model {
@@ -145,6 +145,23 @@ test "layout preview rejects unknown local files, injected fields, bad bounds, f
     reply_now(mut s)
     reply_now(mut s, APPLY)
     assert sent(s).contains("failed") && s.writing.is_none()
+}
+
+test "agent and editor agree on an unplaced size and a scale change requires a new preview" {
+    for selected in [true, false] {
+        let s = active_device()
+        if selected { app_step(mut s, .Designer(.Preview(220, 100))) }
+        reply_now(mut s, sample_request(SINGLE, 220, 100))
+        assert s.requests.len() == 1 && s.requests[0].op == "media"
+        let .Some(sample) = remote_scene(s.requests[0].body) else { assert false; return }
+        assert sample.bounds.pixels() == (605u64, 275u64)
+        assert sample.bounds.density == 2750
+        reply_now(mut s)
+        reply_now(mut s)
+        editor_density(mut s, 1750)
+        reply_now(mut s, APPLY)
+        assert sent(s).contains("failed") && s.agent.phase is .Active && s.writing.is_none()
+    }
 }
 
 test "an approval requires the same proposal, a mounted frame on the review page and a fresh user gesture" {

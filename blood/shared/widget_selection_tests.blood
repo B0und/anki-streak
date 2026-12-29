@@ -139,6 +139,30 @@ test "a fitted preview, draft and custom size survive recreation without assigni
     assert target_bounds(copy).width == 293 && copy.designer.trial.is_empty()
 }
 
+test "unplaced sizes use the current display scale before the first pin, after recovery and on a second desktop output" {
+    let s = create(.Android)
+    app_step(mut s, .Host(r#"{"event":"start","widgets":[],"widgetDensity":2625}"#))
+    app_step(mut s, .Go(.Widget))
+    assert target_bounds(s).density == 2625 && !target_bounds(s).pinned()
+    app_step(mut s, .Designer(.Preview(360, 120)))
+    assert target_bounds(s).pixels() == (945u64, 315u64)
+    let _ = take_requests(mut s)
+    app_step(mut s, .Pin)
+    let pin = take_requests(mut s)
+    assert pin.len() == 1 && pin[0].body.contains("\"density\":2625")
+    let copy = create(.Android)
+    app_step(mut copy, .Host(r#"{"event":"start","widgets":[],"widgetDensity":1750}"#))
+    restore_session(mut copy, session(s))
+    assert target_bounds(copy).pixels() == (630u64, 210u64)
+    let desk = create(.Linux)
+    editor_density(mut desk, 1250)
+    app_step(mut desk, .Designer(.Preview(360, 120)))
+    assert target_bounds(desk).pixels() == (450u64, 150u64)
+    desk.prefs.pinned = true
+    desktop_bounds(mut desk, WidgetBounds { id: 1, width: 321, height: 110, density: 1500 })
+    assert target_bounds(desk).pixels() == (540u64, 180u64)
+}
+
 test "a debug pixel comparison follows the user-selected pin and ignores drafts" {
     let s = open_widget(.Android, false, "$SHORT,$TALL")
     assert preview_check(s).is_none()

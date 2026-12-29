@@ -201,6 +201,16 @@ export function designJourney(client: Client, origin: string) {
       await upload('font', 'tools/font/Roboto-Bold.asfont', true);
       deepEqual(await inspect(), before);
     },
+    async sampleDocument(design: object, save: (name: string, image: Buffer) => void) {
+      const before = await inspect();
+      for (const [width, height] of [[360, 140], [220, 100], [140, 70], [220, 240]] as const) {
+        const { image } = await preview({ width, height }, design);
+        equal(image.readUInt32BE(16), 2 * width);
+        equal(image.readUInt32BE(20), 2 * height);
+        save('daybreak-' + width + 'x' + height, image);
+      }
+      deepEqual(await inspect(), before);
+    },
     async exerciseDimensions() {
       const current = await inspect();
       for (const source of ['dailyProgress', 'focus', 'first', 'dailyQuests', 'studyPulse']) {

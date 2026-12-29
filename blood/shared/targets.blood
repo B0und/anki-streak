@@ -57,6 +57,9 @@ fn read_widgets(mut s: Model, event: std.json.Value, first: bool) {
     for i in 0..std.num.min<u64>(items.len(), MAX_SIZES) {
         if reported_size(items[i], items[i], false) is .Some(b) { s.widgets.push(b) }
     }
+    let density = field(event, "widgetDensity").as_u64() ?? 0
+    if density > 0 { s.designer.density = std.num.clamp<u64>(density, 100, 8000) }
+    else if !s.widgets.is_empty() { s.designer.density = s.widgets[0].density }
     for i in 0..std.num.min<u64>(items.len(), MAX_SIZES) {
         let .List { items: variants } = field(items[i], "sizes") else { continue }
         for j in 0..std.num.min<u64>(variants.len(), 16) {
@@ -74,10 +77,21 @@ fn read_widgets(mut s: Model, event: std.json.Value, first: bool) {
     if !target_bounds(s).same(prior) { s.designer.trial = ""; s.flip = false }
 }
 
+// A draft without a launcher allocation still has a real display density.
+// Resolve this again after rotation or restoration, never from saved UI state.
+fn unpinned_bounds(s: Model, width: u64, height: u64) -> WidgetBounds {
+    let density = if s.platform is .Linux && s.prefs.pinned && s.designer.desktop is .Some(b) {
+        b.density
+    } else { s.designer.density }
+    WidgetBounds { width, height, density }
+}
+
 fn local_bounds(s: Model) -> WidgetBounds {
     if s.platform is .Linux && s.prefs.pinned && s.designer.desktop is .Some(b) { return b }
     let (w, h) = widget_size(s.prefs)
-    WidgetBounds { width: w.to_u64(), height: h.to_u64(), id: if s.platform is .Linux && s.prefs.pinned { 1 } else { 0 } }
+    let b = unpinned_bounds(s, w.to_u64(), h.to_u64())
+    if s.platform is .Linux && s.prefs.pinned { b.id = 1 }
+    b
 }
 
 fn candidates(s: Model) -> Vec<WidgetBounds> {
@@ -110,7 +124,7 @@ fn target_bounds(s: Model) -> WidgetBounds {
     if s.designer.preview is .Some(b) {
         for pin in s.widgets { if pin.same(b) { return pin } }
         if s.platform is .Linux && local_bounds(s).same(b) { return local_bounds(s) }
-        return WidgetBounds { width: b.width, height: b.height }
+        return unpinned_bounds(s, b.width, b.height)
     }
     for pin in s.widgets { if pin.id == s.selected_widget && !pin.alternate { return pin } }
     if !s.widgets.is_empty() { return s.widgets[0] }
@@ -142,6 +156,10 @@ pub fn desktop_bounds(mut s: Model, b: WidgetBounds) {
     if !prior.same(target_bounds(s)) { s.designer.trial = "" }
 }
 
+pub fn editor_density(mut s: Model, density: u64) {
+    s.designer.density = std.num.clamp<u64>(density, 100, 8000)
+}
+
 fn typed_size(raw: str) -> Option<WidgetBounds> {
     if raw.len() > 32 { return .None }
     let parts = raw.replace("×", "x").replace("X", "x").replace("х", "x").replace("Х", "x").split("x")
@@ -159,6 +177,7 @@ pub enum DesignerMsg {
 }
 
 struct Designer {
+    density: u64 = 2000
     preview: Option<WidgetBounds> = .None
     desktop: Option<WidgetBounds> = .None
     choosing: bool = false

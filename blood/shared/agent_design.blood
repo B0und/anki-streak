@@ -56,7 +56,7 @@ priv fn command_bounds(s: Model, raw: std.json.Value, optional: bool) -> Option<
     let height = field(raw, "height").as_u64() ?? 0
     if !streak.core.design_size(width, height) { return .None }
     for item in candidates(s) { if item.width == width && item.height == height { return .Some(item) } }
-    .Some(WidgetBounds { width, height, density: current.density })
+    .Some(unpinned_bounds(s, width, height))
 }
 
 fn design_failure(mut s: Model, reason: str) {
@@ -120,7 +120,7 @@ priv fn current_proposal(s: Model, proposal: Proposal) -> bool {
         return false
     }
     for pin in candidates(s) { if pin.same(b) { return pin == b } }
-    !b.pinned() && !b.alternate
+    b == unpinned_bounds(s, b.width, b.height)
 }
 
 fn start_review(mut s: Model, data: std.json.Value, ticket: u64) {

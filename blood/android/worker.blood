@@ -19,6 +19,7 @@ struct Signal {
     settings: str = ""
     previous: str = ""
     widgets: std.json.Value = .Null
+    widgetDensity: u64 = 0
     origin: str = ""
     background: bool = false
     account: bool = false

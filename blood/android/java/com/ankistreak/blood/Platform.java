@@ -80,7 +80,8 @@ final class Platform {
                     .put("directory", app.getNoBackupFilesDir().getAbsolutePath()).toString());
             }
         }
-        if (sizes) data.put("widgets", Widgets.sizes(app));
+        if (sizes) data.put("widgets", Widgets.sizes(app))
+            .put("widgetDensity", Math.round(app.getResources().getDisplayMetrics().density * 1000));
         return bytes(data.toString());
     }
 

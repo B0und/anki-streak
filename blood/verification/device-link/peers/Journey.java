@@ -39,7 +39,22 @@ final class Journey {
         for (int i=0; i<2000 && !Files.exists(path); i++) Thread.sleep(5);
         return Files.readString(path);
     }
-    private void run() throws Exception {
+    private void verifyFiles(int expected) throws IOException {
+        var target = scratch.resolve("characters");
+        if (Files.notExists(target)) { assert expected == 0; return; }
+        try (var themes = Files.list(target)) {
+            var installed = themes.toList();
+            assert installed.size() == expected;
+            for (var theme : installed) {
+                for (String mood : new String[]{"waiting.rgba","happy.rgba"}) {
+                    Path file = theme.resolve(mood);
+                    assert Files.mismatch(file, desktop.resolve(scratch.relativize(file))) == -1;
+                }
+            }
+        }
+    }
+
+    private void run(int themes) throws Exception {
         String invitation = waitFile("invite");
         String[] open = act("open", invitation);
         assert open[0].equals("deviceOpen") && open[2].equals(invitation);
@@ -48,10 +63,9 @@ final class Journey {
         assert expect("check")[0].equals(waitFile("check"));
         send(act("confirm", ""), "deviceSend");
         assert expect("frame")[0].equals("ready");
-        Path theme = Path.of("characters/custom-00112233445566778899aabbccddeeff");
         for (boolean commit : new boolean[]{false,true}) {
             assert expect("frame")[0].equals("review");
-            assert !Files.exists(scratch.resolve(theme));
+            verifyFiles(0);
             send(act("apply", ""), "deviceSend");
             String[] save = expect("data");
             assert save[0].equals("saveDevice");
@@ -63,11 +77,8 @@ final class Journey {
                 catch (IOException failure) { throw new AssertionError(failure); }
             });
             assert saved == commit;
-            assert Files.exists(scratch.resolve(theme)) == commit;
+            verifyFiles(commit ? themes : 0);
             send(act(saved ? "saved" : "failed", ""), "deviceSend");
-        }
-        for (String mood : new String[]{"waiting.rgba","happy.rgba"}) {
-            assert Files.mismatch(scratch.resolve(theme).resolve(mood), desktop.resolve(theme).resolve(mood)) == -1;
         }
         for (String result : new String[]{"ready", "sent"}) {
             send(act("edit", ""), "deviceSend");
@@ -81,11 +92,12 @@ final class Journey {
         assert !phone.current(epoch);
         String stored = waitFile("desktop-blood.json");
         assert stored.contains("desktop-only") && !stored.contains("phone-only") && stored.contains("\"transparency\":43");
-        System.out.println("PASS: verified matching check, failed local commit rolled back, fresh review, both files byte-exact, competing Linux edit retained, approved Android retry saved, revoked.");
+        System.out.println("PASS: matching check, failed commit rolled back, fresh review, " + (themes * 2)
+            + " byte-exact files, competing Linux edit retained, approved Android retry saved, revoked.");
     }
     public static void main(String[] args) throws Exception {
         System.load(args[0]);
-        try { new Journey(Path.of(args[1])).run(); }
+        try { new Journey(Path.of(args[1])).run(Integer.parseInt(args[2])); }
         catch(Throwable failure) { failure.printStackTrace(); System.exit(1); }
         System.exit(0);
     }

@@ -16,7 +16,7 @@ cleanup() {
     rm -rf -- "$tmp"
 }
 trap cleanup EXIT
-mkdir -p "$tmp"/{src,linux,android,runtime,classes}
+mkdir -p "$tmp"/{src,runtime,classes}
 chmod 700 "$tmp/runtime"
 if [[ ! -d target/blood/art ]]; then blood run streak.assets.main --frozen; fi
 export ANKI_STREAK_ART_DIR="$PWD/target/blood/art"
@@ -56,33 +56,52 @@ javac --release 17 -Xlint:all -Werror -d "$tmp/classes" \
     JAVA_HOME="$jdk" BLOOD_CC="$tmp/jni-cc" "${sdk[@]}" blood build streak_android --frozen --emit cdylib -o "$tmp/phone.so"
     BLOOD_CC="$PWD/blood/linux/wgpu-cc.sh" "${sdk[@]}" blood build streak.app.main --frozen -o "$tmp/desktop"
 )
-cd "$source_dir"
-python3 -B - "$tmp/linux" <<'PY'
+export LD_LIBRARY_PATH="$wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export HOME="$tmp/runtime" XDG_RUNTIME_DIR="$tmp/runtime"
+unset DISPLAY WAYLAND_DISPLAY
+# A small setup for screenshots, then the largest library of full-size pairs
+# that fits in one 16 MiB frame. Each pass uses two fresh stores.
+for count in 1 14; do
+    run="$tmp/run-$count"
+    mkdir -p "$run"/{linux,android}
+    export ANKI_STREAK_CONFIG_DIR="$run/linux"
+    cd "$source_dir"
+    python3 -B - "$run/linux" "$count" <<'PY'
 from emulator import fixture, portrait, text
 from pathlib import Path
+import struct
 import sys
 root = Path(sys.argv[1])
+count = int(sys.argv[2])
 settings = fixture()
-theme = root / "characters" / settings["character"]
-theme.mkdir(parents=True)
-for name in ["waiting", "happy"]:
-    (theme / (name + ".rgba")).write_bytes(portrait(name == "happy"))
+template = settings["custom"].pop()
+for i in range(count):
+    item = template.copy()
+    if count > 1:
+        if i:
+            item.update(id=f"custom-{i:032x}", name=f"Orbit {i}")
+        item.update(waitingWidth=384, waitingHeight=384, happyWidth=384, happyHeight=384)
+    settings["custom"].append(item)
+    theme = root / "characters" / item["id"]
+    theme.mkdir(parents=True)
+    for mood, name in enumerate(["waiting", "happy"]):
+        image = (portrait(bool(mood)) if count == 1 else
+                 struct.pack("<II", 384, 384) + bytes([i * 16, mood * 255, 115, 255]) * (384 * 384))
+        (theme / (name + ".rgba")).write_bytes(image)
 # Only the desktop Agent command may select Orbit and set transparency.
 del settings["version"]
 settings.update(character="miku", transparency=0)
 (root / "setup.json").write_text(text(settings))
 PY
-export LD_LIBRARY_PATH="$wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export HOME="$tmp/runtime" XDG_RUNTIME_DIR="$tmp/runtime" ANKI_STREAK_CONFIG_DIR="$tmp/linux"
-unset DISPLAY WAYLAND_DISPLAY
-cd "$tmp"
-"$tmp/desktop" &
-pid=$!
-timeout 40 java -ea -cp "$tmp/classes" com.ankistreak.blood.Journey "$tmp/phone.so" "$tmp"
-wait "$pid"
-pid=
+    cd "$run"
+    "$tmp/desktop" &
+    pid=$!
+    timeout 40 java -Xmx128m -ea -cp "$tmp/classes" com.ankistreak.blood.Journey "$tmp/phone.so" "$run" "$count"
+    wait "$pid"
+    pid=
+done
 if [[ -n $captures ]]; then
     mkdir -p -- "$captures"
-    cp "$tmp/linux"/linux-*.png "$captures/"
+    cp "$tmp/run-1/linux"/linux-*.png "$captures/"
 fi
 echo 'PASS: desktop applied the return transfer after a fresh review.'

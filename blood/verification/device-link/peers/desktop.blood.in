@@ -20,7 +20,8 @@ pub fn main() -> u8 {
         d.model.prefs.left = 523
         d.model.prefs.profile = "desktop-only"
         d.main.window = ui.Window.open(WIDTH, HEIGHT, "anki-streak-blood-test", .Light, .Headless {})
-        if !d.main.window.is_open() || d.model.prefs.custom.len() != 1 { return 2 }
+        let expected = d.model.prefs.custom.len()
+        if !d.main.window.is_open() || expected == 0 { return 2 }
         d.main.scene.prefer(.Instant)
         d.main.load_art(d.art)
         streak.agent_edit(mut d.model)
@@ -84,7 +85,7 @@ pub fn main() -> u8 {
             } else if state == "off" {
                 let p = d.model.prefs
                 if !committed || !captured || !p.pinned || p.left != 523 || p.profile != "desktop-only" ||
-                   p.transparency != 43 || p.character != "miku" || p.custom.len() != 1 { return 8 }
+                   p.transparency != 43 || p.character != "miku" || p.custom.len() != expected { return 8 }
                 return 0
             }
             if d.device.handle != 0 { d.device_poll() }

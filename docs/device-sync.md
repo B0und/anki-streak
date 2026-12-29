@@ -62,7 +62,7 @@ blood/linux/build.sh
 SYNC_CAPTURE_DIR=target/sync/desktop blood/verification/device-link/peers.sh
 ```
 
-The [two-process test](../blood/verification/device-link/peers.sh) runs the Linux app headlessly and loads Android’s Blood model and JNI image methods in a desktop JVM. Its disposable roots contain synthetic Orbit portraits. It applies a desktop Agent edit, forces a failed save, retries, compares both files, changes Android’s selected theme and introduces a concurrent Linux edit before approval of the return trip. Its loopback listener and fixture entry points exist only in the temporary build.
+The [two-process test](../blood/verification/device-link/peers.sh) runs the Linux app headlessly and loads Android’s Blood model and JNI image methods in a desktop JVM. It applies a desktop Agent edit, forces a failed save, retries, compares every portrait, changes Android’s selected theme and introduces a concurrent Linux edit before approval of the return trip. It runs once with the synthetic Orbit theme, then again with 14 themes and 28 full-size images under a 128 MiB Java heap limit. Each pass uses fresh stores. Its loopback listener and fixture entry points exist only in the temporary build.
 
 For an isolated English Android emulator with the debug APK installed, use the following project test. It clears the debug app’s data. The [Maestro flow](../.maestro/blood-device-sync.yaml) opens an invitation, confirms the codes, checks the review screen, flips both poses, sends an edit back, disconnects and reopens the saved theme. The loopback peer checks the changed field and both original files. The scanner and a physical Wi-Fi connection require separate testing.
 

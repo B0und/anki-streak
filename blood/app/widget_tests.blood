@@ -54,6 +54,29 @@ test "a click tolerates jitter and a drag returning home stays a drag" {
     assert away.active && away.motion(start, start, 0, 3, 120, 80).active
 }
 
+test "a second press at the same screen point grabs the moved corner" {
+    let start = Placement { x: 440, y: 342, w: 460, h: 260 }
+    let bounds = Placement { w: 1440, h: 900 }
+    let forward = press(8, 8, start).motion(start, start, 1, 2, 48, 48)
+    let moved = forward.location(bounds, false)
+    let back = press(48, 48, moved, .Some(forward.pointer()))
+    assert back.side_x == -1 && back.side_y == -1
+    assert back.motion(moved, moved, 3, 4, -32, -32).location(bounds, false) == start
+}
+
+test "a Sway grab uses the press origin across repeated layer commits" {
+    let start = Placement { x: 40, y: 42, w: 380, h: 165 }
+    let bounds = Placement { w: 1440, h: 900 }
+    let drag = press(111, 73, start)
+    let shown = start
+    for step in 1..6i64 {
+        let delta = 10 * step
+        let moved = drag.motion(shown, start, 1, 2, 111 + delta, 73 + delta, .Press)
+        shown = moved.location(bounds, false)
+        assert shown == Placement { x: 40 + delta, y: 42 + delta, ..start }
+    }
+}
+
 test "generated drag previews keep their bounds and opposite corner after saving" {
     verify.property(name: "widget placement", seed: 20261229, trials: 512) { mut t =>
         let bounds = Placement { w: t.int_span(320, 7680), h: t.int_span(240, 4320) }

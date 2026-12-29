@@ -30,7 +30,12 @@ int main(int argc, char **argv) {
     for (int i = 0; i <= 32; ++i) {
         org_kde_kwin_fake_input_pointer_motion_absolute(input, wl_fixed_from_int(x + dx*i/32), wl_fixed_from_int(y + dy*i/32));
         if (wl_display_roundtrip(d) < 0) return 1;
-        if (!i) org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+        if (!i) {
+            puts("positioned");
+            fflush(stdout);
+            if (getchar() == EOF) return 1;
+            org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+        }
         usleep(3000);
     }
     // Hold the button while the test captures the in-flight surface.

@@ -16,6 +16,18 @@ appId: com.ankistreak.blood
 - assertVisible: Paste pairing link
 - takeScreenshot: blood-sync-start
 - openLink: "${PAIR_URL}"
+# Other installed variants can handle the same scheme. If Android already
+# shows “Open with Anki Streak · Blood”, only the second choice is needed.
+- runFlow:
+    when:
+      visible: "^Anki Streak · Blood$"
+    commands:
+      - tapOn: "^Anki Streak · Blood$"
+- runFlow:
+    when:
+      visible: "(?i)^Just once$"
+    commands:
+      - tapOn: "(?i)^Just once$"
 - extendedWaitUntil:
     visible: "Connect to this computer[?]"
     timeout: 15000

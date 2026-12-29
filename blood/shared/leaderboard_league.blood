@@ -74,7 +74,7 @@ fn step(mut v: ui.View<Msg>, table: Standings, index: u64, width: f32) {
             let name = short_name(mut v, r.name, width - 8.0, 15.0)
             winner(mut v, r, if top { 69.0 } else { 56.0 })
             label(mut v, "name", name, 0xfffcf4, 15.0, true, .Center)
-            if name != r.name { v.describe(0, r.name) }
+            if name != r.name { v.describe_label(r.name) }
         }
         v.col("step", ui.Box { style: bar, h: .Fixed(h), align: .Center, justify: .Center }) { mut v =>
             label(mut v, "rank", "$place", text, if top { 28.0 } else { 22.0 }, true, .Center)

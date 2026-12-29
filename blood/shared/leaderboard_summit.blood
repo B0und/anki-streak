@@ -168,5 +168,5 @@ fn contribution(mut v: ui.View<Msg>, s: Model, p: Colors, table: Standings, r: R
     let part = if n > 0 && percent == 0 { "<1%" } else { "$percent%" }
     let ink = if r.me { p.accent } else { p.muted }
     label(mut v, "part", part, ink, 14.0, true, .Center, .Fixed(44.0))
-    v.describe(0, tr(s, "$part of the total", "$part от общей суммы"))
+    v.describe_label(tr(s, "$part of the total", "$part от общей суммы"))
 }

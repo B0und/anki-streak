@@ -86,7 +86,7 @@ fn nudge_control(mut v: ui.View<Msg>, s: Model, p: Colors, r: Ranking, wide: boo
         if wide { label(mut v, "label", tr(s, "Nudge", "Напомнить"), p.accent, 14.0, true, .Center, .Hug) }
     }
     v.on_click(.Board(.Nudge(r.id.clone())))
-    v.describe(0, title)
+    v.describe_label(title)
     v.describe_click_label(title)
 }
 
@@ -125,7 +125,7 @@ fn roster_row(mut v: ui.View<Msg>, s: Model, p: Colors, table: Standings, i: u64
                 if !racing { face(mut v, "face", r, face_w) }
                 v.col("identity", ui.Box { gap: 2.0 }) { mut v =>
                     label(mut v, "name", name, ink, 16.0, true)
-                    if name != r.name { v.describe(0, r.name) }
+                    if name != r.name { v.describe_label(r.name) }
                     label(mut v, "time", subtitle, p.muted, 13.0)
                 }
                 if partner && !can_nudge { icon(mut v, "partner", if selected { .Check } else { .Next }, p.accent, 20.0) }
@@ -133,7 +133,7 @@ fn roster_row(mut v: ui.View<Msg>, s: Model, p: Colors, table: Standings, i: u64
             if partner {
                 let title = tr(s, "Study with ${r.name}", "В пару · ${r.name}")
                 v.on_click(.Board(.Partner(r.id.clone())))
-                v.describe(0, "${r.name} · $score · $subtitle")
+                v.describe_label("${r.name} · $score · $subtitle")
                 v.describe_click_label(title)
                 v.describe_radio(selected)
             }

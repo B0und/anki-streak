@@ -103,7 +103,7 @@ fn duo_score(mut v: ui.View<Msg>, s: Model, table: Standings, left: bool, width:
     let size = std.num.max<f32>(15.0, fit(mut v, score, width, 22.0, true))
     v.col(key, ui.Box { gap: 2.0 }) { mut v =>
         label(mut v, "name", short, color, 16.0, true, .Center)
-        if name != short { v.describe(0, name) }
+        if name != short { v.describe_label(name) }
         label(mut v, "score", score, 0xfffaff, size, true, .Center)
     }
 }

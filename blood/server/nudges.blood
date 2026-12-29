@@ -1,0 +1,118 @@
+namespace streak.server
+
+const NUDGE_WINDOW: i64 = 86_400_000
+const MAX_SENT: i64 = 8
+const MAX_RECEIVED: i64 = 3
+
+fn purge_nudges(now: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM friend_nudge WHERE sentAt <= ${now - NUDGE_WINDOW}".exec()?
+}
+
+// Keep the quota row through claim, mute, removal and opt-out. NULL kind
+// means the reminder can never be delivered, even after consent is restored.
+fn cancel_inbox(mut tx: sql.Tx, recipient: str) needs { sql.Db } fails { sql.Error } {
+    let _ = tx.exec(sql"UPDATE friend_nudge SET kind = NULL WHERE recipient = $recipient AND kind IS NOT NULL")?
+}
+
+@derive(sql.Row)
+priv struct Sharing { stats: Option<str> }
+
+fn update_study(r: Request, now: i64) -> Answer needs { sql.Db } fails { sql.Error } {
+    let .Ok(stats) = try std.json.decode<streak.core.StudyStats>(r.body) else { return answer(r, 400) }
+    if !streak.core.valid_stats(stats) || stats.observedAt > now + 300_000 { return answer(r, 400) }
+    let id = r.account
+    let allowed = sql.tx_write(|mut tx: sql.Tx| -> bool {
+        let .Some(row) = tx.query_opt<Sharing>(sql"SELECT stats FROM study_sharing WHERE id = $id")? else { return false }
+        let previous = shared_stats(row.stats)
+        if previous is .Some(old) && old.observedAt >= stats.observedAt { return true }
+        // Persist only the validated counters, never a caller's extra fields.
+        let _ = tx.exec(sql"UPDATE study_sharing SET stats = ${std.json.encode(stats)} WHERE id = $id")?
+        if stats.today > 0 || (previous is .Some(old) && old.validUntil != stats.validUntil) {
+            cancel_inbox(mut tx, id)?
+        }
+        true
+    })?
+    if allowed { answer(r, 204) } else { friend_error(r, 403, "Forbidden") }
+}
+
+fn accepts_nudge(row: ProfileRow, stats: Option<streak.core.StudyStats>, now: i64) -> bool {
+    row.nudges && !row.blocked && stats is .Some(s) && s.today == 0 && streak.core.fresh_stats(s, now)
+}
+
+priv fn target(r: Request, id: str) -> bool {
+    id != r.account && id.len() <= 100 && streak.core.url_token(id)
+}
+
+fn enqueue_nudge(r: Request, now: i64) -> Answer needs { sql.Db, std.sys.Random } fails { sql.Error, std.sys.IoError } {
+    let data = as_object(r.body)
+    let recipient = text_field(data, "id")
+    let kind = number_field(data, "kind")
+    if !target(r, recipient) || kind < 0 || kind > 2 || !has_only(data, ["id", "kind"]) { return answer(r, 400) }
+    let id = random_token(16)?
+    let sender = r.account
+    sql.tx_write(|mut tx: sql.Tx| -> Answer {
+        let .Some(row) = tx.query_opt<ProfileRow>(people(sender, now, recipient))? else {
+            return friend_error(r, 409, "Conflict")
+        }
+        let stats = shared_stats(row.stats)
+        let .Some(report) = stats else { return friend_error(r, 409, "Conflict") }
+        if !accepts_nudge(row, stats, now) { return friend_error(r, 409, "Conflict") }
+        if row.limited { return friend_error(r, 429, "RateLimited") }
+        let until = std.num.min(now + 7_200_000, report.validUntil)
+        let _ = tx.exec(sql"""
+            INSERT INTO friend_nudge (id, sender, recipient, sentAt, expiresAt, kind)
+            VALUES ($id, $sender, $recipient, $now, $until, $kind)
+        """)?
+        answer(r, 204)
+    })?
+}
+
+fn mute_nudges(r: Request, now: i64) -> Answer needs { sql.Db } fails { sql.Error } {
+    let data = as_object(r.body)
+    let sender = text_field(data, "id")
+    let .Some(muted) = member(data, "muted").as_bool() else { return answer(r, 400) }
+    if !target(r, sender) || !has_only(data, ["id", "muted"]) { return answer(r, 400) }
+    let recipient = r.account
+    let found = sql.tx_write(|mut tx: sql.Tx| -> bool {
+        if tx.scalar<i64>(sql"""
+            SELECT count(*) FROM friendship WHERE firstId = min($recipient, $sender) AND secondId = max($recipient, $sender)
+        """)? == 0 { return false }
+        if muted {
+            let _ = tx.exec(sql"INSERT OR IGNORE INTO nudge_mute(recipient, sender) VALUES ($recipient, $sender)")?
+            let _ = tx.exec(sql"UPDATE friend_nudge SET kind = NULL WHERE recipient = $recipient AND sender = $sender")?
+        } else {
+            let _ = tx.exec(sql"DELETE FROM nudge_mute WHERE recipient = $recipient AND sender = $sender")?
+        }
+        true
+    })?
+    if found { friends_board(r, now)? } else { friend_error(r, 409, "Conflict") }
+}
+
+@derive(sql.Row)
+priv struct QueuedNudge { id: str, kind: i64, name: str, stats: str }
+
+@derive(std.Json)
+priv struct Nudge { id: str, kind: i64, name: str }
+
+// Claim atomically across every signed-in device. If a response is lost the
+// reminder is spent: sending a second notification would be more disruptive.
+fn claim_nudge(r: Request, now: i64) -> Answer needs { sql.Db } fails { sql.Error } {
+    if !has_only(as_object(r.body), []) { return answer(r, 400) }
+    let recipient = r.account
+    sql.tx_write(|mut tx: sql.Tx| -> Answer {
+        let .Some(note) = tx.query_opt<QueuedNudge>(sql"""
+            SELECT n.id, n.kind, p.name, s.stats FROM friend_nudge n
+            JOIN profile p ON p.id = n.sender
+            JOIN study_sharing s ON s.id = n.recipient
+            JOIN friendship f ON f.firstId = min(n.sender, n.recipient) AND f.secondId = max(n.sender, n.recipient)
+            LEFT JOIN nudge_mute m ON m.sender = n.sender AND m.recipient = n.recipient
+            WHERE n.recipient = $recipient AND n.sentAt <= $now AND n.expiresAt > $now AND n.kind IS NOT NULL
+                AND s.nudges = 1 AND s.stats IS NOT NULL AND m.sender IS NULL
+            ORDER BY n.sentAt, n.id LIMIT 1
+        """)? else { return answer(r, 204) }
+        let .Some(current) = shared_stats(.Some(note.stats)) else { return answer(r, 204) }
+        if current.today > 0 || !streak.core.fresh_stats(current, now) { return answer(r, 204) }
+        let _ = tx.exec(sql"UPDATE friend_nudge SET kind = NULL WHERE id = ${note.id}")?
+        answer(r, 200, std.json.encode(Nudge { id: note.id, kind: note.kind, name: profile_label(note.name) }))
+    })?
+}

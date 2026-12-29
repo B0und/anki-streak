@@ -1,0 +1,248 @@
+namespace streak.server
+
+priv const OPEN: str = r#"{"name":"Bob","sharing":false,"shareCounts":true,"nudges":true}"#
+priv const PING: str = r#"{"id":"bob","kind":1}"#
+priv const MUTE: str = r#"{"id":"alice","muted":true}"#
+priv const UNMUTE: str = r#"{"id":"alice","muted":false}"#
+
+priv fn counters(today: i64 = 0, at: i64 = 1_000_000, until: i64 = 20_000_000) -> str {
+    std.json.encode(streak.core.StudyStats {
+        today, month: 123, all: 456, matureToday: 0, matureMonth: 12, matureAll: 45,
+        observedAt: at, validUntil: until
+    })
+}
+
+priv fn pair() needs { sql.Db } fails { sql.Error } {
+    setup_accounts()?
+    put_profile("alice", "Alice", false, .None)?
+    put_profile("bob", "Bob", true, .Some(FriendReport { streak: 7, observedAt: 1_000_000 }))?
+    put_profile("carol", "Carol", false, .None)?
+    let _ = sql"INSERT INTO friendship VALUES ('alice', 'bob')".exec()?
+}
+
+test "count consent is independent of streaks, missing on upgrade and erased by an old profile save" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        pair()?
+        init_friends()?
+        let state = Friends {}
+        let v1 = read_board(mut state, "alice")?
+        assert v1.edition == 2 && v1.friends.len() == 1
+        assert v1.friends[0].report.is_some() && v1.friends[0].stats.is_none() && !v1.friends[0].canNudge
+        let _ = friend_call(mut state, "bob", "PUT", "friends/study", 403, counters())?
+        let _ = friend_call(mut state, "alice", "POST", "nudges", 409, PING)?
+        for malformed in [
+            r#"{"name":"Bob","sharing":false,"shareCounts":"true"}"#,
+            r#"{"name":"Bob","sharing":true,"sharing":false}"#,
+            r#"{"name":"Bob","sharing":true,"shareCounts":false,"shareCounts":true}"#,
+            r#"{"name":"Bob","sharing":true,"shareCounts":true,"nudges":true,"nudges":false}"#,
+            r#"{"name":"Bob","sharing":true,"shareCounts":true,"nudges":null}"#,
+            r#"{"name":"Bob","sharing":true,"shareCounts":true,"nudges":1}"#
+        ] { let _ = friend_call(mut state, "bob", "PUT", "profile", 400, malformed)? }
+        let _ = friend_call(mut state, "bob", "PUT", "profile", 200, r#"{"name":"Bob","sharing":true,"nudges":true}"#)?
+        assert (read_board(mut state, "bob")?).me is .Some(m) && !m.shareCounts && !m.nudges
+        let _ = friend_call(mut state, "bob", "PUT", "profile", 200, OPEN)?
+        let initial = read_board(mut state, "bob")?
+        assert initial.me is .Some(me) && me.shareCounts && me.nudges && !me.sharing && me.stats.is_none()
+        let _ = friend_call(mut state, "alice", "POST", "nudges", 409, PING)?
+        for bad in ["{}", "null", counters(-1), counters(124), counters(1, 1_300_001), counters(1, 1_000_000, 1_000_000)] {
+            let _ = friend_call(mut state, "bob", "PUT", "friends/study", 400, bad)?
+        }
+        let _ = friend_call(mut state, "bob", "PUT", "friends/study", 204, counters(2).replace("}", ",\"private\":42}"))?
+        assert sql"SELECT stats FROM study_sharing".scalar<str>()? == counters(2)
+        for t in [999_999i64, 1_000_000] {
+            let _ = friend_call(mut state, "bob", "PUT", "friends/study", 204, counters(0, t))?
+        }
+        init_friends()?
+        let known = (read_board(mut state, "alice")?).friends[0]
+        assert known.report.is_none() && !known.canNudge && known.stats is .Some(stats) && stats.today == 2
+        let _ = friend_call(mut state, "alice", "POST", "nudges", 409, PING)?
+        assert (read_board(mut state, "carol")?).friends.is_empty()
+        let _ = friend_call(mut state, "bob", "PUT", "profile", 200, r#"{"name":"Bob","sharing":true}"#)?
+        assert (read_board(mut state, "bob")?).me is .Some(me) && !me.shareCounts && !me.nudges && me.stats.is_none()
+        assert (read_board(mut state, "alice")?).friends[0].stats.is_none()
+        assert sql"SELECT count(*) FROM study_sharing".scalar<i64>()? == 0
+        let _ = friend_call(mut state, "bob", "PUT", "friends/study", 403, counters(3, 1_000_001))?
+        let _ = friend_call(mut state, "bob", "PUT", "profile", 200, OPEN)?
+        assert (read_board(mut state, "bob")?).me is .Some(me) && me.stats.is_none()
+    }
+}
+
+test "failed sends and claims share a per-account minute limit without locking out opt-out" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        pair()?
+        let state = Friends {}
+        let _ = friend_call(mut state, "bob", "PUT", "profile", 200, OPEN)?
+        for _ in 0..15 {
+            let _ = friend_call(mut state, "bob", "POST", "nudges", 400, PING)?
+            let _ = friend_call(mut state, "bob", "POST", "nudges/claim", 204, "{}")?
+        }
+        let _ = friend_call(mut state, "bob", "POST", "nudges", 429, PING)?
+        let _ = friend_call(mut state, "bob", "POST", "nudges/claim", 429, "{}", 1_059_999)?
+        let _ = friend_call(mut state, "alice", "POST", "nudges/claim", 204, "{}")?
+        let _ = friend_call(mut state, "bob", "PUT", "nudges/mute", 200, MUTE)?
+        let _ = friend_call(mut state, "bob", "PUT", "profile", 200, r#"{"name":"Bob","sharing":false}"#)?
+        let _ = friend_call(mut state, "bob", "POST", "nudges/claim", 204, "{}", 1_060_000)?
+    }
+}
+
+test "only fixed reminders to consenting, connected friends with a fresh zero can be queued and claimed once" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        pair()?
+        let state = Friends {}
+        for (method, path) in [("POST", "nudges"), ("POST", "nudges/claim"), ("PUT", "nudges/mute"), ("PUT", "friends/study")] {
+            let _ = friend_call(mut state, "", method, path, 401, "{}")?
+        }
+        let _ = friend_call(mut state, "bob", "PUT", "profile", 200, r#"{"name":"Bob","sharing":false,"shareCounts":true}"#)?
+        let _ = friend_call(mut state, "bob", "PUT", "friends/study", 204, counters())?
+        let _ = friend_call(mut state, "alice", "POST", "nudges", 409, PING)?
+        let _ = friend_call(mut state, "bob", "PUT", "profile", 200, OPEN)?
+        assert (read_board(mut state, "alice")?).friends[0].canNudge
+        for bad in [
+            "{}", r#"{"id":"alice","kind":0}"#, r#"{"id":"bob","kind":-1}"#, r#"{"id":"bob","kind":3}"#,
+            r#"{"id":"bob","kind":1.5}"#, r#"{"id":"bob","kind":1,"message":"arbitrary"}"#
+        ] { let _ = friend_call(mut state, "alice", "POST", "nudges", 400, bad)? }
+        let _ = friend_call(mut state, "carol", "POST", "nudges", 409, PING)?
+        let _ = friend_call(mut state, "carol", "PUT", "nudges/mute", 409, MUTE)?
+        let _ = friend_call(mut state, "alice", "POST", "nudges", 204, PING)?
+        let _ = friend_call(mut state, "alice", "POST", "nudges", 429, PING)?
+        let _ = friend_call(mut state, "alice", "POST", "nudges/claim", 204, "{}")?
+        let _ = friend_call(mut state, "carol", "POST", "nudges/claim", 400, r#"{"recipient":"bob"}"#)?
+        let _ = friend_call(mut state, "carol", "POST", "nudges/claim", 204, "{}")?
+        init_friends()?
+        let restarted = Friends {}
+        let claim = friend_call(mut restarted, "bob", "POST", "nudges/claim", 200, "{}")?
+        let note = as_object(claim.body)
+        assert has_only(note, ["id", "kind", "name"]) && text_field(note, "name") == "Alice"
+        assert streak.core.url_token(text_field(note, "id")) && number_field(note, "kind") == 1
+        let _ = friend_call(mut restarted, "bob", "POST", "nudges/claim", 204, "{}")?
+        let _ = friend_call(mut restarted, "alice", "POST", "nudges", 429, PING)?
+        assert !(read_board(mut restarted, "alice")?).friends[0].canNudge
+        purge_nudges(1_000_000 + NUDGE_WINDOW - 1)?
+        assert sql"SELECT count(*) FROM friend_nudge".scalar<i64>()? == 1
+        purge_nudges(1_000_000 + NUDGE_WINDOW)?
+        assert sql"SELECT count(*) FROM friend_nudge".scalar<i64>()? == 0
+    }
+}
+
+test "the recipient's rollover, the freshness boundary and the queue lifetime each stop delivery" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        pair()?
+        let state = Friends {}
+        let _ = friend_call(mut state, "bob", "PUT", "profile", 200, OPEN)?
+        let _ = friend_call(mut state, "bob", "PUT", "friends/study", 204, counters(0, 1_000_000, 1_100_000))?
+        assert (read_board(mut state, "alice", 1_099_999)?).friends[0].canNudge
+        assert !(read_board(mut state, "alice", 1_100_000)?).friends[0].canNudge
+        let _ = friend_call(mut state, "alice", "POST", "nudges", 204, PING, 1_099_999)?
+        let _ = friend_call(mut state, "bob", "POST", "nudges/claim", 204, "{}", 1_100_000)?
+        let _ = sql"DELETE FROM friend_nudge".exec()?
+        let _ = friend_call(mut state, "bob", "PUT", "friends/study", 204, counters(0, 1_100_000), 1_100_000)?
+        assert (read_board(mut state, "alice", 8_299_999)?).friends[0].canNudge
+        assert !(read_board(mut state, "alice", 8_300_000)?).friends[0].canNudge
+        let _ = friend_call(mut state, "alice", "POST", "nudges", 409, PING, 8_300_000)?
+        let _ = friend_call(mut state, "bob", "PUT", "friends/study", 204, counters(0, 8_300_000), 8_300_000)?
+        let _ = friend_call(mut state, "alice", "POST", "nudges", 204, PING, 8_300_000)?
+        let _ = friend_call(mut state, "bob", "PUT", "friends/study", 204, counters(0, 15_499_999), 15_499_999)?
+        let _ = friend_call(mut state, "bob", "POST", "nudges/claim", 204, "{}", 15_500_000)?
+    }
+}
+
+test "all 512 three-action traces preserve a single claim and never resurrect a cancelled reminder" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        setup_accounts()?
+        for trace in 0..512u64 {
+            sql.exec_script("DELETE FROM profile;")?
+            let state = Friends {}
+            put_profile("alice", "Alice", false, .None)?
+            put_profile("bob", "Bob", false, .None, .CountsWithNudges)?
+            let _ = sql"INSERT INTO friendship VALUES ('alice', 'bob')".exec()?
+            let _ = friend_call(mut state, "bob", "PUT", "friends/study", 204, counters())?
+            let _ = friend_call(mut state, "alice", "POST", "nudges", 204, PING)?
+            let pending = true
+            let choices = trace
+            for i in 1..4u64 {
+                let step = choices % 8
+                choices /= 8
+                let t = 1_000_000 + i.to_i64() * 2
+                match step {
+                    0 => {
+                        let _ = friend_call(mut state, "bob", "POST", "nudges/claim", if pending { 200 } else { 204 }, "{}", t)?
+                        pending = false
+                    }
+                    1 => {
+                        let _ = friend_call(mut state, "alice", "POST", "nudges", 429, PING, t)?
+                    }
+                    2 => {
+                        let _ = friend_call(mut state, "bob", "PUT", "friends/study", 204, counters(0, t), t)?
+                    }
+                    3 => {
+                        // Undoing a review or crossing a time-zone boundary must not restore a prior alert.
+                        let _ = friend_call(mut state, "bob", "PUT", "friends/study", 204, counters(1, t), t)?
+                        let _ = friend_call(mut state, "bob", "PUT", "friends/study", 204, counters(0, t + 1), t + 1)?
+                        pending = false
+                    }
+                    4 => {
+                        let _ = friend_call(mut state, "bob", "PUT", "nudges/mute", 200, MUTE, t)?
+                        assert (read_board(mut state, "bob", t)?).friends[0].muted
+                        let _ = friend_call(mut state, "alice", "POST", "nudges", 409, PING, t)?
+                        let _ = friend_call(mut state, "bob", "PUT", "nudges/mute", 200, UNMUTE, t)?
+                        pending = false
+                    }
+                    5 => {
+                        put_profile("bob", "Bob", false, .None, .Counts)?
+                        put_profile("bob", "Bob", false, .None, .CountsWithNudges)?
+                        pending = false
+                    }
+                    6 => {
+                        remove_friend("alice", "bob")?
+                        let _ = sql"INSERT INTO friendship VALUES ('alice', 'bob')".exec()?
+                        pending = false
+                    }
+                    _ => {
+                        let _ = friend_call(mut state, "bob", "PUT", "friends/study", 204, counters(0, t, 21_000_000), t)?
+                        pending = false
+                    }
+                }
+            }
+            let _ = friend_call(mut state, "bob", "POST", "nudges/claim", if pending { 200 } else { 204 }, "{}", 1_000_008)?
+            let _ = friend_call(mut state, "bob", "POST", "nudges/claim", 204, "{}", 1_000_009)?
+            assert sql"SELECT count(*) FROM friend_nudge".scalar<i64>()? == 1
+        }
+    }
+}
+
+test "sender, recipient and pair quotas survive a restart and roll over after 24 hours" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        pair()?
+        let state = Friends {}
+        put_profile("bob", "Bob", false, .None, .CountsWithNudges)?
+        let _ = friend_call(mut state, "bob", "PUT", "friends/study", 204, counters())?
+        for i in 0..9u64 {
+            let name = "peer$i"
+            let _ = sql"INSERT INTO user (id) VALUES ($name)".exec()?
+            put_profile(name, name, false, .None, .CountsWithNudges)?
+            let _ = sql"INSERT INTO friendship VALUES ('alice', $name), ('bob', $name)".exec()?
+            let _ = friend_call(mut state, name, "PUT", "friends/study", 204, counters())?
+            let body = "{\"id\":\"$name\",\"kind\":${i % 3}}"
+            let _ = friend_call(mut state, "alice", "POST", "nudges", if i < 8 { 204 } else { 429 }, body)?
+            if i < 4 {
+                let _ = friend_call(mut state, name, "POST", "nudges", if i < 3 { 204 } else { 429 }, PING)?
+            }
+        }
+        init_friends()?
+        let restarted = Friends {}
+        let _ = friend_call(mut restarted, "alice", "POST", "nudges", 429, r#"{"id":"peer8","kind":1}"#)?
+        for _ in 0..3 { let _ = friend_call(mut restarted, "bob", "POST", "nudges/claim", 200, "{}")? }
+        let _ = friend_call(mut restarted, "bob", "POST", "nudges/claim", 204, "{}")?
+        let _ = friend_call(mut restarted, "peer4", "POST", "nudges", 429, PING)?
+        let tomorrow = 1_000_000 + 86_400_000i64
+        let _ = friend_call(mut restarted, "bob", "PUT", "friends/study", 204, counters(0, tomorrow - 1, tomorrow + 60_000), tomorrow - 1)?
+        let _ = friend_call(mut restarted, "peer0", "POST", "nudges", 429, PING, tomorrow - 1)?
+        let _ = friend_call(mut restarted, "peer0", "POST", "nudges", 204, PING, tomorrow)?
+        let _ = friend_call(mut restarted, "alice", "POST", "nudges", 204, PING, tomorrow)?
+        let _ = friend_call(mut restarted, "bob", "PUT", "nudges/mute", 200, MUTE, tomorrow)?
+        let _ = sql"DELETE FROM user WHERE id = 'bob'".exec()?
+        assert sql"SELECT count(*) FROM study_sharing WHERE id = 'bob'".scalar<i64>()? == 0
+        assert sql"SELECT count(*) FROM nudge_mute".scalar<i64>()? == 0
+        assert sql"SELECT count(*) FROM friend_nudge WHERE recipient = 'bob' OR sender = 'bob'".scalar<i64>()? == 0
+    }
+}

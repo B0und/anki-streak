@@ -1,6 +1,6 @@
 namespace streak.server
 
-priv fn setup_accounts() needs { sql.Db } fails { sql.Error } {
+fn setup_accounts() needs { sql.Db } fails { sql.Error } {
     sql.exec_script("""
         CREATE TABLE user(id TEXT PRIMARY KEY NOT NULL);
         INSERT INTO user(id) VALUES ('alice'), ('bob'), ('carol');
@@ -8,7 +8,7 @@ priv fn setup_accounts() needs { sql.Db } fails { sql.Error } {
     init_friends()?
 }
 
-priv fn friend_call(mut state: Friends, who: str, method: str, path: str, status: i64,
+fn friend_call(mut state: Friends, who: str, method: str, path: str, status: i64,
     body: str = "", now: i64 = 1_000_000, remote: str = "local") -> Answer
     needs { sql.Db, std.sys.Random } fails { sql.Error, std.sys.IoError }
 {
@@ -21,10 +21,10 @@ priv fn friend_call(mut state: Friends, who: str, method: str, path: str, status
     move out
 }
 
-priv fn read_board(mut state: Friends, who: str) -> FriendsBoard
+fn read_board(mut state: Friends, who: str, now: i64 = 1_000_000) -> FriendsBoard
     needs { sql.Db, std.sys.Random } fails { sql.Error, std.sys.IoError, std.json.Bad }
 {
-    let out = friend_call(mut state, who, "GET", "leaderboard", 200)?
+    let out = friend_call(mut state, who, "GET", "leaderboard", 200, "", now)?
     std.json.decode<FriendsBoard>(out.body)?
 }
 

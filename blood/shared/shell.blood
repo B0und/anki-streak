@@ -101,16 +101,26 @@ fn toolbar(mut v: ui.View<Msg>, s: Model, p: Colors, side: bool, pad: f32, width
     v.row("toolbar", ui.Box { h: .Fixed(if side { 70.0 } else { 62.0 }), align: .Center, gap: 10.0,
         pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
         if detail { icon_button(mut v, p, "back", tr(s, "Back", "Назад"), .Back, .Back) }
-        let title = if s.page is .Home {
+        let title = if s.page is .Leaders && s.friends.sample { tr(s, "Demo accounts", "Демопрофили") }
+        else if s.page is .Home {
             if side { tr(s, "Today", "Сегодня") } else { "Anki Streak" }
         } else { page_title(s, s.page) }
         let live = !(s.agent.phase is .Off || s.agent.phase is .Ended || s.agent.phase is .Ending || s.page is .Agent)
         let end = tr(s, "End session", "Завершить сеанс")
-        let action_w = if live { v.measure_text(end, typeface(14.0, true)) + 24.0 } else { 0.0f32 }
+        let demo = s.page is .Leaders && s.friends.sample
+        let reset = demo && (s.friends.options.practice > 0 || s.friends.options.demo_sent)
+        let action_w = if live { v.measure_text(end, typeface(14.0, true)) + 24.0 }
+            else if reset { 154.0f32 } else if demo { 94.0f32 } else { 0.0f32 }
         let limit = width - action_w - if detail { 50.0f32 } else if s.page is .Home { 60.0f32 } else { 0.0f32 }
         let size = fit(mut v, title, limit, if side { 26.0 } else if detail { 23.0 } else { 27.0 }, true)
         heading(mut v, "title", title, p, size)
         if live { button(mut v, p, "end-agent", end, .Agent(.End), true, .Fixed(action_w), 14.0, 40.0) }
+        else if demo {
+            if reset {
+                icon_button(mut v, p, "reset", tr(s, "Reset demo", "Начать заново"), .Refresh, .Board(.Restart), false, 48.0)
+            }
+            button(mut v, p, "exit", tr(s, "Exit demo", "Выйти"), .Board(.Exit), false, .Fixed(80.0), 14.0)
+        }
         if side && s.page is .Home && width - action_w >= 475.0 {
             let dot = surface(mut v, if s.status is .Ready { p.accent } else { p.muted }, 4.0)
             v.rect("dot", ui.Box { style: dot, w: .Fixed(8.0), h: .Fixed(8.0) })
@@ -178,6 +188,7 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
             v.col("frame", ui.Box { h: .Fill, max_w: max_width }) { mut v =>
                 toolbar(mut v, s, p, side, pad, width)
                 let scroll_id = "page-${page_id(s.page)}-${s.discard.is_some()}-${s.friends.confirm is .None}"
+                if s.page is .Leaders { scroll_id.push("-${s.friends.sample}-${s.friends.recipient.is_empty()}-${board_view(s)}-${s.friends.options.from}") }
                 v.scroll(scroll_id, ui.Box { h: .Fill, style: clip }) { mut v =>
                     v.col("content", ui.Box { gap: if side && s.page is .Home { 20.0 } else if s.page is .Home { 14.0 } else if s.page is .Settings { 10.0 } else { 12.0 }, pad: ui.Insets { left: pad, right: pad, bottom: 28.0 } }) { mut v =>
                         match s.page {
@@ -195,7 +206,7 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
                             .Sync => sync_page(mut v, s, p)
                             .Decks => deck_page(mut v, s, p)
                             .Agent => agent_page(mut v, s, p)
-                            _ => social_page(mut v, s, p)
+                            _ => social_page(mut v, s, p, width)
                         }
                     }
                 }

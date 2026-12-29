@@ -1,0 +1,134 @@
+namespace streak
+
+@derive(Copy, Eq)
+pub enum Period { Today, Month, All }
+
+@derive(Copy, Eq)
+pub enum Metric { Cards, Mature, Streak }
+
+struct Ranking {
+    id: str
+    name: str
+    me: bool
+    index: u64
+    rank: u64 = 0
+    score: Option<i64> = .None
+    section: Section = .Missing
+    stats: Option<streak.core.StudyStats> = .None
+    expired_counts: bool = false
+    streak: Option<i64> = .None
+    nudge: bool = false
+}
+
+struct Standings {
+    metric: Metric
+    period: Period
+    now: i64
+    offline: bool
+    rows: Vec<Ranking> = []
+    known: u64 = 0
+    reviewed: u64 = 0
+    waiting: u64 = 0
+    total: i64 = 0
+    me: Option<u64> = .None
+    partner: Option<u64> = .None
+    next: Option<u64> = .None
+}
+
+fn card_count(a: streak.core.StudyStats, period: Period, mature: bool) -> i64 {
+    match period {
+        .Today => if mature { a.matureToday } else { a.today }
+        .Month => if mature { a.matureMonth } else { a.month }
+        .All => if mature { a.matureAll } else { a.all }
+    }
+}
+
+fn board_time(s: Model, b: Board) -> i64 {
+    if s.friends.sample || s.friends.received_at < 0 { return b.asOf }
+    b.asOf + std.num.max<i64>(0, s.clock.at - s.friends.received_at)
+}
+
+fn offline_board(s: Model) -> bool {
+    !s.friends.sample && (s.friends.offline || s.clock.at < s.friends.received_at)
+}
+
+fn active_metric(s: Model, b: Board) -> Metric {
+    if b.edition < 2 { return .Streak }
+    if s.friends.options.metric is .Some(metric) { return metric }
+    if b.me is .Some(p) && p.shareCounts { return .Cards }
+    let legacy = b.me is .Some(me) && me.sharing && me.report.is_some()
+    for member in b.friends {
+        if member.stats.is_some() { return .Cards }
+        if member.report.is_some() { legacy = true }
+    }
+    if legacy { .Streak } else { .Cards }
+}
+
+priv fn add_row(mut results: Standings, index: u64, id: str, name: str, me: bool, nudge: bool,
+    report: Option<StreakReport>, stats: Option<streak.core.StudyStats>) {
+    let row = Ranking { id: id.clone(), name: name.clone(), me, index }
+    let streaks = results.metric is .Streak
+    if report is .Some(r) && !results.offline && r.observedAt <= results.now + 300_000
+        && results.now - r.observedAt < STALE_SCORE_MS {
+        row.streak = .Some(r.streak)
+    }
+    if stats is .Some(a) && !results.offline && streak.core.fresh_stats(a, results.now) {
+        row.stats = .Some(a)
+        if a.today > 0 { results.reviewed += 1 } else { results.waiting += 1 }
+        row.nudge = !me && nudge && a.today == 0
+        if !streaks { row.score = .Some(card_count(a, results.period, results.metric is .Mature)) }
+    } else { row.expired_counts = stats.is_some() }
+    if streaks { row.score = row.streak }
+    if row.score is .Some(n) {
+        results.total += n
+        results.known += 1
+        row.section = .Current
+    } else if (streaks && report.is_some()) || (!streaks && stats.is_some()) {
+        row.section = .Stale
+    }
+    results.rows.push(move row)
+}
+
+// Numeric order and competition ranks are independent of the check-in groups.
+// An unknown observation never joins a tie at zero, even during an outage.
+fn standings(s: Model, b: Board) -> Standings {
+    let options = s.friends.options
+    let results = Standings {
+        metric: active_metric(s, b), period: options.period, now: board_time(s, b), offline: offline_board(s)
+    }
+    for i in 0..b.friends.len() {
+        let f = b.friends[i]
+        add_row(mut results, i, f.id, f.name, false, f.canNudge && b.edition >= 2, f.report, f.stats)
+    }
+    if b.me is .Some(p) && ((p.sharing && p.report.is_some()) || p.shareCounts) {
+        let stats: Option<streak.core.StudyStats> = if p.shareCounts { p.stats } else { .None }
+        let report: Option<StreakReport> = if p.sharing { p.report } else { .None }
+        add_row(mut results, b.friends.len(), "", tr(s, "You", "Вы"), true, false, report, stats)
+    }
+    results.rows.sort_by(|x: Ranking, y: Ranking| -> std.Ordering {
+        if x.section != y.section {
+            if x.section is .Current || y.section is .Missing { return .Less }
+            return .Greater
+        }
+        if x.score is .Some(left) && y.score is .Some(right) && left != right {
+            return if left > right { .Less } else { .Greater }
+        }
+        if x.index < y.index { .Less } else if x.index == y.index { .Equal } else { .Greater }
+    })
+    let last: Option<i64> = .None
+    let place = 0u64
+    for i in 0..results.rows.len() {
+        if results.rows[i].me { results.me = .Some(i) }
+        else if results.rows[i].id == options.partner { results.partner = .Some(i) }
+        if results.rows[i].score.is_none() { continue }
+        if results.rows[i].score != last { place = i + 1 }
+        last = results.rows[i].score
+        results.rows[i].rank = place
+        if results.rows[i].me {
+            if place > 1 { results.next = .Some(place - 2) }
+        } else if results.partner.is_none() {
+            results.partner = .Some(i)
+        }
+    }
+    move results
+}

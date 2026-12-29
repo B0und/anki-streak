@@ -1,0 +1,124 @@
+namespace streak
+
+fn pen(color: u32, width: f32, alpha: f32 = 1.0) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width, ink: rgb(color, alpha), caps: ui.CAP_ROUND }
+}
+
+fn disc(mut c: ui.canvas.Ctx, at: ui.canvas.Pt, r: f32, color: u32) {
+    c.arc(at, r * 0.48, 0.0, 6.2831853, pen(color, r * 1.04))
+}
+
+fn glint(mut c: ui.canvas.Ctx, at: ui.canvas.Pt, r: f32, color: u32) {
+    let bright = rgb(color)
+    let dx = r * 0.27
+    c.tri_solid(at.translate(-dx, 0.0), at.translate(0.0, -r), at.translate(dx, 0.0), bright, 0)
+    c.tri_solid(at.translate(-dx, 0.0), at.translate(0.0, r), at.translate(dx, 0.0), bright, 0)
+    c.tri_solid(at.translate(0.0, -dx), at.translate(-r, 0.0), at.translate(0.0, dx), bright, 0)
+    c.tri_solid(at.translate(0.0, -dx), at.translate(r, 0.0), at.translate(0.0, dx), bright, 0)
+}
+
+// Six tiny companions, assigned locally from a stable friend ID. An avatar
+// never needs a picture, an extra profile field, or a request to a CDN.
+fn friend_mark(id: str) -> u64 {
+    if id.is_empty() { return 5 }
+    let seed = 0u64
+    for i in 0..id.len() { seed = (seed * 7 + id.byte(i).to_u64()) % 5 }
+    seed
+}
+
+const COATS: [u32; 6] = [0xffc15d, 0xb9a6ff, 0x7de2c7, 0xff9f9e, 0x91c9fc, 0xffdf68]
+
+fn companion(mut c: ui.canvas.Ctx, at: ui.canvas.Pt, size: f32, mark: u64, happy: bool) {
+    let edge: [u32; 6] = [0xe27d34, 0x8975db, 0x34b599, 0xe46d77, 0x5c99ed, 0xf3a32b]
+    let ink = 0x202137u32
+    let fill = COATS[mark]
+    let k = size / 40.0
+    let o = at.translate(0.0, 2.0 * k)
+    for side in [-1.0f32, 1.0f32] {
+        let ear = o.translate(side * 10.0 * k, -8.0 * k)
+        if mark == 1 || mark == 3 {
+            let top = o.translate(side * 9.0 * k, -17.0 * k)
+            c.line(ear, top, pen(fill, 8.5 * k))
+            c.line(ear, top, pen(0xffdfde, 3.5 * k))
+        } else if mark == 5 {
+            c.line(o.translate(side * 1.2 * k, -10.0 * k), o.translate(side * 5.0 * k, -16.0 * k), pen(edge[mark], 4.5 * k))
+        } else {
+            disc(mut c, ear, 7.0 * k, fill)
+            disc(mut c, ear, 3.8 * k, edge[mark])
+        }
+    }
+    c.line(o.translate(-4.3 * k, 1.5 * k), o.translate(4.3 * k, 1.5 * k), pen(edge[mark], 25.0 * k))
+    c.line(o.translate(-4.3 * k, -0.5 * k), o.translate(4.3 * k, -0.5 * k), pen(fill, 25.0 * k))
+    for side in [-1.0f32, 1.0f32] {
+        let eye = o.translate(side * 6.2 * k, -1.5 * k)
+        if happy {
+            c.quad_bezier(eye.translate(-2.2 * k, k), eye.translate(0.0, -3.4 * k), eye.translate(2.2 * k, k), pen(ink, 2.1 * k))
+        } else {
+            c.line(eye.translate(0.0, -0.6 * k), eye.translate(0.0, 1.1 * k), pen(ink, 2.8 * k))
+        }
+        let cheek = eye.translate(side * 4.0 * k, 4.4 * k)
+        c.line(cheek.translate(-k, 0.0), cheek.translate(k, 0.0), pen(0xff7c77, 3.2 * k, 0.83))
+    }
+    if mark == 5 {
+        c.line(o.translate(-1.3 * k, 2.3 * k), o.translate(1.3 * k, 2.3 * k), pen(0xdc642d, 4.1 * k))
+    } else {
+        c.quad_bezier(o.translate(-2.9 * k, 2.2 * k), o.translate(0.0, if happy { 7.8 * k } else { 4.7 * k }),
+            o.translate(2.9 * k, 2.2 * k), pen(ink, 1.9 * k))
+    }
+}
+
+fn face(mut v: ui.View<Msg>, key: str, r: Ranking, size: f32) {
+    let happy = r.stats is .Some(a) && a.today > 0
+    let mark = friend_mark(r.id)
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>
+        companion(mut c, ui.canvas.Pt.new(size / 2.0, size / 2.0), size * 0.94, mark, happy)
+    }
+    v.decorative()
+}
+
+fn mode_icon(mut v: ui.View<Msg>, index: u64, color: u32) {
+    let line = pen(color, 1.9)
+    v.canvas_static("icon", ui.Size { w: 24.0, h: 24.0 }) { mut c =>
+        let o = ui.canvas.Pt.new(12.0, 12.0)
+        match index {
+            0 => {
+                c.arc(o, 9.25, -0.4, 5.05, line)
+                c.line(o.translate(-4.25, 0.0), o.translate(-1.0, 3.0), line)
+                c.line(o.translate(-1.0, 3.0), o.translate(8.0, -6.5), line)
+            }
+            1 => {
+                for j in 0..2u64 {
+                    let p = o.translate(7.5 - j.to_f32() * 7.0, 0.0)
+                    c.line(p.translate(-4.0, -7.0), p, line)
+                    c.line(p, p.translate(-7.0, 7.0), line)
+                }
+                c.line(o.translate(-10.0, 0.0), o.translate(-5.0, 0.0), line)
+                c.line(o.translate(-9.0, -4.0), o.translate(-6.0, -4.0), line)
+            }
+            2 => {
+                let left = o.translate(-10.0, 7.5)
+                let right = o.translate(10.0, 7.5)
+                let peak = o.translate(1.0, -8.0)
+                c.line(left, peak, line)
+                c.line(peak, right, line)
+                c.line(left, right, line)
+                c.line(o.translate(-4.0, -1.0), o.translate(0.0, 1.0), line)
+                c.line(o.translate(0.0, 1.0), o.translate(4.0, -2.0), line)
+            }
+            3 => {
+                for side in [-1.0f32, 1.0f32] {
+                    let person = o.translate(5.4 * side, 0.0)
+                    c.arc(person.translate(0.0, -4.0), 3.2, 0.0, 6.2831853, line)
+                    c.arc(person.translate(0.0, 7.0), 4.4, 3.15, 6.28, line)
+                }
+            }
+            _ => {
+                let crown = [o.translate(-9.5, -5.0), o.translate(-4.0, -1.0), o.translate(0.0, -8.0),
+                    o.translate(4.0, -1.0), o.translate(9.5, -5.0), o.translate(7.0, 5.0), o.translate(-7.0, 5.0)]
+                for i in 0..7u64 { c.line(crown[i], crown[(i + 1) % 7], line) }
+                c.line(o.translate(-6.5, 8.5), o.translate(6.5, 8.5), line)
+            }
+        }
+    }
+    v.decorative()
+}

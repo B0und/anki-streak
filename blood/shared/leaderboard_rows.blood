@@ -1,0 +1,190 @@
+namespace streak
+
+const ROSTER_SIZE: u64 = 12
+
+fn short_name(mut v: ui.View<Msg>, name: str, width: f32, size: f32 = 16.0) -> str {
+    let font = typeface(size, true)
+    if v.measure_text(name, font) <= width { return name.clone() }
+    let out = ""
+    for ch: u32 in name.chars() {
+        let next = out.clone()
+        std.text.push_char(mut next, std.text.Char(ch))
+        if v.measure_text("$next…", font) > width { break }
+        out = move next
+    }
+    "$out…"
+}
+
+fn check_group(r: Ranking) -> u64 {
+    if r.stats.is_none() { 2 } else if checked(r) { 0 } else { 1 }
+}
+
+fn display_order(s: Model, table: Standings) -> Vec<u64> {
+    let order: Vec<u64> = []
+    if board_view(s) == 0 {
+        let first = if s.friends.options.waiting_first { 1u64 } else { 0u64 }
+        for group in [first, 1 - first, 2] {
+            for i in 0..table.rows.len() {
+                if check_group(table.rows[i]) == group { order.push(i) }
+            }
+        }
+    } else {
+        for i in 0..table.rows.len() {
+            if board_view(s) == 4 && s.friends.options.nearby && table.me is .Some(me)
+                && table.rows[me].score.is_some() && (i + 2 < me || i > me + 2 || i >= table.known) { continue }
+            order.push(i)
+        }
+    }
+    move order
+}
+
+fn check_title(s: Model, table: Standings, group: u64) -> str {
+    let count = table.rows.len() - table.waiting - table.reviewed
+    if group == 0 { return tr(s, "Reviewed today · ${table.reviewed}", "Уже занимались · ${table.reviewed}") }
+    if group == 1 { return tr(s, "Still to go · ${table.waiting}", "Ещё не начали · ${table.waiting}") }
+    if table.metric is .Streak && table.known < table.rows.len() && table.reviewed + table.waiting == 0 {
+        return tr(s, "Waiting for streaks", "Ждём сведения о сериях")
+    }
+    tr(s, "No check-in · $count", "Нет данных за день · $count")
+}
+
+fn roster_heading(mut v: ui.View<Msg>, s: Model, p: Colors, table: Standings, group: u64, first: bool) {
+    v.row("group-$group", ui.Box { align: .Center, min_h: 40.0, gap: 6.0, pad: ui.Insets { left: 10.0, right: 3.0 } }) { mut v =>
+        let color = if group == 0 { p.accent } else if group == 1 { p.text } else { p.muted }
+        label(mut v, "text", check_title(s, table, group), color, 15.0, true)
+        v.describe_heading()
+        if first && table.reviewed > 0 && table.waiting > 0 {
+            let swap = if group == 1 { tr(s, "${table.reviewed} reviewed", "В деле · ${table.reviewed}") }
+                else { tr(s, "${table.waiting} still to go", "Ждём · ${table.waiting}") }
+            let w = v.measure_text(swap, typeface(13.0, true)) + 16.0
+            button(mut v, p, "swap", swap, .Board(.WaitingFirst), false, .Fixed(w), 13.0)
+            v.describe_click_label(tr(s, "Show this group first", "Показать эту группу первой"))
+        }
+    }
+}
+
+fn rank_number(mut v: ui.View<Msg>, p: Colors, r: Ranking, size: f32) {
+    let place = if r.rank > 0 { "${r.rank}" } else { "—" }
+    let ink = if r.me { p.accent } else { p.muted }
+    label(mut v, "rank", place, ink, 15.0, true, .Center, .Fixed(size))
+}
+
+fn score_text(s: Model, table: Standings, r: Ranking, width: f32) -> str {
+    let .Some(n) = r.score else { return "—" }
+    if n >= 100_000 || (width < 330.0 && n >= 1000 && !(table.metric is .Streak)) { return compact_count(n) }
+    amount(s, n, table.metric is .Streak)
+}
+
+fn nudge_control(mut v: ui.View<Msg>, s: Model, p: Colors, r: Ranking, wide: bool) {
+    let title = tr(s, "Nudge ${r.name}", "Напомнить · ${r.name}")
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(p.subtle)), hover_bg: .Some(rgb(p.hero)), pressed_bg: .Some(rgb(p.line)), radius: 12.0
+    })
+    let w = if wide { 124.0f32 } else { 48.0f32 }
+    v.row("bell", ui.Box { style, w: .Fixed(w), h: .Fixed(48.0), align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
+        icon(mut v, "icon", .Bell, p.accent, 20.0)
+        if wide { label(mut v, "label", tr(s, "Nudge", "Напомнить"), p.accent, 14.0, true, .Center, .Hug) }
+    }
+    v.on_click(.Board(.Nudge(r.id.clone())))
+    v.describe(0, title)
+    v.describe_click_label(title)
+}
+
+fn roster_row(mut v: ui.View<Msg>, s: Model, p: Colors, table: Standings, i: u64, width: f32, score_w: f32) {
+    let r = table.rows[i]
+    let mode = board_view(s)
+    let selected = mode == 3 && table.partner == .Some(i)
+    let partner = mode == 3 && !r.me && r.score.is_some()
+    let mine = r.me || selected
+    let tint = v.style(ui.Style {
+        bg: .Some(rgb(if mine { p.subtle } else { p.surface })), radius: 13.0
+        border: if selected { .Some(rgb(p.accent)) } else { .None }, border_w: if selected { 1.5 } else { 0.0 }
+    })
+    let ink = if mine { p.accent } else { p.text }
+    let rank_w = if table.rows.len() > 99 { 34.0f32 } else { 22.0f32 }
+    let racing = mode == 1 && r.score.is_some()
+    let face_w = if racing { 0.0f32 } else if width >= 374.0 { 44.0f32 } else { 36.0f32 }
+    let tight = width < 330.0
+    let can_nudge = r.nudge && s.friends.id == 0
+    let wide_bell = width >= 468.0 && mode != 2 && score_w < 116.0
+    let score = score_text(s, table, r, width)
+    let inset = if tight { 6.0f32 } else { 10.0f32 }
+    let gap = if tight { 5.0f32 } else { 8.0f32 }
+    let actions = if can_nudge { (if wide_bell { 124.0f32 } else { 48.0f32 }) + gap }
+        else if partner { 20.0 + gap } else { 0.0f32 }
+    let split = mode == 2 && table.total > 0 && r.score.is_some() && width >= 384.0
+    let share_w = if split { 44.0 + gap } else { 0.0f32 }
+    let name_w = width - 2.0 * inset - 3.0 * gap - rank_w - face_w - score_w - actions - share_w
+    let name = short_name(mut v, r.name, name_w)
+    let subtitle = if mode == 0 && r.stats is .Some(a) { last_seen(s, a.observedAt, table.now) }
+        else { ranking_summary(s, table, r) }
+    v.col_ix(i, ui.Box { style: tint, pad: ui.Insets.xy(inset, 7.0), gap: 5.0 }) { mut v =>
+        v.row("row", ui.Box { min_h: 48.0, align: .Center, gap }) { mut v =>
+            v.row("member", ui.Box { min_h: 48.0, align: .Center, gap }) { mut v =>
+                rank_number(mut v, p, r, rank_w)
+                if !racing { face(mut v, "face", r, face_w) }
+                v.col("identity", ui.Box { gap: 2.0 }) { mut v =>
+                    label(mut v, "name", name, ink, 16.0, true)
+                    if name != r.name { v.describe(0, r.name) }
+                    label(mut v, "time", subtitle, p.muted, 13.0)
+                }
+                if partner && !can_nudge { icon(mut v, "partner", if selected { .Check } else { .Next }, p.accent, 20.0) }
+            }
+            if partner {
+                let title = tr(s, "Study with ${r.name}", "В пару · ${r.name}")
+                v.on_click(.Board(.Partner(r.id.clone())))
+                v.describe(0, "${r.name} · $score · $subtitle")
+                v.describe_click_label(title)
+                v.describe_radio(selected)
+            }
+            if can_nudge { nudge_control(mut v, s, p, r, wide_bell) }
+            if split && r.score is .Some(n) { contribution(mut v, s, p, table, r, n) }
+            label(mut v, "value", score, ink, 16.0, true, .Right, .Fixed(score_w))
+        }
+        if racing { lane(mut v, p, table, r, width - 2.0 * inset) }
+    }
+}
+
+fn roster(mut v: ui.View<Msg>, s: Model, p: Colors, table: Standings, width: f32) {
+    let mode = board_view(s)
+    let order = display_order(s, table)
+    let from = if s.friends.options.from < order.len() { s.friends.options.from } else { 0u64 }
+    let end = std.num.min(order.len(), from + ROSTER_SIZE)
+    let score_w = 0.0f32
+    for n in from..end {
+        let text = score_text(s, table, table.rows[order[n]], width - 14.0)
+        score_w = std.num.max(score_w, v.measure_text(text, typeface(16.0, true)) + 2.0)
+    }
+    let style = surface(mut v, p.surface, 18.0)
+    v.col("roster", ui.Box { style, gap: 2.0, pad: ui.Insets.all(7.0) }) { mut v =>
+        if mode == 2 { contribution_chart(mut v, s, p, table, width - 34.0) }
+        if mode == 3 {
+            v.col("partner", ui.Box { pad: ui.Insets.all(10.0), gap: 3.0 }) { mut v =>
+                heading(mut v, "choose", tr(s, "Pick a partner", "Выберите напарника"), p)
+                label(mut v, "private", tr(s, "Only you see this pairing.", "Ваш выбор виден только вам."), p.muted, 14.0)
+            }
+        }
+        let group = 3u64
+        for n in from..end {
+            let i = order[n]
+            let row = table.rows[i]
+            if mode == 0 && group != check_group(row) {
+                group = check_group(row)
+                roster_heading(mut v, s, p, table, group, n == from)
+            }
+            roster_row(mut v, s, p, table, i, width - 14.0, score_w)
+        }
+        if order.len() > ROSTER_SIZE {
+            v.row("pages", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                if from > 0 {
+                    let prev = from - std.num.min(from, ROSTER_SIZE)
+                    icon_button(mut v, p, "before", tr(s, "Previous", "Назад"), .Back, .Board(.Rows(prev)), true, 48.0)
+                }
+                label(mut v, "pages", "${from + 1}–$end / ${order.len()}", p.muted, 15.0, true, .Center)
+                if end < order.len() {
+                    icon_button(mut v, p, "after", tr(s, "Next", "Далее"), .Next, .Board(.Rows(end)), true, 48.0)
+                }
+            }
+        }
+    }
+}

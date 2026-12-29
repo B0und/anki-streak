@@ -1,0 +1,131 @@
+namespace streak
+
+fn duo_caption(s: Model, table: Standings) -> (str, str) {
+    if table.offline { return (group_title(s, table), group_invite(s, table)) }
+    let title = tr(s, "Study together", "Занимайтесь вдвоём")
+    let .Some(j) = table.partner else {
+        return (title, tr(s, "Waiting for a friend’s score.", "Ждём результата друга."))
+    }
+    let partner = table.rows[j]
+    if table.me is .Some(i) {
+        let own = table.rows[i]
+        if own.stats.is_some() && partner.stats.is_some() {
+            if checked(partner) && !checked(own) {
+                return (tr(s, "Your turn!", "Ваша очередь!"),
+                    tr(s, "${partner.name} studied today. One card makes a pair.", "${partner.name} уже в деле. Повторите одну карту, и вы в паре."))
+            }
+            if !checked(own) {
+                return (tr(s, "Ready when you are", "Можно начинать"), tr(s, "Start with one card each.", "Для начала — по одной карте."))
+            }
+            if !checked(partner) {
+                return (tr(s, "You checked in", "Уже в деле"), tr(s, "Still to go · ${partner.name}", "Ещё не начали · ${partner.name}"))
+            }
+            title = tr(s, "Both checked in!", "Оба в деле!")
+        }
+        if own.score is .Some(a) && partner.score is .Some(b) {
+            let together = amount(s, a + b, table.metric is .Streak)
+            return (title, tr(s, "$together between you.", "На двоих — $together."))
+        }
+    }
+    (title, tr(s, "Two shared scores unlock a comparison.", "Для сравнения нужны два результата."))
+}
+
+priv fn ring(mut c: ui.canvas.Ctx, scene: Landscape, position: f32, mark: u64, active: bool, known: bool, color: u32) {
+    let center = scene.at(position, 72.0)
+    let k = scene.k
+    disc(mut c, center, 48.0 * k, 0x40306a)
+    if active {
+        c.arc(center, 53.0 * k, 0.0, 6.2831853, pen(color, 6.0 * k))
+    } else {
+        for j in 0..24 {
+            let t = j.to_f32() * 0.2618
+            c.arc(center, 53.0 * k, t, t + 0.133, pen(color, 4.0 * k, if known { 0.88 } else { 0.35 }))
+        }
+    }
+    if mark < 6 { companion(mut c, center, 82.0 * k, mark, active) }
+    else { c.line(center.translate(-8.0 * k, 0.0), center.translate(8.0 * k, 0.0), pen(color, 6.0 * k)) }
+    if active {
+        let pin = center.translate(38.0 * k, 36.0 * k)
+        disc(mut c, pin, 13.5 * k, 0x33244f)
+        disc(mut c, pin, 11.0 * k, color)
+        let check = pen(0x302147, 2.8 * k)
+        c.line(pin.translate(-4.0 * k, 0.0), pin.translate(-k, 3.0 * k), check)
+        c.line(pin.translate(-k, 3.0 * k), pin.translate(4.0 * k, -4.0 * k), check)
+    }
+}
+
+fn paired(mut c: ui.canvas.Ctx, scene: Landscape, table: Standings) {
+    let mint = 0x75e6c6u32
+    let rose = 0xff9fa9u32
+    let k = scene.k
+    sky(mut c, scene, 140.0, 0x493577, 0x2d204d)
+    let active = true
+    for i in 0..2u64 {
+        let x = if i == 0 { 90.0f32 } else { 270.0f32 }
+        let color = if i == 0 { mint } else { rose }
+        let selected = if i == 0 { table.me } else { table.partner }
+        if selected is .Some(j) {
+            let r = table.rows[j]
+            ring(mut c, scene, x, friend_mark(r.id), checked(r), r.stats.is_some(), color)
+            if !checked(r) { active = false }
+        } else {
+            ring(mut c, scene, x, if i == 0 { 5 } else { 6 }, false, false, color)
+            active = false
+        }
+        glint(mut c, scene.at(x - 60.0, 28.0), 7.0 * k, color)
+        glint(mut c, scene.at(x + 54.0, 115.0), 6.0 * k, color)
+        glint(mut c, scene.at(x - 51.0, 107.0), 4.0 * k, color)
+    }
+    let tint = if active { 0xff82a1u32 } else { 0xffd0dbu32 }
+    let heart = scene.at(180.0, 71.0)
+    let thread = pen(tint, 13.0 * k)
+    for d in [1.0f32, -1.0f32] {
+        c.line(heart.translate(d * 7.5 * k, -4.0 * k), heart.translate(0.0, 5.0 * k), thread)
+        disc(mut c, heart.translate(d * 6.0 * k, -5.0 * k), 7.0 * k, tint)
+    }
+    if active {
+        glint(mut c, scene.at(179.0, 41.0), 8.0 * k, 0xffe07b)
+        glint(mut c, scene.at(190.0, 48.0), 3.0 * k, 0xffe07b)
+    }
+}
+
+fn duo_score(mut v: ui.View<Msg>, s: Model, table: Standings, left: bool, width: f32) {
+    let idx = if left { table.me } else { table.partner }
+    let key = if left { "you" } else { "partner" }
+    let color = if left { 0x87edd1u32 } else { 0xffadbcu32 }
+    let name = if left { tr(s, "You", "Вы") } else { tr(s, "Partner", "Напарник") }
+    let score = "—"
+    if idx is .Some(i) {
+        name = table.rows[i].name.clone()
+        if table.rows[i].score is .Some(n) { score = amount(s, n, table.metric is .Streak) }
+    }
+    let short = short_name(mut v, name, width, 16.0)
+    let size = std.num.max<f32>(15.0, fit(mut v, score, width, 22.0, true))
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        label(mut v, "name", short, color, 16.0, true, .Center)
+        if name != short { v.describe(0, name) }
+        label(mut v, "score", score, 0xfffaff, size, true, .Center)
+    }
+}
+
+fn duo_scene(mut v: ui.View<Msg>, s: Model, p: Colors, table: Standings, width: f32) {
+    let palette = p
+    palette.text = 0xfffaff
+    palette.muted = 0xe9dafa
+    palette.accent = 0xffb6c4
+    palette.on_accent = 0x3e2148
+    let scene = Landscape { k: width / 360.0 }
+    let (title, hint) = duo_caption(s, table)
+    let bg = scene_box(mut v, 0x2d204d)
+    v.col("duo", bg) { mut v =>
+        v.canvas_static("pair", ui.Size { w: width, h: 140.0 * scene.k }) { mut c =>
+            paired(mut c, scene, table)
+        }
+        v.decorative()
+        v.row("scores", ui.Box { pad: ui.Insets { bottom: 8.0 } }) { mut v =>
+            duo_score(mut v, s, table, true, width * 0.5 - 16.0)
+            duo_score(mut v, s, table, false, width * 0.5 - 16.0)
+        }
+        scene_caption(mut v, s, palette, title, hint, width)
+    }
+}

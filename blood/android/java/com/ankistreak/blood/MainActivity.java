@@ -2,9 +2,11 @@ package com.ankistreak.blood;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -82,6 +84,31 @@ public final class MainActivity extends Activity {
     byte[] asset(byte[] name) throws java.io.IOException { return Snapshot.read(this, name); }
     void icons(boolean dark) { runOnUiThread(() -> surface.setDarkStatusBarIcons(dark)); }
 
+    private void notificationPermission(boolean nudges) {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            // After a permanent denial Android no longer displays the prompt.
+            var prefs = getSharedPreferences("blood", MODE_PRIVATE);
+            if (!nudges || !prefs.getBoolean("askedNotifications", false)
+                    || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                prefs.edit().putBoolean("askedNotifications", true).apply();
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
+                return;
+            }
+        }
+        if (!nudges) return;
+        var manager = getSystemService(NotificationManager.class);
+        var channel = manager.getNotificationChannel(NudgeJob.CHANNEL);
+        if (!manager.areNotificationsEnabled()) {
+            startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+        } else if (channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE) {
+            startActivity(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
+                .putExtra(Settings.EXTRA_CHANNEL_ID, NudgeJob.CHANNEL));
+        }
+    }
+
     void open(String op, String body, Bundle options) {
         runOnUiThread(() -> {
             if (isFinishing() || isDestroyed()) return;
@@ -101,10 +128,7 @@ public final class MainActivity extends Activity {
                             default -> host.actionError("open");
                         }
                     }
-                    case "notifyPermission" -> {
-                        if (Build.VERSION.SDK_INT >= 33)
-                            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
-                    }
+                    case "notifyPermission" -> notificationPermission(body.equals("nudges"));
                     case "pin" -> {
                         if (!Widgets.pin(this, body, options)) host.actionError("pin");
                     }

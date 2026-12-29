@@ -106,6 +106,7 @@ fn apply_preference(mut s: Model, pref: Preference) {
             s.prefs.snapshot = ""
             s.prefs.revision = ""
             s.prefs.sharedProfile = ""
+            stop_study_sharing(mut s)
             s.read = Read {}
             s.decks.clear()
             restore_activity(mut s)

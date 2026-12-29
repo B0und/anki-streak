@@ -32,6 +32,16 @@ final class Network {
             4 * 1024 * 1024, () -> true);
     }
 
+    static Response claim(HttpURLConnection connection, String token, BooleanSupplier live) throws IOException {
+        connection.setRequestProperty("Accept", "application/json");
+        connection.setRequestProperty("Authorization", "Bearer " + token);
+        var timeout = timer.schedule(connection::disconnect, 12, TimeUnit.SECONDS);
+        try {
+            return send(connection, "POST", "{}".getBytes(StandardCharsets.UTF_8), "application/json",
+                12_000, 4096, live);
+        } finally { timeout.cancel(false); }
+    }
+
     static byte[] transfer(HttpURLConnection connection, long deadline, byte[] png,
                            BooleanSupplier active) throws IOException {
         int ms = (int)Math.max(1, Math.min(60_000, deadline - System.currentTimeMillis()));

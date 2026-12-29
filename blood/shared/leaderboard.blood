@@ -1,0 +1,176 @@
+namespace streak
+
+pub enum BoardMsg {
+    Demo, Exit, Practice, Restart
+    View(u64), Period(Period), Metric(Metric)
+    WaitingFirst, ChaseLeader, Target(u64), Partner(str), Nearby, Details, Rows(u64)
+    Nudge(str), Phrase(i64), Send, Cancel, Mute(str, bool)
+}
+
+struct BoardOptions {
+    period: Period = .Today
+    metric: Option<Metric> = .None
+    waiting_first: bool = false
+    chase_leader: bool = false
+    target: u64 = 1
+    partner: str = ""
+    nearby: bool = false
+    details: bool = false
+    from: u64 = 0
+    demo_view: u64 = 0
+    practice: i64 = 0
+    demo_sent: bool = false
+}
+
+fn board_view(s: Model) -> u64 {
+    if s.friends.sample { s.friends.options.demo_view } else { s.prefs.boardView }
+}
+
+fn sample_stats(at: i64, today: i64, month: i64, all: i64, mature: i64) -> streak.core.StudyStats {
+    streak.core.StudyStats {
+        observedAt: at, validUntil: at + 36_000_000, today, month, all
+        matureToday: mature, matureMonth: month * 3 / 5, matureAll: all * 2 / 3
+    }
+}
+
+// This is a separate, deterministic board. Its IDs never enter the HTTP
+// pipeline, and a sample review never reaches the study snapshot or rewards.
+fn sample_board(s: Model) -> Board {
+    let now = 1_798_500_000_000i64
+    let done = s.friends.options.practice
+    let owner = Profile {
+        name: "Kit", sharing: true, shareCounts: true, nudges: true
+        report: .Some(StreakReport { observedAt: now, streak: if done > 0 { 14 } else { 13 } })
+        stats: .Some(sample_stats(now, done, 305 + done, 2480 + done, done / 2))
+    }
+    let names = if russian(s) { ["Юки", "Мира", "Лев", "Ника", "Илья", "Сэм"] }
+        else { ["Yuki", "Mira", "Leo", "Nika", "Ilya", "Sam"] }
+    let friends: Vec<Member> = []
+    let scores = [
+        sample_stats(now - 120_000, 42, 803, 6430, 27)
+        sample_stats(now - 420_000, 28, 932, 5238, 24)
+        sample_stats(now - 660_000, 18, 409, 8271, 5)
+        sample_stats(now - 60_000, 0, 186, 1284, 0)
+        sample_stats(now - 10_800_000, 23, 460, 6310, 8)
+    ]
+    let streaks: [i64; 5] = [41, 28, 73, 9, 15]
+    for i in 0..5u64 {
+        friends.push(Member {
+            id: "sample-$i", name: names[i].clone(), stats: .Some(scores[i])
+            report: .Some(StreakReport { streak: streaks[i], observedAt: scores[i].observedAt })
+            canNudge: i == 3 && !s.friends.options.demo_sent
+        })
+    }
+    friends.push(Member { id: "sample-5", name: names[5].clone(), report: .None })
+    Board { edition: 2, asOf: now, me: .Some(move owner), friends }
+}
+
+fn current_board(s: Model) -> Option<Board> {
+    if s.friends.sample { .Some(sample_board(s)) } else { s.friends.board.clone() }
+}
+
+fn exit_sample(mut s: Model) {
+    s.friends.sample = false
+    s.friends.options = s.friends.saved_options.take() ?? BoardOptions {}
+    s.friends.response = ""
+    s.friends.recipient = ""
+}
+
+fn nudge_recipient(s: Model, b: Board, id: str) -> Option<str> {
+    if b.edition < 2 || offline_board(s) || id.is_empty() || b.me.is_none() { return .None }
+    for f in b.friends {
+        if f.id == id && f.canNudge && f.stats is .Some(a) && a.today == 0
+            && streak.core.fresh_stats(a, board_time(s, b)) { return .Some(f.name.clone()) }
+    }
+    .None
+}
+
+fn choose_nudge(mut s: Model, id: str) {
+    if s.friends.id != 0 { return }
+    let .Some(b) = current_board(s) else { return }
+    if nudge_recipient(s, b, id).is_none() { return }
+    s.friends.recipient = id.clone()
+    s.friends.nudge_kind = 0
+    s.friends.response = ""
+}
+
+fn send_nudge(mut s: Model) {
+    if s.friends.id != 0 || s.friends.recipient.is_empty() { return }
+    let .Some(b) = current_board(s) else { return }
+    let id = s.friends.recipient
+    if nudge_recipient(s, b, id).is_none() {
+        s.friends.recipient = ""
+        s.friends.response = tr(s, "Nudges are no longer available for this friend.", "Напомнить этому другу уже нельзя.")
+        return
+    }
+    if s.friends.sample {
+        s.friends.options.demo_sent = true
+        s.friends.response = tr(s, "Demo only. No notification was sent.", "Демо. Уведомление не отправлено.")
+        s.friends.recipient = ""
+        return
+    }
+    if !s.friends.account || !s.friends.social { return }
+    let body = "{\"id\":${std.json.encode(id)},\"kind\":${s.friends.nudge_kind}}"
+    start_social(mut s, .Nudge, "POST", "/v1/nudges", body)
+}
+
+fn mute_friend(mut s: Model, id: str, mute: bool) {
+    if !(s.page is .Friends) || s.friends.sample || !s.friends.account || !s.friends.social || s.friends.id != 0
+        || !(s.friends.confirm is .None) { return }
+    let .Some(b) = s.friends.board else { return }
+    if b.edition < 2 { return }
+    for f in b.friends {
+        if f.id == id && f.muted != mute {
+            let body = "{\"id\":${std.json.encode(id)},\"muted\":$mute}"
+            s.friends.inbox.claim = 0
+            return start_social(mut s, .Mute, "PUT", "/v1/nudges/mute", body)
+        }
+    }
+}
+
+fn board_action(mut s: Model, action: BoardMsg) {
+    if s.background || s.widget_only { return }
+    if action is .Mute(id, muted) { return mute_friend(mut s, id, muted) }
+    if !(s.page is .Leaders) { return }
+    if action is .View(_) || action is .Period(_) || action is .Metric(_) || action is .Nearby ||
+        action is .WaitingFirst || action is .Practice || action is .Restart { s.friends.options.from = 0 }
+    match action {
+        .Demo => if !s.friends.sample && s.friends.id == 0 {
+            s.friends.sample = true
+            s.friends.recipient = ""
+            s.friends.response = ""
+            s.friends.saved_options = .Some(std.mem.replace(mut s.friends.options, BoardOptions {}))
+        }
+        .Exit => if s.friends.sample { exit_sample(mut s) }
+        .Practice => if s.friends.sample {
+            s.friends.options.practice = std.num.min<i64>(100, s.friends.options.practice + 5)
+            s.friends.response = ""
+        }
+        .Restart => if s.friends.sample {
+            s.friends.options.practice = 0
+            s.friends.options.demo_sent = false
+            s.friends.response = ""
+        }
+        .View(i) => if i < 5 {
+            if s.friends.sample { s.friends.options.demo_view = i }
+            else if s.prefs.boardView != i {
+                s.prefs.boardView = i
+                save(mut s)
+            }
+        }
+        .Period(p) => s.friends.options.period = p
+        .Metric(m) => s.friends.options.metric = .Some(m)
+        .WaitingFirst => s.friends.options.waiting_first = !s.friends.options.waiting_first
+        .ChaseLeader => s.friends.options.chase_leader = !s.friends.options.chase_leader
+        .Target(i) => if i < 3 { s.friends.options.target = i }
+        .Partner(id) => s.friends.options.partner = id.clone()
+        .Nearby => s.friends.options.nearby = !s.friends.options.nearby
+        .Details => s.friends.options.details = !s.friends.options.details
+        .Rows(from) => s.friends.options.from = from
+        .Nudge(id) => choose_nudge(mut s, id)
+        .Phrase(kind) => if kind >= 0 && kind < 3 { s.friends.nudge_kind = kind }
+        .Send => send_nudge(mut s)
+        .Cancel => s.friends.recipient = ""
+        .Mute(_, _) => {}
+    }
+}

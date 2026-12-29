@@ -1,0 +1,236 @@
+namespace streak
+
+priv const MARCH_START: i64 = 1_709_265_600_000 // 2024-03-01, 04:00 UTC
+priv const FEBRUARY_END: i64 = MARCH_START - 1
+
+priv fn sharing_app(platform: Platform, at: i64 = FEBRUARY_END) -> Model {
+    let s = create(platform)
+    s.clock.at = at
+    s.prefs.profile = if platform is .Android { "AnkiDroid" } else { "Main" }
+    s.prefs.statsProfile = s.prefs.profile.clone()
+    s.friends.social = true
+    s.friends.account = true
+    s.friends.board = .Some(Board {
+        asOf: at, edition: 2, friends: []
+        me: .Some(Profile { name: "Me", sharing: false, report: .None, shareCounts: true })
+    })
+    move s
+}
+
+priv fn until_phase(mut s: Model, phase: Phase) needs { std.r#test.Asserts } {
+    for _ in 0..14 {
+        if s.read.phase == phase || s.read.phase is .Idle { break }
+        advance_read(mut s)
+    }
+    assert s.read.phase == phase
+}
+
+test "both providers query distinct reviewed and currently mature cards at the owner's study date" {
+    for platform in [Platform.Android, .Linux] {
+        for offset in [-43_200_000i64, 0, 20_700_000, 50_400_000] {
+            for first in [false, true] {
+                let at = MARCH_START - offset - if first { 0i64 } else { 1i64 }
+                let s = sharing_app(platform, at)
+                s.clock.offset = offset
+                s.prefs.excluded = ["7"]
+                app_step(mut s, .Refresh)
+                until_phase(mut s, .Study)
+                let query = s.requests[s.requests.len() - 1]
+                assert query.id == s.read.id && query.op == (if platform is .Android { "cards" } else { "anki" })
+                let days = at / 86_400_000 + 3
+                assert query.body.contains("prop:rated=0 prop:ivl>=21") && !query.body.contains("did:")
+                assert query.body.contains("rated:$days prop:ivl>=21")
+                assert query.body.contains("rated:29 prop:ivl>=21") == !first
+                assert s.read.queries.len() == (if first { 3 } else { 5 })
+                finish_read(mut s)
+                let .Some(counts) = s.friends.study else { return std.r#test.fail_msg("no aggregate") }
+                assert counts.observedAt == at && counts.validUntil == at + (if first { 86_400_000 } else { 1 })
+                assert counts.today == 2 && counts.matureToday == 1
+                assert counts.month == (if first { 2 } else { 4 }) && counts.matureMonth == (if first { 1 } else { 2 })
+                assert counts.all == 6 && counts.matureAll == 3
+                let sent = 0u64
+                for r in take_requests(mut s) {
+                    if r.op != "api" { continue }
+                    let call = std.json.decode<HttpRequest>(r.body)?
+                    assert call.path == "/v1/friends/study" && call.method == "PUT" && call.body == std.json.encode(counts)
+                    sent += 1
+                }
+                assert sent == 1
+            }
+        }
+    }
+}
+
+test "no additional searches or counts without signed-in device and server consent" {
+    for platform in [Platform.Android, .Linux] {
+        for condition in 0..10u64 {
+            let s = sharing_app(platform)
+            match condition {
+                0 => s.friends.social = false
+                1 => s.friends.account = false
+                2 => s.friends.sample = true
+                3 => s.widget_only = true
+                4 => s.background = true
+                5 => s.prefs.statsProfile = "Other"
+                6 => { s.prefs.statsProfile = ""; s.prefs.sharedProfile = s.prefs.profile.clone() }
+                7 => s.friends.board = .None
+                8 => s.friends.board = .Some(Board { asOf: MARCH_START, friends: [], me: .None })
+                _ => s.friends.board = .Some(Board { asOf: MARCH_START, edition: 2, friends: [],
+                    me: .Some(Profile { name: "Me", sharing: true, report: .None }) })
+            }
+            app_step(mut s, .Refresh)
+            finish_read(mut s)
+            assert s.friends.study.is_none()
+            for r in take_requests(mut s) {
+                assert !r.body.contains("prop:ivl") && !r.body.contains("/v1/friends/study")
+            }
+        }
+    }
+}
+
+test "malformed and unsupported optional reads leave Home ready and never post zeros or an old score" {
+    for platform in [Platform.Android, .Linux] {
+        let previous = sharing_app(platform, MARCH_START - 2)
+        app_step(mut previous, .Refresh)
+        finish_read(mut previous)
+        let report = previous.friends.study_id
+        assert report != 0
+        host_response(mut previous, report, "", 204)
+        for (error, body) in [("unsupported", ""), ("unavailable", ""), ("", "[]"), ("", "broken"),
+            ("", "[3,6,3,4,2]"), ("", "[1,6,3,4,null]"), ("", "[1,6,3,4,2,0]")] {
+            let s = previous.clone()
+            s.clock.at += 1
+            app_step(mut s, .Refresh)
+            until_phase(mut s, .Study)
+            let _ = take_requests(mut s)
+            let id = s.read.id
+            app_step(mut s, .Host("{\"event\":\"reply\",\"id\":$id,\"error\":\"$error\",\"body\":${std.json.encode(body)}}"))
+            finish_read(mut s)
+            assert s.friends.study.is_none() && s.friends.study_id == 0
+            for r in take_requests(mut s) { assert !r.body.contains("/v1/friends/study") }
+        }
+    }
+}
+
+test "a pending counts batch cannot survive a replacement read, revoked consent or lost provider access" {
+    for platform in [Platform.Android, .Linux] {
+        let prefix = sharing_app(platform)
+        app_step(mut prefix, .Refresh)
+        until_phase(mut prefix, .Study)
+        let old = prefix.read.id
+        let reply = provider_reply(prefix)
+        let s = prefix.clone()
+        app_step(mut s, .Refresh)
+        let current = s.read.id
+        host_response(mut s, old, reply)
+        assert s.read.id == current && current > old && s.friends.study.is_none()
+        finish_read(mut s)
+        assert s.friends.study.is_some()
+        for after in [false, true] {
+            let revoked = prefix.clone()
+            if after { advance_read(mut revoked) }
+            stop_study_sharing(mut revoked)
+            finish_read(mut revoked)
+            assert revoked.friends.study.is_none() && revoked.friends.study_id == 0
+        }
+        for reason in ["permission", "missing", "profile"] {
+            let failure = prefix.clone()
+            failure.prefs.nudgesEnabled = true
+            app_step(mut failure, .Host("{\"event\":\"reply\",\"id\":$old,\"error\":\"$reason\"}"))
+            assert failure.status == access_status(reason) && failure.friends.study.is_none()
+            if reason == "profile" { assert failure.prefs.statsProfile.is_empty() && !failure.prefs.nudgesEnabled }
+        }
+    }
+}
+
+test "a rollover mid-query retries from the new month and discards the old count batch" {
+    for platform in [Platform.Android, .Linux] {
+        let s = sharing_app(platform)
+        app_step(mut s, .Refresh)
+        until_phase(mut s, .Study)
+        assert s.read.queries.len() == 5
+        app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":$MARCH_START}}"))
+        advance_read(mut s)
+        until_phase(mut s, .Study)
+        assert s.read.retry && s.read.queries.len() == 3 && s.friends.study_id == 0
+        finish_read(mut s)
+        assert s.friends.study is .Some(a) && a.month == 2 && a.observedAt == MARCH_START
+    }
+}
+
+test "automatic desktop reads reuse counts only for a confirmed unchanged collection and day" {
+    let base = sharing_app(.Linux, MARCH_START)
+    app_step(mut base, .Refresh)
+    finish_read(mut base)
+    assert base.friends.study.is_some()
+    for changed in [false, true] {
+        let s = base.clone()
+        s.clock.at += if changed { 86_400_000 } else { 10_000 }
+        let _ = take_requests(mut s)
+        refresh(mut s, false)
+        until_phase(mut s, .Confirm)
+        let queried = false
+        for r in take_requests(mut s) { if r.body.contains("prop:ivl") { queried = true } }
+        assert queried == changed
+        advance_read(mut s)
+        assert s.read.phase is .VerifyRevision
+        let revision = s.read.id
+        host_response(mut s, revision, "v2")
+        assert s.read.retry && s.read.phase is .Decks
+        until_phase(mut s, .Study)
+        finish_read(mut s)
+        assert s.friends.study is .Some(a) && a.observedAt == s.clock.at
+    }
+}
+
+test "AnkiConnect counts actual card IDs and rejects failed or partial batches" {
+    let queries = [Search { query: "rated:7" }, Search { query: "rated:7 prop:ivl>=21" }]
+    let good = multi_reply(["[1000000000000,2000000000001]", "[]"])
+    let list: Vec<Search> = [queries[0].clone(), queries[1].clone()]
+    let .Ok(counts) = read_counts(good, false, list, []) else { return std.r#test.fail_msg("lost IDs") }
+    assert counts.len() == 2 && counts[0] == 2 && counts[1] == 0
+    for bad in [multi_reply(["[]"]), multi_reply(["[]", "[]", "[]"]), multi_reply(["[null]", "[]"]),
+        multi_reply(["[0.5]", "[]"]), multi_reply(["null", "[]"]), "$good []",
+        good.replace("\"error\":null", "\"error\":\"failed\""), good.replace("\"error\":null,", "")] {
+        assert read_counts(bad, false, list, []) is .Err(_)
+    }
+}
+
+priv fn card_lists(numbers: Vec<i64>) -> str {
+    let arrays: Vec<str> = []
+    for count in numbers {
+        let ids: Vec<str> = []
+        for i in 0..count.to_u64() { ids.push("${i + 1}") }
+        arrays.push("[${std.text.join(ids, ",")}]")
+    }
+    multi_reply(arrays)
+}
+
+test "generated nested counts and owner-local dates agree across providers" (seed: u64, mut t: std.Tape) {
+    let day = t.int_span(1, 31)
+    let offset = t.int_span(-48, 56) * 900_000
+    let start = MARCH_START - offset + (day - 1) * 86_400_000
+    let at = start + t.int_span(0, 86_399_999)
+    let today = t.int_span(0, 2)
+    let young = if day == 1 { 0i64 } else { t.int_span(0, 16) }
+    let mature = if day == 1 { 0i64 } else { t.int_span(0, 16) }
+    let earlier = t.int_span(0, 16)
+    let month = 2 + young + mature
+    let all = month + earlier + t.int_span(0, 16)
+    let numbers: Vec<i64> = [today, all, today + mature + earlier]
+    if day > 1 { numbers.push(month); numbers.push(today + mature) }
+    for platform in [Platform.Android, .Linux] {
+        let s = sharing_app(platform, at)
+        s.clock.offset = offset
+        app_step(mut s, .Refresh)
+        until_phase(mut s, .Study)
+        if day > 1 { assert s.read.queries[3].query == "rated:$day" }
+        let id = s.read.id
+        host_response(mut s, id, if platform is .Android { std.json.encode(numbers) } else { card_lists(numbers) })
+        finish_read(mut s)
+        assert s.friends.study == .Some(streak.core.StudyStats {
+            observedAt: at, validUntil: start + 86_400_000, today: 2, month, all
+            matureToday: today, matureMonth: today + mature, matureAll: today + mature + earlier
+        })
+    }
+}

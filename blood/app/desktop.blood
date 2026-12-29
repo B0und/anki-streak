@@ -187,13 +187,19 @@ fn appearance() -> str needs { std.sys.Process } {
 struct Notice {
     title: str
     text: str
+    nudge: bool = false
+    id: str = ""
 }
 
 fn notify(raw: str) -> bool needs { std.sys.Process } {
     let note = std.json.decode<Notice>(raw) catch { std.json.Bad { .. } => return false }
+    if note.nudge && (note.id.len() > 100 || !streak.url_token(note.id)) { return false }
+    // notify-send unescapes its body before the daemon parses XML markup.
+    // A friend's name must remain plain text through both stages.
+    let body = note.text.replace("\\", "\\\\").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     let cmd = std.sys.command("notify-send")
     cmd.timeout_ns = 3_000_000_000
-    cmd.args = ["--app-name=Anki Streak", "--", note.title, note.text]
+    cmd.args = ["--app-name=Anki Streak", "--", note.title, body]
     let sent = try std.sys.Process.run_status(cmd)
     sent is .Ok(output) && output.status is .Code(0)
 }

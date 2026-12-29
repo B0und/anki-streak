@@ -54,6 +54,9 @@ pub struct Prefs {
     pub connect: bool = false
     pub pendingCelebration: str = ""
     pub sharedProfile: str = ""
+    pub statsProfile: str = ""
+    pub nudgesEnabled: bool = false
+    pub boardView: u64 = 0
     pub access: str = "ready"
 }
 
@@ -89,6 +92,7 @@ pub enum Msg {
     Host(str)
     Agent(AgentMsg)
     Social(SocialMsg)
+    Board(BoardMsg)
     Edit(ui.android.Editor)
     Submit
     Back
@@ -222,6 +226,7 @@ impl ui.App<Msg> for Model {
         match msg {
             .Host(data) => receive(mut s, data)
             .Social(action) => social_action(mut s, action)
+            .Board(action) => board_action(mut s, action)
             .Agent(action) => agent_action(mut s, action)
             .Refresh => {
                 s.selected_day = .None

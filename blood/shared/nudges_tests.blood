@@ -1,0 +1,219 @@
+namespace streak
+
+priv const NOW: i64 = 1_709_283_600_000 // 2024-03-01, 09:00 UTC
+priv const ENABLED: str = r#"{"edition":2,"asOf":1709283600000,"me":{"name":"Maya","sharing":false,"shareCounts":true,"nudges":true,"report":null},"friends":[]}"#
+priv const DISABLED: str = r#"{"edition":2,"asOf":1709283600000,"me":{"name":"Maya","sharing":false,"shareCounts":false,"nudges":false,"report":null},"friends":[]}"#
+priv const NOTE: str = r#"{"id":"message_123","kind":1,"name":"Ирина"}"#
+
+priv fn logged_in(platform: Platform) -> Model {
+    let s = create(platform)
+    s.friends.social = true
+    s.friends.account = true
+    s.friends.inbox.allowed = true
+    s.prefs.profile = if platform is .Android { "AnkiDroid" } else { "Main" }
+    s.clock.at = NOW
+    s.friends.board = parse_board(DISABLED)
+    move s
+}
+
+test "profile consent is granted after the account PUT and revoked locally even on a lost response" {
+    for platform in [Platform.Android, .Linux] {
+        let s = logged_in(platform)
+        app_step(mut s, .Go(.Profile))
+        assert s.friends.extended && !s.friends.share_counts && !s.friends.nudges
+        app_step(mut s, .Social(.Nudges))
+        assert !s.friends.nudges
+        app_step(mut s, .Social(.Counts))
+        app_step(mut s, .Social(.Nudges))
+        app_step(mut s, .Social(.Save))
+        assert !study_enabled(s, s.prefs.profile) && s.prefs.statsProfile.is_empty() && !s.prefs.nudgesEnabled
+        let sent = take_requests(mut s)
+        assert sent.len() == 1 && sent[0].op == "api"
+        let put = std.json.decode<HttpRequest>(sent[0].body)?
+        assert put.path == "/v1/profile" && put.method == "PUT" && put.auth
+        assert put.body == r#"{"name":"Maya","sharing":false,"shareCounts":true,"nudges":true}"#
+        host_response(mut s, sent[0].id, ENABLED)
+        assert study_enabled(s, s.prefs.profile) && s.prefs.nudgesEnabled
+        let prompts = 0u64
+        for req in take_requests(mut s) { if req.op == "notifyPermission" { prompts += 1 } }
+        assert prompts == (if platform is .Android { 1u64 } else { 0u64 })
+        finish_read(mut s)
+        let study = s.friends.study_id
+        assert study > 0
+        app_step(mut s, .Go(.Profile))
+        assert s.friends.share_counts && s.friends.nudges
+        app_step(mut s, .Social(.Counts))
+        assert !s.friends.share_counts && !s.friends.nudges
+        app_step(mut s, .Social(.Save))
+        assert !study_enabled(s, s.prefs.profile) && s.prefs.statsProfile.is_empty() && !s.prefs.nudgesEnabled
+        let undo = s.friends.id
+        assert undo != 0
+        host_response(mut s, undo, "", 0)
+        assert !s.friends.failure.is_empty() && s.page is .Profile
+        let _ = take_requests(mut s)
+        host_response(mut s, study, "", 204)
+        assert s.requests.is_empty() && s.friends.study.is_none() && s.friends.study_id == 0
+    }
+}
+
+test "legacy boards and a profile switch during approval cannot turn on counts" {
+    for legacy in [true, false] {
+        let s = logged_in(.Linux)
+        if legacy {
+            s.friends.board = parse_board(r#"{"asOf":1000,"me":{"name":"Maya","sharing":true,"report":{"observedAt":1000,"streak":23}},"friends":[]}"#)
+        }
+        app_step(mut s, .Go(.Profile))
+        app_step(mut s, .Social(.Counts))
+        assert s.friends.share_counts != legacy
+        app_step(mut s, .Social(.Save))
+        let requests = take_requests(mut s)
+        let put = std.json.decode<HttpRequest>(requests[0].body)?
+        if legacy {
+            assert !put.body.contains("shareCounts") && !put.body.contains("nudges")
+            let .Some(board) = s.friends.board else { return std.r#test.fail_msg("legacy board rejected") }
+            let table = standings(s, board)
+            assert table.known == 1 && table.metric is .Streak && table.waiting == 0 && table.reviewed == 0
+        } else {
+            s.prefs.profile = "Different"
+            host_response(mut s, requests[0].id, ENABLED)
+            assert !s.friends.failure.is_empty()
+        }
+        assert s.prefs.statsProfile.is_empty() && !s.prefs.nudgesEnabled && !study_enabled(s, s.prefs.profile)
+    }
+}
+
+test "nudges must pass the fresh zero check both at preview and on confirmation" {
+    let s = logged_in(.Linux)
+    s.friends.board = .Some(sample_board(s))
+    s.friends.received_at = NOW
+    s.page = .Leaders
+    for target in ["", "other", "sample-0", "sample-4", "sample-5"] {
+        app_step(mut s, .Board(.Nudge(target.clone())))
+        assert s.friends.recipient.is_empty()
+    }
+    app_step(mut s, .Board(.Nudge("sample-3")))
+    assert s.friends.recipient == "sample-3"
+    app_step(mut s, .Board(.Phrase(2)))
+    app_step(mut s, .Board(.Phrase(7)))
+    assert s.friends.nudge_kind == 2 && s.requests.is_empty()
+    for cut in 0..5 {
+        let copy = s.clone()
+        match cut {
+            0 => copy.clock.at = NOW + 7_200_000
+            1 => copy.friends.offline = true
+            2 => app_step(mut copy, .Board(.Cancel))
+            3 => app_step(mut copy, .Back)
+            _ => copy.friends.board = parse_board(ENABLED)
+        }
+        app_step(mut copy, .Board(.Send))
+        assert copy.requests.is_empty() && copy.friends.recipient.is_empty()
+    }
+    app_step(mut s, .Board(.Send))
+    app_step(mut s, .Board(.Send))
+    let out = take_requests(mut s)
+    assert out.len() == 1 && out[0].op == "api"
+    let sent = std.json.decode<HttpRequest>(out[0].body)?
+    assert sent.method == "POST" && sent.path == "/v1/nudges" && sent.auth
+    assert sent.body == r#"{"id":"sample-3","kind":2}"#
+    for status in [0i64, 200, 202, 204, 409, 429] {
+        let copy = s.clone()
+        host_response(mut copy, out[0].id, "", status)
+        assert copy.friends.recipient.is_empty()
+        assert copy.friends.response.is_empty() == (status != 204)
+        assert copy.friends.failure.is_empty() == (status == 204)
+        assert copy.requests.len() == (if status == 204 { 1u64 } else { 0u64 })
+    }
+}
+
+priv fn waiting(platform: Platform) -> Model {
+    let s = logged_in(platform)
+    app_step(mut s, .Refresh)
+    for _ in 0..12 {
+        if s.read.phase is .Idle { break }
+        if s.read.phase is .Counts {
+            let id = s.read.id
+            let body = if platform is .Android { "[0,0,0,24]" } else { multi_reply(["[]", "[]", "[]", "[1,2]"]) }
+            host_response(mut s, id, body)
+        } else { advance_read(mut s) }
+    }
+    s.friends.board = parse_board(ENABLED)
+    s.prefs.statsProfile = s.prefs.profile.clone()
+    s.prefs.nudgesEnabled = true
+    s.prefs.language = "ru"
+    let _ = take_requests(mut s)
+    move s
+}
+
+test "the foreground inbox polls once per minute and never repeats a claimed notification" {
+    for platform in [Platform.Android, .Linux] {
+        let s = waiting(platform)
+        assert s.status is .Ready && s.activity is .Some(a) && a.today == 0 && nudge_opted_in(s)
+        app_step(mut s, .Host(r#"{"event":"tick"}"#))
+        app_step(mut s, .Host(r#"{"event":"tick"}"#))
+        let out = take_requests(mut s)
+        assert out.len() == 1 && out[0].op == "api" && out[0].id == s.friends.inbox.claim
+        let claim = std.json.decode<HttpRequest>(out[0].body)?
+        assert claim.auth && claim.path == "/v1/nudges/claim" && claim.method == "POST" && claim.body == "{}"
+        host_response(mut s, out[0].id, NOTE)
+        host_response(mut s, out[0].id, NOTE)
+        let notes = take_requests(mut s)
+        assert notes.len() == 1 && notes[0].op == "notify" && notes[0].id == s.friends.inbox.posting
+        assert notes[0].body == nudge_notification("Ирина", 1, "message_123", true)
+        host_response(mut s, notes[0].id, "posted")
+        assert !s.friends.inbox.blocked
+        s.clock.at = NOW + 59_999
+        friends_tick(mut s)
+        assert s.requests.is_empty()
+        s.clock.at += 1
+        friends_tick(mut s)
+        let repeat = take_requests(mut s)
+        assert repeat.len() == 1
+        host_response(mut s, repeat[0].id, NOTE)
+        assert s.requests.is_empty() && s.friends.inbox.posting == 0
+        s.clock.at += 60_000
+        friends_tick(mut s)
+        let next = take_requests(mut s)
+        assert next.len() == 1
+        host_response(mut s, next[0].id, NOTE.replace("123", "124"))
+        let post = take_requests(mut s)
+        assert post.len() == 1 && post[0].op == "notify"
+        host_response(mut s, post[0].id, "denied")
+        assert s.friends.inbox.blocked
+    }
+}
+
+test "a late claim cannot override revoked consent, quiet hours, a new review, mute or permission loss" {
+    for platform in [Platform.Android, .Linux] {
+        let base = waiting(platform)
+        for cut in 0..11 {
+            let s = base.clone()
+            friends_tick(mut s)
+            let id = s.friends.inbox.claim
+            assert id > 0
+            let _ = take_requests(mut s)
+            match cut {
+                0 => s.prefs.nudgesEnabled = false
+                1 => stop_study_sharing(mut s)
+                2 => s.clock.at = NOW + 12 * 3_600_000
+                3 => s.clock.offset = -2 * 3_600_000
+                4 => s.friends.account = false
+                5 => s.friends.sample = true
+                6 => s.background = true
+                7 => s.friends.board = parse_board(DISABLED)
+                8 => { app_step(mut s, .Refresh); finish_read(mut s) }
+                9 => {
+                    s.friends.board = .Some(sample_board(s))
+                    s.page = .Friends
+                    app_step(mut s, .Board(.Mute("sample-3", true)))
+                    assert s.friends.op is .Mute
+                }
+                _ => if platform is .Android { s.friends.inbox.allowed = false } else { s.friends.op = .Remove }
+            }
+            let _ = take_requests(mut s)
+            host_response(mut s, id, NOTE)
+            friends_tick(mut s)
+            for req in s.requests { assert req.op != "notify" }
+            assert s.friends.inbox.posting == 0
+        }
+    }
+}

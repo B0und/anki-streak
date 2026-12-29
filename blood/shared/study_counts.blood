@@ -1,0 +1,57 @@
+namespace streak
+
+// Each search counts distinct cards, even when a card was reviewed on several
+// days. The current interval determines maturity in all three windows.
+fn study_searches(clock: streak.core.Clock) -> Vec<Search> {
+    let (_, _, day) = streak.core.day_at(clock, 0)
+    // Anki counts backwards from tomorrow's cutoff. Include two extra days for
+    // offsets and changes of offset so the window covers the entire Unix epoch.
+    let lifetime = clock.at / 86_400_000 + 3
+    if lifetime > 100_000 { return [] }
+    let queries: Vec<Search> = [
+        Search { query: "prop:rated=0 prop:ivl>=21" }
+        Search { query: "rated:$lifetime" }
+        Search { query: "rated:$lifetime prop:ivl>=21" }
+    ]
+    if day > 1 {
+        queries.push(Search { query: "rated:$day" })
+        queries.push(Search { query: "rated:$day prop:ivl>=21" })
+    }
+    move queries
+}
+
+fn request_study_counts(mut s: Model) -> bool {
+    if s.access != "ready" || !study_enabled(s, s.read.profile) { return false }
+    let .Some(started) = s.read.started else { return false }
+    let .Some(observed) = s.read.observed else { return false }
+    // The Linux host checks the same database and WAL fingerprint again
+    // before installing the snapshot. Avoid transferring every card ID on
+    // automatic refreshes when neither the collection nor the day has changed.
+    if !s.read.force && !s.read.revision.is_empty() && s.read.revision == s.prefs.revision
+        && s.friends.study is .Some(previous) && previous.today == observed.today
+        && previous.validUntil == streak.core.study_deadline(started.clock)
+        && previous.observedAt <= started.clock.at {
+        let current = previous
+        current.observedAt = started.clock.at
+        s.read.study = .Some(current)
+        return false
+    }
+    let searches = study_searches(started.clock)
+    if searches.is_empty() { return false }
+    query(mut s, .Study, move searches)
+    true
+}
+
+fn study_counts(s: Model, body: str) -> Option<streak.core.StudyStats> {
+    let .Some(started) = s.read.started else { return .None }
+    let .Some(observed) = s.read.observed else { return .None }
+    let .Ok(numbers) = read_counts(body, s.platform is .Android, s.read.queries, []) else { return .None }
+    if numbers.len() != 3 && numbers.len() != 5 { return .None }
+    let stats = streak.core.StudyStats {
+        observedAt: started.clock.at, validUntil: streak.core.study_deadline(started.clock)
+        today: observed.today, matureToday: numbers[0]
+        all: numbers[1], matureAll: numbers[2]
+        month: numbers.get_cloned(3) ?? observed.today, matureMonth: numbers.get_cloned(4) ?? numbers[0]
+    }
+    if streak.core.valid_stats(stats) { .Some(stats) } else { .None }
+}

@@ -126,6 +126,10 @@ fn read_prefs(mut p: Prefs, text: str, legacy: bool) {
     p.revision = string(v, "revision")
     p.pendingCelebration = string(v, "pendingCelebration")
     p.sharedProfile = string(v, "sharedProfile")
+    p.statsProfile = string(v, "statsProfile")
+    p.nudgesEnabled = !p.statsProfile.is_empty() && field(v, "nudgesEnabled").as_bool() == .Some(true)
+    let view = integer(v, "boardView", 0)
+    if view >= 0 && view < 5 { p.boardView = view.to_u64() }
     p.left = std.num.clamp<i64>(integer(v, "left", -1), -1, 100_000)
     p.top = std.num.clamp<i64>(integer(v, "top", 20), 0, 100_000)
     p.compactWidth = std.num.clamp<i64>(integer(v, "compactWidth", p.compactWidth), 140, MAX_WIDGET_SIDE)

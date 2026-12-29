@@ -1,0 +1,125 @@
+namespace streak
+
+fn leaderboard_welcome(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let w = std.num.min<f32>(width, 504.0)
+    let scene = Landscape { k: w / 360.0 }
+    let box = scene_box(mut v, 0x143e37)
+    v.col("welcome", ui.Box { align: .Center, gap: 16.0 }) { mut v =>
+        v.col("invitation", ui.Box { w: .Fixed(w), ..box }) { mut v =>
+            v.canvas_static("morning", ui.Size { w, h: 148.0 * scene.k }) { mut c =>
+                c.set_clip(ui.Rect.new(0.0, 0.0, w, 148.0 * scene.k))
+                meadow(mut c, scene, [4u64, 0, 1, 5], true)
+            }
+            v.decorative()
+            v.col("intro", ui.Box { pad: ui.Insets.all(18.0), gap: 10.0 }) { mut v =>
+                label(mut v, "title", tr(s, "Study with friends", "Занимайтесь вместе"), 0xfff9e6, 24.0, true, .Center)
+                v.describe_heading()
+                let context = if s.friends.account {
+                    tr(s, "Invite a friend to compare your Anki streaks.", "Пригласите друга, чтобы сравнить серии в Anki.")
+                } else if s.friends.social {
+                    tr(s, "See who’s studied today. Pick a partner, climb together or race for first place.",
+                        "Узнайте, кто уже занимался. Выберите напарника, покорите вершину вместе или поборитесь за первое место.")
+                } else {
+                    tr(s, "Friends is unavailable on this device. You can still try all five views.",
+                        "Друзья на этом устройстве недоступны. Можно попробовать все пять видов.")
+                }
+                label(mut v, "invite", context, 0xc3e6d9, 15.0, false, .Center)
+                if s.friends.id == 0 { demo_button(mut v, s, p) }
+            }
+        }
+        if s.friends.social {
+            v.col("account", ui.Box { w: .Fixed(w), gap: 10.0 }) { mut v =>
+                if s.friends.account { ranking_actions(mut v, s, p) }
+                else if s.friends.id == 0 {
+                    button(mut v, p, "sign-in", tr(s, "Sign in with Google", "Войти через Google"), .Social(.SignIn), true)
+                }
+                label(mut v, "choice", tr(s, "Only accepted friends see scores you choose to share. Reminders are off by default.",
+                    "Только добавленные друзья увидят результаты, которыми вы решите делиться. Напоминания по умолчанию выключены."), p.muted, 14.0, false, .Center)
+            }
+        }
+    }
+}
+
+fn ranking_details(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    let details = s.friends.options.details
+    let title = if details { tr(s, "Hide scoring rules", "Скрыть правила") } else { tr(s, "How scores work", "Как считаются баллы") }
+    button(mut v, p, "rules", title, .Board(.Details))
+    if !details { return }
+    label(mut v, "how", tr(s, "Each card counts once per period across all decks in the shared profile. Deleted cards don’t count. Mature cards have a current interval of at least 21 days.",
+        "За выбранный период каждая карта из всех колод профиля учитывается один раз. Удалённые карты не считаются. У зрелых карт текущий интервал от 21 дня."), p.text)
+    label(mut v, "when", tr(s, "A day starts at 4 am for each person. Counts expire at the end of their day or after two hours. Streaks are current runs, shown for up to 48 hours.",
+        "У каждого свой день с 4 утра. Данные о картах действуют до конца дня, но не больше двух часов. Текущие серии видны до 48 часов."), p.text)
+    label(mut v, "what", tr(s, "One reviewed card is enough to check in. A dash means no current shared score. Equal scores share a place. A bell opens a reminder preview if your friend allows it.",
+        "Одной карты достаточно, чтобы отметиться. Прочерк означает, что свежих данных нет. При равном счёте место общее. Колокольчик откроет выбор напоминания, если друг их разрешил."), p.text)
+}
+
+fn ranking_actions(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    if s.friends.sample { return }
+    v.row("social", ui.Box { gap: 8.0 }) { mut v =>
+        button(mut v, p, "friends", tr(s, "Add friends", "Добавить друзей"), .Go(.Friends))
+        if s.friends.id == 0 { button(mut v, p, "reload", tr(s, "Refresh", "Обновить"), .Social(.Reload)) }
+        else { label(mut v, "checking", tr(s, "Refreshing…", "Обновление…"), p.muted, 14.0, false, .Center) }
+    }
+}
+
+fn ranking_intro(mut v: ui.View<Msg>, s: Model, p: Colors, board: Board, table: Standings, width: f32) {
+    match board_view(s) {
+        1 => sprint_scene(mut v, s, p, table, width)
+        2 => summit_scene(mut v, s, p, table, width)
+        3 => duo_scene(mut v, s, p, table, width)
+        4 => league_scene(mut v, s, p, table, width)
+        _ => roll_scene(mut v, s, p, table, width)
+    }
+    if !s.friends.sample {
+        ranking_actions(mut v, s, p)
+        if board.edition < 2 {
+            label(mut v, "older", tr(s, "This server supports streaks only.", "Этот сервер поддерживает только серии."), p.muted)
+        } else if board.me is .None || (board.me is .Some(me) && !me.shareCounts) {
+            label(mut v, "sharing", tr(s, "To share your card counts or receive nudges, open Friends and edit your profile.",
+                "Чтобы делиться числом карт или получать напоминания, откройте свой профиль в «Друзьях»."), p.muted, 14.0)
+        } else if s.friends.study_failed {
+            label(mut v, "sync", tr(s, "Your new counts haven’t synced yet.", "Новые данные пока не отправлены."), p.muted)
+        }
+    }
+}
+
+fn ranking_content(mut v: ui.View<Msg>, s: Model, p: Colors, board: Board, table: Standings, width: f32) {
+    if board.edition >= 2 { filters(mut v, s, p, table, width) }
+    ranking_details(mut v, s, p)
+    if !s.friends.sample && s.friends.id == 0 { demo_button(mut v, s, p) }
+}
+
+fn ranking_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let .Some(board) = current_board(s) else { return }
+    if !s.friends.recipient.is_empty() {
+        v.col("compose", ui.Box { align: .Center }) { mut v =>
+            v.col("editor", ui.Box { max_w: 540.0, gap: 12.0 }) { mut v => nudge_page(mut v, s, p, board) }
+        }
+        return
+    }
+    let table = standings(s, board)
+    if !s.friends.response.is_empty() {
+        label(mut v, "response", s.friends.response, p.accent, 15.0, true)
+        v.describe_live_polite()
+    }
+    if table.rows.is_empty() { return leaderboard_welcome(mut v, s, p, width) }
+    mode_tabs(mut v, s, p, width)
+    if width >= 670.0 {
+        let left = width * 0.43
+        v.row("board", ui.Box { gap: 18.0 }) { mut v =>
+            v.col("challenge", ui.Box { w: .Fixed(left), gap: 12.0 }) { mut v =>
+                ranking_intro(mut v, s, p, board, table, left)
+                ranking_content(mut v, s, p, board, table, left)
+            }
+            v.col("standings", ui.Box { gap: 12.0 }) { mut v =>
+                roster(mut v, s, p, table, width - left - 18.0)
+            }
+        }
+    } else {
+        ranking_intro(mut v, s, p, board, table, width)
+        if board.edition >= 2 { filters(mut v, s, p, table, width) }
+        roster(mut v, s, p, table, width)
+        ranking_details(mut v, s, p)
+        if !s.friends.sample && s.friends.id == 0 { demo_button(mut v, s, p) }
+    }
+}

@@ -1,0 +1,185 @@
+namespace streak
+
+fn mode_name(s: Model, i: u64) -> str {
+    match i {
+        0 => tr(s, "Roll call", "Друзья")
+        1 => tr(s, "Sprint", "Спринт")
+        2 => tr(s, "Summit", "Пик")
+        3 => tr(s, "Duo", "Дуэт")
+        _ => tr(s, "League", "Лига")
+    }
+}
+
+fn mode_tabs(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let wide = width >= 580.0
+    let size = if wide { 16.0f32 } else if width < 330.0 { 12.0f32 } else { 13.0f32 }
+    let bg = surface(mut v, p.surface, 16.0)
+    v.row("views", ui.Box { style: bg, gap: 2.0, pad: ui.Insets.all(4.0) }) { mut v =>
+        for i in 0..5u64 {
+            let selected = board_view(s) == i
+            let ink = if selected { p.on_accent } else { p.muted }
+            let tint = v.style(ui.Style {
+                bg: .Some(rgb(if selected { p.accent } else { p.surface })), radius: 12.0
+                hover_bg: .Some(if selected { rgb(p.accent) } else { rgb(p.subtle) })
+                pressed_bg: .Some(if selected { rgb(p.accent) } else { rgb(p.hero) })
+            })
+            let title = mode_name(s, i)
+            let slot = ui.Box { style: tint, h: .Fixed(if wide { 48.0 } else { 56.0 }), align: .Center,
+                justify: .Center, gap: if wide { 8.0 } else { 2.0 } }
+            if wide {
+                v.row_ix(i, slot) { mut v =>
+                    mode_icon(mut v, i, ink)
+                    label(mut v, "text", title, ink, size, true, .Center, .Hug)
+                }
+            } else {
+                v.col_ix(i, slot) { mut v =>
+                    mode_icon(mut v, i, ink)
+                    label(mut v, "text", title, ink, size, true, .Center)
+                }
+            }
+            v.on_click(.Board(.View(i)))
+            v.describe_radio(selected)
+            v.describe(0, title)
+            v.describe_click_label(title)
+        }
+    }
+}
+
+fn segment(mut v: ui.View<Msg>, key: str, text: str, p: Colors, selected: bool, move action: BoardMsg, size: f32 = 14.0) {
+    let style = v.style(ui.Style {
+        font: typeface(size, true, .Center), color: .Some(rgb(if selected { p.text } else { p.muted }))
+        bg: .Some(if selected { rgb(p.surface) } else { ui.Color.clear() }), radius: 10.0
+        hover_bg: .Some(rgb(p.surface, 0.8)), pressed_bg: .Some(rgb(p.hero))
+        pad: ui.Insets.xy(2.0, (48.0 - size * 1.3) * 0.5)
+    })
+    v.button_box(key, text, .Fill, .Fixed(48.0), style, .Board(move action))
+    v.describe_radio(selected)
+}
+
+fn filters(mut v: ui.View<Msg>, s: Model, p: Colors, table: Standings, width: f32) {
+    let style = surface(mut v, p.subtle, 13.0)
+    let group = ui.Box { style, pad: ui.Insets.all(3.0), gap: 2.0 }
+    let size = if width < 318.0 { 13.0f32 } else { 14.0f32 }
+    let wide = width >= 624.0
+    let wrap = if wide { v.open_row("filters", ui.Box { gap: 16.0 }) }
+        else { v.open_col("filters", ui.Box { gap: 6.0 }) }
+    defer v.end(move wrap)
+    if !(table.metric is .Streak) {
+        v.row("period", group) { mut v =>
+            segment(mut v, "day", tr(s, "Today", "Сегодня"), p, table.period is .Today, .Period(.Today), size)
+            segment(mut v, "month", tr(s, "This month", "Месяц"), p, table.period is .Month, .Period(.Month), size)
+            segment(mut v, "all", tr(s, "All time", "Всё время"), p, table.period is .All, .Period(.All), size)
+        }
+    }
+    v.row("metric", group) { mut v =>
+        segment(mut v, "cards", tr(s, "Reviewed", "Повторено"), p, table.metric is .Cards, .Metric(.Cards), size)
+        segment(mut v, "mature", tr(s, "Mature", "Зрелые"), p, table.metric is .Mature, .Metric(.Mature), size)
+        segment(mut v, "streak", tr(s, "Streak", "Серия"), p, table.metric is .Streak, .Metric(.Streak), size)
+    }
+}
+
+fn compact_count(n: i64) -> str {
+    if n < 1000 { return "$n" }
+    if n < 1_000_000 {
+        let part = n % 1000
+        let pad = if part < 10 { "00" } else if part < 100 { "0" } else { "" }
+        return "${n / 1000} $pad$part"
+    }
+    "$n"
+}
+
+fn amount(s: Model, n: i64, streak: bool) -> str {
+    if streak { return day_count(s, n) }
+    let count = compact_count(n)
+    tr(s, if n == 1 { "1 card" } else { "$count cards" }, "$count ${cards_ru(n)}")
+}
+
+fn last_seen(s: Model, at: i64, now: i64) -> str {
+    let age = std.num.max<i64>(0, now - at) / 60_000
+    if age < 1 { return tr(s, "just now", "только что") }
+    if age < 60 { return tr(s, "${age}m ago", "$age мин назад") }
+    tr(s, "${age / 60}h ago", "${age / 60} ч назад")
+}
+
+fn ranking_summary(s: Model, table: Standings, row: Ranking) -> str {
+    if table.offline { return tr(s, "Offline", "Нет связи") }
+    if row.stats is .Some(a) {
+        let state = if a.today == 0 { tr(s, "Not yet", "Ещё нет") } else { tr(s, "Reviewed", "В деле") }
+        let time = last_seen(s, a.observedAt, table.now)
+        return "$state · $time"
+    }
+    if row.expired_counts || row.section is .Stale { return tr(s, "Update needed", "Данные устарели") }
+    if row.streak is .Some(n) && !(table.metric is .Streak) { return streak_label(s, n) }
+    tr(s, "No check-in", "Нет данных")
+}
+
+fn study_button(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    if s.friends.sample {
+        if s.friends.options.practice >= 100 {
+            return button(mut v, p, "reset", tr(s, "Play again", "Ещё раз"), .Board(.Restart), true)
+        }
+        button(mut v, p, "practice", tr(s, "Try 5 reviews", "Повторить 5 карт"), .Board(.Practice), true)
+    } else {
+        let title = if s.platform is .Android && s.access == "permission" { tr(s, "Connect AnkiDroid", "Подключить AnkiDroid") }
+            else { tr(s, "Open Anki", "Открыть Anki") }
+        button(mut v, p, "study", title, .Study, true)
+    }
+}
+
+fn nudge_page(mut v: ui.View<Msg>, s: Model, p: Colors, board: Board) {
+    let .Some(name) = nudge_recipient(s, board, s.friends.recipient) else {
+        label(mut v, "unavailable", tr(s, "This friend can’t receive a nudge right now.", "Сейчас этому другу нельзя отправить напоминание."), p.text)
+        return button(mut v, p, "cancel", tr(s, "Back", "Назад"), .Board(.Cancel))
+    }
+    let box = panel(mut v, p, 16.0, 12.0)
+    v.col("nudge", box) { mut v =>
+        v.row("recipient", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            let mark = friend_mark(s.friends.recipient)
+            v.canvas_static("friend", ui.Size { w: 42.0, h: 42.0 }) { mut c =>
+                companion(mut c, ui.canvas.Pt.new(21.0, 21.0), 41.0, mark, false)
+            }
+            v.decorative()
+            heading(mut v, "title", tr(s, "Nudge $name", "Напомнить · $name"), p, 22.0)
+        }
+        let detail = if s.friends.sample { tr(s, "Try a message. Demo accounts never send notifications.",
+            "Выберите сообщение. В деморежиме уведомления не отправляются.") }
+            else { tr(s, "One per friend every 24 hours. Their device can pick it up within two hours if they haven’t studied yet.",
+                "Раз в сутки каждому другу. Если друг ещё не занимался, его устройство сможет забрать напоминание в течение двух часов.") }
+        label(mut v, "detail", detail, p.muted, 14.0)
+        for i in 0..3i64 {
+            let selected = i == s.friends.nudge_kind
+            let outline = if selected { p.accent } else { p.line }
+            let color = if selected { p.accent } else { p.text }
+            let style = v.style(ui.Style {
+                bg: .Some(rgb(if selected { p.subtle } else { p.surface })), border: .Some(rgb(outline)), border_w: 1.0,
+                radius: 12.0, hover_bg: .Some(rgb(p.subtle)), pressed_bg: .Some(rgb(p.hero))
+            })
+            let title = encouragement(i, russian(s))
+            v.row_ix(i.to_u64(), ui.Box { style, min_h: 56.0, align: .Center, gap: 12.0, pad: ui.Insets.all(12.0) }) { mut v =>
+                label(mut v, "phrase", title, color, 16.0, selected)
+                if selected { icon(mut v, "check", .Check, p.accent, 20.0) }
+            }
+            v.on_click(.Board(.Phrase(i)))
+            v.describe(0, title)
+            v.describe_radio(selected)
+            v.describe_click_label(title)
+        }
+        if board.me is .Some(owner) {
+            let preview = surface(mut v, p.background, 12.0)
+            v.row("preview", ui.Box { style: preview, pad: ui.Insets.all(12.0), gap: 10.0, align: .Center }) { mut v =>
+                icon(mut v, "bell", .Bell, p.accent, 24.0)
+                v.col("example", ui.Box { gap: 3.0 }) { mut v =>
+                    label(mut v, "title", tr(s, "Notification preview", "Как выглядит уведомление"), p.muted, 13.0, true)
+                    let body = "${owner.name} · ${encouragement(s.friends.nudge_kind, russian(s))}"
+                    label(mut v, "message", body, p.text, 15.0)
+                    v.describe_live_polite()
+                }
+            }
+        }
+        let send = if s.friends.sample { tr(s, "Try a demo nudge", "Попробовать в демо") } else { tr(s, "Send nudge", "Отправить") }
+        if s.friends.id == 0 {
+            button(mut v, p, "send", send, .Board(.Send), true)
+            button(mut v, p, "cancel", tr(s, "Cancel", "Отмена"), .Board(.Cancel))
+        }
+    }
+}

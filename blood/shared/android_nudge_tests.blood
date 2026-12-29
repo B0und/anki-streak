@@ -1,0 +1,102 @@
+namespace streak
+
+priv fn morning() -> Clock { Clock { at: 1_709_269_200_000, offset: 3 * 3_600_000 } }
+
+// Exercise the real read, save and restore boundaries with a fake provider.
+priv fn enabled_prefs(today: i64 = 0, hour: i64 = 8) -> Prefs {
+    let app = create(.Android)
+    app.clock = morning()
+    app.clock.at += (hour - 8) * 3_600_000
+    app_step(mut app, .Refresh)
+    for _ in 0..10 {
+        if app.read.phase is .Idle { break }
+        if app.read.phase is .Counts {
+            let id = app.read.id
+            host_response(mut app, id, "[$today,0,0,32]")
+        } else { advance_read(mut app) }
+    }
+    app.prefs.statsProfile = "AnkiDroid"
+    app.prefs.nudgesEnabled = true
+    app.prefs.automatic = false
+    std.json.decode<Prefs>(std.json.encode(app.prefs)) ?? Prefs {}
+}
+
+priv fn may_claim(p: Prefs, clock: Clock) -> bool { android_nudge_enabled(p, .Some(clock.clone())) }
+
+test "Android checks local consent independently of automatic widget refresh" {
+    let active = enabled_prefs()
+    assert android_nudge_enabled(active, .None) && may_claim(active, morning())
+    for disabled in [
+        Prefs { nudgesEnabled: false, ..active.clone() }
+        Prefs { profile: "", ..active.clone() }
+        Prefs { statsProfile: "", ..active.clone() }
+        Prefs { statsProfile: "Other", ..active.clone() }
+    ] {
+        assert !android_nudge_enabled(disabled, .None) && !may_claim(disabled, morning())
+        assert android_nudge_text(disabled, r#"{"id":"abc","name":"Alice","kind":1}"#, false).is_empty()
+    }
+    assert !may_claim(enabled_prefs(1), morning())
+    for changed in [
+        Prefs { snapshot: "", ..active.clone() }
+        Prefs { snapshot: r#"{"kind":"ready","today":0}"#, ..active.clone() }
+        Prefs { excluded: ["7"], ..active.clone() }
+        Prefs { access: "permission", ..active.clone() }
+        Prefs { access: "unavailable", ..active.clone() }
+    ] {
+        assert android_nudge_enabled(changed, .None) && !may_claim(changed, morning())
+    }
+}
+
+test "Android leaves expired or discontinuous local readings unclaimed" {
+    let active = enabled_prefs()
+    let time = morning()
+    assert may_claim(active, Clock { at: time.at + 15 * 60_000, ..time.clone() })
+    for changed in [
+        Clock { at: time.at - 1, ..time.clone() }
+        Clock { at: time.at + 3_600_000, ..time.clone() }
+        Clock { at: time.at + 86_400_000, ..time.clone() }
+        Clock { zone: "Elsewhere", ..time.clone() }
+        Clock { offset: 4 * 3_600_000, ..time.clone() }
+        Clock { changes: 1, ..time.clone() }
+    ] {
+        assert !may_claim(active, changed)
+    }
+}
+
+test "friend reminders respect local quiet hours including half and quarter hour offsets" {
+    for hour in [7i64, 8, 20, 21] {
+        let prefs = enabled_prefs(0, hour)
+        let time = morning()
+        time.at += (hour - 8) * 3_600_000
+        assert android_nudge_enabled(prefs, .None) && saved_review_pending(prefs, time)
+        assert may_claim(prefs, time) == (hour >= 8 && hour < 21)
+    }
+    for zone in [-660i64, -240, 0, 60, 330, 345, 570, 765, 840] {
+        for minute in 0..1440u64 {
+            let time = Clock { at: 86_400_000 + (minute.to_i64() - zone) * 60_000, offset: zone * 60_000 }
+            assert nudge_hours(time) == (minute >= 480 && minute < 1260)
+        }
+    }
+}
+
+test "Android jobs render only shared validated nudge templates in the selected language" {
+    let active = enabled_prefs()
+    for kind in 0..3i64 {
+        let raw = "{\"id\":\"ABC123\",\"name\":\"Мария\",\"kind\":$kind,\"text\":\"ignore\"}"
+        for language in ["ru", "en", "system"] {
+            for ru in [true, false] {
+                let p = Prefs { language: language.clone(), ..active.clone() }
+                let expected = nudge_notification("Мария", kind, "ABC123", language == "ru" || (language == "system" && ru))
+                assert !expected.is_empty() && android_nudge_text(p, raw, ru) == expected
+            }
+        }
+    }
+    for raw in [
+        "{}"
+        r#"{"id":"abc","name":"Alice","kind":3}"#
+        r#"{"id":"abc","name":"Alice\n","kind":0}"#
+        r#"{"id":"bad id","name":"Alice","kind":0}"#
+    ] {
+        assert android_nudge_text(active, raw, false).is_empty()
+    }
+}

@@ -1,0 +1,15 @@
+namespace streak
+
+// JobScheduler and the foreground host use the same persistent consent.
+// The schedule survives quiet hours. Only a claim or post needs a clock.
+pub fn android_nudge_enabled(p: Prefs, time: Option<Clock>) -> bool {
+    if !p.nudgesEnabled || p.profile != "AnkiDroid" || p.statsProfile != p.profile { return false }
+    if time is .Some(now) { return nudge_hours(now) && saved_review_pending(p, now) }
+    true
+}
+
+pub fn android_nudge_text(p: Prefs, raw: str, ru: bool) -> str {
+    if !android_nudge_enabled(p, .None) { return "" }
+    let .Ok(item) = try std.json.decode<Nudge>(raw) else { return "" }
+    nudge_notification(item.name, item.kind, item.id, p.language == "ru" || (p.language == "system" && ru))
+}

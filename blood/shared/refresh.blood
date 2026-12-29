@@ -4,7 +4,7 @@ namespace streak
 enum Status { Waiting, Reading, Ready, Offline, Missing, Permission, Unsupported, ProfileChanged }
 
 @derive(Copy, Eq)
-enum Phase { Idle, Decks, Media, Revision, Counts, History, Confirm, VerifyRevision }
+enum Phase { Idle, Decks, Media, Revision, Counts, Study, History, Confirm, VerifyRevision }
 
 /// The same collection read can serve different Android callers. Only an
 /// AnkiDroid transition can post a notification. Scheduled jobs just refresh.
@@ -28,6 +28,7 @@ struct Read {
     active: Vec<str> = []
     queries: Vec<Search> = []
     observed: Option<streak.core.Observed> = .None
+    study: Option<streak.core.StudyStats> = .None
     days: Vec<i64> = []
 }
 
@@ -106,10 +107,17 @@ fn access_status(error: str) -> Status {
     }
 }
 
+priv fn forget_profile_sharing(mut s: Model) {
+    s.prefs.sharedProfile = ""
+    stop_study_sharing(mut s)
+    s.friends.reported = -1
+}
+
 fn fail_read(mut s: Model, error: str) {
     let event_only = s.read.cause is .Anki || s.read.cause is .Reconnect
     let changed = error == "profile" || (!s.read.profile.is_empty() && s.read.profile != s.prefs.profile)
     s.read = Read {}
+    s.friends.study = .None
     if changed {
         clear_pending_notification(mut s)
         s.activity = .None
@@ -117,7 +125,7 @@ fn fail_read(mut s: Model, error: str) {
         s.score = .None
         s.decks.clear()
         s.prefs.snapshot = ""
-        s.prefs.sharedProfile = ""
+        forget_profile_sharing(mut s)
         s.prefs.revision = ""
         save(mut s)
     } else {
@@ -202,8 +210,7 @@ fn read_decks(mut s: Model, body: str) -> Result<(), str> {
         s.read.force = true
         if !s.prefs.profile.is_empty() {
             clear_pending_notification(mut s)
-            s.prefs.sharedProfile = ""
-            s.friends.reported = -1
+            forget_profile_sharing(mut s)
             s.prefs.lastNotificationDay = ""
             s.prefs.lastCelebrationDay = ""
             s.prefs.pendingCelebration = ""
@@ -231,6 +238,8 @@ fn next_history(mut s: Model) {
 }
 
 fn install_snapshot(mut s: Model, snapshot: streak.core.Snapshot, reward: Option<streak.core.RewardDecision>) {
+    // Recheck consent after all asynchronous profile, revision and clock checks.
+    s.friends.study = if s.access == "ready" && study_enabled(s, s.read.profile) { s.read.study } else { .None }
     s.activity = .Some(snapshot.clone())
     s.fallback = .Some(snapshot.streak)
     s.prefs.snapshot = streak.core.encode_snapshot(snapshot)
@@ -307,8 +316,14 @@ fn confirm(mut s: Model) -> Result<(), str> {
     .Ok(())
 }
 
+priv fn finish_counts(mut s: Model) -> Result<(), str> {
+    if !s.read.force && !s.prefs.snapshot.is_empty() { return confirm(mut s) }
+    next_history(mut s)
+    .Ok(())
+}
+
 fn study_reply(mut s: Model, body: str, error: str) -> Result<(), str> {
-    if !error.is_empty() && !(s.read.phase is .Media || s.read.phase is .Revision) {
+    if !error.is_empty() && !(s.read.phase is .Media || s.read.phase is .Revision || s.read.phase is .Study) {
         return .Err(error.clone())
     }
     match s.read.phase {
@@ -335,7 +350,14 @@ fn study_reply(mut s: Model, body: str, error: str) -> Result<(), str> {
                 today: counts[0], new_today: counts[1], introduced: counts[2]
                 due_reviews: counts[3], included_today: counts.get_cloned(4)
             })
-            if s.read.force || s.prefs.snapshot.is_empty() { next_history(mut s) } else { return confirm(mut s) }
+            if !request_study_counts(mut s) { return finish_counts(mut s) }
+        }
+        .Study => {
+            // An optional search may be too large or unsupported. Losing access to
+            // the collection itself still invalidates the entire read.
+            if error == "permission" || error == "missing" || error == "profile" { return .Err(error.clone()) }
+            if error.is_empty() { s.read.study = study_counts(s, body) }
+            return finish_counts(mut s)
         }
         .History => {
             let counts = read_counts(body, s.platform is .Android, s.read.queries, s.read.active)?

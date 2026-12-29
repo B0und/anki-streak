@@ -1,0 +1,59 @@
+namespace streak.app
+
+// Exercise the actual app, font and renderer with an in-memory sample before
+// touching config, the single-instance lock, keyring, Anki or account workers.
+fn render_leaderboard() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    let (width, height) = if has_flag("--narrow") { (320.0f32, 760.0f32) }
+        else if has_flag("--phone") { (390.0f32, 844.0f32) }
+        else if has_flag("--wide") { (1440.0f32, 900.0f32) }
+        else if has_flag("--compact") { (WIDTH, HEIGHT) }
+        else { (1068.0f32, 880.0f32) }
+    let surface = Surface { scene: ui.Scene.open_in<streak.Msg>(1, 512, width, height) }
+    let app = streak.create(.Linux)
+    app.prefs.appearance = if has_flag("--dark") { "dark" } else { "light" }
+    app.prefs.language = if has_flag("--ru") { "ru" } else { "en" }
+    app.prefs.animate = "off"
+    surface.window = ui.Window.open(width, height, "anki-streak-blood", .Light, .Standard {})
+    if !surface.window.is_open() { return 1 }
+    defer surface.window.close()
+    surface.load_art(art_dir())
+    surface.bind(mut app, "")
+    if has_flag("--welcome") {
+        // A signed-out, supported host with an inert outbox. No worker exists.
+        ui.dispatch(mut surface.scene, mut app, .Host(r#"{"event":"start","social":true,"account":false}"#))
+        let _ = streak.take_requests(mut app)
+        app.prefs.appearance = if has_flag("--dark") { "dark" } else { "light" }
+        app.prefs.language = if has_flag("--ru") { "ru" } else { "en" }
+    }
+    ui.dispatch(mut surface.scene, mut app, .Go(.Leaders))
+    if !has_flag("--welcome") { ui.dispatch(mut surface.scene, mut app, .Board(.Demo)) }
+    let modes = ["--roll", "--sprint", "--summit", "--duo", "--league"]
+    for i in 0..modes.len() {
+        if has_flag(modes[i]) { ui.dispatch(mut surface.scene, mut app, .Board(.View(i))) }
+    }
+    if has_flag("--month") { ui.dispatch(mut surface.scene, mut app, .Board(.Period(.Month))) }
+    if has_flag("--all-time") { ui.dispatch(mut surface.scene, mut app, .Board(.Period(.All))) }
+    if has_flag("--mature") { ui.dispatch(mut surface.scene, mut app, .Board(.Metric(.Mature))) }
+    if has_flag("--streak") { ui.dispatch(mut surface.scene, mut app, .Board(.Metric(.Streak))) }
+    if has_flag("--practice") {
+        for _ in 0..4 { ui.dispatch(mut surface.scene, mut app, .Board(.Practice)) }
+    }
+    if has_flag("--waiting-first") { ui.dispatch(mut surface.scene, mut app, .Board(.WaitingFirst)) }
+    if has_flag("--leader") { ui.dispatch(mut surface.scene, mut app, .Board(.ChaseLeader)) }
+    if has_flag("--partner") { ui.dispatch(mut surface.scene, mut app, .Board(.Partner("sample-1"))) }
+    if has_flag("--nearby") { ui.dispatch(mut surface.scene, mut app, .Board(.Nearby)) }
+    if has_flag("--details") { ui.dispatch(mut surface.scene, mut app, .Board(.Details)) }
+    if has_flag("--nudge") { ui.dispatch(mut surface.scene, mut app, .Board(.Nudge("sample-3"))) }
+    if !streak.take_requests(mut app).is_empty() { return 1 }
+    surface.frame(app)
+    if has_flag("--audit") {
+        let issues = ui.lint_layout_frame(surface.scene, surface.window.core.fb,
+            ui.LayoutLintConfig { check_text_below_6pt: true, min_hit_pt: 40.0 })
+        ui.lint_contrast(surface.scene, ui.ContrastConfig {}, mut issues)
+        for issue in issues {
+            let r = issue.rect
+            std.sys.Stdio.eprintln("Layout ${issue.rule.slug()} ${issue.node}/${issue.other} @${r.x},${r.y} ${r.w}×${r.h} ${issue.detail} (${issue.measured}/${issue.limit})")
+        }
+    }
+    0
+}

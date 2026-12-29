@@ -282,7 +282,9 @@ test "leaderboard refreshes once after an overlapping successful report in eithe
         let reload = s.friends.id
         let _ = take_requests(mut s)
         host_response(mut s, reload, SCORED)
-        assert s.friends.rankings.len() == 1 && s.friends.rankings[0].me
+        let .Some(board) = s.friends.board else { return std.r#test.fail_msg("missing board") }
+        let results = standings(s, board)
+        assert results.rows.len() == 1 && results.rows[0].me && results.rows[0].score == .Some(1)
         assert s.requests.is_empty() && s.friends.op is .Idle
     }
 }

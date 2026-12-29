@@ -26,6 +26,12 @@ static uint32_t now_ms(void) {
     return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
 }
 
+static int move_to(struct wl_display *d, struct zwlr_virtual_pointer_v1 *mouse, int x, int y) {
+    zwlr_virtual_pointer_v1_motion_absolute(mouse, now_ms(), x, y, 1440, 900);
+    zwlr_virtual_pointer_v1_frame(mouse);
+    return wl_display_roundtrip(d);
+}
+
 int main(void) {
     const char *dir = getenv("XDG_RUNTIME_DIR");
     const char *display = getenv("WAYLAND_DISPLAY");
@@ -43,11 +49,18 @@ int main(void) {
 
     int x, y, step, gap;
     while (scanf("%d %d %d %d", &x, &y, &step, &gap) == 4) {
-        if (x < 40 || y < 40 || x > 1400 || y > 860 || (step != 10 && step != -10) || gap < 0 || gap > 100) return 1;
+        if (x < 40 || y < 40 || x > 1400 || y > 860 || gap < 0 || gap > 100) return 1;
+        // A zero step only positions the mouse. The client must confirm its
+        // local coordinates before the harness sends the first real grab.
+        if (!step) {
+            if (move_to(d, mouse, x, y) < 0) return 1;
+            puts("positioned");
+            fflush(stdout);
+            continue;
+        }
+        if (step != 10 && step != -10) return 1;
         for (int i = 0; i <= 4; ++i) {
-            zwlr_virtual_pointer_v1_motion_absolute(mouse, now_ms(), x + i * step, y + i * step, 1440, 900);
-            zwlr_virtual_pointer_v1_frame(mouse);
-            if (wl_display_roundtrip(d) < 0) return 1;
+            if (move_to(d, mouse, x + i * step, y + i * step) < 0) return 1;
             if (!i) {
                 usleep(40000);
                 zwlr_virtual_pointer_v1_button(mouse, now_ms(), BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);

@@ -1,11 +1,25 @@
 #!/usr/bin/env bash
-# Run after build.sh. Pass --stall to suspend the test client for 80 ms
-# mid-grab. Needs a render node, bubblewrap, KWin, Hyprland (Lua config),
+# Run after build.sh. Combine --small (240×152), --stall (80 ms mid-grab)
+# and --late-bind (connect the pointer after the first absolute move).
+# Needs a render node, bubblewrap, KWin, Hyprland (Lua config),
 # jq, dbus-run-session, wayland-scanner, a C compiler and wlr-protocols.
 set -euo pipefail
 umask 077
-if [[ ${1-} != --private ]]; then
-    [[ $# == 0 || ( $# == 1 && $1 == --stall ) ]] || { echo "Usage: $0 [--stall]" >&2; exit 2; }
+private=false
+stall=false
+late=false
+width=460
+height=260
+if [[ ${1-} == --private ]]; then private=true; shift; fi
+for option in "$@"; do
+    case "$option" in
+        --small) width=240; height=152 ;;
+        --stall) stall=true ;;
+        --late-bind) late=true ;;
+        *) echo "Usage: $0 [--small] [--stall] [--late-bind]" >&2; exit 2 ;;
+    esac
+done
+if ! $private; then
     root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
     desktop="$root/target/blood/linux/desktop"
     [[ -x $desktop/bin/anki-streak-blood ]] || { echo 'Build the Linux desktop first.' >&2; exit 1; }
@@ -27,7 +41,6 @@ if [[ ${1-} != --private ]]; then
         --setenv PATH /usr/bin:/bin --setenv LANG C.UTF-8 \
         -- bash /test.sh --private "$@"
 fi
-shift
 [[ $HOME == /output/home && $XDG_RUNTIME_DIR == /run/streak-test && $PWD == /output ]]
 [[ ! -e /dev/input && -z ${WAYLAND_DISPLAY-}${DISPLAY-}${WAYLAND_SOCKET-} ]]
 if [[ -z ${DBUS_SESSION_BUS_ADDRESS-} ]]; then
@@ -59,7 +72,7 @@ for i in {1..100}; do ready && break; sleep .05; done
 ready || { tail hypr.log; exit 1; }
 
 config="$HOME/.config/AnkiStreak/desktop-blood.json"
-echo '{"pinned":true,"left":440,"top":342,"compactWidth":460,"compactHeight":260,"automatic":false}' >"$config"
+printf '{"pinned":true,"left":440,"top":342,"compactWidth":%d,"compactHeight":%d,"automatic":false}\n' "$width" "$height" >"$config"
 bin=/desktop/bin/anki-streak-blood
 PATH=/output WAYLAND_DEBUG=client ANKI_STREAK_DESKTOP_FIXTURE=1 ANKI_STREAK_ANKICONNECT=http://127.0.0.1:1/ \
     "$bin" --background >widget.log 2>&1 &
@@ -68,9 +81,43 @@ current() {
     jq -r '[.left, .top, (if .tall then .tallWidth, .tallHeight else .compactWidth, .compactHeight end)] | join(" ")' "$config"
 }
 layer() { hyprctl -j layers |jq -r '..|objects|select(.namespace=="anki-streak-blood-widget")|[.x,.y,.w,.h]|join(" ")'; }
-for i in {1..140}; do [[ $(layer) == '440 342 460 260' ]] && break; sleep .05; done
-[[ $(layer) == '440 342 460 260' ]] || { tail widget.log; exit 1; }
+initial="440 342 $width $height"
+for i in {1..140}; do [[ $(layer) == "$initial" ]] && break; sleep .05; done
+[[ $(layer) == "$initial" ]] || { tail widget.log; exit 1; }
+
+wait_for() {
+    local file=$1 pattern=$2
+    for i in {1..150}; do
+        grep -Eq "$pattern" "$file" && return 0
+        kill -0 "$app"
+        sleep .02
+    done
+    echo "Missing $pattern in $file" >&2
+    grep -E 'wl_pointer#[0-9]+\.(enter|motion|button)' widget.log | tail -6 >&2
+    return 1
+}
+position() {
+    local state
+    echo "$((left+$1)) $((top+$1)) 0 0" >&"${COPROC[1]}"
+    read -rt 3 -u "${COPROC[0]}" state
+    [[ $state == positioned ]]
+}
+
+# A newly bound virtual pointer can enter at (-1,-1). Establish focus,
+# then require the client's motion at (8,8) before the first button. Never
+# insert a positioning move between a release and a same-point re-grab.
+read -r left top _ <<<"$initial"
+if $late; then
+    kill -STOP "$app"
+    wait_for "/proc/$app/status" '^State:[[:space:]]+T'
+fi
 coproc { ./pointer; }
+position 16
+if $late; then kill -CONT "$app"; fi
+wait_for widget.log 'wl_pointer#[0-9]+\.enter\('
+position 8
+wait_for widget.log 'wl_pointer#[0-9]+\.motion\([0-9]+, 8(\.0+)?, 8(\.0+)?\)'
+
 failed=0
 total=0
 for gap in 0 0 0 0 0 0 1 1 2 2 3 4 5 6 10 11 12 13 14 15 16 17 20 24 30 35 44; do
@@ -78,14 +125,14 @@ for gap in 0 0 0 0 0 0 1 1 2 2 3 4 5 6 10 11 12 13 14 15 16 17 20 24 30 35 44; d
         read -r left top width height <<<"$(current)"
         dx=$((4 * step))
         expected="$((left+dx)) $((top+dx)) $((width-dx)) $((height-dx))"
-        if [[ ${1-} == --stall ]]; then
+        if $stall; then
             (sleep .16; kill -STOP "$app"; sleep .08; kill -CONT "$app") &
             paused=$!
         fi
         echo "$((left+8)) $((top+8)) $step $gap" >&"${COPROC[1]}"
         read -rt 3 -u "${COPROC[0]}" state
         [[ $state == up ]]
-        if [[ ${1-} == --stall ]]; then wait "$paused"; fi
+        if $stall; then wait "$paused"; fi
         for i in {1..50}; do
             saved=$(current)
             live=$(layer)

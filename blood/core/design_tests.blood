@@ -188,7 +188,7 @@ test "asset, layer, document and per-size visibility budgets are independent" {
 }
 
 test "generated sparse documents round-trip and oversized frames fail closed" (seed: u64, mut tape: std.Tape) {
-    let kind = ["text", "bar", "image", "rect", "week", "ellipse", "quests"][seed % 7]
+    let kind = ["text", "bar", "image", "rect", "week", "ellipse", "quests", "circle"][seed % 8]
     let min_w = if kind == "week" { 7u64 } else if kind == "quests" { 4u64 } else { 1u64 }
     let min_h = if kind == "week" { 6u64 } else { 1u64 }
     let x = tape.pick(10_001 - min_w)

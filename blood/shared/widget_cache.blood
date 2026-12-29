@@ -87,7 +87,8 @@ pub fn WidgetCache.prepare(mut cache: WidgetCache, s: Model, placed: Option<Widg
         let missing = true
         let empty = false
         if frame is .Some(output) { fits = output.fits(); missing = output.missing; empty = !output.visible() }
-        let visual = WidgetVisual { image: ui.ImageId.none(), description: desired[i].description.clone(), missing, empty, review }
+        let visual = WidgetVisual { image: ui.ImageId.none(), description: desired[i].description.clone(),
+            controls: desired[i].controls, missing, empty, review }
         let slot = MountedFrame { scene: desired[i].clone(), visual, fits }
         if i < cache.slots.len() { cache.slots[i] = move slot }
         else { cache.slots.push(move slot) }

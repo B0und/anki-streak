@@ -130,7 +130,7 @@ priv fn valid_layer(item: WidgetLayer) -> bool {
         || item.minHeight > item.maxHeight || !design_size(item.maxWidth, item.maxHeight) { return false }
 
     // Reject data for another kind, e.g. a hidden text payload on an image.
-    if item.background && !listed(item.kind, ["rect", "ellipse", "image"]) { return false }
+    if item.background && !listed(item.kind, ["rect", "ellipse", "circle", "image"]) { return false }
     if item.radius > 0 && !listed(item.kind, ["rect", "image", "bar", "quests"]) { return false }
     if item.kind != "image" && (!item.image.is_empty() || item.fit != "contain" || item.valign != "bottom") { return false }
     if item.kind != "text" && (!item.text.is_empty() || item.size != 16 || item.font != "roboto"
@@ -151,7 +151,7 @@ priv fn valid_layer(item: WidgetLayer) -> bool {
         "bar" => item.binding == "reviewGoal" || item.binding == "newGoal"
         "week" => item.w >= 7 && item.h >= 6
         "quests" => item.w >= 4
-        "rect" | "ellipse" => true
+        "rect" | "ellipse" | "circle" => true
         _ => false
     }
 }

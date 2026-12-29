@@ -80,10 +80,11 @@ async function desktop(home: string, origin: string, signal: AbortSignal,
 
 async function propose(harness: Harness, act: Act, evidence: Map<string, Buffer>) {
   for (const decision of ['denied', 'applied'] as const) {
-    const proposal = await harness.design.begin(({ current, recolored, freeform }) => {
+    const proposal = await harness.design.begin(({ current, recolored, freeform, port }) => {
       evidence.set('widget-current', current);
       evidence.set('widget-color', recolored);
       evidence.set('widget-night-sky', freeform);
+      for (const [name, image] of Object.entries(port)) evidence.set('fixture-' + name, image);
     });
     equal(proposal.status, 'pending');
     await act(decision === 'denied' ? 'deny-design' : 'apply-design');

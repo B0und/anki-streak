@@ -350,19 +350,19 @@ fn update_detail(s: Model) -> str {
     }
 }
 
-fn update_progress_view(mut v: ui.View<Msg>, s: Model, p: Colors) {
-    let width = v.width()
+fn update_progress_view(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     let total = std.num.max<i64>(1, s.updates.size)
     let received = std.num.clamp<i64>(s.updates.received, 0, total)
     let percent = received * 100 / total
     let verifying = received >= total
+    let bar_width = std.num.max<f32>(1.0, width)
     v.col("download", ui.Box { gap: 6.0 }) { mut v =>
         v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             label(mut v, "label", if verifying { tr(s, "Verifying update…", "Проверяем обновление…") }
                 else { tr(s, "Downloading update…", "Скачиваем обновление…") }, p.text, 13.0, true)
             label(mut v, "percent", "$percent%", p.accent, 13.0, true, .Right, .Hug)
         }
-        bar(mut v, "bar", received, total, p.accent, width, 6.0)
+        bar(mut v, "bar", received, total, p.accent, bar_width, 6.0)
         v.row("meta", ui.Box { gap: 8.0 }) { mut v =>
             label(mut v, "size", tr(s, "${mb_text(s, received)} / ${mb_text(s, total)} MB",
                 "${mb_text(s, received)} / ${mb_text(s, total)} МБ"), p.muted, 12.0)
@@ -378,7 +378,7 @@ fn update_progress_view(mut v: ui.View<Msg>, s: Model, p: Colors) {
     }
 }
 
-fn updates_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
+fn updates_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     let box = panel(mut v, p, 17.0)
     v.col("version", box) { mut v =>
         heading(mut v, "app", "Anki Streak", p)
@@ -397,7 +397,7 @@ fn updates_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
                 else { tr(s, "Check for updates", "Проверить обновления") }
             button(mut v, p, "check", title, .Update(.Check), true)
         } else if phase is .Downloading {
-            update_progress_view(mut v, s, p)
+            update_progress_view(mut v, s, p, width - 34.0)
         } else if phase is .Error && s.updates.error == "check" {
             label(mut v, "detail", update_detail(s), p.muted, 14.0)
             button(mut v, p, "retry", tr(s, "Try again", "Повторить"), .Update(.Check), true)
@@ -429,51 +429,54 @@ fn updates_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
     }
 }
 
-fn update_prompt(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
-    if !update_prompt_open(s) { return }
-    let dark = s.prefs.appearance == "dark" || (s.prefs.appearance == "system" && s.dark)
-    let alpha: f32 = if dark { 0.58 } else { 0.42 }
-    let scrim = v.style(ui.Style {
-        overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 1.0).with_alpha(alpha))
-    })
-    v.stack("update-prompt", ui.Box { style: scrim, w: .Fill, h: .Fill }) { mut v =>
-        let backdrop = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
-        v.rect("backdrop", ui.Box { style: backdrop, w: .Fill, h: .Fill })
-        v.on_click(.Update(.Later))
-        v.decorative()
-        v.col("center", ui.Box.fill()) { mut v =>
-            v.spacer("top", .Fixed(0.0), .Fill)
-            v.row("middle", ui.Box { h: .Hug }) { mut v =>
-                v.spacer("left", .Fill, .Fixed(0.0))
-                let panel_style = v.style(ui.Style {
-                    overlay: true, blocks_input: true, bg: .Some(rgb(p.surface))
-                    border: .Some(rgb(p.line)), border_w: 1.0, radius: 24.0, pad: ui.Insets.all(24.0)
-                })
-                v.col("dialog", ui.Box { style: panel_style, w: .Fixed(width), h: .Hug, gap: 16.0 }) { mut v =>
-                    v.describe_dialog()
-                    v.key(.Escape, ui.Mods {}, .Update(.Later))
-                    let title = tr(s, "Anki Streak ${s.updates.version} available", "Доступна Anki Streak ${s.updates.version}")
-                    heading(mut v, "title", title, p, 22.0)
-                    if s.updates.phase is .Downloading {
-                        update_progress_view(mut v, s, p)
-                    } else {
-                        label(mut v, "detail", update_detail(s), p.muted, 15.0)
-                        v.describe_live_polite()
-                    }
-                    if s.updates.phase is .Downloading {
-                        button(mut v, p, "close", tr(s, "Close", "Закрыть"), .Update(.Later))
-                    } else {
-                        let action = if s.updates.phase is .Ready || s.updates.phase is .Permission {
-                            tr(s, "Install update", "Установить обновление")
-                        } else if s.updates.phase is .Error { tr(s, "Retry", "Повторить") }
-                        else { tr(s, "Download and install", "Скачать и установить") }
-                        button(mut v, p, "action", action, .Update(.Install), true)
-                        button(mut v, p, "later", tr(s, "Later", "Позже"), .Update(.Later))
-                    }
+fn update_bar_title(s: Model) -> str {
+    let phase = s.updates.phase
+    if phase is .Error { return tr(s, "Update failed", "Ошибка обновления") }
+    if phase is .Ready || phase is .Permission { return tr(s, "Update ready", "Обновление готово") }
+    tr(s, "Update available", "Доступно обновление")
+}
+
+fn update_bar_detail(s: Model) -> str {
+    let phase = s.updates.phase
+    if phase is .Permission || phase is .Error { return update_detail(s) }
+    tr(s, "Version ${s.updates.version} · ${mb_text(s, s.updates.size)} MB",
+        "Версия ${s.updates.version} · ${mb_text(s, s.updates.size)} МБ")
+}
+
+fn update_bar_action(s: Model) -> str {
+    let phase = s.updates.phase
+    if phase is .Ready || phase is .Permission { return tr(s, "Install update", "Установить обновление") }
+    if phase is .Error { return tr(s, "Try again", "Повторить") }
+    tr(s, "Update", "Обновить")
+}
+
+fn update_bar(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    if !update_prompt_open(s) || s.page is .Settings || s.page is .Updates { return }
+    let line = surface(mut v, p.line)
+    let bg = surface(mut v, p.surface)
+    v.col("update-panel", ui.Box { w: .Fill }) { mut v =>
+        v.rect("rule", ui.Box { style: line, h: .Fixed(1.0) })
+        v.col("update-bar", ui.Box { style: bg, pad: ui.Insets { left: 16.0, right: 16.0, top: 10.0, bottom: 10.0 }, gap: 8.0 }) { mut v =>
+            v.row("top", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.col("summary", ui.Box { gap: 2.0 }) { mut v =>
+                    label(mut v, "title", update_bar_title(s), p.text, 15.0, true)
+                    label(mut v, "detail", update_bar_detail(s), p.muted, 13.0)
                 }
-                v.spacer("right", .Fill, .Fixed(0.0))
+                v.on_click(.Go(.Updates))
+                v.describe_click_label(page_title(s, .Updates))
+                let later_style = v.style(ui.Style {
+                    font: typeface(15.0, true, .Center), color: .Some(rgb(p.accent)),
+                    pad: ui.Insets.xy(10.0, 7.0), bg: .Some(ui.Color.clear()), radius: 12.0,
+                    hover_bg: .Some(rgb(p.subtle)), pressed_bg: .Some(rgb(p.hero))
+                })
+                v.button_box("later", tr(s, "Later", "Позже"), .Hug, .Fixed(44.0), later_style, .Update(.Later))
             }
-            v.spacer("bottom", .Fixed(0.0), .Fill)
+            if s.updates.phase is .Downloading {
+                update_progress_view(mut v, s, p, width - 32.0)
+            } else {
+                button(mut v, p, "action", update_bar_action(s), .Update(.Install), true, .Fill, 15.0, 44.0)
+            }
         }
     }
+    v.describe_live_polite()
 }

@@ -197,7 +197,7 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
                                 .Sync => sync_page(mut v, s, p)
                                 .Decks => deck_page(mut v, s, p)
                                 .Agent => agent_page(mut v, s, p)
-                                .Updates => updates_page(mut v, s, p)
+                                .Updates => updates_page(mut v, s, p, width)
                                 _ => social_page(mut v, s, p)
                             }
                         }
@@ -208,12 +208,11 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
                         }
                     }
                 }
+                update_bar(mut v, s, p, available)
                 if !side && (top_level(s.page) || h > 560.0) {
                     bottom_tabs(mut v, s, p, available)
                 }
             }
         }
-        let modal_width = std.num.max<f32>(240.0, std.num.min<f32>(380.0, available - 48.0))
-        update_prompt(mut v, s, p, modal_width)
     }
 }

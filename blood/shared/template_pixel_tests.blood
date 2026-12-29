@@ -254,3 +254,58 @@ test "changing one exported color only repaints the selected value and survives 
         }
     }
 }
+
+test "the portable Daybreak sample switches arrangements at 181 points and fits localized live text on every surface" {
+    provide { std.sys.SystemFs } {
+        let wire = std.sys.Fs.read_text("docs/widget-design-example.json")?
+        let .Some(d) = streak.core.parse_design(std.json.Value.parse(wire)?) else { assert false; return }
+        let id = design_id(d)
+        let resources = WidgetResources {}
+        for lang in ["en", "ru"] {
+            for (w, h) in [(140u64, 70u64), (220, 100), (360, 140), (220, 240), (320, 180), (320, 181)] {
+                let b = WidgetBounds { id: 8, width: w, height: h, density: 2625 }
+                let s = template_model(lang, 12345)
+                s.prefs.library.saved = [SavedDesign { id: id.clone(), design: d.clone() }]
+                s.prefs.library.fallback = id.clone()
+                s.widgets = [b]
+                s.platform = .Android
+                s.page = .Widget
+                let shown = visible_scenes(s, .None)
+                assert shown.len() == 1
+                let .Some(preview) = render_widget(mut resources, shown[0], template_asset) else { assert false; return }
+                let .Some(pin) = render_widget(mut resources, publication_scene(s, b), template_asset) else { assert false; return }
+                s.platform = .Linux
+                s.widgets.clear()
+                let placed = visible_scenes(s, .Some(b))
+                let .Some(desk) = render_widget(mut resources, placed[0], template_asset) else { assert false; return }
+                assert preview.pixels == pin.pixels && desk.pixels == pin.pixels
+                assert pin.lines.len() == 3 && pin.lines[0].text == "12345"
+                assert pin.lines[0].id == if h > 180 { "bigCount" } else { "count" }
+                assert pin.lines[1].text == cards_today(s, 12345)
+                assert_template_ink(pin, "Daybreak $w × $h $lang")
+            }
+        }
+    }
+}
+
+test "filtering uploaded artwork leaves no hidden blue fringe next to an opaque red pixel" {
+    let resources = WidgetResources {}
+    let b = WidgetBounds { width: 80, height: 50, density: 1000 }
+    let scene = WidgetScene { bounds: b, width: 80, height: 50, radius: 0 }
+    scene.layers.push(PaintLayer { item: streak.core.WidgetLayer {
+        id: "ink", kind: "image", image: "art", fit: "stretch"
+    }, ink: 0, alpha: 255 })
+    let .Some(frame) = render_widget(mut resources, scene, |_key: str| -> Vec<u8> {
+        [2,0,0,0, 1,0,0,0, 255,0,0,255, 0,0,255,0]
+    }) else { assert false; return }
+    assert frame.pixels[3] == 255 && frame.pixels[(frame.width - 1) * 4 + 3] == 0
+    let partial = 0u64
+    for i in 0..(frame.width * frame.height) {
+        let alpha = frame.pixels[i * 4 + 3]
+        if alpha > 0 {
+            assert pixel_rgb(frame, i % frame.width, i / frame.width) == 0xff0000
+            if alpha < 255 { partial += 1 }
+        }
+    }
+    assert partial == 40 * frame.height
+}

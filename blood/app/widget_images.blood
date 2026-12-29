@@ -45,6 +45,14 @@ fn Surface.bind_widget(mut surface: Surface, mut model: streak.Model, config: st
     for change in changes {
         let image = ui.ImageId.none()
         if change.frame is .Some(frame) {
+            // Explicit headless fixture only. Inspect exactly what the GPU
+            // receives, before its alpha conversion and backdrop blending.
+            if !surface.source_capture.is_empty() && change.slot == 0 && frame.fits() {
+                if (try frame.png()) is .Ok(bytes)
+                    && (try std.sys.Fs.write_atomic(surface.source_capture, bytes.view_of())).is_ok() {
+                    surface.source_capture = ""
+                }
+            }
             image = surface.window.replace_image(change.previous, frame.pixels.view_of(), frame.width, frame.height)
         }
         if image.is_none() && !change.previous.is_none() { surface.window.release_image(change.previous) }

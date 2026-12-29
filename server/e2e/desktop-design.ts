@@ -119,13 +119,10 @@ async function assertLibrary(home: string, snapshot: Snapshot) {
   }
 }
 
-// Inspect only the isolated backend's files. The relay must never persist
-// the document or art.
-async function assertPrivate(directory: string, sample: Snapshot) {
-  const image = await readFile('assets/portraits/roxy_happy.webp');
-  const font = await readFile(designFontPath());
-  const signatures = [sample.image, image, font].map((data) => data.subarray(0, 128));
-  const values = [sample.design.name, sample.source, ...sample.fonts, ...sample.images];
+// Inspect the isolated backend during transfer as well as after each session.
+// The only allowed files are the account database and its SQLite sidecars.
+async function assertPrivate(directory: string, signatures: Buffer[], sample?: Snapshot) {
+  const values = sample ? [sample.design.name, sample.source, ...sample.fonts, ...sample.images] : [];
   const files = await readdir(directory);
   ok(files.includes('friends.db'));
   for (const file of files) {
@@ -134,6 +131,25 @@ async function assertPrivate(directory: string, sample: Snapshot) {
     ok(values.every((value) => !data.includes(value)), 'Design data in relay storage');
     ok(signatures.every((value) => !data.includes(value)), 'Media in relay storage');
   }
+}
+
+// Run at the HTTP boundary with the real relay and backpressure. Read only a
+// prefix before forwarding it. Both the PUT body and the GET stay in memory.
+function checkTransfers(directory: string, response: Response, observed: Set<string>) {
+  let prefix = Buffer.alloc(0);
+  const check = new TransformStream<Uint8Array, Uint8Array>({
+    async transform(chunk, controller) {
+      if (prefix.length < 128) {
+        prefix = Buffer.concat([prefix, chunk.subarray(0, 128 - prefix.length)]);
+        if (prefix.length === 128) {
+          await assertPrivate(directory, [prefix]);
+          observed.add(prefix.toString('hex'));
+        }
+      }
+      controller.enqueue(chunk);
+    },
+  });
+  return new Response(response.body!.pipeThrough(check), { headers: response.headers });
 }
 
 async function exportPlacement(home: string, snapshot: Snapshot, directory: string) {
@@ -160,8 +176,12 @@ async function exportPlacement(home: string, snapshot: Snapshot, directory: stri
 async function journey(directory?: string, placement?: string) {
   await access(binary);
   await access(resolve('target/blood/streak-server'));
+  const photo = await readFile('assets/portraits/roxy_happy.webp');
+  const font = await readFile(designFontPath());
+  const example = await Bun.file('docs/widget-design-example.json').json();
   const home = await mkdtemp(join(tmpdir(), 'anki-streak-designer-'));
   const restore = installGoogleFixtureFetch();
+  const observed = new Set<string>();
   const controller = new AbortController();
   const stop = () => controller.abort();
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]);
@@ -180,7 +200,11 @@ async function journey(directory?: string, placement?: string) {
           if (!signed) return new Response(null, { status: 401 });
           return backend.handler(signed);
         }
-        return backend.handler(request);
+        const reply = await backend.handler(request);
+        if (path.startsWith('/v1/transfer/') && request.method === 'GET' && reply.ok && reply.body) {
+          return checkTransfers(backend.directory, reply, observed);
+        }
+        return reply;
       },
     });
     const origin = server.url.origin;
@@ -194,13 +218,16 @@ async function journey(directory?: string, placement?: string) {
     evidence.set('review-size', await readFile(review));
     await rm(review);
     await assertLibrary(home, first);
-    await assertPrivate(backend.directory, first);
+    const signatures = [photo, font, first.image].map((bytes) => bytes.subarray(0, 128));
+    for (const prefix of signatures) ok(observed.has(prefix.toString('hex')), 'Missing in-flight privacy check');
+    await assertPrivate(backend.directory, signatures, first);
     if (placement) await exportPlacement(home, first, placement);
     const last = await desktop(home, origin, signal, async (harness, act) => {
       const current = await harness.design.snapshot();
       equal(current.source, first.source);
       ok(first.image.equals(current.image), 'A restart changed the saved design preview');
       await harness.design.rejectTruncatedAssets();
+      await harness.design.sampleDocument(example, (name, image) => evidence.set(name, image));
       await harness.design.exerciseDimensions();
       await harness.design.exerciseDefault(() => act('apply-design'));
       return harness.design.snapshot();
@@ -209,7 +236,8 @@ async function journey(directory?: string, placement?: string) {
     evidence.set('widget-default', last.image);
     evidence.set('review-default', await readFile(review));
     await assertLibrary(home, last);
-    await assertPrivate(backend.directory, last);
+    await assertPrivate(backend.directory, [...signatures, last.image.subarray(0, 128)], last);
+    console.log('Verified image, font and preview streams during relay and after session cleanup');
     console.log('Verified restart, asset rejection, dimensions, size overrides, defaults, private storage and revocation');
     if (directory) {
       await mkdir(directory, { mode: 0o700, recursive: true });

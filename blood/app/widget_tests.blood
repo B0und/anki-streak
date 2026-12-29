@@ -54,6 +54,44 @@ test "a click tolerates jitter and a drag returning home stays a drag" {
     assert away.active && away.motion(start, start, 0, 3, 120, 80).active
 }
 
+test "a second press at the same screen point grabs the moved corner" {
+    let start = Placement { x: 440, y: 342, w: 460, h: 260 }
+    let bounds = Placement { w: 1440, h: 900 }
+    let forward = press(8, 8, start).motion(start, start, 1, 2, 48, 48)
+    let moved = forward.location(bounds, false)
+    let back = press(48, 48, moved, .Some(forward.pointer()))
+    assert back.side_x == -1 && back.side_y == -1
+    assert back.motion(moved, moved, 3, 4, -32, -32).location(bounds, false) == start
+}
+
+test "a stationary Hyprland input plane is independent of queued visual commits" {
+    let area = Placement { w: 1440, h: 900 }
+    let initial = Placement { x: 440, y: 342, w: 460, h: 260 }
+    let d = press(8, 8, initial)
+    let target = Placement { x: 480, y: 382, w: 420, h: 220 }
+    for i in 0..5i64 {
+        let p = Placement { x: initial.x + i * 10, y: initial.y + i * 10, ..initial }
+        // The last real pointer sample is (488,390) regardless of how
+        // many frames a compositor has had time to paint.
+        let moved = d.motion(p, initial, 0, 0, 488 - p.x, 390 - p.y, .Hyprland)
+        assert moved.location(area, false) == target
+        assert moved.pointer() == (488, 390)
+    }
+}
+
+test "a Sway grab uses the press origin across repeated layer commits" {
+    let start = Placement { x: 40, y: 42, w: 380, h: 165 }
+    let bounds = Placement { w: 1440, h: 900 }
+    let drag = press(111, 73, start)
+    let shown = start
+    for step in 1..6i64 {
+        let delta = 10 * step
+        let moved = drag.motion(shown, start, 1, 2, 111 + delta, 73 + delta, .Press)
+        shown = moved.location(bounds, false)
+        assert shown == Placement { x: 40 + delta, y: 42 + delta, ..start }
+    }
+}
+
 test "generated drag previews keep their bounds and opposite corner after saving" {
     verify.property(name: "widget placement", seed: 20261229, trials: 512) { mut t =>
         let bounds = Placement { w: t.int_span(320, 7680), h: t.int_span(240, 4320) }
@@ -81,5 +119,95 @@ test "generated drag previews keep their bounds and opposite corner after saving
         let cmds = ui.Cmds.new<streak.Msg>()
         ui.App.on(mut model, .Place(p.x, p.y, p.w, p.h), mut cmds)
         fit(model.prefs, bounds) == p
+    }
+}
+
+test "a repeated corner grab in one batch uses the submitted origin and saves before a click" {
+    let area = Placement { w: 1440, h: 900 }
+    let p = Placement { x: 440, y: 342, w: 460, h: 260 }
+    for kind in [GrabOrigin.Layer, GrabOrigin.Hyprland, GrabOrigin.Press] {
+        let batch = WidgetInput {}
+        let first = batch.start(8, 8, p, .None).motion(p, p, 1, 2, 48, 48, kind)
+        batch.release(first, area, streak.Prefs {})
+        let again = batch.start(48, 48, p, .Some(first.pointer()))
+        assert again.side_x == -1 && again.side_y == -1
+        let second = again.motion(p, p, 1, 3, 38, 38, kind)
+        assert second.dx == -10 && second.dy == -10
+        batch.release(second, area, streak.Prefs {})
+        let click = batch.start(38, 38, p, .Some(second.pointer()))
+        batch.release(click, area, streak.Prefs {})
+        assert batch.action is .Open
+        assert batch.place is .Some(p2) && p2 == Placement { x: 470, y: 372, w: 430, h: 230 }
+    }
+}
+
+test "a press before the first Hyprland coordinate cannot resize a widget" {
+    let area = Placement { w: 1440, h: 900 }
+    let p = Placement { x: 440, y: 342, w: 460, h: 260 }
+    for (x, y) in [(-1i64, -1i64), (-441, -343)] {
+        let d = press(x, y, p)
+        assert d.unlocated && !d.active && d.side_x == 0 && d.side_y == 0
+        let first = d.motion(p, p, 1, 2, 231, 130, .Hyprland)
+        assert !first.unlocated && first.active && first.location(area, false) == p
+        let moved = first.motion(p, p, 1, 3, 271, 170, .Hyprland)
+        assert moved.location(area, false) == Placement { x: 480, y: 382, ..p }
+    }
+}
+
+test "a new grab across polls uses the old coordinate space until KWin acknowledges the drop" {
+    let area = Placement { w: 1024, h: 720 }
+    let p = Placement { x: 360, y: 100, w: 460, h: 260 }
+    let first = press(8, 8, p).motion(p, p, 1, 2, 48, 48)
+    let moved = first.location(area, false)
+    let again = press(48, 48, moved, .Some(first.pointer()))
+    let expected = Placement { x: 390, y: 130, w: 430, h: 230 }
+    assert again.motion(moved, p, 0, 7, 38, 38).location(area, false) == expected
+    assert again.motion(moved, p, 8, 7, 38, 38).location(area, false) == expected
+    assert again.motion(moved, p, 8, 9, -2, -2).location(area, false) == expected
+}
+
+test "one pixel of motion between grabs preserves the new corner and center" {
+    let area = Placement { w: 1024, h: 720 }
+    let old = Placement { x: 360, y: 100, w: 460, h: 260 }
+    for (x, y) in [(8i64, 8i64), (230, 130)] {
+        let first = press(x, y, old).motion(old, old, 1, 2, x + 40, y + 40)
+        let p = first.location(area, false)
+        // The extra motion is relative to the old layer until the server
+        // acknowledges the new origin. DOWN can be dispatched later.
+        for (applied, event, offset) in [(0u64, 3u64, 41i64), (4, 3, 41), (4, 5, 1)] {
+            let at = motion_origin(p, old, applied, event, .Layer)
+            let point = (at.x + x + offset, at.y + y + offset)
+            let again = press(x + offset, y + offset, p, .Some(point))
+            let back = again.motion(p, old, 4, 6, x - 9, y - 9)
+            let result = back.location(area, false)
+            assert result.x == 390 && result.y == 130
+            assert result.w == p.w + (if x == 8 { 10 } else { 0 })
+            assert result.h == p.h + (if x == 8 { 10 } else { 0 })
+            let last = back.pointer()
+            let (over, corner) = pointer_feedback(result, .Some(last), .None)
+            assert over && corner == (x == 8)
+            let (_, resizing) = pointer_feedback(p, .Some(last), .Some(back))
+            assert resizing == (x == 8)
+        }
+    }
+}
+
+test "resize feedback follows the new bounds on every outward corner drag" {
+    let area = Placement { w: 1024, h: 720 }
+    let old = Placement { x: 360, y: 100, w: 460, h: 260 }
+    for x in [8i64, 452] {
+        for y in [8i64, 252] {
+            let dx = if x == 8 { -40i64 } else { 40 }
+            let dy = if y == 8 { -40i64 } else { 40 }
+            let drag = press(x, y, old).motion(old, old, 1, 2, x + dx, y + dy)
+            let p = drag.location(area, false)
+            let cursor = drag.pointer()
+            let (over, active) = pointer_feedback(old, .Some(cursor), .Some(drag))
+            assert !over && active
+            let (inside, corner) = pointer_feedback(p, .Some(cursor), .None)
+            assert inside && corner
+            let (away, resize) = pointer_feedback(p, .None, .None)
+            assert !away && !resize
+        }
     }
 }

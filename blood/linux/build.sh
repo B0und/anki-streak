@@ -28,7 +28,17 @@ blood run streak.assets.main --frozen
 name=anki-streak-blood
 lib="$prefix/lib/$name"
 mkdir -p "$lib" "$prefix/bin"
-BLOOD_CC="$root/blood/linux/wgpu-cc.sh" "${sdk[@]}" blood build streak.app.main --frozen -o "$lib/$name"
+# Generate the two small client bindings used by the stationary Hyprland layer.
+proto=$(pkg-config --variable=pkgdatadir wayland-protocols)
+wire=$(mktemp -d)
+trap 'rm -rf -- "$wire"' EXIT
+generate_protocol() {
+    wayland-scanner client-header "$proto/$1.xml" "$wire/$2.h"
+    wayland-scanner private-code "$proto/$1.xml" "$wire/$2.inc"
+}
+generate_protocol stable/viewporter/viewporter viewporter
+generate_protocol staging/single-pixel-buffer/single-pixel-buffer-v1 single-pixel
+STREAK_PROTOCOLS="$wire" BLOOD_CC="$root/blood/linux/wgpu-cc.sh" "${sdk[@]}" blood build streak.app.main --frozen -o "$lib/$name"
 install -m644 "$wgpu/lib/libwgpu_native.so" "$lib/"
 cp -R target/blood/art "$lib/"
 install -Dm644 assets/app-icon.png "$prefix/share/icons/hicolor/1024x1024/apps/$name.png"

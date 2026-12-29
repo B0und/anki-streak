@@ -64,15 +64,19 @@ test "a second press at the same screen point grabs the moved corner" {
     assert back.motion(moved, moved, 3, 4, -32, -32).location(bounds, false) == start
 }
 
-test "a queued Hyprland resize waits for a new sample or a pause" {
-    let p = Placement { x: 440, y: 342, w: 460, h: 260 }
-    let down = press(8, 8, p)
-    let pending = down.motion(p, p, 1, 25_000_000, 28, 28)
-    assert !pending.preview_ready(.Hyprland, 33_333_333, 34_000_000)
-    assert pending.preview_ready(.Layer, 33_333_333, 34_000_000)
-    assert pending.preview_ready(.Hyprland, 33_333_333, 75_000_000)
-    let fresh = pending.motion(p, p, 1, 38_000_000, 38, 38)
-    assert fresh.preview_ready(.Hyprland, 33_333_333, 38_000_000)
+test "a stationary Hyprland input plane is independent of queued visual commits" {
+    let area = Placement { w: 1440, h: 900 }
+    let initial = Placement { x: 440, y: 342, w: 460, h: 260 }
+    let d = press(8, 8, initial)
+    let target = Placement { x: 480, y: 382, w: 420, h: 220 }
+    for i in 0..5i64 {
+        let p = Placement { x: initial.x + i * 10, y: initial.y + i * 10, ..initial }
+        // The last real pointer sample is (488,390) regardless of how
+        // many frames a compositor has had time to paint.
+        let moved = d.motion(p, initial, 0, 0, 488 - p.x, 390 - p.y, .Hyprland)
+        assert moved.location(area, false) == target
+        assert moved.pointer() == (488, 390)
+    }
 }
 
 test "a Sway grab uses the press origin across repeated layer commits" {
@@ -115,5 +119,24 @@ test "generated drag previews keep their bounds and opposite corner after saving
         let cmds = ui.Cmds.new<streak.Msg>()
         ui.App.on(mut model, .Place(p.x, p.y, p.w, p.h), mut cmds)
         fit(model.prefs, bounds) == p
+    }
+}
+
+test "a repeated corner grab in one batch uses the submitted origin and saves before a click" {
+    let area = Placement { w: 1440, h: 900 }
+    let p = Placement { x: 440, y: 342, w: 460, h: 260 }
+    for kind in [GrabOrigin.Layer, GrabOrigin.Hyprland, GrabOrigin.Press] {
+        let batch = WidgetInput {}
+        let first = batch.start(8, 8, p, .None).motion(p, p, 1, 2, 48, 48, kind)
+        batch.release(first, area, streak.Prefs {})
+        let again = batch.start(48, 48, p, .Some(first.pointer()))
+        assert again.side_x == -1 && again.side_y == -1
+        let second = again.motion(p, p, 1, 3, 38, 38, kind)
+        assert second.dx == -10 && second.dy == -10
+        batch.release(second, area, streak.Prefs {})
+        let click = batch.start(38, 38, p, .Some(second.pointer()))
+        batch.release(click, area, streak.Prefs {})
+        assert batch.action is .Open
+        assert batch.place is .Some(p2) && p2 == Placement { x: 470, y: 372, w: 430, h: 230 }
     }
 }

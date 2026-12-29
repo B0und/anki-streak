@@ -118,7 +118,8 @@ test "rollover retires live numbers without replacing the active read" {
             assert s.activity.is_some() && s.score.is_some() && s.clock.at == MORNING - 1
             let body = std.json.encode(provider_reply(s))
             app_step(mut s, .Host("{\"event\":\"$event\",\"id\":$id,\"body\":$body,\"clock\":{\"at\":$MORNING}}"))
-            assert s.activity.is_none() && s.score.is_none() && s.fallback == .Some(1)
+            assert s.activity is .Some(a) && a.today == 2 && a.streak == 1
+            assert s.score.is_some() && s.fallback.is_none()
             assert s.status is .Reading && !s.read.retry
             if event == "reply" {
                 assert s.read.id > id && s.requests.len() == 1 && !(s.read.phase is .Decks)
@@ -141,7 +142,8 @@ test "idle resume and automatic tick retire expired activity before the first re
             finish_read(mut s)
             let _ = take_requests(mut s)
             app_step(mut s, .Host("{\"event\":\"$event\",\"clock\":{\"at\":$MORNING}}"))
-            assert s.activity.is_none() && s.score.is_none() && s.fallback == .Some(1)
+            assert s.activity is .Some(a) && a.today == 2 && a.streak == 1
+            assert s.score.is_some() && s.fallback.is_none()
             assert s.status is .Reading && s.read.phase is .Decks && s.requests.len() == 1
             finish_read(mut s)
         }
@@ -157,9 +159,10 @@ test "a notification reply at rollover leaves an automatic refresh due on the ne
     let id = s.notification_id
     assert id != 0
     app_step(mut s, .Host("{\"event\":\"reply\",\"id\":$id,\"body\":\"posted\",\"clock\":{\"at\":$MORNING}}"))
-    assert s.activity.is_none() && s.score.is_none() && s.fallback == .Some(1)
+    assert s.activity is .Some(a) && a.today == 2 && a.streak == 1
+    assert s.score.is_some() && s.fallback.is_none()
     app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":$MORNING}}"))
-    assert s.read.phase is .Decks
+    assert s.read.phase is .Decks && s.activity is .Some(_)
 }
 
 test "a pending collection change cannot delay refresh after clock rollback" {
@@ -265,6 +268,7 @@ test "a late Linux notification cannot mark another profile as notified" {
         app_step(mut s, .Refresh)
         let decks = s.read.id
         host_response(mut s, decks, multi_reply([std.json.encode(profile), "{\"Main\":7}"]))
+        assert s.activity.is_some() && s.score.is_some() && !s.prefs.snapshot.is_empty()
         assert s.notification_id == 0 && s.notification_day.is_empty()
         if profile.is_empty() {
             assert s.status is .ProfileChanged
@@ -300,7 +304,7 @@ test "Android redraw checks current provider access even with automatic refresh 
         if access == "ready" {
             assert widget.status is .Ready && widget.activity.is_some() && widget.score.is_some()
         } else {
-            assert widget.status == access_status(access) && widget.activity.is_none() && widget.score.is_none()
+            assert widget.status == access_status(access) && widget.activity.is_some() && widget.score.is_some()
             assert widget.fallback.is_none()
         }
         let linux = restore_widget(.Linux, state)
@@ -317,15 +321,15 @@ test "a ready Android provider cannot clear a saved read failure on redraw" {
         app.prefs.access = access.clone()
         let state = WidgetState { settings: std.json.encode(app.prefs), clock: app.clock.clone(), dark: false, ru: false, access: "ready" }
         let widget = restore_widget(.Android, state)
-        assert widget.status == access_status(access) && widget.activity.is_none() && widget.score.is_none()
-        assert widget.fallback == (if access == "unavailable" { .Some(1) } else { .None })
+        assert widget.status == access_status(access) && widget.activity.is_some() && widget.score.is_some()
+        assert widget.fallback.is_none()
         state.access = "permission"
         let denied = restore_widget(.Android, state)
-        assert denied.status is .Permission && denied.fallback.is_none() && denied.activity.is_none()
+        assert denied.status is .Permission && denied.fallback.is_none() && denied.activity.is_some() && denied.score.is_some()
     }
 }
 
-test "widget expiry drops today's count and identifies the last known streak" {
+test "widget expiry keeps the complete cached snapshot instead of a fallback card" {
     for platform in [Platform.Android, .Linux] {
         let app = create(platform)
         app.clock.at = MORNING
@@ -340,7 +344,8 @@ test "widget expiry drops today's count and identifies the last known streak" {
         for ru in [false, true] {
             state.ru = ru
             let stale = restore_widget(platform, state)
-            assert stale.activity.is_none() && stale.fallback == .Some(1) && stale.status is .Offline
+            assert stale.activity is .Some(a) && a.today == 2 && a.streak == 1
+            assert stale.score.is_some() && stale.fallback.is_none() && stale.status is .Offline
             let scene = ui.Scene.open<Msg>(256, 140.0, 70.0)
             let window = ui.Window.headless(.Dark)
             let _ = scene.step(stale, mut window, ui.OutlineText {})
@@ -351,9 +356,154 @@ test "widget expiry drops today's count and identifies the last known streak" {
                 let start = run.byte_off.to_u64()
                 lines.push(std.text.from_utf8_slice(bytes[start..(start + run.byte_len.to_u64())]) ?? "")
             }
-            assert lines.len() == 2
-            assert lines[0] == if ru { "1 день" } else { "1 day" }
-            assert lines[1] == if ru { "Последняя серия" } else { "Last known streak" }
+            assert lines.len() == 3
+            assert lines[0] == "2"
+            assert lines[1] == if ru { "карты" } else { "cards" }
+            assert lines[2] == if ru { "1 день подряд" } else { "1-day streak" }
+            for line in lines { assert line != if ru { "Последняя серия" } else { "Last known streak" } }
         }
     }
+}
+
+test "rollover start and widget prime render the saved snapshot while refreshing" {
+    let hour: i64 = 3_600_000
+    let day: i64 = 86_400_000
+    for platform in [Platform.Android, .Linux] {
+        let app = create(platform)
+        app.clock.at = MORNING - 1
+        app_step(mut app, .Refresh)
+        finish_read(mut app)
+        let settings = std.json.encode(app.prefs)
+        let saved_snapshot = app.prefs.snapshot.clone()
+        for at in [MORNING, MORNING + hour, MORNING + day] {
+            let start = "{\"event\":\"start\",\"clock\":{\"at\":$at,\"offset\":0,\"zone\":\"Local\",\"changes\":0},\"settings\":${std.json.encode(settings)},\"access\":\"ready\"}"
+            let fresh = create(platform)
+            app_step(mut fresh, .Host(start.clone()))
+            assert fresh.activity is .Some(a) && a.today == 2 && a.streak == 1 && a.clock.at == MORNING - 1
+            assert fresh.score.is_some() && fresh.fallback.is_none()
+            assert fresh.status is .Reading && fresh.read.force && fresh.read.phase is .Decks
+            assert fresh.prefs.snapshot == saved_snapshot
+            let scene = ui.Scene.open<Msg>(1024, 360.0, 760.0)
+            scene.prefer(.Instant)
+            let window = ui.Window.headless(.Dark)
+            let rendered = fresh.clone()
+            let _ = scene.step(rendered, mut window, ui.OutlineText {})
+            let fb = window.core.fb
+            let bytes: [u8] = if fb.text.len() > 0 { fb.text.view_of() } else { scene.slab.v.decl.bytes.view_of() }
+            let saved_status = false
+            let saved_cards = false
+            for run in fb.runs {
+                let start = run.byte_off.to_u64()
+                let text = std.text.from_utf8_slice(bytes[start..(start + run.byte_len.to_u64())]) ?? ""
+                assert text != "Last known streak"
+                if text == "Showing saved progress" { saved_status = true }
+                if text == "Cards today" { saved_cards = true }
+            }
+            assert saved_status && saved_cards
+            finish_read(mut fresh)
+            let reward = if at == MORNING + day { "2024-3-2" } else { "2024-3-1" }
+            assert fresh.activity is .Some(a) && a.clock.at == at && a.reward_day == reward
+            assert fresh.prefs.snapshot != saved_snapshot
+
+            let primed = create(platform)
+            streak.prime_model(mut primed, start)
+            assert primed.activity is .Some(a) && a.today == 2 && a.streak == 1
+            assert primed.score.is_some() && primed.fallback.is_none()
+            assert primed.status is .Offline && primed.requests.is_empty() && primed.read.phase is .Idle
+        }
+    }
+}
+
+test "failed refresh and unavailable access keep the complete cached snapshot" {
+    let app = create(.Android)
+    app.clock.at = MORNING
+    app_step(mut app, .Refresh)
+    finish_read(mut app)
+    for error in ["permission", "missing", "unsupported", "unavailable"] {
+        let s = app.clone()
+        app_step(mut s, .Refresh)
+        let id = s.read.id
+        app_step(mut s, .Host("{\"event\":\"reply\",\"id\":$id,\"error\":\"$error\"}"))
+        assert s.activity is .Some(a) && a.today == 2 && a.streak == 1
+        assert s.score.is_some() && s.fallback.is_none()
+        assert s.status == access_status(error)
+        assert !s.prefs.snapshot.is_empty()
+        if error == "unavailable" {
+            let saved = std.json.encode(std.json.encode(s.prefs))
+            let clock = std.json.encode(s.clock)
+            let launched = create(.Android)
+            app_step(mut launched, .Host("{\"event\":\"start\",\"clock\":$clock,\"settings\":$saved,\"access\":\"ready\"}"))
+            assert launched.activity is .Some(a) && a.today == 2
+            assert launched.score.is_some() && launched.fallback.is_none()
+            assert launched.status is .Reading && launched.read.phase is .Decks
+        }
+    }
+}
+
+test "profile change preserves cached display until the new profile read finishes" {
+    let s = create(.Linux)
+    s.clock.at = MORNING
+    app_step(mut s, .Refresh)
+    finish_read(mut s)
+    app_step(mut s, .Refresh)
+    let id = s.read.id
+    host_response(mut s, id, multi_reply([std.json.encode("Other"), "{\"Main\":7}"]))
+    assert s.activity is .Some(a) && a.today == 2 && a.streak == 1
+    assert s.score.is_some() && s.fallback.is_none()
+    assert s.status is .Reading && s.read.force && s.read.phase is .Media
+    for _ in 0..16 {
+        if s.read.phase is .Idle { break }
+        if s.read.phase is .Confirm {
+            host_response(mut s, s.read.id, multi_reply([std.json.encode("Other")]))
+        } else { advance_read(mut s) }
+    }
+    assert s.prefs.profile == "Other" && s.activity is .Some(a) && a.today == 2
+}
+
+test "home and sync recovery keep cached data visible when access is lost" {
+    let app = create(.Android)
+    app.clock.at = MORNING
+    app.prefs.access = "permission"
+    app.access = "permission"
+    app.status = .Permission
+    let counts = Vec.filled<i64>(119, 0)
+    counts[118] = 2
+    app.activity = .Some(streak.core.Snapshot {
+        kind: "ready", today: 2, new_today: 1, due_reviews: 3, streak: 1
+        clock: app.clock.study(), history: streak.core.History { counts: move counts, today_row: 0 }
+        active_exclusions: [], configured_exclusions: [], older_days: .None
+        reward_day: "2024-3-1", expires_at: MORNING + 3_600_000, queue_cleared: false
+        daily_reviewed: 0, daily_learned: 0, celebrate: false
+    })
+    recalculate(mut app)
+    let scene = ui.Scene.open<Msg>(1024, 360.0, 760.0)
+    scene.prefer(.Instant)
+    let window = ui.Window.headless(.Dark)
+    let _ = scene.step(app.clone(), mut window, ui.OutlineText {})
+    let fb = window.core.fb
+    let bytes: [u8] = if fb.text.len() > 0 { fb.text.view_of() } else { scene.slab.v.decl.bytes.view_of() }
+    let status = false
+    let connect = false
+    let cards = false
+    for run in fb.runs {
+        let start = run.byte_off.to_u64()
+        let text = std.text.from_utf8_slice(bytes[start..(start + run.byte_len.to_u64())]) ?? ""
+        if text == "Allow access to AnkiDroid" { status = true }
+        if text == "Connect AnkiDroid" { connect = true }
+        if text == "Cards today" { cards = true }
+    }
+    assert status && connect && cards
+    ui.dispatch(mut scene, mut app, .Go(.Sync))
+    let _ = scene.step(app, mut window, ui.OutlineText {})
+    let fb2 = window.core.fb
+    let bytes2: [u8] = if fb2.text.len() > 0 { fb2.text.view_of() } else { scene.slab.v.decl.bytes.view_of() }
+    let guide = false
+    let action = false
+    for run in fb2.runs {
+        let start = run.byte_off.to_u64()
+        let text = std.text.from_utf8_slice(bytes2[start..(start + run.byte_len.to_u64())]) ?? ""
+        if text == "Allow read access to show your streak and review history." { guide = true }
+        if text == "Connect AnkiDroid" { action = true }
+    }
+    assert guide && action
 }

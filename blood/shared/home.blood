@@ -212,7 +212,11 @@ fn desktop_home(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, phase: f32
             v.rect("line", ui.Box { h: .Fixed(1.0), style: rule })
             v.col("chart", ui.Box { align: .Center }) { mut v => history(mut v, s, p, a, width) }
         }
-        if !(s.status is .Ready || s.status is .Reading) { label(mut v, "cached", status_label(s), p.muted, 14.0) }
+        if s.status is .Reading && activity_stale(s) {
+            label(mut v, "cached", tr(s, "Showing saved progress", "Сохранённые данные"), p.muted, 14.0)
+        } else if !(s.status is .Ready || s.status is .Reading) {
+            label(mut v, "cached", status_label(s), p.muted, 14.0)
+        }
     } else {
         if s.fallback is .Some(last) {
             label(mut v, "last", "${last_streak_title(s)} · $last", p.text, 16.0, true)
@@ -339,7 +343,11 @@ fn home(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, side: bool) {
     phone_hero(mut v, s, p, width, phase)
     phone_study(mut v, s, p)
     if s.activity is .Some(a) {
-        if !(s.status is .Ready || s.status is .Reading) { label(mut v, "status", status_label(s), p.muted) }
+        if s.status is .Reading && activity_stale(s) {
+            label(mut v, "status", tr(s, "Showing saved progress", "Сохранённые данные"), p.muted)
+        } else if !(s.status is .Ready || s.status is .Reading) {
+            label(mut v, "status", status_label(s), p.muted)
+        }
         phone_metrics(mut v, s, p, a, phase)
         history(mut v, s, p, a, width)
         if a.queue_cleared && a.new_today < s.prefs.newTarget {

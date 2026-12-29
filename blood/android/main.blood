@@ -20,6 +20,7 @@ pub fn load(vm: u64, _reserved: u64) -> i32 needs { Android } {
 struct Saved {
     session: str
     field: u64
+    initial: str = ""
 }
 
 @derive(Copy)
@@ -50,11 +51,19 @@ pub fn open(snapshot: [u8]) -> u64 {
         .Ok(value) => .Some(move value)
         .Err(_) => .None
     }
+    let model = streak.create(.Android)
+    let restored: Option<Saved> = match saved {
+        .Some(s) => {
+            if !s.initial.is_empty() { streak.prime_model(mut model, s.initial.clone()) }
+            .Some(Saved { session: s.session, field: s.field })
+        }
+        .None => .None
+    }
     std.hot.box_new<Activity>(Activity {
         activity
-        model: streak.create(.Android)
+        model
         surface: ui.android.Surface.new<streak.Msg>(384, .Dark)
-        saved: move saved
+        saved: restored
     })
 }
 

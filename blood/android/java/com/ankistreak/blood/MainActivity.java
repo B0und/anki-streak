@@ -8,19 +8,26 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Parcelable;
 import android.provider.Settings;
+import android.util.Log;
+import android.util.SparseArray;
 import android.view.View;
 
 import androidx.core.content.FileProvider;
 
 import org.bloodlang.ui.BloodView;
+import org.json.JSONObject;
 
 import java.io.File;
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
     private Platform host;
     private BloodView surface;
+    private byte[] initialEvent;
     private boolean inAnki;
     private boolean awaitingInstallPermission;
     private final Runnable afterReview = () -> host.event("reviewed");
@@ -46,7 +53,9 @@ public final class MainActivity extends Activity {
             } catch (RuntimeException ignored) {}
         });
         surface = new BloodView(this, BloodView.Blending.SRGB);
+        initialEvent = host.primeEvent();
         surface.setId(R.id.blood);
+        primeSnapshot(restoredSnapshot(state));
         surface.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             public void onViewAttachedToWindow(View view) { host.attach(); deliverLink(getIntent()); }
             public void onViewDetachedFromWindow(View view) { host.detach(); }
@@ -86,6 +95,43 @@ public final class MainActivity extends Activity {
         surface.removeCallbacks(afterReview);
         host.event("pause");
         super.onPause();
+    }
+
+    @Override protected void onRestoreInstanceState(Bundle state) {
+        super.onRestoreInstanceState(state);
+        primeSnapshot(restoredSnapshot(state));
+    }
+
+    private byte[] restoredSnapshot(Bundle state) {
+        if (state == null) return null;
+        Bundle hierarchy = state.getBundle("android:viewHierarchyState");
+        if (hierarchy == null) return null;
+        SparseArray<Parcelable> views = hierarchy.getSparseParcelableArray("android:views");
+        if (views == null) return null;
+        Parcelable view = views.get(R.id.blood);
+        return view instanceof Bundle saved ? saved.getByteArray("snapshot") : null;
+    }
+
+    /** Merge the persisted start event into Blood's restored view snapshot so
+     * the very first frame already contains the complete cached study data. */
+    private void primeSnapshot(byte[] existing) {
+        if (initialEvent == null || initialEvent.length == 0) return;
+        try {
+            JSONObject saved;
+            try {
+                saved = existing == null ? new JSONObject() : new JSONObject(new String(existing, StandardCharsets.UTF_8));
+            } catch (Exception ignored) {
+                saved = new JSONObject();
+            }
+            if (!saved.has("session")) saved.put("session", "");
+            if (!saved.has("field")) saved.put("field", 0L);
+            saved.put("initial", new String(initialEvent, StandardCharsets.UTF_8));
+            Field restored = BloodView.class.getDeclaredField("restored");
+            restored.setAccessible(true);
+            restored.set(surface, saved.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (Exception failure) {
+            Log.w("AnkiStreak", "Initial snapshot unavailable", failure);
+        }
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {

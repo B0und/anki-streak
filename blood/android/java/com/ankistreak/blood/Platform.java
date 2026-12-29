@@ -75,6 +75,17 @@ final class Platform {
             .put("changes", store.getLong("zoneChanges", 0));
     }
 
+    byte[] primeEvent() {
+        try {
+            JSONObject data = new JSONObject(new String(facts(true, false), StandardCharsets.UTF_8));
+            data.put("event", "start").put("background", false);
+            return bytes(data.toString());
+        } catch (JSONException | RuntimeException failure) {
+            Log.w("AnkiStreak", "Initial state unavailable", failure);
+            return null;
+        }
+    }
+
     byte[] clock() throws JSONException { return bytes(time().toString()); }
 
     byte[] facts(boolean state, boolean sizes) throws JSONException {
@@ -134,7 +145,10 @@ final class Platform {
 
     void attach() {
         serial.execute(() -> {
-            active = this;
+            synchronized (storage) {
+                active = this;
+                foregroundWrites.incrementAndGet();
+            }
             deliverStart(0);
         });
     }
@@ -161,7 +175,10 @@ final class Platform {
         account.media.foreground(false);
         serial.execute(() -> {
             account.cancel();
-            if (active == this) active = null;
+            synchronized (storage) {
+                if (active == this) active = null;
+                foregroundWrites.incrementAndGet();
+            }
         });
     }
 
@@ -185,6 +202,18 @@ final class Platform {
     static void refresh(Context context, String reason, Runnable done) {
         background.execute(() -> {
             try {
+                // Publish the complete saved frame before touching the provider,
+                // so a launcher update never replaces it with a reduced/blank card.
+                if (reason != null) {
+                    try {
+                        Platform cached = active != null ? active : new Platform(context.getApplicationContext());
+                        if (!cached.store.getString("state", "").isEmpty()) {
+                            Widgets.update(cached.app, cached.message("widget"));
+                        }
+                    } catch (Throwable failure) {
+                        Log.w("AnkiStreak", "Cached widget publication unavailable", failure);
+                    }
+                }
                 Platform host = active;
                 if (Intent.ACTION_TIMEZONE_CHANGED.equals(reason)) {
                     if (host == null) host = new Platform(context.getApplicationContext());
@@ -201,7 +230,7 @@ final class Platform {
                         }
                     }
                 }
-                if (reason != null && !delivered && attached == null) {
+                if (reason != null && !delivered) {
                     host = new Platform(context.getApplicationContext());
                     host.background(bytes(reason));
                 }

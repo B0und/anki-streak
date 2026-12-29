@@ -44,16 +44,33 @@ fn notification_reply(mut s: Model, data: std.json.Value) {
 }
 
 fn expire_activity(mut s: Model) {
-    let .Some(data) = s.activity else { return }
-    if streak.core.current_snapshot_ok(data, s.clock.study(), .Some(s.prefs.excluded.clone())) { return }
-    s.activity = .None
-    s.score = .None
+    let .Some(_) = s.activity else { return }
+    if !activity_stale(s) { return }
+    // Keep the complete cached snapshot on screen. Only stale state and the
+    // urgency marker change so the next tick refreshes immediately.
     if s.read.phase is .Idle {
         s.status = .Offline
         // Expiry can arrive on a non-study reply. Keep the next tick due
         // until a new read records a valid (nonnegative) attempt time.
         s.last_attempt = -1
     }
+}
+
+/// Populate the first Android frame from persisted state before `start`
+/// traverses the asynchronous platform queues. It restores display data only;
+/// the normal start event still owns scheduling and the background refresh.
+pub fn prime_model(mut s: Model, raw: str) {
+    let data = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return }
+    if clock_from(data) is .Some(now) { s.clock = now }
+    s.dark = flag(data, "dark", s.dark)
+    s.ru = flag(data, "ru", s.ru)
+    s.access = string(data, "access", s.access)
+    s.app_version = string(data, "version", s.app_version)
+    s.prefs = load_prefs(string(data, "legacy"), string(data, "settings"))
+    s.friends.social = flag(data, "social", false) && !s.widget_only
+    s.friends.account = flag(data, "account", false) && s.friends.social
+    sync_portraits(mut s)
+    restore_activity(mut s)
 }
 
 fn tick(mut s: Model) {

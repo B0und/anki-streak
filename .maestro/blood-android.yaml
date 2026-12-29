@@ -1,11 +1,13 @@
 appId: com.ankistreak.blood
 env:
   TODAY: "${typeof MAESTRO_REVIEWED === 'undefined' ? '0' : MAESTRO_REVIEWED}"
-  STREAK: "${typeof MAESTRO_REVIEWED === 'undefined' || String(MAESTRO_REVIEWED) === '0' ? '0' : '1'}"
+  YESTERDAY: "${typeof MAESTRO_YESTERDAY === 'undefined' ? '0' : MAESTRO_YESTERDAY}"
+  STREAK: "${typeof MAESTRO_STREAK === 'undefined' ? (typeof MAESTRO_REVIEWED === 'undefined' || String(MAESTRO_REVIEWED) === '0' ? '0' : '1') : MAESTRO_STREAK}"
 ---
 # English emulator, one Blood widget on the first home screen, and a fresh
 # AnkiDroid collection with one new card in each of Included and Excluded.
 # Set MAESTRO_REVIEWED to the number already answered today to reuse the fixture.
+# After rollover set MAESTRO_YESTERDAY and MAESTRO_STREAK to the known counts.
 - launchApp:
     permissions:
       com.ichi2.anki.permission.READ_WRITE_DATABASE: deny
@@ -34,8 +36,8 @@ env:
     direction: DOWN
 - tapOn: "Today, ${TODAY} cards? reviewed"
 - assertVisible: "${TODAY} cards? reviewed"
-- tapOn: "Yesterday, 0 cards reviewed"
-- assertVisible: "0 cards reviewed"
+- tapOn: "Yesterday, ${YESTERDAY} cards? reviewed"
+- assertVisible: "${YESTERDAY} cards? reviewed"
 - tapOn: Cards today
 - assertVisible: Review history
 - assertVisible: 17 weeks
@@ -118,14 +120,14 @@ env:
 - assertVisible: Язык
 - tapOn: Виджет
 - tapOn: Высокий
-- assertVisible: "${STREAK} (день|дней) подряд"
+- assertVisible: "${STREAK} (день|дня|дней) подряд"
 - takeScreenshot: blood-widget-ru
 - pressKey: Home
 - extendedWaitUntil:
-    visible: "${TODAY} (карта|карты|карт) сегодня ${STREAK} (день|дней) подряд.*"
+    visible: "${TODAY} (карта|карты|карт) сегодня ${STREAK} (день|дня|дней) подряд.*"
     timeout: 15000
 - takeScreenshot: blood-launcher-ru
-- tapOn: "${TODAY} (карта|карты|карт) сегодня ${STREAK} (день|дней) подряд.*"
+- tapOn: "${TODAY} (карта|карты|карт) сегодня ${STREAK} (день|дня|дней) подряд.*"
 - tapOn: Настройки
 - tapOn: Язык
 - tapOn: English

@@ -1,0 +1,163 @@
+namespace streak
+
+priv fn spoken_action(scene: ui.Scene<Msg>, title: str) -> ui.Id {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let removed: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
+    for node in nodes {
+        if node.role != ui.engine.Role.Button.raw() { continue }
+        let at = node.label_at.to_u64()
+        let text = std.text.from_utf8_slice(bytes.view_of()[at..(at + node.label_len.to_u64())]) ?? ""
+        if text == title { return ui.Id { bits: node.id } }
+    }
+    ui.Id.none()
+}
+
+priv fn press(box: ui.Rect, time: u64) -> ui.engine.HostEvent {
+    ui.engine.HostEvent {
+        kind: ui.engine.EV_DOWN, mods: 0, t_ns: time
+        a: ((box.x + box.w * 0.5) * 16.0).to_i32(), b: ((box.y + box.h * 0.5) * 16.0).to_i32()
+    }
+}
+
+// BloodEditor sends whole UTF-8 snapshots at the same revision during composition.
+priv fn compose(mut scene: ui.Scene<Msg>, mut s: Model, text: str) needs { std.r#test.Asserts } {
+    let data = std.bytes.Bytes.new()
+    data.push_u64_le(scene.focused().bits)
+    data.push_u64_le(s.editor.revision)
+    data.push_str(text)
+    let edit = ui.engine.HostEvent {
+        kind: ui.android.EV_EDIT, a: text.len().to_i32(), b: text.len().to_i32(), mods: 0, t_ns: 0
+    }
+    let entry = s.editor.clone()
+    assert entry.receive_checked(scene.focused(), edit, data.view_of()) is .Applied
+    ui.dispatch(mut scene, mut s, .Edit(move entry))
+    scene.invalidate()
+}
+
+priv fn frame(mut surface: ui.android.Surface<Msg>, s: Model) {
+    let _ = surface.inner.window.step(s, mut surface.inner.shell, ui.OutlineText {})
+}
+
+priv fn open_form(mut s: Model, page: Page, new_cards: bool = false) -> ui.android.Surface<Msg> {
+    let surface = ui.android.Surface.new<Msg>(1024, .Light)
+    surface.inner.window.prefer(.Instant)
+    android_input(mut surface.inner.window, mut s, ui.engine.HostEvent {
+        kind: ui.engine.EV_RESIZE, a: 411 * 16, b: 914 * 16, mods: 0, t_ns: 1
+    })
+    if page is .Goals { ui.dispatch(mut surface.inner.window, mut s, .Go(.Settings)) }
+    ui.dispatch(mut surface.inner.window, mut s, .Go(page))
+    if new_cards { ui.dispatch(mut surface.inner.window, mut s, .Preset(1, 15)) }
+    frame(mut surface, s)
+    let field = surface.inner.window.slab.v.fields[0].id
+    surface.inner.window.input(mut s, .Focus { id: field })
+    s.insets = ui.Insets { top: 48.0, bottom: 292.0 }
+    surface.inner.window.invalidate()
+    frame(mut surface, s)
+    move surface
+}
+
+test "tapping New cards transfers the live Android editor without losing the Reviews draft" {
+    let s = create(.Android)
+    let surface = open_form(mut s, .Goals)
+    let initial = surface.inner.window.focused()
+    compose(mut surface.inner.window, mut s, "30")
+    frame(mut surface, s)
+    let other = spoken_action(surface.inner.window, "5")
+    let .Some(box) = surface.inner.window.rect_of(other) else { return std.r#test.fail_msg("No New cards field") }
+    let down = press(box, 10_000_000)
+    android_input(mut surface.inner.window, mut s, down)
+    frame(mut surface, s)
+    assert surface.overlay(initial)
+    android_input(mut surface.inner.window, mut s, ui.engine.HostEvent { kind: ui.engine.EV_UP, t_ns: 80_000_000, ..down })
+    frame(mut surface, s)
+    let field = surface.inner.window.focused()
+    assert field != initial && surface.overlay(field)
+    assert s.editing == 1 && s.editor.value == "5"
+    compose(mut surface.inner.window, mut s, "8")
+    assert s.draft.reviews == "30" && s.draft.new_cards == "8" && s.requests.is_empty()
+}
+
+test "one Android tap above the IME submits exactly once through an intervening frame" {
+    for page in [Page.Goals, .Profile, .Invite] {
+        let s = create(.Android)
+        s.prefs.reviewTarget = 30
+        s.prefs.newTarget = 15
+        s.friends.account = true
+        s.friends.social = true
+        s.friends.board = .Some(Board { asOf: 1000, me: .None, friends: [] })
+        let surface = open_form(mut s, page, page is .Goals)
+        let field = surface.inner.window.focused()
+        let text = if page is .Goals { "8" } else if page is .Profile { "Бо" } else { "abcdefghijklmnopqrstuv" }
+        compose(mut surface.inner.window, mut s, text)
+        frame(mut surface, s)
+        if page is .Goals {
+            android_input(mut surface.inner.window, mut s, ui.engine.HostEvent {
+                kind: ui.engine.EV_DOWN, mods: 0, a: 206 * 16, b: 402 * 16, t_ns: 2_000_000
+            })
+            android_input(mut surface.inner.window, mut s, ui.engine.HostEvent {
+                kind: ui.engine.EV_SCROLL, mods: ui.engine.pack_wheel_mods(ui.Mods {}, .Began, .None, true),
+                a: 0, b: -260 * 16, t_ns: 5_000_000
+            })
+            android_input(mut surface.inner.window, mut s, ui.engine.HostEvent {
+                kind: ui.engine.EV_SCROLL, mods: ui.engine.pack_wheel_mods(ui.Mods {}, .Ended, .None, true),
+                a: 0, b: 0, t_ns: 6_000_000
+            })
+            frame(mut surface, s)
+        }
+        assert surface.overlay(field)
+        let label = if page is .Goals { "Save goals" } else if page is .Profile { "Create profile" } else { "Check code" }
+        let action = spoken_action(surface.inner.window, label)
+        let .Some(box) = surface.inner.window.rect_of(action) else { return std.r#test.fail_msg("No $label above keyboard") }
+        let down = press(box, 10_000_000)
+        // Android sends BLUR for ACTION_CANCEL. Neither that nor a release
+        // away from the captured button should submit or dismiss the editor.
+        for kind in [ui.engine.EV_BLUR, ui.engine.EV_UP] {
+            android_input(mut surface.inner.window, mut s, down)
+            frame(mut surface, s)
+            assert surface.inner.window.pressed() == action
+            assert surface.overlay(field)
+            android_input(mut surface.inner.window, mut s, ui.engine.HostEvent {
+                kind, a: 12, b: 12, t_ns: down.t_ns + 2_000_000, ..down
+            })
+            frame(mut surface, s)
+            assert s.page == page && s.requests.is_empty() && surface.overlay(field)
+            assert surface.inner.window.pressed().is_none() && s.editor.value == text
+            down.t_ns += 10_000_000
+        }
+        android_input(mut surface.inner.window, mut s, down)
+        frame(mut surface, s)
+        assert s.page == page && s.requests.is_empty() && surface.inner.window.pressed() == action
+        assert surface.overlay(field)
+        if page is .Profile {
+            compose(mut surface.inner.window, mut s, "Боб")
+            frame(mut surface, s)
+        }
+        android_input(mut surface.inner.window, mut s, ui.engine.HostEvent {
+            kind: ui.engine.EV_UP, t_ns: 80_000_000, ..down
+        })
+        frame(mut surface, s)
+        assert !surface.overlay(field)
+        if page is .Goals {
+            assert s.page is .Settings && s.undo.is_some()
+            let writes = 0u64
+            for req in s.requests {
+                if req.op != "save" { continue }
+                let saved = load_prefs("", req.body)
+                assert saved.reviewTarget == 30 && saved.newTarget == 8
+                writes += 1
+            }
+            assert writes == 1
+        } else {
+            assert s.requests.len() == 1 && s.requests[0].op == "api"
+            let call = std.json.decode<HttpRequest>(s.requests[0].body)?
+            let body = std.json.Value.parse(call.body)?
+            if page is .Profile {
+                assert call.path == "/v1/profile" && string(body, "name") == "Боб"
+            } else {
+                assert call.path == "/v1/friends/preview" && string(body, "code") == text
+            }
+        }
+    }
+}

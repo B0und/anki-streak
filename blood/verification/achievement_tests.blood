@@ -1,0 +1,181 @@
+namespace streak.verification
+
+priv const FRIDAY: i64 = 1_709_265_600_000 // 2024-03-01 04:00 UTC
+priv const ONE_DAY: i64 = 86_400_000
+
+// Test inputs read left to right, like the calendar. The provider sends
+// yesterday first and has to include the first gap, even for long streaks.
+priv fn score(days: Vec<i64>, at: i64 = FRIDAY, learned: i64 = 0, due: i64 = 1,
+    claimed: i64 = 0) -> Option<streak.core.Achievements> {
+    let history = Vec.filled<i64>(std.num.max<u64>(118, days.len()), 0)
+    for i in 1..days.len() { history[i - 1] = days[days.len() - 1 - i] }
+    let read = study_read(study_clock(at), days[days.len() - 1], move history)
+    read.observed.new_today = learned
+    read.observed.due_reviews = due
+    let .Ok(.Ready(snapshot, _)) = streak.core.refresh(read) else { return .None }
+    snapshot.streak = claimed
+    .Some(streak.core.progress(snapshot, read.started.prefs))
+}
+
+test "thirty requires thirty consecutive counted days even with a conflicting or absent streak" {
+    let .Some(short) = score(Vec.filled<i64>(29, 100), FRIDAY, 0, 1, 999) else { return std.r#test.fail_msg("short") }
+    assert short.longest == 29 && short.marks[3].value == 29 && !short.awards.contains("monthStreak")
+    assert short.current == 29 && short.interval == 7 && short.remaining == 6
+    let .Some(exact) = score(Vec.filled<i64>(30, 1)) else { return std.r#test.fail_msg("exact") }
+    assert exact.awards.contains("monthStreak") && exact.longest == 30
+    let .Some(e) = exact.marks[3].proof else { return std.r#test.fail_msg("missing month") }
+    assert streak.core.calendar_date(e.start()) == (2024, 2, 1)
+    assert streak.core.calendar_date(e.day) == (2024, 3, 1)
+    assert e.counts == Vec.filled<i64>(30, 1) && streak.core.valid_evidence(e, e.day)
+    for gap in 0..30u64 {
+        let days = Vec.filled<i64>(30, 42)
+        days[gap] = 0
+        let .Some(interrupted) = score(days, FRIDAY, 0, 1, 30) else { return std.r#test.fail_msg("gap") }
+        assert !interrupted.awards.contains("monthStreak")
+        let hole = e.clone()
+        hole.counts[gap] = 0
+        assert !streak.core.valid_evidence(hole, e.day)
+    }
+    let .Some(scattered) = score([100, 0, 100], FRIDAY, 0, 1, 365) else { return std.r#test.fail_msg("scattered") }
+    assert scattered.longest == 1 && !scattered.awards.contains("weekStreak")
+    assert !streak.core.valid_evidence(e, e.day - 1)
+    assert streak.core.recheck(e, [1, 0, 1], e.day + 1).is_none()
+    assert streak.core.recheck(e, [0, 0], e.day + 2) == .Some(e.clone())
+}
+
+test "historical unlocks use the first qualifying day, including the oldest hidden heatmap cells" {
+    let days = Vec.filled<i64>(119, 1)
+    days[37] = 0
+    days[117] = 0
+    let .Some(old) = score(days, MONDAY) else { return std.r#test.fail_msg("read") }
+    let .Some(e) = old.marks[3].proof else { return std.r#test.fail_msg("history") }
+    assert old.longest == 79 && e.start() == streak.core.study_day(study_clock(MONDAY)) - 118
+    assert e.day == e.start() + 29
+    let .Some(year) = score(Vec.filled<i64>(366, 15)) else { return std.r#test.fail_msg("long run") }
+    assert year.longest == 366 && year.awards.contains("wholeYear")
+    let .Some(first) = year.marks[12].proof else { return std.r#test.fail_msg("year") }
+    assert first.day == streak.core.study_day(study_clock(FRIDAY)) - 1 && first.counts.len() == 365
+    assert streak.core.valid_evidence(first, first.day)
+}
+
+test "a full calendar month has the right end across leap days, 30 and 31 day months" {
+    for (end, length) in [(1_709_179_200_000i64, 29u64), (1_677_556_800_000, 28),
+        (1_714_449_600_000, 30), (1_703_995_200_000, 31)] {
+        let days = Vec.filled<i64>(length, 1)
+        let .Some(full) = score(days, end) else { return std.r#test.fail_msg("full") }
+        let .Some(e) = full.marks[28].proof else { return std.r#test.fail_msg("month") }
+        assert e.counts.len() == length && e.day == streak.core.study_day(study_clock(end))
+        assert streak.core.valid_evidence(e, e.day)
+        let .Some(early) = score(days, end - 1) else { return std.r#test.fail_msg("early") }
+        assert !early.awards.contains("fullMonth")
+        days[1] = 0
+        let .Some(gap) = score(days, end) else { return std.r#test.fail_msg("gap") }
+        assert !gap.awards.contains("fullMonth")
+    }
+}
+
+test "every criterion has a distinct ID and a replayable witness" {
+    let ids: Vec<str> = []
+    let .Some(year) = score(Vec.filled<i64>(365, 200), FRIDAY, 20, 0) else { return std.r#test.fail_msg("year") }
+    let .Some(returns) = score([4, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3]) else { return std.r#test.fail_msg("return") }
+    let .Some(empty) = score([0], FRIDAY, 999, 0, 365) else { return std.r#test.fail_msg("empty") }
+    assert empty.awards.is_empty() && empty.longest == 0
+    for i in 0..streak.core.CATALOG.len() {
+        let id = streak.core.CATALOG[i].id
+        assert !ids.contains(id) && !id.is_empty() && streak.core.award_index(id) == .Some(i)
+        ids.push(id.clone())
+        let proof = if year.marks[i].proof.is_some() { year.marks[i].proof.clone() } else { returns.marks[i].proof.clone() }
+        let .Some(e) = proof else { return std.r#test.fail_msg("unreachable $id") }
+        if !streak.core.valid_evidence(e, e.day) { return std.r#test.fail_msg("invalid evidence for $id") }
+        assert e.id == id
+        let .Ok(saved) = try std.json.decode<streak.core.Evidence>(std.json.encode(e)) else { return std.r#test.fail_msg(id) }
+        assert saved == e
+    }
+    assert ids.len() == 32
+}
+
+test "goals distinguish rising totals, breaks, weekday positions and observation-only conditions" {
+    let .Some(extra) = score([4, 5, 6, 20], FRIDAY, 5, 0) else { return std.r#test.fail_msg("extra") }
+    assert extra.awards.contains("rising") && extra.awards.contains("mix") && extra.awards.contains("finish")
+    assert !extra.awards.contains("workweek") && !extra.awards.contains("backAgain")
+    let .Some(miss) = score([10, 10, 10, 10, 10], FRIDAY, 11, 1) else { return std.r#test.fail_msg("miss") }
+    assert !miss.awards.contains("rising") && !miss.awards.contains("newFive") && !miss.awards.contains("clearQueue")
+    assert miss.awards.contains("workweek") && !miss.awards.contains("weekend")
+    let .Some(late) = score([1, 1, 1, 1, 1], FRIDAY + 2 * ONE_DAY) else { return std.r#test.fail_msg("late") }
+    assert !late.awards.contains("workweek") && late.awards.contains("weekend")
+    let .Some(brief) = score([1, 0, 1, 1, 1]) else { return std.r#test.fail_msg("brief") }
+    assert brief.awards.contains("backAgain") && !brief.awards.contains("freshStart")
+    let .Some(far) = score([50, 0, 0, 0, 0, 0, 0, 50]) else { return std.r#test.fail_msg("far") }
+    assert !far.awards.contains("weeklyTotal") && far.marks[22].value == 50
+}
+
+test "generated histories agree with independent rolling windows and earliest streak dates" {
+    verify.property(name: "achievements", seed: 7302026, trials: 384) { mut t =>
+        let length = t.uint_span(1, 119)
+        let chance = t.uint_span(0, 10)
+        let reported = t.int_span(0, 999)
+        let days: Vec<i64> = []
+        let first = -1i64
+        let total = 0i64
+        let active = 0i64
+        for i in 0..length {
+            days.push(if t.uint_span(1, 10) <= chance { t.int_span(1, 25) } else { 0 })
+            if first < 0 && i >= 29 && !days.slice(i - 29, i + 1).contains(0) { first = i.to_i64() }
+            let sum = 0i64
+            let hits = 0i64
+            for j in 0..std.num.min<u64>(i + 1, 14) {
+                if j < 7 { sum += days[i - j] }
+                if days[i - j] > 0 { hits += 1 }
+            }
+            total = std.num.max(total, sum)
+            active = std.num.max(active, hits)
+        }
+        t.show("length", length)
+        t.show("reported", reported)
+        let .Some(s) = score(days, FRIDAY, 0, 1, reported) else { return false }
+        if s.awards.contains("weeklyTotal") != (total >= 100) || s.awards.contains("tenOfFourteen") != (active >= 10) { return false }
+        if s.marks[3].proof is .Some(e) {
+            return first >= 0 && e.day == streak.core.study_day(study_clock(FRIDAY)) + first + 1 - length.to_i64()
+                && streak.core.valid_evidence(e, e.day)
+        }
+        first < 0
+    }
+}
+
+test "study-day dates change at 04:00 local across offsets and an unanswered today stays open" {
+    for offset in [-43_200_000i64, -12_600_000, 0, 10_800_000, 20_700_000, 50_400_000] {
+        let boundary = FRIDAY - offset
+        let before = streak.core.study_day(study_clock(boundary - 1, offset))
+        let after = streak.core.study_day(study_clock(boundary, offset))
+        assert streak.core.calendar_date(before) == (2024, 2, 29)
+        assert streak.core.calendar_date(after) == (2024, 3, 1)
+        assert after == before + 1
+    }
+    let days = Vec.filled<i64>(30, 1)
+    days.push(0)
+    let .Some(open) = score(days, FRIDAY, 0, 1, 500) else { return std.r#test.fail_msg("open") }
+    assert open.current == 30 && open.longest == 30
+    assert open.marks[3].proof is .Some(e) && e.day == streak.core.study_day(study_clock(FRIDAY)) - 1
+    days.push(0)
+    let .Some(broken) = score(days, FRIDAY, 0, 1, 500) else { return std.r#test.fail_msg("broken") }
+    assert broken.current == 0 && broken.longest == 30 && broken.awards.contains("monthStreak")
+}
+
+test "excluded decks affect queue completion only and cannot manufacture an included review" {
+    for included in [0i64, 1i64] {
+        let history = Vec.filled<i64>(118, 0)
+        for i in 0..29u64 { history[i] = 1 }
+        let read = study_read(study_clock(FRIDAY), 20, move history)
+        read.started.excluded = ["7"]
+        read.finished.excluded = ["7"]
+        read.known_decks = ["7", "8"]
+        read.observed.new_today = 5
+        read.observed.included_today = .Some(included)
+        let .Ok(.Ready(snapshot, _)) = streak.core.refresh(read) else { return std.r#test.fail_msg("excluded") }
+        let result = streak.core.progress(snapshot, read.started.prefs)
+        assert result.awards.contains("monthStreak") && result.awards.contains("mix")
+        assert result.awards.contains("clearQueue") == (included == 1)
+        assert result.awards.contains("finish") == (included == 1)
+        if included == 1 { assert result.marks[1].proof is .Some(e) && e.excluded == 1 }
+    }
+}

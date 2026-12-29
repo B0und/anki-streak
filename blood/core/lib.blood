@@ -1515,8 +1515,7 @@ pub fn restore(saved: str, clock: Clock, excluded: Vec<str>) -> Option<Snapshot>
 }
 
 pub fn day_at(clock: Clock, ago: u64) -> (i64, i64, i64) {
-    let day = div_euclid(clock.at + clock.offset - ROLLOVER_HOUR * 3_600_000, 86_400_000)
-    civil_from_days(day - ago.to_i64())
+    civil_from_days(study_day(clock) - ago.to_i64())
 }
 
 pub fn current_snapshot_ok(snapshot: Snapshot, current: Clock, excluded: Option<Vec<str>>) -> bool {
@@ -1629,25 +1628,42 @@ fn progress_target(prefs: PrefsMap, key: str) -> i64 {
 
 pub struct Achievements {
     pub awards: Vec<str>
+    pub marks: Vec<AwardProgress> = []
     pub completed: i64
     pub interval: i64
     pub remaining: i64
     pub longest: i64
+    pub current: i64 = 0
     pub quests: [bool; 4]
 }
 
 pub fn progress(snapshot: Snapshot, prefs: PrefsMap) -> Achievements {
-    progress_evaluate(Progress {
+    let days = review_days(snapshot)
+    let current = current_run(days)
+    let score = quest_progress(Progress {
         prefs: prefs.clone()
         activity: Activity {
             today: snapshot.today, new_today: snapshot.new_today
-            streak: snapshot.streak, queue_cleared: snapshot.queue_cleared
-            history: .Some(SavedCounts { counts: snapshot.history.counts.clone() })
+            streak: current, queue_cleared: snapshot.queue_cleared
+            history: .None
         }
     })
+    score.current = current
+    evaluate_catalog(mut score, snapshot, days)
+    move score
 }
 
-fn progress_evaluate(progress: Progress) -> Achievements {
+fn best_run(days: Vec<i64>) -> i64 {
+    let longest = 0i64
+    let run = 0i64
+    for n in days {
+        run = if n > 0 { run + 1 } else { 0 }
+        longest = std.num.max(longest, run)
+    }
+    longest
+}
+
+fn quest_progress(progress: Progress) -> Achievements {
     let prefs = progress.prefs.clone()
     let a = progress.activity
     let interval = progress_target(prefs, "streakTarget")
@@ -1667,24 +1683,21 @@ fn progress_evaluate(progress: Progress) -> Achievements {
     for hit in quests {
         if hit { completed += 1 }
     }
-    let longest = a.streak
-    let run: i64 = 0
-    match a.history {
-        .Some(history) => {
-            for n in history.counts {
-                run = if n > 0 { run + 1 } else { 0 }
-                if run > longest { longest = run }
-            }
-        }
-        .None => {}
-    }
-    let awards: Vec<str> = Vec.new<str>()
-    if longest > 0 { awards.push("firstReview") }
-    if a.queue_cleared { awards.push("clearQueue") }
-    if longest >= 7 { awards.push("weekStreak") }
-    if longest >= 30 { awards.push("monthStreak") }
+    Achievements { awards: [], completed, interval, remaining, longest: 0, quests }
+}
 
-    Achievements { awards, completed, interval, remaining, longest, quests }
+fn progress_evaluate(progress: Progress) -> Achievements {
+    let score = quest_progress(progress)
+    let a = progress.activity
+    // The undated CLI contract only exposes the original four IDs. A scalar
+    // streak can drive interval planning, but cannot prove consecutive days.
+    let longest = if a.history is .Some(history) { best_run(history.counts) } else { 0 }
+    score.longest = longest
+    if longest > 0 || a.today > 0 { score.awards.push("firstReview") }
+    if a.queue_cleared && a.today > 0 { score.awards.push("clearQueue") }
+    if longest >= 7 { score.awards.push("weekStreak") }
+    if longest >= 30 { score.awards.push("monthStreak") }
+    move score
 }
 
 fn encode_progress(score: Achievements) -> str {

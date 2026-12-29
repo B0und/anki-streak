@@ -249,3 +249,57 @@ test "missing assets refuse export, collisions preserve private files, cancellat
         assert std.sys.Fs.read("/b/widget-assets/$MASK_FONT")? == portable_face()
     }
 }
+
+test "the whole media budget applies to both an Agent collection and a portable design" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/assets/widget-assets")?
+        let pixels: Vec<u8> = [128,1,0,0,128,1,0,0]
+        pixels.append_copy(Vec.filled<u8>(384 * 384 * 4, 255))
+        let p = Prefs {}
+        // Six active layouts fill the 24-key bitmap budget.
+        for i in 0..6u64 {
+            let d = streak.core.WidgetDesign { name: "Gallery $i", width: 280, height: 110, layers: [] }
+            for j in 0..4u64 {
+                let key = "image-${"0".repeat(30)}$i$j"
+                std.sys.Fs.write("/assets/widget-assets/$key", pixels)?
+                d.layers.push(streak.core.WidgetLayer { id: "art$j", kind: "image", image: key })
+            }
+            let id = design_id(d)
+            p.library.sizes.push(Assignment { width: 280 + i, height: 110, source: id.clone() })
+            p.library.saved.push(SavedDesign { id, design: d })
+        }
+        let d = streak.core.WidgetDesign { name: "Poses", width: 280, height: 110, layers: [] }
+        for i in 0..3u64 {
+            let key = "custom-${"0".repeat(31)}$i"
+            let path = "/assets/characters/$key"
+            std.sys.Fs.make_dir_all(path)?
+            for pose in ["waiting", "happy"] { std.sys.Fs.write("$path/$pose.rgba", pixels)? }
+            p.custom.push(CustomCharacter {
+                id: key.clone(), name: "Pose $i", palette: "miku"
+                waitingWidth: 384, waitingHeight: 384, happyWidth: 384, happyHeight: 384
+            })
+            d.layers.push(streak.core.WidgetLayer { id: "pose$i", kind: "image", image: key })
+            if i == 0 { continue }
+            let id = design_id(d)
+            p.library.fallback = id.clone()
+            p.library.saved.push(SavedDesign { id, design: d.clone() })
+            let manifest = std.json.encode(device_setup(p))
+            assert parse_device_setup(manifest).is_some()
+            let packet = device_frame("/assets", manifest, linux_kind)
+            let file = export_document(p, "/assets", linux_kind)
+            if i == 1 {
+                // 28 full-size bitmaps are just under the whole-frame cap.
+                let .Some(raw) = file else { fail NotFound {} }
+                let .Some(frame) = packet else { fail NotFound {} }
+                assert raw.len() > 16_500_000 && raw.len() <= DOCUMENT_LIMIT && valid_document(raw.view_of())
+                assert frame.len() > 16_500_000 && frame.len() <= DEVICE_PACKET_BYTES + 1
+                assert device_media(frame.view_of(), manifest, device_setup(p)).is_some()
+                p.library.saved.truncate(6)
+            } else {
+                // Valid individual keys, count, header and dimensions, but
+                // two more poses take both complete envelopes over 16 MiB.
+                assert packet.is_none() && file.is_none()
+            }
+        }
+    }
+}

@@ -3,7 +3,7 @@
 The [Blood gallery](../../../tools/gallery/README.md) runs the production
 view and model with deterministic replies from a test host. The two
 comparisons use the same language, theme, character, study day and window
-size at `0c76ef7` and `11767dd`. Phone images here use the Android model
+size at `0c76ef7` and `3d9be62`. Phone images here use the Android model
 with Linux font rendering. The multi-screen phone images reserve 28 and
 24 logical points for the top and bottom system insets.
 
@@ -17,6 +17,8 @@ with Linux font rendering. The multi-screen phone images reserve 28 and
 | [Friends states](access.png) | Recover from unavailable sign-in, choose a name, correct an invalid profile and retry a failed request. |
 | [Russian at 320 × 680](russian.png) | Setup, sharing, empty ranking, invitations and agent approval on a small phone. |
 | [Russian at 1440 × 900](decks.png) | Desktop deck selection with mixed-script names. The Japanese text uses Noto Sans CJK JP. |
+| [Russian at 200% text size](large.png) | At 830 × 635, inspect a day, place a desktop widget, edit goals and decide an Agent request. |
+| [Phone in landscape](landscape.png) | At 640 × 320, study, edit goals, open Friends or create an invite with the smaller vertical space. |
 
 ## Reproduce the images
 
@@ -29,19 +31,23 @@ account identifiers, generated invitations and server addresses out of the image
 ```sh
 bun tools/gallery.ts --baseline --out before --pages friends-out,home --sizes 830,390
 bun tools/gallery.ts --out pairs --compare before --pages friends-out,home --sizes 830,390
-bun tools/gallery.ts --pages all --out after --smoke --insets 28,24
-bun tools/gallery/album.ts
+bun tools/gallery.ts --pages all --out after --smoke --traverse --insets 28,24
+bun tools/gallery.ts --out large --sizes 830 --language ru --font-scale 200 --traverse \
+  --pages day,widget,goals,agent-approval-notice
+bun tools/gallery.ts --out landscape --sizes 640x320 --platform android --language ru --insets 28,24 \
+  --smoke --traverse --pages home,goals,friends-out,invite
+bun tools/gallery/album.ts after pairs large landscape
 ```
 
 For large text, a short window and the on-screen keyboard, run these additional checks.
 
 ```sh
-bun tools/gallery.ts --out large --sizes 320,390,830,1440,760x320,640x340 --language ru \
-  --font-scale 200 --insets 28,24 --smoke --pages home,day,goals,widget,settings,friends-long,leaders-long
-bun tools/gallery.ts --out landscape --sizes 915x412,740x360,640x320,540x320 --platform android \
-  --language ru --font-scale 200 --insets 28,24 --smoke --pages home,day,settings,goals,widget,profile
+bun tools/gallery.ts --out large-all --sizes 320,390,830,1440,760x320,640x340 --language ru \
+  --font-scale 200 --insets 28,24 --smoke --traverse --pages home,day,goals,widget,settings,friends-long,leaders-long
+bun tools/gallery.ts --out landscape-large --sizes 915x412,740x360,640x320,540x320 --platform android \
+  --language ru --font-scale 200 --insets 28,24 --smoke --traverse --pages home,day,settings,goals,widget,profile
 bun tools/gallery.ts --out keyboard --sizes 320,390 --insets 32,314 --tabs 2 \
-  --smoke --pages decks,goals,profile,invite,interval,invite-preview
+  --smoke --traverse --pages decks,goals,profile,invite,interval,invite-preview,invite-code-out
 ```
 
 ## Working with the shared UI
@@ -51,23 +57,30 @@ character palettes, motion preference and spacing. [Controls](../../../blood/sha
 own their input targets, disabled states, accessible labels and feedback.
 Use the measured label width to decide when adjacent actions should stack.
 The [shell](../../../blood/shared/shell.blood) bounds the study area at
-1040 logical points. Narrower forms keep its leading edge. Content scrolls
-between the toolbar and the phone navigation.
+1040 logical points and centers short forms. Content scrolls between the
+toolbar and the phone navigation. When the bottom labels outgrow a single
+row, two rows keep all five destination names visible.
 
 On Linux, use **Ctrl+1** through **Ctrl+7** for Today, Widget, Progress,
 Ranking, Friends, Agent and Settings. **Ctrl+R** refreshes study data or
 the current Friends list. **Ctrl++**, **Ctrl+−** and **Ctrl+0** adjust or
-reset the text size. Within history, arrow keys move between days and
-weeks. On a phone, tap the calendar or **Browse days** to open the
+reset the text size. Tab and Shift+Tab reveal controls as you move through
+a list. Within history, arrow keys move between days and weeks. On a
+phone, tap the calendar or **Browse days** to open the
 same details with larger previous and next controls. Select **Today**
 to jump to the current date. Tap **Done** or outside the controls to close.
 
 On phones, open **Friends** and choose **Ranking**. Back returns to Friends.
 Entering through **Settings → Friends account** keeps Friends selected and
 returns to Settings when you leave. On Linux, Ranking and Friends each
-have a dedicated navigation item.
+have a dedicated navigation item. **Use invite code** also works before
+sign-in. An invitation can be dismissed. Adding a friend requires a
+separate confirmation after signing in and completing a profile.
 
 The in-app widget preview keeps the launcher's proportions. A localized
 caption repeats small metrics in app text that follows the user's font
-size. The four stationery illustrations belong to app screens and occupy
+size. **Inspect** shows the widget dimensions and current zoom. Choose
+**1:1** for actual size or **Fit** for the entire widget. Drag, use the
+on-screen pan buttons or move with the arrow keys to inspect details.
+The four stationery illustrations belong to app screens and occupy
 a separate image slot from widget and character textures.

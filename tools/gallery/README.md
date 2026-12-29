@@ -79,7 +79,9 @@ pages per profile. Numbered `sheet-*.png` files cover the full selection.
 Match the platform, font scale, scroll and keyboard options in both runs.
 
 The [app guide](../../docs/screenshots/native-app/README.md) includes
-commands for regenerating its eight images with `bun tools/gallery/album.ts`.
+commands for regenerating its images with `bun tools/gallery/album.ts`.
+The first two directories supply the main frames and comparisons. Optional
+third and fourth directories add the 200% desktop and landscape phone sheets.
 The full local gallery contains test-only values in account, invitation
 and Agent screens. Check images for sensitive content before sharing.
 

@@ -2,17 +2,17 @@
 import { mkdirSync } from "node:fs"
 import { resolve } from "node:path"
 
-const [screens = "after", comparisons = "pairs"] = Bun.argv.slice(2)
-for (const name of [screens, comparisons]) {
+const [screens = "after", comparisons = "pairs", large, landscape] = Bun.argv.slice(2)
+const groups = [screens, comparisons, large, landscape].filter((dir): dir is string => dir !== undefined)
+for (const name of groups) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name)) throw new Error("Expected a gallery directory name")
 }
 const gallery = resolve("target/gallery")
 const frames = `${gallery}/${screens}`
 const pairs = `${gallery}/${comparisons}`
 const out = `${gallery}/album`
-const current = await Bun.file(`${frames}/manifest.json`).json()
-const paired = await Bun.file(`${pairs}/manifest.json`).json()
-if (current.revision !== paired.revision) throw new Error("Capture both galleries at the same revision")
+const manifests = await Promise.all(groups.map(dir => Bun.file(`${gallery}/${dir}/manifest.json`).json()))
+if (new Set(manifests.map(m => m.revision)).size !== 1) throw new Error("Capture all galleries at the same revision")
 mkdirSync(out, { recursive: true })
 
 function render(name: string, ...args: string[]) {
@@ -21,9 +21,9 @@ function render(name: string, ...args: string[]) {
   if (!child.success) throw new Error(`Could not render ${file}`)
 }
 
-function sheet(name: string, profile: string, tiles: string, pages: string[]) {
+function sheet(name: string, profile: string, tiles: string, pages: string[], directory = screens) {
   const size = profile.split("-")[0]
-  render(name, "montage", "-background", "#191b20", ...pages.map(page => `${frames}/${profile}-${page}.png`),
+  render(name, "montage", "-background", "#191b20", ...pages.map(page => `${gallery}/${directory}/${profile}-${page}.png`),
     "-tile", tiles, "-geometry", `${size}+8+8`, "-depth", "8")
 }
 
@@ -38,4 +38,6 @@ sheet("phone", phone, "4x1", ["progress", "widget", "settings", "goals"])
 sheet("access", phone, "4x1", ["auth-provider", "new-profile", "profile-error", "friends-error"])
 sheet("details", phone, "4x1", ["day", "widget-inspect", "offline", "pin-error"])
 sheet("russian", "320x680-ru-dark-emilia", "5x1", ["setup", "friends-out", "leaders-empty", "invite", "agent-approval"])
+if (large) sheet("large", "830x635-ru-dark-emilia", "2x2", ["day", "widget", "goals", "agent-approval-notice"], large)
+if (landscape) sheet("landscape", "640x320-ru-dark-emilia", "2x2", ["home", "goals", "friends-out", "invite"], landscape)
 console.log(out)

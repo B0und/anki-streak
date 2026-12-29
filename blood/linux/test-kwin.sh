@@ -23,9 +23,18 @@ for i in {1..140}; do grep -q 'attach(wl_buffer' widget.log && break; sleep .05;
 grep -q 'attach(wl_buffer' widget.log || { tail -15 widget.log; exit 1; }
 
 index=0
+locations() { grep -Ec 'wl_pointer#[0-9]+\.(enter|motion)\(' widget.log || true; }
 while (( $# )); do
+    before=$(locations)
     coproc { ./pointer "$1" "$2" "$3" "$4"; }
     pid=$COPROC_PID
+    read -rt 3 -u "${COPROC[0]}" state
+    [[ $state == positioned ]]
+    # Each fake device adds a new pointer to the virtual seat. KWin can
+    # drop the press before the widget has received its first location.
+    for i in {1..100}; do (( $(locations) > before )) && break; sleep .02; done
+    (( $(locations) > before )) || { echo "Gesture $index received no pointer location" >&2; exit 1; }
+    printf '\n' >&"${COPROC[1]}"
     read -rt 3 -u "${COPROC[0]}" state
     [[ $state == held ]]
     spectacle -b -n -f -d 120 -o "$PWD/held-$index.png"

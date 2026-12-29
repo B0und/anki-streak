@@ -1,0 +1,23 @@
+namespace streak
+
+/// BloodView requests a byte count and then copies that exact projection.
+/// Its internal resume can synchronize semantics without a rendering tick.
+pub struct AndroidReader {
+    active: bool = false
+    projection: Vec<u8> = []
+}
+
+pub fn AndroidReader.configure(mut reader: AndroidReader, mut surface: ui.android.Surface<Msg>, event: ui.engine.HostEvent) {
+    reader.active = surface.reader_enabled(event) && event.b == 0
+    reader.projection.clear()
+}
+
+pub fn AndroidReader.write(mut reader: AndroidReader, surface: ui.android.Surface<Msg>, mut out: [u8]) -> u64 {
+    if !reader.active { return 0 }
+    if out.len() == 0 {
+        reader.projection = surface.project_reader([])
+    } else if out.len() >= reader.projection.len() {
+        for i in 0..reader.projection.len() { out[i] = reader.projection[i] }
+    }
+    reader.projection.len()
+}

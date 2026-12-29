@@ -82,3 +82,46 @@ test "missing tools and invalid imports stop before any browser or files" {
         assert std.sys.Fs.list(dir)?.is_empty()
     }
 }
+
+test "the picker can create a new filename and round-trip the exact design without a live desktop" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Random.Fixed } {
+        let scratch = std.r#test.TempDir.new_in("/tmp", "streak-dialog")?
+        defer std.r#test.TempDir.close(move scratch)?
+        let dir = std.r#test.TempDir.path(scratch)
+        let path = "$dir/sample.ankistyle"
+        for name in ["kdialog", "zenity"] {
+            // Fixed test executable. No shell is ever used by the app.
+            let dialog = "$dir/$name"
+            let chooser = std.sys.AtomicFile.create(dialog, 0o700u32)?
+            chooser.write_all("#!/bin/sh\nprintf '%s/sample.ankistyle\\n' \"$${0%/*}\"\n") catch { e => {
+                std.sys.AtomicFile.abort(move chooser)
+                fail e
+            } }
+            std.sys.AtomicFile.commit_with(move chooser, .None)?
+            let tools = StudioTools { dialog }
+            let request = studio_job("saveDesign", std.json.encode(streak.Prefs {}))
+            let saved = studio_io(request, [], dir, tools)
+            assert saved.status == 200
+            assert studio_io(request, [], dir, tools).error == "exists"
+            let read = studio_io(studio_job("openDesign"), [], dir, tools)
+            assert read.status == 200 && read.body == "ANKISTYLE1000000000000000000000000D19F934F"
+            std.sys.Fs.remove(path)?
+            let file = "ANKISTYLE1040403250001000100020001FF4500FF01020380000000001AD3F36A"
+            std.sys.write_text(path, file)?
+            let config = "$dir/user-$name"
+            std.sys.Fs.make_dir_all(config)?
+            let incoming = studio_io(studio_job("openDesign"), [], config, tools)
+            assert incoming.body == file && std.sys.Fs.list(config)?.is_empty()
+            let installed = studio_io(studio_job("installDesign", incoming.body), [], config, tools)
+            assert installed.status == 200 && streak.custom_id(installed.body)
+            let id = installed.body
+            let settings = r#"{"compactLayout":"studyPulse","tallLayout":"dailyQuests","transparency":37,"profile":"PRIVATE","character":""#
+            settings.push("$id\",\"custom\":[{\"id\":\"$id\",")
+            settings.push(r#""name":"private portrait","palette":"roxy","waitingWidth":1,"waitingHeight":1,"happyWidth":2,"happyHeight":1}]}"#)
+            std.sys.Fs.remove(path)?
+            assert studio_io(studio_job("saveDesign", settings), [], config, tools).status == 200
+            assert std.sys.Fs.read_text(path)? == file
+            std.sys.Fs.remove(path)?
+        }
+    }
+}

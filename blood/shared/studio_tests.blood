@@ -320,3 +320,57 @@ test "print envelopes have fixed formats, bounded metrics and no public deserial
         assert print_model(platform, std.json.encode(p)).is_none()
     }
 }
+
+test "Android exported widget has the same Canvas primitives as the live widget in all nine layouts" {
+    for tall in [false, true] {
+        for layout in LAYOUTS {
+            if !valid_layout(layout, tall) { continue }
+            for language in ["ru", "en"] {
+                let s = sharing(.Android)
+                s.prefs.language = language.clone()
+                s.prefs.transparency = 45
+                s.prefs.tall = tall
+                if tall { s.prefs.tallLayout = layout.clone() } else { s.prefs.compactLayout = layout.clone() }
+                app_step(mut s, .Studio(.Personal))
+                app_step(mut s, .Studio(.CopyImage))
+                let request = std.json.decode<StudioRequest>(s.requests[0].body)?
+                let .Some(image) = print_model(.Android, request.frame) else { fail NotFound {} }
+                s.widget_only = true
+                let w = request.width.to_f32()
+                let h = request.height.to_f32()
+                let widget_scene = ui.Scene.open<Msg>(256, w, h)
+                let print_scene = ui.Scene.open<Msg>(256, w, h)
+                widget_scene.prefer(.Instant)
+                print_scene.prefer(.Instant)
+                let widget_window = ui.Window.headless(.Light)
+                let print_window = ui.Window.headless(.Light)
+                let _ = widget_scene.step(s, mut widget_window, ui.OutlineText {})
+                let _ = print_scene.step(image, mut print_window, ui.OutlineText {})
+                let a = widget_window.core.fb
+                let b = print_window.core.fb
+                assert a.quads.len() == b.quads.len() && !a.quads.is_empty()
+                for i in 0..a.quads.len() {
+                    assert std.simd.f32x4.to_array(a.quads[i].rect) == std.simd.f32x4.to_array(b.quads[i].rect)
+                    for j in 0..4u64 {
+                        assert std.simd.f16x4.to_array(a.quads[i].fill)[j].to_f32() == std.simd.f16x4.to_array(b.quads[i].fill)[j].to_f32()
+                        assert std.simd.f16x4.to_array(a.quads[i].radii)[j].to_f32() == std.simd.f16x4.to_array(b.quads[i].radii)[j].to_f32()
+                    }
+                }
+                assert a.images.len() == 1 && b.images.len() == 1 && a.images[0].image == b.images[0].image
+                assert std.simd.f32x4.to_array(a.images[0].rect) == std.simd.f32x4.to_array(b.images[0].rect)
+                assert a.runs.len() == b.runs.len() && !a.runs.is_empty()
+                let data_a = if a.text.is_empty() { widget_scene.slab.v.decl.bytes.view_of() } else { a.text.view_of() }
+                let data_b = if b.text.is_empty() { print_scene.slab.v.decl.bytes.view_of() } else { b.text.view_of() }
+                for i in 0..a.runs.len() {
+                    let x = a.runs[i]
+                    let y = b.runs[i]
+                    let at = x.byte_off.to_u64()
+                    let bt = y.byte_off.to_u64()
+                    assert std.bytes.eq(data_a[at..(at + x.byte_len.to_u64())], data_b[bt..(bt + y.byte_len.to_u64())])
+                    assert std.simd.f32x4.to_array(x.rect) == std.simd.f32x4.to_array(y.rect)
+                    assert x.rgba == y.rgba && x.face == y.face && x.size_milli == y.size_milli
+                }
+            }
+        }
+    }
+}

@@ -2,9 +2,11 @@ package com.ankistreak.blood;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -91,6 +93,14 @@ public final class MainActivity extends Activity {
                         switch (body) {
                             case "permission" -> requestPermissions(new String[]{Provider.PERMISSION}, 1);
                             case "accessibility" -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                            case "install" -> {
+                                try {
+                                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + Provider.ANKI)));
+                                } catch (ActivityNotFoundException noStore) {
+                                    startActivity(new Intent(Intent.ACTION_VIEW,
+                                        Uri.parse("https://play.google.com/store/apps/details?id=" + Provider.ANKI)));
+                                }
+                            }
                             case "anki" -> {
                                 Intent intent = getPackageManager().getLaunchIntentForPackage(Provider.ANKI);
                                 if (intent != null) {
@@ -114,7 +124,7 @@ public final class MainActivity extends Activity {
                         .setType("text/plain").putExtra(Intent.EXTRA_TEXT, body), null));
                 }
             } catch (RuntimeException unavailable) {
-                host.actionError(op);
+                host.actionError("open".equals(op) && "install".equals(body) ? "install" : op);
             }
         });
     }

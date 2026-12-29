@@ -1,0 +1,48 @@
+namespace streak
+
+@derive(Copy, Eq)
+enum Spot { Invitation, Trophy, Plotter, Collection }
+
+fn illustration(s: Model) -> Option<Spot> {
+    if s.widget_only { return .None }
+    match s.page {
+        .Friends | .Invite => .Some(.Invitation)
+        .Leaders => .Some(.Trophy)
+        .Agent => .Some(.Plotter)
+        .Home => if s.activity.is_none() { .Some(.Collection) } else { .None }
+        _ => .None
+    }
+}
+
+/// A single app-only slot, independent of the character and widget texture indices.
+pub fn illustration_asset(s: Model) -> str {
+    let .Some(kind) = illustration(s) else { return "" }
+    match kind {
+        .Invitation => "invitation"
+        .Trophy => "trophy"
+        .Plotter => "plotter"
+        .Collection => "cards"
+    }
+}
+
+pub fn set_illustration(mut s: Model, image: ui.ImageId) { s.illustration = image }
+
+fn spot(mut v: ui.View<Msg>, s: Model, p: Theme, kind: Spot, size: f32) {
+    if !s.illustration.is_none() && illustration(s) == .Some(kind) {
+        v.image("illustration", ui.Size { w: size, h: size }, s.illustration)
+    } else {
+        let glyph: Icon = match kind {
+            .Invitation => .Mail
+            .Trophy => .Progress
+            .Plotter => .Sparkles
+            .Collection => .Decks
+        }
+        let style = surface(mut v, p.hero, size / 2.0)
+        v.row("placeholder", ui.Box {
+            style, w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center
+        }) { mut v =>
+            icon(mut v, "glyph", glyph, p.accent, size * 0.42)
+        }
+    }
+    v.decorative()
+}

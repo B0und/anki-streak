@@ -1,0 +1,118 @@
+namespace streak
+
+priv fn luminance(ink: u32) -> f32 {
+    let c = rgb(ink)
+    c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722
+}
+
+priv fn check_contrast(c: Character, dark: bool, a: u32, b: u32, minimum: f32) needs { std.r#test.Asserts } {
+    let x = luminance(a)
+    let y = luminance(b)
+    let ratio = (std.num.max(x, y) + 0.05) / (std.num.min(x, y) + 0.05)
+    if ratio < minimum {
+        std.r#test.fail_msg("${c.key}, dark=$dark · $a on $b has contrast $ratio, expected $minimum")
+    }
+}
+
+test "all character themes keep labels, secondary text, actions and control outlines legible" {
+    let s = create(.Linux)
+    for c in CHARACTERS {
+        s.prefs.character = c.key.clone()
+        for dark in [true, false] {
+            let p = theme_for(s, dark, 626.0)
+            for paper in [p.background, p.surface, p.soft, p.subtle, p.hero] {
+                for ink in [p.text, p.muted, p.accent, p.danger, p.good, p.warm, p.info] {
+                    check_contrast(c, dark, ink, paper, 4.5)
+                }
+                check_contrast(c, dark, p.outline, paper, 3.0)
+            }
+            check_contrast(c, dark, p.on_accent, p.accent, 4.5)
+        }
+    }
+}
+
+test "Android text scaling survives service replies and Linux zoom works on the keyboard" {
+    let s = create(.Android)
+    app_step(mut s, .Host(r#"{"event":"start","fontScale":150,"access":"missing"}"#))
+    app_step(mut s, .Go(.Profile))
+    assert s.editor.size == 24.0 && s.editor.height >= 53.0
+    app_step(mut s, .Host(r#"{"event":"resume","fontScale":200,"access":"missing"}"#))
+    assert s.editor.size == 32.0 && s.editor.height >= 64.0
+    app_step(mut s, .Host(r#"{"event":"tick"}"#))
+    assert s.font_scale == 2.0
+    let desktop = create(.Linux)
+    let scene = ui.Scene.open<Msg>(1024, 830.0, 635.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let _ = scene.step(desktop, mut window, ui.OutlineText {})
+    let ctrl = ui.Mods { cmd: true }
+    scene.input(mut desktop, .Key { key: .Char { ch: '3' }, mods: ctrl })
+    assert desktop.page is .Progress
+    let _ = scene.step(desktop, mut window, ui.OutlineText {})
+    scene.input(mut desktop, .Key { key: .Char { ch: '=' }, mods: ctrl })
+    assert desktop.font_scale > 1.0 && desktop.editor.size > 16.0
+    let _ = scene.step(desktop, mut window, ui.OutlineText {})
+    scene.input(mut desktop, .Key { key: .Char { ch: '0' }, mods: ctrl })
+    assert desktop.font_scale == 1.0
+    assert needs_cjk("Anki · 日本語") && !needs_cjk("Anki · Русский")
+}
+
+test "Android setup opens the store only where AnkiDroid is missing or outdated" {
+    for platform in [Platform.Android, .Linux] {
+        for status in [Status.Missing, .Unsupported, .Permission, .Offline, .Ready] {
+            let s = create(platform)
+            s.status = status
+            app_step(mut s, .Install)
+            let actions = take_requests(mut s)
+            if platform is .Android && (status is .Missing || status is .Unsupported) {
+                assert actions.len() == 1 && actions[0].op == "open" && actions[0].body == "install"
+                app_step(mut s, .Host(r#"{"event":"actionError","op":"install"}"#))
+                assert s.notice.contains("AnkiDroid")
+            } else { assert actions.is_empty() }
+        }
+    }
+}
+
+test "failed Wayland pin reports why and rolls back once, retry clears the issue" {
+    for reason in [PinFailure.Layer, .WorkArea] {
+        let s = create(.Linux)
+        app_step(mut s, .Go(.Widget))
+        app_step(mut s, .Pin)
+        assert s.prefs.pinned && s.pin_error.is_none()
+        let _ = take_requests(mut s)
+        app_step(mut s, .PinFailed(reason))
+        assert !s.prefs.pinned && s.pin_error == .Some(reason)
+        app_step(mut s, .PinFailed(reason))
+        let requests = take_requests(mut s)
+        assert requests.len() == 1 && requests[0].op == "save"
+        app_step(mut s, .Pin)
+        assert s.prefs.pinned && s.pin_error.is_none()
+    }
+}
+
+test "invitation and profile routes retain the originating mobile tab through recreation" {
+    for origin in [Page.Settings, .Leaders] {
+        for code in [true, false] {
+            let s = create(.Android)
+            s.friends.social = true
+            s.friends.account = true
+            app_step(mut s, .Go(origin))
+            app_step(mut s, .Go(.Friends))
+            let get = s.friends.id
+            host_response(mut s, get, r#"{"asOf":1000,"me":{"name":"Alice","sharing":false,"report":null},"friends":[]}"#)
+            if code { app_step(mut s, .Social(.UseCode)) } else { app_step(mut s, .Go(.Profile)) }
+            assert s.page == if code { Page.Invite } else { Page.Profile }
+            assert current_tab(s, false) == origin && current_tab(s, true) is .Friends
+            let restored = create(.Android)
+            restored.friends.social = true
+            restored.friends.account = true
+            restore_session(mut restored, session(s))
+            assert restored.page == s.page && current_tab(restored, false) == origin
+            assert restored.friends.receiving == code
+            app_step(mut restored, .Back)
+            assert restored.page is .Friends && current_tab(restored, false) == origin
+            app_step(mut restored, .Back)
+            assert restored.page == origin
+        }
+    }
+}

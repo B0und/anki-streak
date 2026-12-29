@@ -39,14 +39,14 @@ fn Widget.close(mut w: Widget) needs { ui.WindowHost, WidgetLayer } {
     w.placement = Placement {}
 }
 
-fn Widget.sync(mut w: Widget, prefs: streak.Prefs, art: str) -> bool
+fn Widget.sync(mut w: Widget, prefs: streak.Prefs, art: str) -> Option<streak.PinFailure>
     needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost, ui.WaylandHost, WidgetLayer }
 {
     if !prefs.pinned {
         if w.surface.window.is_open() { w.close() }
-        return true
+        return .None
     }
-    if w.surface.window.is_open() { return true }
+    if w.surface.window.is_open() { return .None }
     // Ask for the output's logical work area before mapping the first buffer.
     // wl_output's integer scale is insufficient on fractional-scale screens.
     let _ = WidgetLayer.capture(1)
@@ -59,7 +59,7 @@ fn Widget.sync(mut w: Widget, prefs: streak.Prefs, art: str) -> bool
     if WidgetLayer.capture(0) == 0 || !w.surface.window.uses_layer_shell() {
         w.close()
         std.sys.Stdio.eprintln("Anki Streak needs Wayland layer-shell to pin a desktop widget.")
-        return false
+        return .Some(.Layer)
     }
     let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 8]
     let n = w.surface.window.poll(0, mut events[0..8])
@@ -72,11 +72,11 @@ fn Widget.sync(mut w: Widget, prefs: streak.Prefs, art: str) -> bool
     if w.viewport.w <= 40 || w.viewport.h <= 40 {
         w.close()
         std.sys.Stdio.eprintln("Wayland did not supply the widget work area.")
-        return false
+        return .Some(.WorkArea)
     }
     w.surface.load_art(art)
     w.surface.scene = ui.Scene.open_in<streak.Msg>(2, 128, 1.0, 1.0)
-    true
+    .None
 }
 
 fn fit(prefs: streak.Prefs, bounds: Placement) -> Placement {

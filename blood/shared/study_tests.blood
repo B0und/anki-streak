@@ -1,0 +1,160 @@
+namespace streak
+
+/// A Friday immediately after leap day exercises an incomplete week and a
+/// month boundary. Both tests read the same normalized snapshot as the app.
+priv fn reviewed(platform: Platform) -> Model needs { std.r#test.Asserts } {
+    let s = create(platform)
+    s.clock.at = 1_709_265_600_000
+    let counts = Vec.filled<i64>(streak.core.COMPLETED_DAYS, 0)
+    counts[0] = 3
+    let actual = streak.core.refresh(streak.core.RefreshRequest {
+        started: current(s), finished: current(s), known_decks: [], force: true
+        observed: streak.core.Observed { today: 1, new_today: 1, introduced: 30, due_reviews: 5, included_today: .None }
+        history: streak.core.RefreshHistory { live: .Some(move counts), saved: .None, unchanged: false }
+    })
+    let .Ok(.Ready(snapshot, _)) = actual else { std.r#test.fail_msg("Expected a complete calendar"); return move s }
+    s.status = .Ready
+    s.activity = .Some(move snapshot)
+    recalculate(mut s)
+    move s
+}
+
+priv fn study_button(scene: ui.Scene<Msg>, title: str) -> ui.Id {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let removed: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
+    for node in nodes {
+        if node.role != ui.engine.Role.Button.raw() { continue }
+        let at = node.label_at.to_u64()
+        let text = std.text.from_utf8_slice(bytes.view_of()[at..(at + node.label_len.to_u64())]) ?? ""
+        if text == title { return ui.Id { bits: node.id } }
+    }
+    ui.Id.none()
+}
+
+priv fn cell_id(scene: ui.Scene<Msg>, s: Model, age: u64) -> ui.Id {
+    let name = if age == 0 { "Today" } else if age == 1 { "Yesterday" } else { date_label(s, s.clock.study(), age) }
+    let reviews = if age == 0 { 1i64 } else if age == 1 { 3i64 } else { 0i64 }
+    study_button(scene, "$name, ${review_label(s, reviews)}")
+}
+
+test "history accepts the pointer and keyboard and skips the grid on Tab" {
+    let s = reviewed(.Linux)
+    let scene = ui.Scene.open<Msg>(1024, 1100.0, 900.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let today = cell_id(scene, s, 0)
+    let last = cell_id(scene, s, 116)
+    assert !today.is_none() && !last.is_none() && cell_id(scene, s, 117).is_none()
+    let .Some(r) = scene.rect_of(today) else { std.r#test.fail_msg("Missing current day"); return }
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    scene.input(mut s, .Move { x, y })
+    assert scene.hovered() == today
+    scene.input(mut s, .Down { x, y })
+    scene.input(mut s, .Up { x, y })
+    assert s.selected_day == .Some(0)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    scene.input(mut s, .Focus { id: today })
+    assert scene.focused() == today
+    let keys: [ui.KeyIn; 9] = [.Left, .Up, .Right, .Down, .Down, .Home, .Up, .Left, .End]
+    let days = [7u64, 8, 1, 0, 0, 116, 116, 116, 0]
+    for i in 0..keys.len() {
+        scene.input(mut s, .Key { key: keys[i] })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.selected_day == .Some(days[i])
+        assert scene.focused() == cell_id(scene, s, days[i])
+    }
+    scene.input(mut s, .Key { key: .Tab })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert scene.focused() == cell_id(scene, s, 5)
+    scene.input(mut s, .Key { key: .Tab, mods: ui.Mods { shift: true } })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert scene.focused() == last
+    assert s.selected_day == .Some(0)
+    scene.input(mut s, .Key { key: .Escape })
+    assert s.selected_day.is_none()
+}
+
+test "history has an accessible alternative to touching small squares" {
+    let s = reviewed(.Android)
+    let .Some(activity) = s.activity else { std.r#test.fail_msg("Missing study history"); return }
+    assert date_label(s, activity.clock, 1) == "02/29/2024"
+    assert review_label(s, activity.today) == "1 card reviewed"
+    s.prefs.language = "ru"
+    assert date_label(s, activity.clock, 1) == "29.02.2024"
+    assert review_label(s, activity.history.counts[117]) == "3 карты"
+    let scene = ui.Scene.open<Msg>(1024, 390.0, 844.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    for age in 0..2u64 {
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let target = study_button(scene, if age == 0 { "По дням" } else { "Предыдущий день" })
+        assert !target.is_none()
+        assert scene.rect_of(target) is .Some(r) && r.h >= 48.0 && r.w >= 48.0
+        scene.input(mut s, .Activate { id: target })
+        assert s.selected_day == .Some(age)
+    }
+    ui.dispatch(mut scene, mut s, .Back)
+    assert s.selected_day.is_none() && s.page is .Home
+}
+
+test "progress edits return to quests and only unlocked medals can replay" {
+    for platform in [Platform.Android, .Linux] {
+        let s = reviewed(platform)
+        s.prefs.awards = ["firstReview"]
+        let phone = platform is .Android
+        let scene = ui.Scene.open<Msg>(1024, if phone { 390.0 } else { 830.0 }, if phone { 844.0 } else { 635.0 })
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Progress))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let edit = study_button(scene, "Edit goals")
+        assert !edit.is_none()
+        scene.input(mut s, .Activate { id: edit })
+        assert s.page is .Goals && s.parent is .Progress
+        ui.dispatch(mut scene, mut s, .Back)
+        assert s.page is .Progress
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let medal = study_button(scene, "First Steps")
+        assert !medal.is_none()
+        assert study_button(scene, "All Caught Up").is_none()
+        scene.input(mut s, .Activate { id: medal })
+        assert s.page is .Award && s.medal == 0
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let close = study_button(scene, "Continue")
+        assert !close.is_none()
+        if phone {
+            assert scene.rect_of(close) is .Some(r) && r.h >= 48.0
+            scene.input(mut s, .Activate { id: close })
+        } else {
+            scene.input(mut s, .Key { key: .Enter })
+        }
+        assert s.page is .Progress
+    }
+}
+
+test "onboarding offers requests that the Android host can carry out" {
+    let labels = ["Connect AnkiDroid", "Get AnkiDroid", "Update"]
+    let access = ["permission", "missing", "unsupported"]
+    for i in 0..access.len() {
+        let s = create(.Android)
+        let scene = ui.Scene.open<Msg>(1024, 360.0, 760.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        let start = "{\"event\":\"start\",\"access\":\"${access[i]}\",\"clock\":{\"at\":1000}}"
+        ui.dispatch(mut scene, mut s, .Host(start))
+        let _ = take_requests(mut s)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let connect = study_button(scene, labels[i])
+        assert !connect.is_none()
+        assert scene.rect_of(connect) is .Some(r) && r.w >= 48.0 && r.h >= 48.0
+        if i > 0 { assert !study_button(scene, "Try again").is_none() }
+        scene.input(mut s, .Activate { id: connect })
+        let requests = take_requests(mut s)
+        assert requests.len() == 1 && requests[0].op == "open"
+        assert requests[0].body == if i == 0 { "permission" } else { "install" }
+    }
+}

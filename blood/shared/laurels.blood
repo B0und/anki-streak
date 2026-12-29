@@ -19,41 +19,28 @@ fn laurel_leaf(mut c: ui.canvas.Ctx, base: ui.canvas.Pt, angle: f32, scale: f32,
     }
 }
 
-fn laurels(mut v: ui.View<Msg>, width: f32, accent: u32) {
-    let k = std.num.min<f32>(width / 200.0, 100.0 / 116.0)
+fn laurels(mut v: ui.View<Msg>, width: f32, height: f32, k: f32, phase: f32) {
     let foliage = [
         (25.0f32, 40.0f32, -27.0f32), (26.0, 52.0, -53.0), (31.0, 65.0, -70.0),
         (39.0, 77.0, -88.0), (51.0, 87.0, -104.0), (28.0, 58.0, 49.0),
         (35.0, 72.0, 35.0), (46.0, 83.0, 21.0), (57.0, 90.0, 11.0)
     ]
-    let ink = rgb(accent, 0.8)
+    let ink = rgb(GOLD, 0.81)
     let pen = ui.canvas.StrokeStyle { width: 1.3 * k, ink, caps: ui.CAP_ROUND }
-    v.canvas_static("laurels", ui.Size { w: width, h: 100.0 }) { mut c =>
+    let scale = k * (1.34 + 0.24 * phase)
+    v.canvas_static("laurels", ui.Size { w: width, h: height }) { mut c =>
+        c.set_alpha(phase)
         for mirror in 0..2u64 {
             let sign = if mirror == 0 { 1.0f32 } else { -1.0f32 }
-            let sx = k * sign
-            let o = ui.canvas.Pt.new(width * 0.5 - sx * 104.0, 50.0 - k * 63.0)
-            c.cubic_bezier(o.translate(sx * 65.0, k * 93.0), o.translate(sx * 43.0, k * 87.0),
-                o.translate(sx * 22.0, k * 67.0), o.translate(sx * 25.0, k * 36.0), pen)
+            let sx = scale * sign
+            let o = ui.canvas.Pt.new(width * 0.5 - sx * 104.0, height * 0.5 - scale * 36.0)
+            c.cubic_bezier(o.translate(sx * 65.0, scale * 93.0), o.translate(sx * 43.0, scale * 87.0),
+                o.translate(sx * 22.0, scale * 67.0), o.translate(sx * 25.0, scale * 36.0), pen)
             for leaf in foliage {
-                let base = o.translate(sx * leaf.0, k * leaf.1)
-                laurel_leaf(mut c, base, sign * leaf.2 * 0.017453293, k, ink)
+                let base = o.translate(sx * leaf.0, scale * leaf.1)
+                laurel_leaf(mut c, base, sign * leaf.2 * 0.017453293, scale, ink)
             }
         }
-    }
-    v.decorative()
-}
-
-fn review_stamp(mut v: ui.View<Msg>, color: u32) {
-    let ink = rgb(color)
-    let center = ui.canvas.Pt.new(24.0, 24.0)
-    v.canvas_static("reviewed", ui.Size { w: 48.0, h: 48.0 }) { mut c =>
-        let rim = ui.canvas.StrokeStyle { width: 2.2, ink }
-        c.arc(center, 19.7, 0.0, 6.2831853, rim)
-        c.arc(center, 16.7, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 0.7, ink: rgb(color, 0.56) })
-        let pen = ui.canvas.StrokeStyle { width: 2.5, ink, caps: ui.CAP_ROUND }
-        c.line(center.translate(-8.0, 0.0), center.translate(-1.0, 5.0), pen)
-        c.line(center.translate(-1.0, 5.0), center.translate(7.0, -8.0), pen)
     }
     v.decorative()
 }

@@ -31,6 +31,8 @@ struct Texture {
 struct Activity {
     activity: u64
     textures: Vec<Texture> = []
+    illustration: str = ""
+    illustration_slot: u32 = 0
     check_images: bool = true
     dark_icons: Option<bool> = .None
     model: streak.Model
@@ -162,6 +164,16 @@ priv fn sync_images(mut s: Activity, handle: u64) needs { Android, Artwork, ui.W
     let count = streak.art_count(s.model)
     let spare: Vec<u32> = []
     let changed = s.textures.len() != count
+    let name = streak.illustration_asset(s.model)
+    if name != s.illustration {
+        let previous = s.illustration_slot
+        let slot = if name.is_empty() { 0u32 } else { texture(s.activity, handle, previous, name) }
+        if slot == 0 && previous != 0 { let _ = ui.WindowHost.release_image(handle, previous.to_u64()) }
+        s.illustration_slot = slot
+        s.illustration = name
+        streak.set_illustration(mut s.model, ui.ImageId { raw: slot })
+        changed = true
+    }
     if s.textures.len() < count {
         s.textures.reserve(count - s.textures.len())
         while s.textures.len() < count { s.textures.push(Texture {}) }

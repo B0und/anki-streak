@@ -142,12 +142,13 @@ priv fn notification_delivery(d: Desktop) needs { std.sys.Fs, std.sys.Process }
 }
 
 priv fn miku_match(picker: image.Image) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
-    // Use Maestro's selected portrait, cropped inside the border at 110 points.
+    // Compare the same 110-point square inside the full portrait. At 830 × 635
+    // its frame is 198 points wide, starting at (184, 76) with 12 above the art.
     let baseline = image.decode(std.sys.Fs.read(".maestro/baselines/blood-miku.png")?, image.Caps.default())?
     let expected = image.resize(baseline, 110, 110)?
     let pixels: Vec<u8> = Vec.with_capacity(220 * 220 * 4)
-    for row in 156u64..376u64 {
-        let start = (row * picker.w.to_u64() + 180) * 4
+    for row in 176u64..396u64 {
+        let start = (row * picker.w.to_u64() + 458) * 4
         pixels.push_bytes(picker.pixels.view_of()[start..(start + 220 * 4)])
     }
     let actual = image.resize(image.Image { w: 220, h: 220, pixels }, 110, 110)?

@@ -161,10 +161,11 @@ env:
 - takeScreenshot: blood-pin-request
 - pressKey: Back
 - assertVisible: Home widget preview
-# Drag past both ends of the track on the portrait Pixel test fixture.
+# Start inside the slider even when the preview or system insets change.
 - swipe:
-    start: 50%, 68%
-    end: 95%, 68%
+    from:
+      text: Background transparency
+    direction: RIGHT
     duration: 450
 - assertVisible: "100%"
 - launchApp
@@ -179,8 +180,9 @@ env:
 - tapOn: "${TODAY} cards? today ${STREAK}-day streak.*"
 - assertVisible: "100%"
 - swipe:
-    start: 50%, 68%
-    end: 5%, 68%
+    from:
+      text: Background transparency
+    direction: LEFT
     duration: 450
 - assertVisible: "0%"
 - tapOn: Character

@@ -85,21 +85,28 @@ pub enum Preference {
     Disconnect
 }
 
+@derive(Copy, Eq)
+pub enum PinFailure { Layer, WorkArea }
+
 pub enum Msg {
     Host(str)
     Agent(AgentMsg)
     Social(SocialMsg)
     Edit(ui.android.Editor)
     Submit
+    Zoom(i64)
     Back
     Place(i64, i64, i64, i64)
     Refresh
     Pin
+    PinFailed(PinFailure)
     Study
+    Install
     Accessibility
     Text(str)
     Go(Page)
     Day(u64)
+    InspectDay(Option<u64>, ui.Id)
     Medal(u64)
     Flip
     ChooseWidget(u64)
@@ -128,6 +135,10 @@ pub struct Model {
     pub widget_handles: bool = false
     clock: Clock = Clock {}
     dark: bool = false
+    font_scale: f32 = 1.0
+    pub cjk: bool = false
+    pane: u64 = 1
+    illustration: ui.ImageId = ui.ImageId.none()
     ru: bool = false
     images: Vec<ui.ImageId> = []
     image_support: bool = false
@@ -139,6 +150,7 @@ pub struct Model {
     agent: Agent = Agent {}
     page: Page = .Home
     parent: Page = .Settings
+    friends_from_ranking: bool = false
     draft: Goals = Goals {}
     editing: u64 = 0
     discard: Option<Page> = .None
@@ -146,6 +158,7 @@ pub struct Model {
     notice_id: u64 = 0
     notice: str = ""
     storage_error: bool = false
+    pin_error: Option<PinFailure> = .None
     access: str = "ready"
     status: Status = .Waiting
     read: Read = Read {}
@@ -219,16 +232,43 @@ impl ui.App<Msg> for Model {
     fn on(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         let had_reward = s.celebrated || !s.award.is_empty()
         let page = s.page
+        let confirming = s.friends.confirm
+        let approval = s.agent.phase is .Approval
+        let notice = s.notice.is_empty()
+        let had_discard = s.discard.is_some()
+        let previous_scale = s.font_scale
         match msg {
             .Host(data) => receive(mut s, data)
             .Social(action) => social_action(mut s, action)
             .Agent(action) => agent_action(mut s, action)
+            .Zoom(steps) => {
+                if s.platform is .Linux {
+                    s.font_scale = if steps == 0 { 1.0 } else {
+                        std.num.clamp<f32>(s.font_scale + steps.to_f32() * 0.1, 0.85, 2.0)
+                    }
+                }
+            }
             .Refresh => {
                 s.selected_day = .None
                 connect(mut s)
             }
             .Study => study(mut s)
-            .Pin => pin_widget(mut s)
+            .Install => {
+                if s.platform is .Android && (s.status is .Missing || s.status is .Unsupported) {
+                    emit(mut s, "open", "install")
+                }
+            }
+            .Pin => {
+                s.pin_error = .None
+                pin_widget(mut s)
+            }
+            .PinFailed(reason) => {
+                if s.platform is .Linux && s.prefs.pinned {
+                    s.pin_error = .Some(reason)
+                    s.prefs.pinned = false
+                    save(mut s)
+                }
+            }
             .Place(x, y, w, h) => place_widget(mut s, x, y, w, h)
             .Accessibility => emit(mut s, "open", "accessibility")
             .Go(to) => navigate(mut s, to)
@@ -251,6 +291,10 @@ impl ui.App<Msg> for Model {
             }
             .Day(ago) => {
                 s.selected_day = if s.selected_day == .Some(ago) { .None } else { .Some(ago) }
+            }
+            .InspectDay(day, id) => if s.page is .Home {
+                if day is .Some(ago) { s.selected_day = .Some(ago) }
+                cmds.focus(id)
             }
             .Medal(i) => {
                 if i < 4 && s.prefs.awards.contains(AWARDS[i]) {
@@ -314,9 +358,15 @@ impl ui.App<Msg> for Model {
             .Dismiss => dismiss(mut s)
             .Expire(id) => if s.notice_id == id { dismiss(mut s) }
         }
-        if s.page != page || s.discard.is_some() { cmds.focus(ui.Id.none()) }
+        if s.page != page || had_discard != s.discard.is_some() || confirming != s.friends.confirm
+            || (s.page is .Agent && approval != (s.agent.phase is .Approval)) {
+            s.pane += 1
+            cmds.focus(ui.Id.none())
+        }
+        if previous_scale != s.font_scale { editor_size(mut s, s.page is .Goals || s.page is .Interval) }
         if !had_reward && (s.celebrated || !s.award.is_empty()) { timeout(mut s, mut cmds) }
-        let p = colors(s)
+        if notice && !s.notice.is_empty() && s.undo.is_none() { timeout(mut s, mut cmds) }
+        let p = theme_for(s, app_dark(s), 0.0)
         s.editor.rgb = p.text
         s.editor.hint_rgb = p.muted
         s.editor.caret_rgb = .Some(p.accent)

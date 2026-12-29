@@ -61,6 +61,7 @@ final class Platform {
     byte[] facts(boolean state, boolean sizes) throws JSONException {
         Configuration config = app.getResources().getConfiguration();
         JSONObject data = new JSONObject().put("clock", time()).put("access", Provider.access(app))
+            .put("fontScale", Math.round(config.fontScale * 100))
             .put("ru", "ru".equals(config.getLocales().get(0).getLanguage()))
             .put("dark", (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
         if (state) data.put("settings", store.getString("state", "")).put("background", activity == null)

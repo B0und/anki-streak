@@ -1,0 +1,154 @@
+namespace streak
+
+// Find the presented control by its registered action. Geometry can change
+// with layout, locale, font scale, or the user's choice of input device.
+priv fn preference_control(scene: ui.Scene<Msg>, matches: |Msg| -> bool) -> ui.Id {
+    let .Some(block) = scene.routing.displayed.block else { return ui.Id.none() }
+    let bindings = scene.bindings[block]
+    for action in bindings.actions {
+        if matches(bindings.msgs[action.msg.to_u64()]) { return ui.Id { bits: action.key } }
+    }
+    ui.Id.none()
+}
+
+test "widget opacity previews in place and commits once on release on both platforms" {
+    for platform in [Platform.Linux, .Android] {
+        let s = create(platform)
+        let phone = platform is .Android
+        let scene = ui.Scene.open<Msg>(512, if phone { 390.0 } else { 830.0 }, if phone { 844.0 } else { 635.0 })
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Widget))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let slider = preference_control(scene, { msg => msg is .Set(.Transparency(_)) })
+        let .Some(r) = scene.rect_of(slider) else { return std.r#test.fail_msg("No opacity slider") }
+        assert r.h >= if phone { 48.0 } else { 40.0 }
+        assert scene.a11y.node(slider).is_some()
+        let x = r.x + r.w * 0.5
+        let y = r.y + r.h * 0.5
+        scene.input(mut s, .Down { x, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert transparency(s) == 50 && s.prefs.transparency == 0
+        scene.input(mut s, .Move { x: r.x + r.w + 12.0, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert transparency(s) == 100 && s.prefs.transparency == 0
+        scene.input(mut s, .Cancel)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.drag_alpha.is_none() && s.prefs.transparency == 0
+        assert take_requests(mut s).is_empty()
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Move { x: r.x + r.w - 6.0, y })
+        scene.input(mut s, .Up { x: r.x + r.w - 6.0, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.drag_alpha.is_none() && s.prefs.transparency == 100
+        let requests = take_requests(mut s)
+        assert requests.len() == 1 && requests[0].op == "save"
+        for _ in 0..scene.node_count() {
+            if scene.focused() == slider { break }
+            scene.input(mut s, .Key { key: .Tab })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+        }
+        assert scene.focused() == slider
+        scene.input(mut s, .Key { key: .Left })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.prefs.transparency == 99
+        scene.input(mut s, .Key { key: .Home })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.prefs.transparency == 0
+    }
+}
+
+test "wide settings shortcuts protect a dirty streak interval and preserve the return page" {
+    let s = create(.Linux)
+    let scene = ui.Scene.open<Msg>(512, 1440.0, 900.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Settings))
+    ui.dispatch(mut scene, mut s, .Go(.Celebrations))
+    ui.dispatch(mut scene, mut s, .Go(.Interval))
+    ui.dispatch(mut scene, mut s, .Preset(2, 14))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let language = preference_control(scene, { msg => msg is .Go(.Language) })
+    assert scene.a11y.node(language).is_some()
+    scene.input(mut s, .Activate { id: language })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.page is .Interval && s.discard == .Some(.Language)
+    let discard = preference_control(scene, { msg => msg is .Discard })
+    assert scene.a11y.node(discard).is_some()
+    scene.input(mut s, .Activate { id: discard })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.page is .Language && s.parent is .Settings && s.prefs.streakTarget == 7
+    scene.input(mut s, .Key { key: .Escape })
+    assert s.page is .Settings
+}
+
+test "a custom portrait can be previewed, flipped and chosen from an active Android session" {
+    let s = create(.Android)
+    let id = "custom-00112233445566778899aabbccddeeff"
+    s.prefs.custom.push(CustomCharacter {
+        id: id.clone(), name: "Maestro portrait", palette: "emilia", waitingWidth: 384, waitingHeight: 256, happyWidth: 300, happyHeight: 384
+    })
+    sync_portraits(mut s)
+    s.prefs.character = id.clone()
+    s.prefs.transparency = 50
+    s.friends.social = true
+    s.friends.account = true
+    s.agent.phase = .Active
+    s.insets = ui.Insets { top: 24.0, bottom: 24.0 }
+    let scene = ui.Scene.open<Msg>(512, 390.0, 844.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Settings))
+    ui.dispatch(mut scene, mut s, .Go(.Agent))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let widget = preference_control(scene, { msg => msg is .Go(.Widget) })
+    scene.input(mut s, .Activate { id: widget })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.page is .Widget && s.agent.phase is .Active
+    let flip = preference_control(scene, { msg => msg is .Flip })
+    assert scene.a11y.node(flip).is_some()
+    let slider = preference_control(scene, { msg => msg is .Set(.Transparency(_)) })
+    assert scene.a11y.node(slider).is_some()
+    for expected in [true, false] {
+        scene.input(mut s, .Activate { id: flip })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.flip == expected && selected_character(s).key == id && transparency(s) == 50
+        assert s.requests.is_empty()
+    }
+    let picker = preference_control(scene, { msg => msg is .Go(.Characters) })
+    scene.input(mut s, .Activate { id: picker })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    for character in [0u64, 9u64] {
+        let card = preference_control(scene, { msg => msg is .Set(.Character(i)) && i == character })
+        assert scene.a11y.node(card).is_some()
+        let .Some(r) = scene.rect_of(card) else { return std.r#test.fail_msg("No portrait card") }
+        let x = r.x + r.w * 0.5
+        let y = r.y + r.h * 0.25
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Up { x, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.prefs.character == character_at(s, character).key
+    }
+    ui.dispatch(mut scene, mut s, .Back)
+    assert s.page is .Widget && s.prefs.character == id && !s.flip
+}
+
+test "a desktop preset accepts the Save shortcut while invalid targets cannot be committed" {
+    let s = create(.Linux)
+    let scene = ui.Scene.open<Msg>(512, 830.0, 635.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Settings))
+    ui.dispatch(mut scene, mut s, .Go(.Goals))
+    ui.dispatch(mut scene, mut s, .GoalText(0, "0"))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let save = ui.Input.Key { key: .Char { ch: 's' }, mods: ui.Mods { cmd: true } }
+    scene.input(mut s, save)
+    assert s.page is .Goals && s.prefs.reviewTarget == 20
+    let preset = preference_control(scene, { msg => msg is .Preset(0, 30) })
+    scene.input(mut s, .Activate { id: preset })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.draft.reviews == "30" && s.prefs.reviewTarget == 20
+    scene.input(mut s, save)
+    assert s.page is .Settings && s.prefs.reviewTarget == 30 && s.undo.is_some()
+}

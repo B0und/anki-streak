@@ -86,6 +86,9 @@ fn receive(mut s: Model, raw: str) {
         expire_activity(mut s)
     }
     s.dark = flag(data, "dark", s.dark)
+    if field(data, "fontScale").as_i64() is .Some(percent) {
+        s.font_scale = std.num.clamp<i64>(percent, 85, 200).to_f32() / 100.0
+    }
     s.ru = flag(data, "ru", s.ru)
     s.access = string(data, "access", s.access)
     match event {
@@ -118,9 +121,17 @@ fn receive(mut s: Model, raw: str) {
             if (s.page is .Friends || s.page is .Leaders) && s.friends.confirm is .None { load_board(mut s) }
             if s.read.phase is .Idle || s.access != "ready" { refresh(mut s, false) }
         }
+        "copied" => {
+            if s.undo.is_none() && s.award.is_empty() && !s.celebrated {
+                s.notice = if string(data, "op") == "share" { tr(s, "Invite link copied", "Ссылка скопирована") }
+                    else { tr(s, "Copied to clipboard", "Скопировано в буфер обмена") }
+            }
+        }
         "actionError" => {
             s.notice = if string(data, "op") == "pin" {
                 tr(s, "Hold the home screen and choose Widgets, then Anki Streak.", "Зажмите главный экран и выберите Виджеты, затем Anki Streak.")
+            } else if string(data, "op") == "install" {
+                tr(s, "Open your app store and search for AnkiDroid.", "Откройте магазин приложений и найдите AnkiDroid.")
             } else {
                 tr(s, "Couldn't complete that action.", "Не удалось выполнить действие.")
             }

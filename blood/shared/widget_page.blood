@@ -76,105 +76,112 @@ fn selected_bounds(s: Model, choices: [WidgetBounds]) -> WidgetBounds {
     choices[0]
 }
 
-fn size_tabs(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
-    let bg = surface(mut v, p.subtle, 12.0)
-    v.row("sizes", ui.Box { style: bg, gap: 4.0, pad: ui.Insets.all(4.0) }) { mut v =>
-        for i in 0..2u64 {
-            let tall = i == 1
-            let active = s.prefs.tall == tall
-            let name = if tall { tr(s, "Tall", "Высокий") } else { tr(s, "Compact", "Компактный") }
-            let size = fit(mut v, name, (width - 28.0) * 0.5, 15.0, true)
-            let style = v.style(ui.Style {
-                bg: .Some(if active { rgb(p.surface) } else { ui.Color.clear() }), radius: 10.0
-                color: .Some(rgb(if active { p.accent } else { p.muted })), font: typeface(size, true, .Center)
-                pad: ui.Insets.xy(4.0, (48.0 - size * 1.3) * 0.5), hover_bg: .Some(rgb(p.hero))
-            })
-            v.button_box("size-$i", name, .Fill, .Fixed(48.0), style, .Set(.Tall(tall)))
-            v.describe_radio(active)
-        }
+priv fn size_tabs(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let compact = tr(s, "Compact", "Компактный")
+    let tall = tr(s, "Tall", "Высокий")
+    let widest = std.num.max(v.measure_text(compact, type_style(p, .Action)), v.measure_text(tall, type_style(p, .Action)))
+    let bg = surface(mut v, blend(p.background, p.text, if p.dark { 0.08 } else { 0.06 }), p.control + 4.0)
+    adaptive(mut v, "sizes", widest * 2.0 + 32.0 <= width, ui.Box { style: bg, gap: 4.0, pad: ui.Insets.all(4.0) }) { mut v =>
+        option(mut v, p, "compact", compact, !s.prefs.tall, .Set(.Tall(false)))
+        option(mut v, p, "tall", tall, s.prefs.tall, .Set(.Tall(true)))
     }
-}
-
-fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
-    let choices = candidates(s)
-    let bounds = selected_bounds(s, choices)
-    let scale = std.num.min<f32>(width / bounds.width, 168.0 / bounds.height)
-    let live = if s.activity is .Some(a) { a.today > 0 } else { false }
-    let desktop = s.platform is .Linux
-    let title = if desktop { tr(s, "Desktop widget preview", "Виджет на рабочем столе") }
-        else { tr(s, "Home widget preview", "Виджет на экране") }
-    v.row("heading", ui.Box { align: .Center, min_h: 28.0, gap: 10.0 }) { mut v =>
-        heading(mut v, "title", title, p)
-        if !desktop {
-            let add = if s.platform is .Web { tr(s, "Open widget", "Открыть") } else { tr(s, "Add widget", "Добавить") }
-            button(mut v, p, "add", add, .Pin, true, .Fixed(108.0), 14.0, 44.0)
-        }
-    }
-    v.row("preview-options", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-        size_tabs(mut v, s, p, width - 50.0)
-        let face = if live != s.flip { Icon.Smile } else { Icon.Frown }
-        icon_button(mut v, p, "flip", tr(s, "Flip preview mood", "Сменить настроение"), face, .Flip, true)
-    }
-    if choices.len() > 1 {
-        for size in choices {
-            let name = "${size.width.to_i64()} × ${size.height.to_i64()}"
-            option(mut v, p, "bounds-${size.id}", name, bounds.id == size.id, .ChooseWidget(size.id))
-        }
-    }
-    let bg = surface(mut v, if transparency(s) > 40 { 0x343b42 } else { p.background }, 12.0)
-    v.col("sample", ui.Box { style: bg, align: .Center, h: .Fixed(168.0), justify: .Center }) { mut v =>
-        draw_widget(mut v, s, bounds.width, bounds.height, scale)
-    }
-}
-
-fn character_row(mut v: ui.View<Msg>, s: Model, p: Colors) {
-    let current = selected_character(s)
-    let happy = if s.activity is .Some(a) { a.today > 0 } else { false }
-    let title = page_title(s, .Characters)
-    let card = panel(mut v, p)
-    v.row("character", ui.Box { style: card.style, min_h: 66.0, align: .Center, gap: 12.0, pad: ui.Insets.xy(17.0, 10.0) }) { mut v =>
-        let bg = surface(mut v, p.hero, 10.0)
-        v.row("tile", ui.Box { style: bg, w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center }) { mut v =>
-            portrait(mut v, s, current, happy, 36.0, 36.0)
-        }
-        v.col("text", ui.Box { gap: 3.0 }) { mut v =>
-            label(mut v, "title", title, p.muted, 14.0)
-            label(mut v, "name", current.name, p.text, 18.0, true)
-        }
-        icon(mut v, "chevron", .Next, p.muted, 20.0)
-    }
-    v.on_click(.Go(.Characters))
-    v.describe_click_label(title)
-    v.describe(0, title)
 }
 
 fn transparency(s: Model) -> i64 { s.drag_alpha ?? s.prefs.transparency }
 
+/// Keep the launcher's logical dimensions. Fit the resulting artwork on a
+/// tinted background with enough contrast for a fully transparent widget.
+fn widget_backdrop(mut v: ui.View<Msg>, s: Model, p: Theme, bounds: WidgetBounds, width: f32, height: f32) {
+    let c = selected_character(s)
+    let scale = std.num.min<f32>((width - 24.0) / bounds.width, (height - 24.0) / bounds.height)
+    let base = if p.dark { 0.68f32 } else { 0.48f32 }
+    let depth = base + (0.84 - base) * transparency(s).to_f32() / 100.0
+    let bg = v.style(ui.Style {
+        radius: p.radius, clip_children: true
+        gradient: .Some(ui.Gradient { from: rgb(blend(c.ink, c.shade, depth)), to: rgb(blend(c.dark.accent, c.shade, 0.92)), vertical: true })
+    })
+    v.col("sample", ui.Box { style: bg, h: .Fixed(height), align: .Center, justify: .Center }) { mut v =>
+        draw_widget(mut v, s, bounds.width, bounds.height, scale)
+    }
+}
+
+priv fn widget_extent(bounds: WidgetBounds) -> str { "${bounds.width.to_i64()} × ${bounds.height.to_i64()}" }
+
+priv fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, wide: bool) {
+    let choices = candidates(s)
+    let bounds = selected_bounds(s, choices)
+    let live = if s.activity is .Some(a) { a.today > 0 } else { false }
+    if s.platform is .Linux {
+        heading(mut v, "title", tr(s, "Desktop widget preview", "Виджет на рабочем столе"), p)
+    } else {
+        let title = tr(s, "Home widget preview", "Виджет на экране")
+        let add = if s.platform is .Web { tr(s, "Open widget", "Открыть") } else { tr(s, "Add widget", "Добавить") }
+        let together = press_width(mut v, p, add, .Some(.Plus)) + 132.0 * p.scale <= width
+        adaptive(mut v, "heading", together, ui.Box { align: if together { .Center } else { .Start }, gap: 8.0 }) { mut v =>
+            heading(mut v, "title", title, p)
+            press(mut v, p, "add", add, .Pin, .Primary, .Some(.Plus))
+        }
+    }
+    widget_backdrop(mut v, s, p, bounds, width, if wide { 232.0 } else { 184.0 })
+    size_tabs(mut v, s, p, width)
+    if choices.len() > 1 {
+        let box = group_box(mut v, p)
+        v.col("instances", box) { mut v =>
+            for size in choices {
+                radio_row(mut v, p, "bounds-${size.id}", widget_extent(size), bounds.id == size.id, .ChooseWidget(size.id))
+            }
+        }
+    }
+    let face = if live != s.flip { Icon.Smile } else { Icon.Frown }
+    let label = tr(s, "Flip preview mood", "Сменить настроение")
+    let dimensions = widget_extent(bounds)
+    let show_extent = choices.len() == 1 && press_width(mut v, p, label, .Some(face)) +
+        v.measure_text(dimensions, type_style(p, .Note)) + 12.0 <= width
+    v.row("preview-options", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+        press(mut v, p, "flip", label, .Flip, .Quiet, .Some(face))
+        if show_extent { copy(mut v, p, "size", dimensions, .Note, p.muted, .Right) }
+    }
+    if s.activity.is_none() {
+        copy(mut v, p, "status", status_label(s), .Body, p.muted)
+        v.describe_live_polite()
+        if !(s.status is .Reading) { source_actions(mut v, s, p, width) }
+    }
+}
+
 /// Keep pointer motion local. Persist once on release so moving a thumb never
 /// causes a series of remote widget publications or disk writes.
-fn alpha_control(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+priv fn alpha_control(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let amount = transparency(s)
     let title = tr(s, "Background transparency", "Прозрачность фона")
-    v.row("alpha", ui.Box { gap: 10.0, align: .Center, min_h: 22.0 }) { mut v =>
-        label(mut v, "title", title, p.text, 16.0, true)
-        label(mut v, "amount", "$amount%", p.accent, 14.0, false, .Right, .Hug)
+    let side = v.measure_text(title, type_style(p, .Label)) + v.measure_text("100%", type_style(p, .Label)) + 12.0 <= width
+    adaptive(mut v, "alpha", side, ui.Box { gap: if side { 12.0 } else { 4.0 }, align: if side { .Center } else { .Start } }) { mut v =>
+        copy(mut v, p, "title", title, .Label, p.text)
+        v.decorative()
+        copy(mut v, p, "amount", "$amount%", .Label, p.accent, .Right, .Hug)
     }
     let clear = ui.Color.clear()
     let action = v.style(ui.Style {
         font: ui.Font.sized(0.0, 0u8), color: .Some(clear), pad: ui.Insets.zero()
         bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear)
     })
-    v.stack("opacity", ui.Box { h: .Fixed(48.0) }) { mut v =>
-        v.button_box("action", title, .Fill, .Fill, action, .Set(.Transparency(amount + 1)))
+    let diameter = if p.touch { 24.0f32 } else { 20.0f32 }
+    v.stack("opacity", ui.Box { h: .Fixed(p.hit) }) { mut v =>
+        let owner = v.scope_id().child("action")
+        v.button_box("action", "", .Fill, .Fill, action, .Set(.Transparency(amount + 1)))
+        v.describe_label(title)
         v.describe_range(amount.to_f32(), 0.0, 100.0, true, true)
         v.on_drag({ ev =>
-            let n = std.f32.round(ev.ratio_x() * 100.0).to_i64()
+            let travel = std.num.max<f32>(1.0, ev.rect.w - diameter)
+            let ratio = (ev.x - ev.rect.x - diameter * 0.5) / travel
+            let n = std.f32.round(std.num.clamp<f32>(ratio, 0.0, 1.0) * 100.0).to_i64()
             if ev.kind is .Cancel { .Some(Msg.DragAlpha(.None)) }
             else if ev.kind is .End { .Some(Msg.Set(.Transparency(n))) }
             else { .Some(Msg.DragAlpha(.Some(n))) }
         })
         v.on_key(.Left, ui.Mods {}, .Set(.Transparency(amount - 1)))
         v.on_key(.Right, ui.Mods {}, .Set(.Transparency(amount + 1)))
+        v.on_key(.Down, ui.Mods {}, .Set(.Transparency(amount - 1)))
+        v.on_key(.Up, ui.Mods {}, .Set(.Transparency(amount + 1)))
         v.on_key(.Home, ui.Mods {}, .Set(.Transparency(0)))
         v.on_key(.End, ui.Mods {}, .Set(.Transparency(100)))
         v.on_key(.PageDown, ui.Mods {}, .Set(.Transparency(amount - 5)))
@@ -183,152 +190,219 @@ fn alpha_control(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
             v.decorative()
             bar(mut v, "fill", amount, 100, p.accent, width, 6.0)
         }
-        let thumb = surface(mut v, p.accent, 10.0)
-        v.row("thumb", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: amount.to_f32() * (width - 20.0) / 100.0 } }) { mut v =>
+        let knob = v.style(ui.Style {
+            bg: .Some(rgb(p.accent)), corners: .Circle, border: .Some(rgb(p.surface)), border_w: 2.0
+            shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.18, focus_for: owner
+        })
+        let left = amount.to_f32() * (width - diameter) / 100.0
+        v.row("thumb", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left } }) { mut v =>
             v.decorative()
-            v.rect("circle", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: thumb })
+            v.rect("circle", ui.Box { w: .Fixed(diameter), h: .Fixed(diameter), style: knob })
         }
     }
 }
 
-fn widget_options(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
-    if s.platform is .Linux {
+priv fn widget_link(mut v: ui.View<Msg>, s: Model, p: Theme, character: bool) {
+    let current = selected_character(s)
+    let title = if character { page_title(s, .Characters) } else { tr(s, "Layout", "Макет") }
+    let dest: Page = if character { .Characters } else { .Layouts }
+    let selected = if s.prefs.tall { s.prefs.tallLayout } else { s.prefs.compactLayout }
+    let name = current.name.clone()
+    if !character {
+        for i in 0..LAYOUTS.len() { if LAYOUTS[i] == selected { name = layout_name(s, i) } }
+    }
+    let style = row_style(mut v, p)
+    v.row_ix(page_id(dest), ui.Box { style, min_h: p.hit, gap: 12.0, align: .Center, pad: ui.Insets.xy(p.inset, 12.0) }) { mut v =>
+        let tile = surface(mut v, if character { p.hero } else { p.soft }, p.control)
+        v.row("tile", ui.Box { style: tile, w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center }) { mut v =>
+            if character {
+                let happy = if s.activity is .Some(a) { a.today > 0 } else { false }
+                portrait(mut v, s, current, happy, 40.0, 40.0)
+            } else { icon(mut v, "layout", .Widget, p.accent, 24.0) }
+        }
+        v.decorative()
+        v.col("content", ui.Box { gap: 4.0 }) { mut v =>
+            copy(mut v, p, "title", title, .Note, p.muted)
+            v.decorative()
+            copy(mut v, p, "name", name, .Label, p.text)
+        }
+        icon(mut v, "chevron", .Next, p.muted, 16.0)
+        v.decorative()
+    }
+    v.on_click(.Go(dest))
+    v.describe_label(title)
+    v.describe_click_label(title)
+}
+
+priv fn desktop_options(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let box = panel(mut v, p, 0.0, 4.0)
+    v.col("desktop", ui.Box { pad: ui.Insets.xy(p.inset, 12.0), ..box }) { mut v =>
         toggle(mut v, p, "show", tr(s, "Show on desktop", "На рабочем столе"), s.prefs.pinned, .Pin)
-        toggle(mut v, p, "lock", tr(s, "Lock position", "Закрепить положение"), s.prefs.positionLocked, .Set(.Lock))
-        v.row("reset", ui.Box { gap: 10.0 }) { mut v =>
-            for i in 0..2u64 {
-                let name = if i == 0 { tr(s, "Reset size", "Сбросить размер") } else { tr(s, "Reset position", "Сбросить позицию") }
-                let font = fit(mut v, name, (width - 32.0) * 0.5, 16.0, true)
-                if s.prefs.positionLocked {
-                    label(mut v, "reset-$i", name, p.muted, font, true, .Center, .Fill, .Fixed(40.0))
-                    v.describe(ui.DISABLED, name)
-                } else {
-                    let pref: Preference = if i == 0 { .ResetSize } else { .ResetPosition }
-                    button(mut v, p, "reset-$i", name, .Set(pref), false, .Fill, font, 40.0)
+        if s.pin_error is .Some(reason) {
+            let message = if reason is .Layer {
+                tr(s, "This desktop can’t show the widget. Use a Wayland session with layer-shell support.",
+                    "Рабочий стол не поддерживает виджет. Войдите в сеанс Wayland с поддержкой layer-shell.")
+            } else {
+                tr(s, "Wayland didn’t report a usable desktop area. Check your display settings and try again.",
+                    "Wayland не сообщил размер рабочей области. Проверьте настройки экрана и повторите попытку.")
+            }
+            feedback(mut v, p, "pin-error", message, .Error)
+        }
+        rule(mut v, p, "line")
+        let locked = s.prefs.positionLocked
+        toggle(mut v, p, "lock", tr(s, "Lock position", "Закрепить положение"), locked, .Set(.Lock))
+        if locked {
+            copy(mut v, p, "locked", tr(s, "Unlock to move or resize the widget.",
+                "Снимите блокировку, чтобы переместить виджет или изменить размер."), .Note, p.muted)
+        } else if s.prefs.pinned {
+            copy(mut v, p, "move", tr(s, "Drag the desktop widget to move it. Drag a corner to resize it.",
+                "Перетащите виджет на рабочем столе. Чтобы изменить размер, потяните за угол."), .Note, p.muted)
+        }
+        let size = tr(s, "Reset size", "Сбросить размер")
+        let position = tr(s, "Reset position", "Сбросить позицию")
+        let row = press_width(mut v, p, size) + press_width(mut v, p, position) + 8.0 <= width - p.inset * 2.0
+        adaptive(mut v, "reset", row, ui.Box { gap: 8.0 }) { mut v =>
+            press(mut v, p, "size", size, .Set(.ResetSize), .Quiet, .None, .Hug, !locked)
+            press(mut v, p, "position", position, .Set(.ResetPosition), .Quiet, .None, .Hug, !locked)
+        }
+    }
+}
+
+fn widget_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let wide = width >= 2.0 * (196.0 * p.scale + 96.0) + p.gap
+    let span = if wide { (width - p.gap) * 0.5 } else { width }
+    let group = group_box(mut v, p)
+    adaptive(mut v, "widget", wide, ui.Box { gap: p.gap }) { mut v =>
+        v.col("preview", ui.Box { gap: 12.0 }) { mut v =>
+            widget_sample(mut v, s, p, span, wide)
+        }
+        v.col("settings", ui.Box { gap: p.gap }) { mut v =>
+            if s.platform is .Linux { desktop_options(mut v, s, p, span) }
+            v.col("appearance", group) { mut v =>
+                widget_link(mut v, s, p, true)
+                rule(mut v, p, "after-character", p.inset + 56.0)
+                widget_link(mut v, s, p, false)
+                rule(mut v, p, "after-layout", p.inset)
+                v.col("slider", ui.Box { pad: ui.Insets { left: p.inset, right: p.inset, top: 16.0, bottom: 4.0 } }) { mut v =>
+                    alpha_control(mut v, s, p, span - p.inset * 2.0)
                 }
             }
         }
-        let line = surface(mut v, p.line)
-        v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
     }
-    let title = tr(s, "Layout", "Макет")
-    let selected = if s.prefs.tall { s.prefs.tallLayout } else { s.prefs.compactLayout }
-    let value = ""
-    for i in 0..5u64 { if LAYOUTS[i] == selected { value = layout_name(s, i) } }
-    v.row("layout", ui.Box { gap: 10.0, align: .Center, min_h: 36.0 }) { mut v =>
-        label(mut v, "title", title, p.text, 16.0, true)
-        label(mut v, "value", value, p.muted, 14.0, false, .Right, .Hug)
-        icon(mut v, "chevron", .Next, p.muted, 20.0)
-    }
-    v.on_click(.Go(.Layouts))
-    v.describe_click_label(title)
-    v.describe(0, title)
-    alpha_control(mut v, s, p, width)
 }
 
-fn picker_box(mut v: ui.View<Msg>, p: Colors, selected: bool) -> ui.StyleId {
-    v.style(ui.Style { radius: 16.0, bg: .Some(rgb(if selected { p.subtle } else { p.surface })),
-        border_w: if selected { 2.0 } else { 1.0 }, border: .Some(rgb(if selected { p.accent } else { p.line })),
-        hover_bg: .Some(rgb(p.hero)), clip_children: true })
+priv fn picker_box(mut v: ui.View<Msg>, p: Theme, selected: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        radius: p.radius, clip_children: true
+        bg: .Some(rgb(if selected { p.subtle } else { p.surface }))
+        border: .Some(rgb(if selected { p.accent } else { p.line })), border_w: if selected { 2.0 } else { 1.0 }
+        hover_border: .Some(rgb(p.accent)), hover_bg: .Some(rgb(p.hero)), pressed_bg: .Some(rgb(p.hero))
+    })
 }
 
-fn character_picker(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
-    let columns = if width >= 820.0 { 3u64 } else if width >= 560.0 { 2u64 } else { 1u64 }
-    let art = if width < 310.0 { 82.0f32 } else { 112.0f32 }
-    let crop = v.style(ui.Style { clip_children: true })
+priv fn gallery_tracks(n: u64) -> Vec<ui.GridTrack> {
+    let tracks: Vec<ui.GridTrack> = []
+    for _ in 0..n { tracks.push(.Fr { n: 1.0 }) }
+    move tracks
+}
+
+priv fn character_tile(mut v: ui.View<Msg>, s: Model, p: Theme, i: u64, width: f32) {
+    let c = character_at(s, i)
+    let selected = c.key == s.prefs.character
+    let tile = picker_box(mut v, p, selected)
+    let tint = if p.dark { c.dark.subtle } else { c.light.subtle }
+    let bg = surface(mut v, tint)
+    v.col_ix(i, ui.Box { style: tile }) { mut v =>
+        // Keep the entire pose, including wider hairstyles and custom images.
+        v.col("art", ui.Box { style: bg, align: .Center, justify: .End, h: .Fixed(124.0) }) { mut v =>
+            portrait(mut v, s, c, true, width - 4.0, 112.0)
+        }
+        v.col("description", ui.Box { gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            v.row("identity", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                copy(mut v, p, "name", c.name, .Label, if selected { p.accent } else { p.text })
+                v.decorative()
+                radio_mark(mut v, p, selected)
+            }
+            copy(mut v, p, "series", c.source, .Note, p.muted)
+            v.decorative()
+        }
+    }
+    v.on_click(.Set(.Character(i)))
+    v.describe_label("${c.name}, ${c.source}")
+    v.describe_click_label(c.name)
+    v.describe_radio(selected)
+}
+
+fn character_picker(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let total = art_count(s) / 2
     let page = picker_page(s)
     let start = page * CHARACTERS_PER_PAGE
     let count = std.num.min<u64>(total - start, CHARACTERS_PER_PAGE)
     if total > CHARACTERS_PER_PAGE {
         v.row("pages", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            if page > 0 { button(mut v, p, "prev", tr(s, "Previous", "Назад"), .PortraitPage(page - 1)) }
-            label(mut v, "range", "${start + 1}–${start + count} / $total", p.muted, 14.0, false, .Center, .Hug)
-            if start + count < total { button(mut v, p, "next", tr(s, "Next", "Далее"), .PortraitPage(page + 1)) }
+            if page > 0 { icon_button(mut v, p, "prev", tr(s, "Previous", "Назад"), .Back, .PortraitPage(page - 1)) }
+            copy(mut v, p, "range", "${start + 1}–${start + count} / $total", .Label, p.text, .Center)
+            v.describe_live_polite()
+            if start + count < total { icon_button(mut v, p, "next", tr(s, "Next", "Далее"), .Next, .PortraitPage(page + 1)) }
         }
     }
-    for row in 0..((count + columns - 1) / columns) {
-        v.row_ix(row, ui.Box { gap: 12.0 }) { mut v =>
-            for col in 0..columns {
-                let slot = row * columns + col
-                if slot < count {
-                    let i = picker_index(s, start + slot)
-                    let c = character_at(s, i)
-                    let active = c.key == s.prefs.character
-                    let tile = picker_box(mut v, p, active)
-                    v.row_ix(col, ui.Box { style: tile, align: .Center, min_h: 120.0, gap: 12.0, pad: ui.Insets { right: 12.0 } }) { mut v =>
-                        // Wide portraits need the same headroom as the rest of the cast.
-                        // Crop the sides of built-in art, keeping uploaded images intact.
-                        let span = if i < CHARACTERS.len() { std.num.max(art, 112.0 * c.happy_ratio) } else { art }
-                        v.col("art", ui.Box { style: crop, w: .Fixed(art), h: .Fixed(120.0), align: .Center, justify: .End }) { mut v =>
-                            portrait(mut v, s, c, true, span, 120.0)
-                        }
-                        v.col("description", ui.Box { gap: 4.0 }) { mut v =>
-                            label(mut v, "name", c.name, if active { p.accent } else { p.text }, 18.0, true)
-                            label(mut v, "series", c.source, p.muted, 14.0)
-                        }
-                        if active { icon(mut v, "check", .Check, p.accent, 18.0) }
-                    }
-                    v.on_click(.Set(.Character(i)))
-                    v.describe_click_label(c.name)
-                    v.describe(0, c.name)
-                    v.describe_radio(active)
-                } else { v.space() }
-            }
+    let gap = if width >= 600.0 { 16.0f32 } else { 12.0f32 }
+    let fit = if width >= 900.0 * p.scale { 5u64 } else if width >= 740.0 * p.scale { 4u64 }
+        else if width >= 512.0 * p.scale { 3u64 } else if width >= 280.0 * p.scale { 2u64 } else { 1u64 }
+    let columns = if count == 9 && fit == 4 { 3u64 } else { fit }
+    let span = (width + gap) / columns.to_f32() - gap
+    let tracks = gallery_tracks(columns)
+    v.grid("gallery", ui.Box { gap }, tracks) { mut v =>
+        for slot in start..(start + count) {
+            character_tile(mut v, s, p, picker_index(s, slot), span)
         }
     }
 }
 
-fn layout_picker(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
-    let choices = candidates(s)
-    let bounds = selected_bounds(s, choices)
-    let columns = if width >= 630.0 { 2u64 } else { 1u64 }
-    let inner = (width + 12.0) / columns.to_f32() - 44.0
+priv fn layout_detail(s: Model, i: u64) -> str {
+    match i {
+        1 => tr(s, "Today’s card count", "Карты за сегодня")
+        2 => tr(s, "Your streak above today’s cards", "Сначала серия, затем карты за сегодня")
+        3 => tr(s, "Progress on four daily quests", "Прогресс по четырём заданиям")
+        4 => tr(s, "Your streak and daily averages", "Серия и средние показатели за день")
+        _ => if s.prefs.tall { tr(s, "Today’s cards, streak and week", "Карты за сегодня, серия и дни занятий") }
+            else { tr(s, "Today’s cards and streak", "Карты за сегодня и серия") }
+    }
+}
+
+fn layout_picker(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let bounds = selected_bounds(s, candidates(s))
+    let selected = if s.prefs.tall { s.prefs.tallLayout } else { s.prefs.compactLayout }
+    let gap = if width >= 600.0 { 16.0f32 } else { 12.0f32 }
+    let columns = if width >= 932.0 * p.scale && !s.prefs.tall { 3u64 }
+        else if width >= 596.0 * p.scale { 2u64 } else { 1u64 }
+    let inner = (width + gap) / columns.to_f32() - gap - 24.0
+    let scale = std.num.min<f32>(inner / bounds.width, 224.0 / bounds.height)
     let count = if s.prefs.tall { 4u64 } else { 5u64 }
-    let scale = std.num.min<f32>(inner / bounds.width, 236.0 / bounds.height)
-    size_tabs(mut v, s, p, width)
-    for row in 0..((count + columns - 1) / columns) {
-        v.row_ix(row, ui.Box { gap: 12.0 }) { mut v =>
-            for col in 0..columns {
-                let i = row * columns + col
-                if i < count {
-                    let name = layout_name(s, i)
-                    let selected = if s.prefs.tall { s.prefs.tallLayout } else { s.prefs.compactLayout }
-                    let active = LAYOUTS[i] == selected
-                    let tile = picker_box(mut v, p, active)
-                    v.col_ix(col, ui.Box { style: tile, gap: 12.0, align: .Center, pad: ui.Insets.all(16.0) }) { mut v =>
-                        v.row("label", ui.Box { align: .Center, gap: 8.0, min_h: 24.0 }) { mut v =>
-                            label(mut v, "title", name, if active { p.accent } else { p.text }, 16.0, true)
-                            if active { icon(mut v, "check", .Check, p.accent, 18.0) }
-                        }
-                        widget_layout(mut v, s, bounds.width, bounds.height, s.prefs.tall, LAYOUTS[i], 1.0, scale)
-                    }
-                    v.on_click(.Set(.Layout(i)))
-                    v.describe(0, name)
-                    v.describe_click_label(name)
-                    v.describe_radio(active)
-                } else { v.space() }
+    let tracks = gallery_tracks(columns)
+    let tabs = std.num.min<f32>(width, 360.0 * p.scale)
+    v.col("class", ui.Box { max_w: tabs }) { mut v => size_tabs(mut v, s, p, tabs) }
+    v.grid("layouts", ui.Box { gap }, tracks) { mut v =>
+        for i in 0..count {
+            let name = layout_name(s, i)
+            let active = LAYOUTS[i] == selected
+            let tile = picker_box(mut v, p, active)
+            v.col_ix(i, ui.Box { style: tile, gap: 12.0, align: .Center, pad: ui.Insets.all(12.0) }) { mut v =>
+                v.row("label", ui.Box { align: .Center, gap: 12.0, min_h: 24.0 }) { mut v =>
+                    copy(mut v, p, "title", name, .Label, if active { p.accent } else { p.text })
+                    v.decorative()
+                    radio_mark(mut v, p, active)
+                }
+                if s.activity.is_some() {
+                    widget_layout(mut v, s, bounds.width, bounds.height, s.prefs.tall, LAYOUTS[i], 1.0, scale)
+                } else {
+                    copy(mut v, p, "summary", layout_detail(s, i), .Body, p.muted)
+                }
             }
-        }
-    }
-}
-
-fn widget_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
-    let box = panel(mut v, p, 17.0)
-    if width >= 650.0 {
-        let inner = (width - 14.0) * 0.5 - 34.0
-        v.row("columns", ui.Box { gap: 14.0 }) { mut v =>
-            v.col("left", box) { mut v => widget_sample(mut v, s, p, inner) }
-            v.col("right", ui.Box { gap: 14.0 }) { mut v =>
-                character_row(mut v, s, p)
-                v.col("options", box) { mut v => widget_options(mut v, s, p, inner) }
-            }
-        }
-    } else {
-        character_row(mut v, s, p)
-        v.col("settings", box) { mut v =>
-            widget_sample(mut v, s, p, width - 34.0)
-            widget_options(mut v, s, p, width - 34.0)
+            v.on_click(.Set(.Layout(i)))
+            v.describe_label(name)
+            v.describe_click_label(name)
+            v.describe_radio(active)
         }
     }
 }

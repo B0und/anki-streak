@@ -2,7 +2,11 @@
 namespace streak
 
 @derive(Copy, Eq)
-enum Icon { Minus, Plus, External, Book, Home, Widget, Progress, Board, Settings, Back, Next, Check, Layers, Sparkles, Fire, Play, Friends, Refresh, Medal, Palette, Language, Bell, Goal, Decks, Lock, Edit, Smile, Frown }
+enum Icon {
+    Minus, Plus, External, Book, Home, Widget, Progress, Board, Settings, Back, Next, Check, Layers,
+    Sparkles, Fire, Play, Friends, Refresh, Medal, Palette, Language, Bell, Goal, Decks, Lock, Edit,
+    Smile, Frown, Close, Info, Alert, Link, Copy, Mail, Logout, Google, Stop, Trash, Unfriend
+}
 
 fn point(k: f32, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * k, y * k) }
 
@@ -11,6 +15,73 @@ fn icon(mut v: ui.View<Msg>, key: str, glyph: Icon, ink: u32, size: f32 = 22.0) 
     let pen = ui.canvas.StrokeStyle { width: 2.0 * k, ink: rgb(ink), caps: ui.CAP_ROUND }
     v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>
         match glyph {
+            .Close => {
+                c.line(point(k, 6.0, 6.0), point(k, 18.0, 18.0), pen)
+                c.line(point(k, 18.0, 6.0), point(k, 6.0, 18.0), pen)
+            }
+            .Info | .Alert => {
+                c.arc(point(k, 12.0, 12.0), 9.5 * k, 0.0, 6.2831853, pen)
+                let dot = if glyph is .Alert { 16.0f32 } else { 8.0f32 }
+                c.line(point(k, 12.0, dot), point(k, 12.0, dot + 0.1), pen)
+                let edge = if glyph is .Alert { 7.5f32 } else { 16.5f32 }
+                c.line(point(k, 12.0, 12.0), point(k, 12.0, edge), pen)
+            }
+            .Link => {
+                c.line(point(k, 9.0, 15.0), point(k, 15.0, 9.0), pen)
+                c.line(point(k, 6.5, 10.5), point(k, 4.0, 13.0), pen)
+                c.cubic_bezier(point(k, 4.0, 13.0), point(k, -0.5, 18.0), point(k, 6.0, 24.5), point(k, 11.0, 20.0), pen)
+                c.line(point(k, 11.0, 20.0), point(k, 13.5, 17.5), pen)
+                c.line(point(k, 10.5, 6.5), point(k, 13.0, 4.0), pen)
+                c.cubic_bezier(point(k, 13.0, 4.0), point(k, 18.0, -0.5), point(k, 24.5, 6.0), point(k, 20.0, 11.0), pen)
+                c.line(point(k, 20.0, 11.0), point(k, 17.5, 13.5), pen)
+            }
+            .Mail => {
+                c.line(point(k, 3.0, 5.0), point(k, 21.0, 5.0), pen)
+                c.line(point(k, 3.0, 19.0), point(k, 21.0, 19.0), pen)
+                for x in [3.0f32, 21.0] {
+                    c.line(point(k, x, 5.0), point(k, x, 19.0), pen)
+                    c.line(point(k, x, 6.0), point(k, 12.0, 13.0), pen)
+                }
+            }
+            .Stop | .Copy => {
+                let lo = if glyph is .Copy { 8.0f32 } else { 5.0f32 }
+                let hi = if glyph is .Copy { 21.0f32 } else { 19.0f32 }
+                c.line(point(k, lo, lo), point(k, hi, lo), pen)
+                c.line(point(k, hi, lo), point(k, hi, hi), pen)
+                c.line(point(k, hi, hi), point(k, lo, hi), pen)
+                c.line(point(k, lo, hi), point(k, lo, lo), pen)
+                if glyph is .Copy {
+                    c.line(point(k, 3.0, 15.0), point(k, 3.0, 3.0), pen)
+                    c.line(point(k, 3.0, 3.0), point(k, 15.0, 3.0), pen)
+                }
+            }
+            .Trash => {
+                c.line(point(k, 3.0, 6.0), point(k, 21.0, 6.0), pen)
+                c.line(point(k, 9.0, 3.0), point(k, 15.0, 3.0), pen)
+                c.line(point(k, 6.0, 21.0), point(k, 18.0, 21.0), pen)
+                for x in [6.0f32, 18.0] { c.line(point(k, x, 6.0), point(k, x, 21.0), pen) }
+                for x in [10.0f32, 14.0] { c.line(point(k, x, 10.0), point(k, x, 17.0), pen) }
+            }
+            .Unfriend => {
+                c.arc(point(k, 9.0, 7.0), 4.0 * k, 0.0, 6.2831853, pen)
+                c.cubic_bezier(point(k, 2.0, 20.0), point(k, 2.0, 13.0), point(k, 16.0, 13.0), point(k, 16.0, 20.0), pen)
+                c.line(point(k, 16.0, 10.0), point(k, 22.0, 10.0), pen)
+            }
+            .Logout => {
+                c.line(point(k, 3.0, 3.0), point(k, 3.0, 21.0), pen)
+                for y in [3.0f32, 21.0] { c.line(point(k, 3.0, y), point(k, 10.0, y), pen) }
+                c.line(point(k, 9.0, 12.0), point(k, 21.0, 12.0), pen)
+                for y in [7.0f32, 17.0] { c.line(point(k, 16.0, y), point(k, 21.0, 12.0), pen) }
+            }
+            .Google => {
+                let center = point(k, 12.0, 12.0)
+                let stroke = ui.canvas.StrokeStyle { width: 4.4 * k, ink: rgb(0x4285f4) }
+                c.arc(center, 9.2 * k, 0.0, 0.93, stroke)
+                c.line(center, point(k, 23.3, 12.0), stroke)
+                c.arc(center, 9.2 * k, 0.88, 2.71, ui.canvas.StrokeStyle { ink: rgb(0x34a853), ..stroke })
+                c.arc(center, 9.2 * k, 2.67, 3.62, ui.canvas.StrokeStyle { ink: rgb(0xfbbc05), ..stroke })
+                c.arc(center, 9.2 * k, 3.58, 5.49, ui.canvas.StrokeStyle { ink: rgb(0xea4335), ..stroke })
+            }
             .Minus => {
                 c.line(point(k, 5.0, 12.0), point(k, 19.0, 12.0), pen)
             }

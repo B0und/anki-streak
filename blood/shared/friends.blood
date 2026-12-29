@@ -74,6 +74,7 @@ fn open_social(mut s: Model) {
             set_field(mut s, name)
         }
     } else if s.page is .Invite {
+        s.friends.receiving = false
         s.editor.placeholder = tr(s, "Invite link or code", "Ссылка или код")
         s.friends.preview = ""
         s.friends.code = ""
@@ -172,6 +173,10 @@ fn social_action(mut s: Model, action: SocialMsg) {
             s.friends.sharing = !s.friends.sharing
         }
         .Save => if s.page is .Profile { save_profile(mut s) }
+        .UseCode => if s.page is .Friends && s.friends.board is .Some(board) && board.me.is_some() {
+            enter(mut s, .Invite)
+            s.friends.receiving = true
+        }
         .NewLink => start_social(mut s, .Create, "POST", "/v1/friends/invite")
         .Share => if !s.friends.created.is_empty() {
             let link = streak.core.invite_link(s.friends.created)
@@ -224,6 +229,7 @@ fn preview_pending(mut s: Model) {
     if board.me.is_none() { return }
     let code = std.mem.replace(mut s.friends.pending, "")
     enter(mut s, .Invite)
+    s.friends.receiving = true
     set_field(mut s, code)
     lookup_invite(mut s, code, false)
 }
@@ -251,7 +257,7 @@ fn accept_board(mut s: Model, op: FriendsOp, move board: Board) {
     if (op is .Update && s.page is .Profile) || (!(op is .Board) && s.page is .Invite) {
         // Already have the current board. No extra GET required on return.
         s.page = .Friends
-        s.parent = .Settings
+        s.parent = if s.friends_from_ranking { .Leaders } else { .Settings }
         set_field(mut s, "")
         s.friends.preview = ""
         s.friends.code = ""

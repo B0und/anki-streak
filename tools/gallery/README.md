@@ -1,0 +1,78 @@
+# Native app gallery
+
+Run from the repository root on Linux with Bun, Blood 0.0.26, the frozen
+dependencies in the local Blood cache, Bubblewrap, ImageMagick 7 and the
+Linux app build dependencies. Set `WGPU_PREFIX` to an unpacked wgpu-native
+v29 SDK containing `include/` and `lib/libwgpu_native.so`. The default is
+`/usr/local`. Install Noto Sans CJK JP to exercise the Japanese deck name.
+
+```sh
+bun tools/gallery.ts --help
+bun tools/gallery.ts --pages friends-out,home,settings --sizes 830,390 --out quick
+bun tools/gallery.ts --baseline --pages all --smoke
+bun tools/gallery.ts --pages all --smoke
+bun tools/gallery.ts --compare before --pages friends-out,home --sizes 830,390 --out highlights
+bun tools/gallery.ts --sizes 320 --language ru --font-scale 130 --bottom \
+  --pages decks,goals,settings --guides --out large-type
+bun tools/gallery.ts --sizes 844x390 --platform android --tabs 1 \
+  --pages language,appearance,settings --out landscape
+bun tools/gallery.ts --sizes 390 --insets 32,314 --tabs 2 --pages decks,profile,goals --out keyboard
+```
+
+By default the ten overview screens use four profiles. The 830×635 Linux
+and 390×844 Android profiles use English. The 1440×900 Linux and 320×680
+Android profiles use Russian. Both platforms cover light and dark themes
+and two character palettes. Custom widths below 640 select Android. Use
+`--platform` to override this for a narrow Linux window or an Android tablet.
+Use `--no-sheet` to skip montages while iterating.
+`--defaults` uses production defaults for study goals, milestones and widget
+layout while keeping the selected language, character and account state.
+
+## What the captures exercise
+
+The runner copies the current workspace, including untracked source and
+assets, into an ignored staging directory. `--baseline` instead extracts
+the app at `0c76ef75f659a9ae3e8ce68d8a688f0fb5015ee5` from local Git.
+The test files join the shared and Linux app packages only in the staged
+copy. Each frame starts in a separate process with a private home, no
+display or network, a fixed clock and deterministic host messages. The
+fixtures answer Anki, social and agent requests at the app's message
+boundary. No accounts, collections or settings are read from the host.
+
+Blood drives the production model, view, fonts, artwork and frame presenter
+in a headless window with motion disabled. The Android profile uses the
+Android model and shared UI with Linux font rendering. Verify system bars,
+IME, TalkBack and platform integration on an Android device separately.
+`--insets TOP,BOTTOM` reserves space in logical points on Android profiles
+using the same model inputs as system bars and the on-screen keyboard.
+
+`--smoke` exercises Settings in each profile. It checks wheel and pan
+when the page scrolls, pointer activation of Appearance, Escape, Tab and
+Enter on Language, then semantic focus and activation of Goals. A failed
+route saves its last frame as `*-smoke.png` and exits nonzero.
+`--bottom` sends a wheel event to the page body.
+`--tabs N` then sends N Tab presses before the screenshot.
+
+## Reading the results
+
+Look in `target/gallery/after`, `target/gallery/before` or the directory
+named by `--out`. Use a new name for a different selection to keep older
+frames separate. `manifest.json` records the app revision, local changes,
+options, profiles and frame count. `contact.png` covers the first ten
+pages per profile. Numbered `sheet-*.png` files cover the full selection.
+`--compare before` pairs each selected frame with the same filename in
+`target/gallery/before` and writes side-by-side montages in `pairs/`.
+Match the platform, font scale, scroll and keyboard options in both runs.
+
+Individual PNGs are 2× native renders. Their JSON siblings contain logical
+coordinates for semantic controls, click labels, live announcements,
+keyboard focus, screen-reader focus requests, text runs, icons and scrolling.
+`diagnostics.json` collects Blood layout and contrast findings. Inspect
+those in context, especially small chart cells and transparent hit areas.
+
+`--guides` adds annotated copies and repeated x coordinates in
+`.gridlines/`. Red marks text starts, pink marks control starts, blue marks
+trailing edges and orange marks icon centres. For a visible 日本語 deck row,
+the runner also saves the cropped glyphs and reports their face, advance
+and maximum horizontal scanline stroke counts. Three identical outlined
+boxes typically read `[2, 2, 2]`. Inspect the crop to confirm the glyphs.

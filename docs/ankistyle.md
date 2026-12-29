@@ -25,6 +25,8 @@ Each pixel frame has width and height followed by row-major straight RGBA bytes.
 
 The writer gives layouts, layers and characters neutral names, rewrites references and computes stable keys from the normalized contents and order. The receiver re-derives those keys and the complete allowlisted header. Orphan designs, missing or surplus media, duplicate or unrecognized fields, bad references, invalid masks, unsupported versions and trailing bytes are refused. User-entered text in actual layers remains visible data, even when a responsive rule hides it at the current size.
 
+The [active design projection](../blood/shared/portable_library.blood) includes both poses for each named character layer. A layer that follows the selected character, an assigned built-in layout or a size without a visible custom layout also requires the selected pair. If no rule needs that pair, the header carries its built-in palette and omits the private portraits. The sender checks coverage over all supported logical sizes, including responsive layer boundaries and exact overrides. An extra theme selected for a peer session never expands a file export.
+
 ## V1 wire format
 
 The file starts with the ten ASCII bytes `ANKISTYLE1`. Every subsequent byte is an ASCII digit `0`–`9` or uppercase `A`–`F`. Each field is a zero-padded hexadecimal number, most significant digit first. The format has no optional sections, spaces, byte order mark or final newline.

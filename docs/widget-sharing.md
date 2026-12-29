@@ -25,13 +25,13 @@ Posters come in wide (1200 × 630), square (1080 × 1080) and story (1080 × 192
 
 ## Design exchange
 
-**Send a design.** Save a new `.ankistyle` file or use Android’s **Share file**. The design includes the active default, size rules, fallback compact and tall choices, colors, transparency, literal text and every referenced image or glyph mask. For custom characters both poses travel, even when cropped or hidden. An unassigned gallery entry stays local. Only built-ins without extra assignments can travel as short codes. See [Portable widget designs](portable-widget-designs.md) for a desktop-to-phone walkthrough.
+**Send a design.** Save a new `.ankistyle` file or use Android’s **Share file**. The design includes the active default, size rules, fallback compact and tall choices, colors, transparency, literal text and every referenced image or glyph mask. Check full images, including anything outside the crop. Character layers and built-in fallbacks can require both original poses. The review lists each included pair. If only the palette is needed, the character’s portraits stay local. Unassigned gallery entries stay local too. Only built-ins without extra assignments can travel as short codes. See [Portable widget designs](portable-widget-designs.md) for a desktop-to-phone walkthrough.
 
 **Try a design.** Choose **Open .ankistyle**, or paste a code and choose **Preview code**. The app validates it and renders sample data at the selected size. Use **Next size** to review further sizes. **Also use this at…** copies a compatible rule to the selected unassigned size and shows the result before you decide. **Cancel** discards the preview. **Apply design** changes the active character, default, size rules and transparency. Imported artwork and designs have neutral names. Review history, account, goals, position and pinned status stay local.
 
 A design code is case sensitive. It identifies built-in visual choices and grants no account access.
 
-No sharing server is involved in making the PNG, file or code. Artwork can contain private information. Check both images and only share art you have permission to distribute. A document provider, clipboard manager, browser or destination app may keep the data you give it. See [the file format and limits](ankistyle.md).
+No sharing server is involved in making the PNG, file or code. Artwork can contain private information. Check each image and only share art you have permission to distribute. A document provider, clipboard manager, browser or destination app may keep the data you give it. See [the file format and limits](ankistyle.md).
 
 ## Как поделиться виджетом
 
@@ -41,7 +41,7 @@ No sharing server is involved in making the PNG, file or code. Artwork can conta
 
 На Android выберите X или другое приложение и проверьте, осталась ли подпись. На Linux вставьте скопированную картинку в черновик X. Решение о публикации остаётся за вами.
 
-В разделе **Обмен дизайнами** сохраните файл `.ankistyle` или скопируйте код встроенного оформления без дополнительных правил. В файл попадут основной макет, правила размеров, рисунки целиком, текст и маски шрифтов. Проверьте, нет ли личных данных даже в скрытых слоях. Получатель открывает файл или вставляет код, проверяет макет на условных данных и нажимает **Другой размер**, **Применить** или **Отмена**. Положение виджета, цели и история занятий сохранятся.
+В разделе **Обмен дизайнами** сохраните файл `.ankistyle` или скопируйте код встроенного оформления без дополнительных правил. В файл попадут основной макет, правила размеров, рисунки целиком, текст и маски шрифтов. Если персонаж нужен для слоя или встроенного макета, передаются оба его портрета. Если нужны только цвета, портреты остаются на устройстве. Проверьте, нет ли личных данных даже в скрытых слоях. Получатель открывает файл или вставляет код, проверяет макет на условных данных и нажимает **Другой размер**, **Применить** или **Отмена**. Положение виджета, цели и история занятий сохранятся.
 
 ## Platform notes
 

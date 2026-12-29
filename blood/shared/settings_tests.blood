@@ -10,6 +10,16 @@ test "saved desktop awards replace legacy awards after switching profiles" {
     assert earned.awards.len() == 1 && earned.awards.contains("firstReview")
 }
 
+test "Android start restores saved appearance and character before refreshing" {
+    let app = create(.Android)
+    let cmds = ui.Cmds.new<Msg>()
+    let saved = std.json.encode(Prefs { appearance: "dark", character: "emilia" })
+    let event = "{\"event\":\"start\",\"clock\":{\"at\":1709265600000},\"dark\":false,\"settings\":${std.json.encode(saved)}}"
+    ui.App.on(mut app, .Host(event), mut cmds)
+    assert app.prefs.appearance == "dark" && app.prefs.character == "emilia"
+    assert app.status is .Reading && app.read.phase is .Decks
+}
+
 priv fn migrated_android(raw: str) -> Prefs {
     provide { std.sys.MemFs } {
         let saved = import_android(raw, |_path: str| -> std.sys.FileKind { .Other })

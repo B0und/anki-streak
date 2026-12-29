@@ -11,7 +11,10 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -20,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** System I/O for the Blood request queue. Only the serial executor may change
  * persisted state, start a headless refresh, or publish a RemoteViews snapshot. */
@@ -28,14 +32,25 @@ final class Platform {
 
     private static final ExecutorService serial = Executors.newSingleThreadExecutor();
     private static final ExecutorService reads = Executors.newSingleThreadExecutor();
+    // Headless widget/clock work must never sit in front of the foreground
+    // start event on the serial queue. Storage writes from these workers are
+    // dropped if a foreground instance attached or saved in the meantime.
+    private static final ExecutorService background = Executors.newSingleThreadExecutor();
+    private static final Object storage = new Object();
+    private static final Object delivery = new Object();
+    private static final AtomicLong foregroundWrites = new AtomicLong();
     // The provider worker checks ownership before and after each slow query.
     // Only the serial worker is allowed to change this reference.
     private static volatile Platform active;
+    // Set under delivery before the start event is queued so refresh events
+    // cannot overtake it and pre-start model requests can be discarded.
+    private volatile boolean started;
     private final Context app;
     private final MainActivity activity;
     private final Account account;
     private final Updates updates;
     private final SharedPreferences store;
+    private final long writeEpoch;
 
     Platform(Context context) {
         app = context.getApplicationContext();
@@ -43,6 +58,7 @@ final class Platform {
         account = new Account(app);
         updates = new Updates(app);
         store = app.getSharedPreferences("blood", Context.MODE_PRIVATE);
+        writeEpoch = foregroundWrites.get();
     }
 
     private native void background(byte[] reason);
@@ -63,21 +79,54 @@ final class Platform {
 
     byte[] facts(boolean state, boolean sizes) throws JSONException {
         Configuration config = app.getResources().getConfiguration();
-        JSONObject data = new JSONObject().put("clock", time()).put("access", Provider.access(app))
+        String access;
+        try {
+            access = Provider.access(app);
+        } catch (Throwable failure) {
+            Log.w("AnkiStreak", "Provider access unavailable", failure);
+            access = "unavailable";
+        }
+        JSONObject data = new JSONObject().put("clock", time()).put("access", access)
             .put("ru", "ru".equals(config.getLocales().get(0).getLanguage()))
             .put("version", BuildConfig.VERSION_NAME)
             .put("dark", (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
-        if (state) data.put("settings", store.getString("state", "")).put("background", activity == null)
-            .put("account", account.present()).put("origin", Endpoint.ORIGIN);
+        if (state) {
+            String settings;
+            try {
+                settings = store.getString("state", "");
+            } catch (Throwable failure) {
+                Log.w("AnkiStreak", "Saved preferences unavailable", failure);
+                settings = "";
+            }
+            boolean signedIn = false;
+            try {
+                signedIn = account.present();
+            } catch (Throwable failure) {
+                Log.w("AnkiStreak", "Account state unavailable", failure);
+            }
+            data.put("settings", settings).put("background", activity == null)
+                .put("account", signedIn).put("origin", Endpoint.ORIGIN);
+        }
         if (state && !store.contains("state")) {
-            SharedPreferences old = app.getSharedPreferences("anki-streak-settings", Context.MODE_PRIVATE);
-            SharedPreferences widget = app.getSharedPreferences("anki-streak-widget", Context.MODE_PRIVATE);
-            if (!old.getAll().isEmpty() || !widget.getAll().isEmpty()) {
-                data.put("previous", new JSONObject(old.getAll()).put("widget", new JSONObject(widget.getAll()))
-                    .put("directory", app.getNoBackupFilesDir().getAbsolutePath()).toString());
+            try {
+                SharedPreferences old = app.getSharedPreferences("anki-streak-settings", Context.MODE_PRIVATE);
+                SharedPreferences widget = app.getSharedPreferences("anki-streak-widget", Context.MODE_PRIVATE);
+                if (!old.getAll().isEmpty() || !widget.getAll().isEmpty()) {
+                    data.put("previous", new JSONObject(old.getAll()).put("widget", new JSONObject(widget.getAll()))
+                        .put("directory", app.getNoBackupFilesDir().getAbsolutePath()).toString());
+                }
+            } catch (Throwable failure) {
+                Log.w("AnkiStreak", "Legacy preferences unavailable", failure);
             }
         }
-        if (sizes) data.put("widgets", Widgets.sizes(app));
+        if (sizes) {
+            try {
+                data.put("widgets", Widgets.sizes(app));
+            } catch (Throwable failure) {
+                Log.w("AnkiStreak", "Widget dimensions unavailable", failure);
+                data.put("widgets", new JSONArray());
+            }
+        }
         return bytes(data.toString());
     }
 
@@ -86,8 +135,26 @@ final class Platform {
     void attach() {
         serial.execute(() -> {
             active = this;
-            activity.deliver(message("start"));
+            deliverStart(0);
         });
+    }
+
+    private void deliverStart(int attempt) {
+        if (active != this) return;
+        byte[] start = message("start");
+        boolean delivered = false;
+        synchronized (delivery) {
+            if (start != null && start.length > 0) {
+                started = true;
+                delivered = activity.deliver(start);
+                if (!delivered) started = false;
+            }
+        }
+        if (delivered) return;
+        Log.w("AnkiStreak", "Start event was not delivered (attempt " + (attempt + 1) + ", "
+            + (start == null ? "null" : start.length + " bytes") + ")");
+        if (attempt < 2) new Handler(Looper.getMainLooper()).postDelayed(
+            () -> serial.execute(() -> deliverStart(attempt + 1)), 250);
     }
 
     void detach() {
@@ -107,6 +174,7 @@ final class Platform {
         else if (name.equals("resume")) account.media.foreground(true);
         serial.execute(() -> {
             if (active != this) return;
+            if (!started && !name.equals("pause")) return;
             activity.deliver(signal(bytes(name), argument == null ? null : bytes(argument)));
             if (name.equals("pause")) account.stopPolling();
         });
@@ -115,19 +183,31 @@ final class Platform {
     static void redraw(Context context, Runnable done) { refresh(context, null, done); }
 
     static void refresh(Context context, String reason, Runnable done) {
-        serial.execute(() -> {
+        background.execute(() -> {
             try {
-                Platform host = active != null ? active : new Platform(context.getApplicationContext());
+                Platform host = active;
                 if (Intent.ACTION_TIMEZONE_CHANGED.equals(reason)) {
+                    if (host == null) host = new Platform(context.getApplicationContext());
                     long next = host.store.getLong("zoneChanges", 0) + 1;
                     host.store.edit().putLong("zoneChanges", next).apply();
                 }
-                if (reason != null && (active == null || !host.activity.deliver(host.signal(bytes("refresh"), bytes(reason))))) {
-                    if (host.activity != null) host = new Platform(context.getApplicationContext());
+                boolean delivered = false;
+                Platform attached = host != null && host.activity != null ? host : null;
+                if (reason != null && attached != null) {
+                    synchronized (delivery) {
+                        if (attached.started && active == attached) {
+                            byte[] event = attached.signal(bytes("refresh"), bytes(reason));
+                            delivered = event != null && event.length > 0 && attached.activity.deliver(event);
+                        }
+                    }
+                }
+                if (reason != null && !delivered && attached == null) {
+                    host = new Platform(context.getApplicationContext());
                     host.background(bytes(reason));
                 }
+                if (host == null) host = new Platform(context.getApplicationContext());
                 Widgets.update(host.app, host.message("widget"));
-            } catch (Exception failure) {
+            } catch (Throwable failure) {
                 Log.w("AnkiStreak", "Widget refresh unavailable", failure);
             } finally { done.run(); }
         });
@@ -160,7 +240,7 @@ final class Platform {
             return;
         }
         (read ? reads : serial).execute(() -> {
-            if (active != this) return;
+            if (active != this || !started) return;
             byte[] result = dispatch(request);
             if (result != null && active == this) activity.deliver(result);
         });
@@ -180,7 +260,16 @@ final class Platform {
             case "media" -> account.media.request(data, callback);
             case "clear" -> account.clear();
             case "save" -> {
-                if (!store.edit().putString("state", body).commit()) return null;
+                synchronized (storage) {
+                    // A headless refresh may have started before the Activity
+                    // attached. Never let its stale model replace foreground
+                    // preferences or edits made while it was running.
+                    if (activity == null && (active != null || foregroundWrites.get() != writeEpoch)) {
+                        return new byte[0];
+                    }
+                    if (!store.edit().putString("state", body).commit()) return null;
+                    if (activity != null) foregroundWrites.incrementAndGet();
+                }
                 if (activity != null) redraw(app, () -> {});
             }
             case "schedule" -> RefreshJob.schedule(app, body.equals("on"));

@@ -108,7 +108,9 @@ priv fn friend_row(mut v: ui.View<Msg>, s: Model, p: Theme, member: Member, inde
     let need = std.num.max<f32>(104.0 * p.scale, name_width(mut v, p, member.name))
     let inline = !managing || (inner >= action + need &&
         v.measure_text(member.name, type_style(p, .Label)) <= (inner - action) * 1.65)
-    let photo = !managing && inner >= need + 48.0 && p.scale < 1.6
+    // Reserve the same column for every member. A long name can wrap
+    // without changing where the rest of the directory starts.
+    let photo = !managing && inner >= 104.0 * p.scale + 48.0 && p.scale < 1.6
     adaptive(mut v, "peer-$index", inline, ui.Box {
         min_h: 64.0, align: if inline { .Center } else { .Start }, gap: 8.0, pad: ui.Insets.xy(p.inset, 12.0)
     }) { mut v =>

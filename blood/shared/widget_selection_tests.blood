@@ -18,6 +18,82 @@ priv fn resume_widget(mut s: Model, sizes: str) {
     app_step(mut s, .Host("{\"event\":\"resume\",\"widgets\":[$sizes]}"))
 }
 
+priv fn recreated_inspector(saved: str, sizes: str) -> Model {
+    let s = create(.Android)
+    app_step(mut s, .Host("{\"event\":\"start\",\"widgets\":[$sizes]}"))
+    restore_session(mut s, saved)
+    s.insets = ui.Insets { top: 28.0, bottom: 24.0 }
+    move s
+}
+
+test "Android activity recreation keeps the explicit inspector zoom in both orientations" {
+    let sizes = "$SHORT,$SECOND"
+    let s = open_widget(.Android, false, sizes)
+    app_step(mut s, .ChooseWidget(9))
+    app_step(mut s, .Flip)
+    app_step(mut s, .Go(.Inspect))
+    let window = ui.Window.headless(.Light)
+    for (width, height, option) in [(390.0f32, 844.0f32, "300%"), (844.0, 390.0, "1:1 · Actual size, 100%"),
+        (390.0, 844.0, "Fit entire widget"), (844.0, 390.0, "200%")] {
+        let scene = ui.Scene.open<Msg>(1024, width, height)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let choice = semantic_node(scene, option, .RadioButton)
+        let .Some(box) = scene.rect_of(choice) else { return std.r#test.fail_msg("Missing choice $option") }
+        let x = box.x + box.w * 0.5
+        let y = box.y + box.h * 0.5
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Up { x, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert scene.a11y.node(choice) is .Some(before) && (before.flags & ui.CHECKED) != 0
+        let saved = session(s)
+        s = recreated_inspector(saved, sizes)
+        let rebuilt = ui.Scene.open<Msg>(1024, height, width)
+        rebuilt.prefer(.Instant)
+        let _ = rebuilt.step(s, mut window, ui.OutlineText {})
+        let id = semantic_node(rebuilt, option, .RadioButton)
+        if !(rebuilt.a11y.node(id) is .Some(after) && (after.flags & ui.CHECKED) != 0) {
+            std.r#test.fail_msg("Android lost $option after recreation at $height × $width")
+        }
+        assert s.page is .Inspect && s.parent is .Widget && !s.inspection.automatic
+        assert s.flip && selected_bounds(s, candidates(s)).id == 9
+        for request in take_requests(mut s) { assert request.op != "save" && request.op != "pin" }
+    }
+    app_step(mut s, .Back)
+    assert s.page is .Widget && s.flip
+}
+
+test "inspector restoration uses relative pan, drops captured drags and ignores stale widget IDs" {
+    let s = open_widget(.Android, false, "$SHORT,$SECOND")
+    app_step(mut s, .ChooseWidget(9))
+    app_step(mut s, .Go(.Inspect))
+    let automatic = recreated_inspector(session(s), "$SHORT,$SECOND")
+    assert automatic.inspection.automatic
+    for dragging in [false, true] {
+        let view = Inspection { zoom: 3, automatic: false, x: 0.25, y: 0.75 }
+        if dragging {
+            view.origin = .Some((view.x, view.y))
+            view.x = 0.125
+            view.y = 1.0
+        }
+        app_step(mut s, .Inspect(view))
+        let saved = session(s)
+        let restored = recreated_inspector(saved, SHORT)
+        assert restored.inspection.zoom == 3 && !restored.inspection.automatic
+        assert restored.inspection.x == 0.25 && restored.inspection.y == 0.75 && restored.inspection.origin.is_none()
+        assert restored.selected_widget == 7 && selected_bounds(restored, candidates(restored)).id == 7
+    }
+    for bad in [Inspection { zoom: 4, automatic: false }, Inspection { zoom: 3, automatic: false, x: -0.5 },
+        Inspection { zoom: 2, automatic: false, y: 1.5 }] {
+        app_step(mut s, .Inspect(bad))
+        let restored = recreated_inspector(session(s), SHORT)
+        assert restored.inspection.automatic && restored.inspection.x == -1.0 && restored.inspection.y == 0.0
+    }
+    app_step(mut s, .Back)
+    let widget = recreated_inspector(session(s), SHORT)
+    assert widget.page is .Widget && widget.inspection.automatic
+}
+
 test "Android opens the only pinned widget class and edits its layout without saving selection" {
     for tall in [false, true] {
         let sizes = if tall { TALL } else { "$SHORT,$SECOND" }

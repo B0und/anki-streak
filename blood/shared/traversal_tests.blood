@@ -46,7 +46,19 @@ test "goal presets enter at the selected or first choice and arrows stay in the 
     }
 }
 
-test "both goal editors and their eight preset targets clear Save in short windows" {
+priv fn visible_goal_action(scene: ui.Scene<Msg>, s: Model, id: ui.Id) -> bool {
+    let .Some(box) = scene.rect_of(id) else { return false }
+    let .Some(index) = scene.slab.v.decl.find(id) else { return false }
+    let hit = if s.platform is .Android { 48.0f32 } else { 40.0f32 }
+    let size = scene.vp()
+    if box.w < hit || box.h < hit || box.y < s.insets.top || box.y + box.h > size.h - s.insets.bottom { return false }
+    if box.x < s.insets.left || box.x + box.w > size.w - s.insets.right { return false }
+    let visible = ui.engine.clip_to(scene.slab.shown.clip[index.to_u64()], box)
+    if visible.w + 0.5 < box.w || visible.h + 0.5 < box.h { return false }
+    scene.pick(.Control, box.x + box.w * 0.5, box.y + box.h * 0.5) is .Some(pick) && pick.target.owner.key == id.bits
+}
+
+test "both goal editors, eight presets, steppers and all actions fit short windows" {
     for (platform, width, height) in [(Platform.Android, 540.0f32, 320.0f32), (.Android, 740.0, 360.0),
         (.Linux, 760.0, 320.0), (.Linux, 640.0, 340.0)] {
         for language in ["ru", "en"] {
@@ -64,13 +76,24 @@ test "both goal editors and their eight preset targets clear Save in short windo
                 let _ = scene.step(s, mut window, ui.OutlineText {})
                 let save = spoken_action(scene, tr(s, "Save goals", "Сохранить цели"))
                 let .Some(footer) = scene.rect_of(save) else { return std.r#test.fail_msg("No Save action at $width × $height in $language") }
+                let cancel = spoken_action(scene, tr(s, "Cancel", "Отмена"))
+                let reset = spoken_action(scene, tr(s, "Defaults", "Сбросить"))
+                for id in [save, cancel, reset] {
+                    if !visible_goal_action(scene, s, id) {
+                        return std.r#test.fail_msg("Clipped goal action at $width × $height in $language at $scale")
+                    }
+                }
                 let right = 0.0f32
                 for id in 0..2u64 {
-                    let input = semantic_node(scene, goal_name(s, id), .TextField)
+                    let name = goal_name(s, id)
+                    let input = semantic_node(scene, name, .TextField)
                     let .Some(field) = scene.rect_of(input) else { return std.r#test.fail_msg("No input for goal $id") }
                     assert field.y >= s.insets.top && field.y + field.h <= footer.y
                     assert field.x > right && field.x + field.w <= width
                     right = field.x + field.w
+                    for label in [tr(s, "Decrease $name", "Уменьшить · $name"), tr(s, "Increase $name", "Увеличить · $name")] {
+                        assert visible_goal_action(scene, s, spoken_action(scene, label))
+                    }
                     let values: [i64; 4] = if id == 0 { [10, 20, 30, 50] } else { [3, 5, 10, 15] }
                     for n in values {
                         let preset = preset_at(scene, id, n)
@@ -79,13 +102,42 @@ test "both goal editors and their eight preset targets clear Save in short windo
                         if box.y + box.h > footer.y {
                             std.r#test.fail_msg("Preset $n ends at ${box.y + box.h}, footer at ${footer.y} on $width × $height, $language, $scale")
                         }
-                        if platform is .Android { assert box.w >= 48.0 && box.h >= 48.0 }
-                        assert scene.pick(.Control, box.x + box.w * 0.5, box.y + box.h * 0.5) is .Some(hit) &&
-                            hit.target.owner.key == preset.bits
+                        assert visible_goal_action(scene, s, preset)
                     }
                 }
+                scene.input(mut s, .Focus { id: reset })
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                assert scene.focused() == reset && scene.focus_visible()
+                scene.input(mut s, .Key { key: .Enter })
+                assert s.draft == targets(Prefs {})
             }
         }
+    }
+}
+
+test "the keyboard leaves the interval explanation above the fixed actions on a small phone" {
+    for language in ["ru", "en"] {
+        let s = reviewed(.Android)
+        s.prefs.language = language.clone()
+        s.prefs.streakTarget = 14
+        s.insets = ui.Insets { top: 32.0, bottom: 314.0 }
+        let scene = ui.Scene.open<Msg>(512, 320.0, 680.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Interval))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let input = scene.slab.v.fields[0].id
+        scene.input(mut s, .Focus { id: input })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let hint = tr(s, "Celebrate each time your streak reaches a multiple of this many days.",
+            "Награда появляется каждый раз, когда длина серии кратна этому числу дней.")
+        let id = semantic_node(scene, hint, .Label)
+        let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("Missing interval explanation") }
+        let .Some(index) = scene.slab.v.decl.find(id) else { return std.r#test.fail_msg("Missing paragraph") }
+        let visible = ui.engine.clip_to(scene.slab.shown.clip[index.to_u64()], box)
+        assert visible.h == box.h && scene.focused() == input
+        let reset = spoken_action(scene, tr(s, "Defaults", "Сбросить"))
+        assert scene.rect_of(reset) is .Some(action) && box.y + box.h <= action.y
     }
 }
 

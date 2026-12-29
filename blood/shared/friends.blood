@@ -95,6 +95,10 @@ fn profile_changed(s: Model) -> bool {
     name != s.editor.value.trim() || sharing != s.friends.sharing
 }
 
+// Keep partial input editable. A nonempty code or link can be checked
+// and get a specific validation message without a network request.
+fn invite_entered(s: Model) -> bool { !s.editor.value.trim().is_empty() }
+
 fn save_profile(mut s: Model) {
     let name = s.editor.value.trim()
     if !valid_name(name) {
@@ -183,6 +187,7 @@ fn confirm_social(mut s: Model) {
 
 fn social_action(mut s: Model, action: SocialMsg) {
     if !s.friends.social || s.friends.id != 0 || s.background { return }
+    if action is .Preview && !invite_entered(s) { return }
     if action is .UseCode && s.page is .Friends {
         enter(mut s, .Invite)
         s.friends.receiving = true
@@ -255,6 +260,15 @@ fn social_action(mut s: Model, action: SocialMsg) {
     }
 }
 
+fn friends_unreachable(s: Model) -> str {
+    tr(s, "Couldn’t reach Friends", "Не удалось связаться с сервисом")
+}
+
+fn friends_connection_error(s: Model) -> str {
+    let issue = friends_unreachable(s)
+    tr(s, "$issue. Try again.", "$issue. Повторите попытку.")
+}
+
 fn service_error(s: Model, op: FriendsOp, status: i64, error: str) -> str {
     if error == "cancelled" { return "" }
     if error == "noProvider" || error == "noAccount" {
@@ -281,7 +295,7 @@ fn service_error(s: Model, op: FriendsOp, status: i64, error: str) -> str {
         return tr(s, "This invite is invalid or has expired. Ask your friend for a new link.",
             "Код неверен или истёк. Попросите новую ссылку.")
     }
-    tr(s, "Couldn’t reach Friends. Try again.", "Не удалось связаться с сервисом. Повторите попытку.")
+    friends_connection_error(s)
 }
 
 fn reset_reporting(mut s: Model) {

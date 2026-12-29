@@ -429,6 +429,7 @@ fn toolbar(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
             }
         }
         ranking_link(mut v, s, p, f, true)
+        goal_header_action(mut v, s, p, f)
         if refresh {
             let name = tr(s, "Refresh", "Обновить")
             if social {
@@ -566,7 +567,8 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
         if f.phone_rail { phone_sidebar(mut v, s, p) }
         // Center single-purpose editors within the workspace. Collections
         // keep the common leading edge as users switch sections.
-        let form = s.page is .Goals || s.page is .Interval || s.page is .Profile
+        let form = s.page is .Goals || s.page is .Interval || s.page is .Profile ||
+            (s.page is .Invite && (s.friends.receiving || !s.friends.preview.is_empty()))
         let content_limit = if form { f.width } else { APP_WIDTH }
         let gutter = if f.rail > 0.0 { std.num.max<f32>(0.0, std.f32.round((available - f.rail - content_limit) / 2.0) - f.pad) }
             else { 0.0f32 }

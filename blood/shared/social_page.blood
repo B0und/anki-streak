@@ -13,7 +13,7 @@ priv fn form_footer(s: Model, p: Theme, f: Frame) -> bool {
     profile && body_height(s, p, f) < 340.0 * p.scale
 }
 
-priv fn form_actions(mut v: ui.View<Msg>, s: Model, p: Theme, room: f32) {
+priv fn form_actions(mut v: ui.View<Msg>, s: Model, p: Theme, room: f32, context: str = "") {
     let profile = s.page is .Profile
     let checking = !profile && s.friends.preview.is_empty()
     let idle = s.friends.id == 0
@@ -47,9 +47,18 @@ priv fn form_actions(mut v: ui.View<Msg>, s: Model, p: Theme, room: f32) {
         } else if pair {
             press(mut v, p, "cancel", cancel, .Back, .Secondary, .None, .Hug, idle, cancel, inset)
         }
-        let enabled = idle && !s.friends.invalid_field && (!profile || profile_changed(s))
+        let enabled = idle && !s.friends.invalid_field && (!profile || profile_changed(s)) &&
+            (!checking || invite_entered(s))
         press(mut v, p, "apply", caption, action.clone(), if pair { .Primary } else { .Secondary },
             .None, .Hug, enabled, label, inset)
+        if consent && !context.is_empty() {
+            v.describe(if enabled { 0u8 } else { ui.DISABLED }, context)
+        } else if checking && !invite_entered(s) {
+            v.describe(ui.DISABLED, tr(s, "Enter an invite code or link first.", "Сначала введите код или ссылку."))
+        } else if profile {
+            v.describe(if enabled { 0u8 } else { ui.DISABLED }, if s.friends.sharing { tr(s, "Streak shared with friends", "Серия видна друзьям") }
+                else { tr(s, "Streak stays private", "Серия скрыта") })
+        }
     }
 }
 
@@ -58,7 +67,7 @@ priv fn form_actions(mut v: ui.View<Msg>, s: Model, p: Theme, room: f32) {
 fn social_footer(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
     if !form_footer(s, p, f) { return }
     rule(mut v, p, "social-rule")
-    v.col("social-actions", ui.Box { pad: ui.Insets.xy(f.pad, 6.0) }) { mut v =>
+    v.col("social-actions", ui.Box { pad: ui.Insets.xy(f.pad, if f.height < 400.0 { 4.0 } else { 6.0 }) }) { mut v =>
         form_actions(mut v, s, p, f.width)
     }
 }
@@ -66,13 +75,20 @@ fn social_footer(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
 fn profile_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let frame = frame_for(s, v.width(), v.height())
     let compact = p.touch && s.insets.bottom >= 160.0
-    let box = if compact { panel(mut v, p, 12.0, 8.0) } else { panel(mut v, p, p.inset, 16.0) }
+    let short = body_height(s, p, frame) < 310.0 * p.scale
+    let box = if short { panel(mut v, p, 8.0, 4.0) }
+        else if compact { panel(mut v, p, 12.0, 8.0) } else { panel(mut v, p, p.inset, 12.0) }
     v.col("profile", box) { mut v =>
         let prompt = tr(s, "Display name", "Имя")
-        v.col("name", ui.Box { gap: 8.0, max_w: 448.0 }) { mut v =>
-            if !compact { heading(mut v, "title", prompt, p) }
+        adaptive(mut v, "name", short, ui.Box { gap: 8.0, max_w: 448.0,
+            align: if short { .Center } else { .Start } }) { mut v =>
+            if short && !compact {
+                copy(mut v, p, "title", tr(s, "Name", "Имя"), .Label, p.text, .Left, .Hug)
+            } else if !compact { heading(mut v, "title", prompt, p) }
             entry(mut v, s, p, "display", prompt)
-            let error = !s.friends.failure.is_empty()
+        }
+        let error = !s.friends.failure.is_empty()
+        if !short || error || s.friends.id != 0 {
             let guidance = if compact {
                 if s.friends.sharing { tr(s, "Streak shared with friends", "Серия видна друзьям") }
                 else { tr(s, "Streak stays private", "Серия скрыта") }
@@ -84,25 +100,34 @@ fn profile_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
             // Replace the helper line during validation without moving the
             // editor or the actions when a shorter error arrives.
             let lines = if v.measure_text(guidance, type_style(p, .Note)) > std.num.min<f32>(448.0, width - p.inset * 2.0) { 2.0f32 } else { 1.0f32 }
-            v.col("hint", ui.Box { min_h: lines * type_size(p, .Note) * 1.32 }) { mut v =>
+            v.col("hint", ui.Box { max_w: 448.0, min_h: if short { 0.0 } else { lines * type_size(p, .Note) * 1.32 } }) { mut v =>
                 copy(mut v, p, "note", message, .Note, if error { p.danger } else { p.muted })
                 v.describe_live_polite()
             }
         }
-        rule(mut v, p, "divider")
-        v.col("source", ui.Box { gap: 4.0 }) { mut v =>
+        if !short { rule(mut v, p, "divider") }
+        v.col("source", ui.Box { gap: if short { 0.0 } else { 4.0 } }) { mut v =>
             let profile = s.friends.profile
-            if !profile.is_empty() {
-                copy(mut v, p, "anki", tr(s, "Anki profile · $profile", "Профиль Anki · $profile"), .Label, p.text)
+            let source = tr(s, "Anki profile · $profile", "Профиль Anki · $profile")
+            if !short && !profile.is_empty() { copy(mut v, p, "anki", source, .Label, p.text) }
+            let name = tr(s, "Share this profile’s streak", "Делиться серией этого профиля")
+            let label = if short && v.measure_text(name, type_style(p, .Body)) + 88.0 > width {
+                tr(s, "Share streak", "Делиться серией")
+            } else { name.clone() }
+            toggle(mut v, p, "sharing", label, s.friends.sharing, .Social(.Toggle))
+            if short {
+                let full = action_name(label, name)
+                v.describe_label(full)
+                v.describe_click_label(full)
+                if !profile.is_empty() { copy(mut v, p, "anki", source, .Note, p.muted) }
             }
-            toggle(mut v, p, "sharing", tr(s, "Share this profile’s streak", "Делиться серией этого профиля"),
-                s.friends.sharing, .Social(.Toggle))
             if profile.is_empty() {
                 copy(mut v, p, "connect", tr(s, "Connect to Anki before sharing. You can save a private profile now.",
                     "Для публикации подключите Anki. Пока можно сохранить закрытый профиль."), .Note, p.warm)
             }
-            let privacy = tr(s, "Sharing sends your streak length and the time it was checked. Your cards aren’t sent.",
-                "Сервис получает длину серии и время проверки. Карточки не отправляются.")
+            let privacy = if short { tr(s, "Only the streak and check time are shared.", "Видны только серия и время проверки.") }
+                else { tr(s, "Sharing sends your streak length and the time it was checked. Your cards aren’t sent.",
+                    "Сервис получает длину серии и время проверки. Карточки не отправляются.") }
             copy(mut v, p, "privacy", privacy, .Note, p.muted)
         }
         if !form_footer(s, p, frame) { form_actions(mut v, s, p, width - p.inset * 2.0) }
@@ -129,17 +154,26 @@ priv fn confirm_invite(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
         v.describe_label(title)
         v.describe_live_polite()
         v.request_a11y_focus(s.pane)
+        let context = title.clone()
         if s.friends.board is .Some(board) && board.me is .Some(me) {
-            let info = if me.sharing {
-                if compact { tr(s, "They’ll see your streak.", "Серия будет видна.") }
-                else { tr(s, "This friend will see your shared streak.", "Друг увидит вашу серию занятий.") }
+            let disclosure = if me.sharing {
+                if compact { tr(s, "They’ll see your streak length and last check time. Cards stay private.",
+                    "Видны длина серии и время проверки. Карточки скрыты.") }
+                else { tr(s, "They’ll see your name, streak length and last check time. Your cards stay private.",
+                    "Друг увидит ваше имя, длину серии и время последней проверки. Карточки останутся скрыты.") }
             } else { tr(s, "Your streak stays private.", "Серия останется скрытой.") }
-            copy(mut v, p, "visibility", info, .Note, p.muted, .Center)
+            copy(mut v, p, "visibility", disclosure, .Note, p.muted, .Center)
+            context.push(" $disclosure")
+            if !me.sharing {
+                let scope = tr(s, "Only your name is visible.", "Видно только ваше имя.")
+                copy(mut v, p, "scope", scope, .Note, p.muted, .Center)
+                context.push(" $scope")
+            }
         }
         social_status(mut v, s, p)
         // Keep consent with the sender and privacy notice, even when a
         // long name makes the whole group taller than the viewport.
-        form_actions(mut v, s, p, inner)
+        form_actions(mut v, s, p, inner, context)
     }
     v.row("alternate", ui.Box { justify: .Center }) { mut v =>
         press(mut v, p, "edit", tr(s, "Edit invite code", "Изменить код"), .Social(.EditInvite), .Quiet,
@@ -175,30 +209,37 @@ priv fn send_invite(mut v: ui.View<Msg>, s: Model, p: Theme, wide: bool, width: 
     let ready = s.friends.id == 0
     let fresh = s.friends.created.is_empty()
     let tight = width < 244.0 * p.scale
+    let f = frame_for(s, v.width(), v.height())
+    let short = body_height(s, p, f) < 310.0 * p.scale
+    let pad = if short { 12.0f32 } else { p.inset }
+    let inner = width - pad * 2.0
     let style = v.style(ui.Style {
         radius: p.radius, bg: .Some(rgb(p.surface))
         gradient: .Some(ui.Gradient { from: rgb(p.hero), to: rgb(p.surface), vertical: true })
     })
-    v.col("send", ui.Box { style, pad: ui.Insets.all(p.inset), gap: 12.0 }) { mut v =>
-        if wide && frame_for(s, v.width(), v.height()).height >= 480.0 * p.scale {
+    v.col("send", ui.Box { style, pad: ui.Insets.all(pad), gap: if short { 8.0 } else { 12.0 } }) { mut v =>
+        if wide && f.height >= 480.0 * p.scale {
             spot(mut v, s, p, .Invitation, 104.0)
         }
-        heading(mut v, "title", tr(s, "Invite link", if tight { "Ссылка" } else { "Ссылка для друга" }), p)
-        let hint = if fresh && tight { tr(s, "One use · 24 hours", "Один раз · 24 часа") }
-        else if fresh {
-            tr(s, "Each link works once and expires in 24 hours.", "Ссылка действует 24 часа. Ей можно воспользоваться один раз.")
+        if short {
+            heading(mut v, "title", tr(s, "Single-use link · 24 h", "Разовая ссылка · 24 ч"), p, .Label)
         } else {
-            tr(s, "Each link works once for 24 hours. Creating a new one won’t cancel earlier links.",
-                "Ссылка работает один раз в течение 24 часов. Новая ссылка не отменяет предыдущие.")
+            heading(mut v, "title", tr(s, "Invite link", if tight { "Ссылка" } else { "Ссылка для друга" }), p)
+            let hint = if tight { tr(s, "One use · 24 hours", "Один раз · 24 часа") }
+                else { tr(s, "Each link works once and expires in 24 hours.", "Ссылка действует 24 часа и только один раз.") }
+            copy(mut v, p, "hint", hint, .Body, p.muted)
         }
-        copy(mut v, p, "hint", hint, .Body, p.muted)
         if !fresh {
             let android = s.platform is .Android
             let share = if android { tr(s, "Share invite link", "Поделиться ссылкой") }
                 else { tr(s, "Copy invite link", "Скопировать ссылку") }
+            let glyph = if android { Icon.External } else { Icon.Copy }
+            let caption = if press_width(mut v, p, share, .Some(glyph)) <= inner { share.clone() }
+                else if android { tr(s, "Share", "Поделиться") } else { tr(s, "Copy", "Скопировать") }
+            press(mut v, p, "share", caption, .Social(.Share), .Primary, .Some(glyph), .Hug, ready, share)
             let code = tr(s, "Copy code", "Скопировать код")
             let row = v.measure_text(s.friends.created, type_style(p, .Label)) + 8.0 +
-                press_width(mut v, p, code, .Some(.Copy)) <= width - p.inset * 2.0
+                press_width(mut v, p, code, .Some(.Copy)) <= inner
             adaptive(mut v, "generated", row, ui.Box { align: if row { .Center } else { .Start }, gap: 4.0 }) { mut v =>
                 v.col("value", ui.Box { gap: 4.0 }) { mut v =>
                     copy(mut v, p, "label", tr(s, "Invite code", "Код приглашения"), .Note, p.muted)
@@ -207,11 +248,14 @@ priv fn send_invite(mut v: ui.View<Msg>, s: Model, p: Theme, wide: bool, width: 
                 }
                 press(mut v, p, "copy", code, .Social(.CopyCode), .Secondary, .Some(.Copy), .Hug, ready)
             }
-            press(mut v, p, "share", share, .Social(.Share), .Primary, .Some(if android { .External } else { .Copy }), .Hug, ready)
+            copy(mut v, p, "previous", tr(s, "Creating a new link won’t cancel earlier links.",
+                "Новая ссылка не отменяет предыдущие."), .Note, p.muted)
         }
         let title = if fresh { tr(s, "Create invite link", "Создать приглашение") }
             else { tr(s, "New invite link", "Новая ссылка") }
-        let caption = if tight && fresh { tr(s, "Create link", "Создать") } else { title.clone() }
+        let caption = if fresh && press_width(mut v, p, title, .Some(.Link)) > inner {
+            tr(s, "Create", "Создать")
+        } else { title.clone() }
         press(mut v, p, "create", caption, .Social(.NewLink), if fresh { .Primary } else { .Quiet },
             .Some(if fresh { .Link } else { .Refresh }), .Hug, ready, title)
     }
@@ -325,13 +369,16 @@ priv fn board_pending(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let loading = s.friends.id != 0
     let artwork: Spot = if s.page is .Leaders { .Trophy } else { .Invitation }
     feature(mut v, s, p, width, artwork) { mut v =>
-        if !loading {
-            feature_text(mut v, p, width, tr(s, "Still signed in", "Вход сохранён"),
-                tr(s, "Check your connection to load your friends and their streaks.",
-                    "Проверьте соединение, чтобы загрузить список друзей и их серии."))
-        }
-        social_status(mut v, s, p)
-        if !loading {
+        if loading {
+            social_status(mut v, s, p)
+        } else {
+            let failure = if s.friends.failure.is_empty() { friends_connection_error(s) } else { s.friends.failure.clone() }
+            let offline = failure == friends_connection_error(s)
+            let issue = if offline { friends_unreachable(s) } else { failure.clone() }
+            let compact = v.height() - s.insets.top - s.insets.bottom < 374.0 * p.scale
+            let note = if compact || !offline { tr(s, "You’re still signed in.", "Вход сохранён.") }
+                else { tr(s, "You’re still signed in. Check your connection.", "Вход сохранён. Проверьте подключение к сети.") }
+            feature_text(mut v, p, width, issue, note, failure)
             press(mut v, p, "retry", tr(s, "Try again", "Повторить"), .Social(.Reload), .Primary, .Some(.Refresh))
         }
     }

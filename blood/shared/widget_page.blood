@@ -231,6 +231,33 @@ priv fn size_and_scale(s: Model, bounds: WidgetBounds, scale: f32) -> str {
     "$size · $percent%"
 }
 
+// Match the two Android launcher entries. A resized widget's current dp
+// bounds describe its preview, not the initial grid for a new instance.
+priv fn manual_placement(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let title = tr(s, "Couldn’t add the widget.", "Виджет не добавлен.")
+    let size = if s.prefs.tall { tr(s, "Tall", "Высокий") } else { tr(s, "Compact", "Компактный") }
+    let grid = if s.prefs.tall { "4×2" } else { "4×1" }
+    let entry = "Anki Streak · $size ($grid)"
+    let label = if v.measure_text(entry, type_style(p, .Label)) <= width { entry.clone() }
+        else { "Anki Streak\n$size ($grid)" }
+    let first = tr(s, "Touch and hold an empty spot on your home screen.",
+        "Зажмите пустое место на главном экране.")
+    let next = tr(s, "Tap Widgets and drag this widget into place.",
+        "Откройте «Виджеты» и перетащите этот виджет на экран.")
+    v.col("manual", ui.Box { gap: 8.0 }) { mut v =>
+        feedback(mut v, p, "pin-error", title, .Warning)
+        copy(mut v, p, "entry", label, .Label, p.text)
+        v.describe_label(entry)
+        v.describe_live_polite()
+        for (step, text) in [(1u64, first), (2u64, next)] {
+            v.row_ix(step, ui.Box { gap: 8.0 }) { mut v =>
+                copy(mut v, p, "number", "$step.", .Label, p.accent, .Left, .Hug)
+                copy(mut v, p, "instruction", text, .Body, p.text)
+            }
+        }
+    }
+}
+
 priv fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, height: f32, landscape: bool) {
     let choices = candidates(s)
     let bounds = selected_bounds(s, choices)
@@ -249,22 +276,7 @@ priv fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, heigh
             press(mut v, p, "add", add, .Pin, .Primary, glyph, .Hug, true, action, pad)
         }
     }
-    if s.pin_error is .Some(.Launcher) {
-        let title = tr(s, "Couldn’t add the widget automatically.", "Не удалось добавить виджет автоматически.")
-        let first = tr(s, "Touch and hold an empty spot on your home screen, then tap Widgets.",
-            "Нажмите и удерживайте пустое место на главном экране. Выберите «Виджеты».")
-        let next = tr(s, "Find Anki Streak and drag the widget to your home screen.",
-            "Найдите Anki Streak и перетащите виджет на главный экран.")
-        v.col("manual", ui.Box { gap: 8.0 }) { mut v =>
-            feedback(mut v, p, "pin-error", title, .Warning)
-            for (step, text) in [(1u64, first), (2u64, next)] {
-                v.row_ix(step, ui.Box { gap: 8.0 }) { mut v =>
-                    copy(mut v, p, "number", "$step.", .Label, p.accent, .Left, .Hug)
-                    copy(mut v, p, "instruction", text, .Body, p.text)
-                }
-            }
-        }
-    }
+    if s.pin_error is .Some(.Launcher) { manual_placement(mut v, s, p, width) }
     if !landscape { size_tabs(mut v, s, p, width) }
     widget_backdrop(mut v, s, p, bounds, width, height)
     if choices.len() > 1 {
@@ -425,6 +437,10 @@ priv fn widget_link(mut v: ui.View<Msg>, s: Model, p: Theme, character: bool) {
 
 priv fn desktop_guidance(s: Model) -> str {
     if !s.prefs.positionLocked {
+        if !s.prefs.pinned {
+            return tr(s, "Once added, you can drag and resize the desktop widget.",
+                "После добавления виджет можно перетаскивать и менять его размер.")
+        }
         return tr(s, "Drag the widget to move it. Drag a corner to resize it.",
             "Перетащите виджет в нужное место. Потяните за угол, чтобы изменить размер.")
     }
@@ -851,6 +867,7 @@ priv fn character_tile(mut v: ui.View<Msg>, s: Model, p: Theme, i: u64, width: f
 }
 
 fn character_picker(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    copy(mut v, p, "colors", tr(s, "Your character sets the app colors.", "Персонаж задаёт цвета приложения."), .Note, p.muted)
     let total = art_count(s) / 2
     let page = picker_page(s)
     let start = page * CHARACTERS_PER_PAGE

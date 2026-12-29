@@ -3,6 +3,9 @@ namespace streak
 @derive(Copy)
 enum StudyLayout { Stacked, Columns, Compact }
 
+@derive(Copy)
+enum StudyButton { Full, Text, Disabled }
+
 fn study_cards_ru(n: i64) -> str { ru_form(n, "карточка", "карточки", "карточек") }
 
 /// Both providers count card IDs. The first rating of a new card
@@ -22,7 +25,7 @@ fn study_label(s: Model) -> str {
     tr(s, "Open AnkiDroid", "Открыть AnkiDroid")
 }
 
-priv fn study_action(s: Model) -> str {
+fn study_action(s: Model) -> str {
     if s.status is .Ready || s.status is .Reading { return tr(s, "Study in Anki", "Учиться в Anki") }
     study_label(s)
 }
@@ -65,18 +68,20 @@ fn complete_text(s: Model) -> str {
 
 /// Checks are wall-clock times. Anki's study-day rollover must not move a
 /// check at 02:00 onto the previous calendar date.
-fn saved_check(s: Model) -> str {
+fn saved_check(s: Model, saved: bool = false) -> str {
     let at = s.prefs.lastCheck
     if at <= 0 || at > s.clock.at { return "" }
     let local = at + s.clock.offset
     if local < 0 { return "" }
     let stamp = checked_at(s)
     if local / 86_400_000 == (s.clock.at + s.clock.offset) / 86_400_000 {
+        if saved { return tr(s, "Saved at $stamp", "Сохранено в $stamp") }
         return tr(s, "Last checked at $stamp", "Проверено в $stamp")
     }
     let clock = s.clock.study()
     clock.at = at + streak.core.ROLLOVER_HOUR * 3_600_000
     let date = date_label(s, clock, 0)
+    if saved { return tr(s, "Saved $date", "Сохранено $date") }
     tr(s, "Last checked $date", "Проверено $date")
 }
 
@@ -87,7 +92,7 @@ priv fn queue_parts(s: Model, n: i64) -> (str, str) {
 
 priv fn study_cue(s: Model, a: streak.core.Snapshot) -> str {
     if s.status is .Offline {
-        let stamp = saved_check(s)
+        let stamp = saved_check(s, true)
         if stamp.is_empty() { return tr(s, "Anki unavailable · Saved progress", "Нет связи с Anki · Сохранённые данные") }
         return tr(s, "Anki unavailable · $stamp", "Нет связи с Anki · $stamp")
     }
@@ -152,7 +157,7 @@ priv fn streak_detail(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     } else { study_week(mut v, s, p, width) }
 }
 
-priv fn queue_summary(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, width: f32) {
+fn queue_summary(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, width: f32) {
     if !(s.status is .Ready) {
         v.row("status", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             if s.status is .Reading { refresh_mark(mut v, s, p) } else {
@@ -186,13 +191,14 @@ priv fn queue_summary(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sn
     }
 }
 
-priv fn study_controls(mut v: ui.View<Msg>, s: Model, p: Theme, title: str, width: f32, glyph: bool = true) {
+fn study_controls(mut v: ui.View<Msg>, s: Model, p: Theme, title: str, width: f32, button: StudyButton = .Full) {
     if !(s.status is .Offline) {
-        let arrow = glyph && press_width(mut v, p, title, .Some(.External)) <= width
+        let arrow = !(button is .Text) && press_width(mut v, p, title, .Some(.External)) <= width
         let wrap = !arrow && press_width(mut v, p, title) > width
         // Keep the preposition with the app name if even the text alone needs two lines.
         let text = if wrap && russian(s) { title.replace(" в ", "\nв ") } else { title }
-        return press(mut v, p, "study", text, .Study, study_kind(s), if arrow { .Some(.External) } else { .None })
+        return press(mut v, p, "study", text, .Study, study_kind(s), if arrow { .Some(.External) } else { .None },
+            .Hug, !(button is .Disabled))
     }
     let retry = tr(s, "Refresh", "Обновить")
     let progress = tr(s, "Refresh progress", "Обновить данные")
@@ -216,7 +222,7 @@ priv fn study_controls(mut v: ui.View<Msg>, s: Model, p: Theme, title: str, widt
     }
 }
 
-priv fn queue_width(mut v: ui.View<Msg>, s: Model, p: Theme, n: i64) -> f32 {
+fn queue_width(mut v: ui.View<Msg>, s: Model, p: Theme, n: i64) -> f32 {
     let parts = queue_parts(s, n)
     let font = type_style(p, .Body)
     std.num.max(v.measure_text(parts.0, font), v.measure_text(parts.1, font))
@@ -335,7 +341,7 @@ priv fn study_summary(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sn
             let foot = surface(mut v, p.surface)
             v.row("footer", ui.Box { style: foot, pad: ui.Insets.xy(inset, 8.0), align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
                 if footer_cue { queue_summary(mut v, s, p, a, footer_room) }
-                study_controls(mut v, s, p, title, inner, !text_only)
+                study_controls(mut v, s, p, title, inner, if text_only { .Text } else { .Full })
             }
         }
     }
@@ -428,6 +434,7 @@ priv fn daily_metric(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Sna
 /// The due queue comes from Anki. Goal counts are distinct cards studied
 /// today, and the first rating of a new card advances both goals.
 fn goal_next(s: Model, a: streak.core.Snapshot, compact: bool = false) -> str {
+    if s.status is .Offline { return tr(s, "Saved progress", "Сохранённые данные") }
     if !(s.status is .Ready) || (a.today == 0 && a.due_reviews == 0) || a.new_today > a.today {
         return if compact { tr(s, "Includes new cards", "С учётом новых") }
             else { tr(s, "Total includes new cards.", "Новые входят в общее число.") }

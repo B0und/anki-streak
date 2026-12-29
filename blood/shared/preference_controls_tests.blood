@@ -128,6 +128,7 @@ test "a custom portrait can be previewed, flipped and chosen from an active Andr
     let picker = preference_control(scene, { msg => msg is .Go(.Characters) })
     scene.input(mut s, .Activate { id: picker })
     let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, tr(s, "Your character sets the app colors.", "Персонаж задаёт цвета приложения."), .Label).is_none()
     for character in [0u64, 9u64] {
         let card = preference_control(scene, { msg => msg is .Set(.Character(i)) && i == character })
         assert scene.a11y.node(card).is_some()
@@ -318,8 +319,8 @@ test "single-column desktop widget placement precedes inspection even at double 
                 let .Some(box) = scene.rect_of(place) else { return std.r#test.fail_msg("No placement action") }
                 assert box.y >= 0.0 && box.y + box.h <= 635.0 && box.x >= 0.0 && box.x + box.w <= 830.0
                 if !pinned {
-                    let hint = tr(s, "Drag the widget to move it. Drag a corner to resize it.",
-                        "Перетащите виджет в нужное место. Потяните за угол, чтобы изменить размер.")
+                    let hint = tr(s, "Once added, you can drag and resize the desktop widget.",
+                        "После добавления виджет можно перетаскивать и менять его размер.")
                     let .Some(note) = scene.rect_of(semantic_node(scene, hint, .Label)) else {
                         return std.r#test.fail_msg("No widget placement guidance")
                     }
@@ -354,6 +355,7 @@ test "desktop widget placement actions follow visibility and preserve a saved lo
     let lock = preference_control(scene, { msg => msg is .Set(.Lock) })
     assert !lock.is_none() && s.prefs.pinned
     assert semantic_node(scene, "Lock size and position", .Switch) == lock
+    assert !semantic_node(scene, "Drag the widget to move it. Drag a corner to resize it.", .Label).is_none()
     assert !preference_control(scene, { msg => msg is .Set(.ResetPosition) }).is_none()
     assert !preference_control(scene, { msg => msg is .Set(.ResetSize) }).is_none()
     scene.input(mut s, .Activate { id: lock })
@@ -832,6 +834,58 @@ test "inspecting a widget pans its real content, restores cancelled drags and ne
         let flip = preference_control(scene, { msg => msg is .Flip })
         scene.input(mut s, .Activate { id: flip })
         assert !s.flip
+    }
+}
+
+test "failed Android placement names the selected launcher entry and its initial grid at large text sizes" {
+    for language in ["ru", "en"] {
+        let s = preferences_phone()
+        s.prefs.language = language.clone()
+        s.font_scale = 2.0
+        // Existing resized instances can differ from both providers’ starting sizes.
+        s.widgets = [
+            WidgetBounds { id: 11, width: 361.0, height: 118.0 }
+            WidgetBounds { id: 12, width: 365.0, height: 215.0 }
+        ]
+        let scene = ui.Scene.open<Msg>(512, 320.0, 680.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Widget))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let pin = spoken_action(scene, tr(s, "Add widget", "Добавить виджет"))
+        assert !pin.is_none()
+        let short = tr(s, "Anki Streak · Compact (4×1)", "Anki Streak · Компактный (4×1)")
+        let high = tr(s, "Anki Streak · Tall (4×2)", "Anki Streak · Высокий (4×2)")
+        for tall in [false, true] {
+            let expected = if tall { high } else { short }
+            let other = if tall { short } else { high }
+            if tall {
+                let option = preference_control(scene, { msg => msg is .Set(.Tall(true)) })
+                let .Some(choice) = scene.rect_of(option) else { return std.r#test.fail_msg("Missing Tall option") }
+                scene.input(mut s, .Wheel { x: 160.0, y: 240.0, dy: choice.y - 240.0 })
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                scene.input(mut s, .Activate { id: option })
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                assert s.prefs.tall && s.pin_error is .Some(.Launcher)
+                scene.input(mut s, .Wheel { x: 160.0, y: 240.0, dy: -choice.y })
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                assert !semantic_node(scene, expected, .Label).is_none()
+                assert semantic_node(scene, other, .Label).is_none()
+                let _ = take_requests(mut s)
+            }
+            scene.input(mut s, .Activate { id: pin })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert s.pin_error.is_none() && semantic_node(scene, expected, .Label).is_none()
+            let pending = take_requests(mut s)
+            assert pending.len() == 1 && pending[0].op == "pin"
+            assert pending[0].body.contains(if tall { r#""size":"tall""# } else { r#""size":"compact""# })
+            ui.dispatch(mut scene, mut s, .Host(r#"{"event":"actionError","op":"pin"}"#))
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let label = semantic_node(scene, expected, .Label)
+            let .Some(box) = scene.rect_of(label) else { return std.r#test.fail_msg("Missing launcher size") }
+            assert box.x >= 0.0 && box.x + box.w <= 320.0 && box.y > 0.0 && box.y + box.h <= 540.0
+            assert semantic_node(scene, other, .Label).is_none() && s.prefs.tall == tall
+        }
     }
 }
 

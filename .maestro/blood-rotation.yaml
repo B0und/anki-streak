@@ -1,0 +1,105 @@
+appId: com.ankistreak.blood
+env:
+  TODAY: "${typeof MAESTRO_REVIEWED === 'undefined' ? '0' : MAESTRO_REVIEWED}"
+  YESTERDAY: "${typeof MAESTRO_YESTERDAY === 'undefined' ? '0' : MAESTRO_YESTERDAY}"
+---
+# English Android fixture after blood-android or blood-reader, with 20 / 5
+# saved goals. Reuse its explicit counts when the Anki day rolls over.
+- setOrientation: PORTRAIT
+- launchApp
+- extendedWaitUntil:
+    visible: Total cards
+    timeout: 15000
+- scrollUntilVisible:
+    element: Browse days
+    direction: DOWN
+- tapOn: Browse days
+- assertVisible: "${TODAY} cards? reviewed"
+- tapOn: Previous day
+- assertVisible: "${YESTERDAY} cards? reviewed"
+- setOrientation: LANDSCAPE_LEFT
+- extendedWaitUntil:
+    visible: "${YESTERDAY} cards? reviewed"
+    timeout: 6000
+- takeScreenshot: short-day
+- tapOn:
+    text: Today · Jump to today
+    retryTapIfNoChange: false
+- assertVisible: "${TODAY} cards? reviewed"
+- tapOn: Previous day
+- tapOn: Previous day
+- tapOn: Next day
+- assertVisible: "${YESTERDAY} cards? reviewed"
+- setOrientation: PORTRAIT
+- extendedWaitUntil:
+    visible: "${YESTERDAY} cards? reviewed"
+    timeout: 6000
+- tapOn:
+    text: Today · Jump to today
+    enabled: true
+- assertVisible: "${TODAY} cards? reviewed"
+- tapOn: Done
+- assertVisible: Review history
+- tapOn: Widget
+- scrollUntilVisible:
+    element: "Inspect( widget)?"
+    direction: DOWN
+- tapOn: "Inspect( widget)?"
+- tapOn: "300%"
+- assertVisible:
+    text: "300%"
+    checked: true
+- setOrientation: LANDSCAPE_LEFT
+- extendedWaitUntil:
+    visible:
+      text: "300%"
+      checked: true
+    timeout: 6000
+- takeScreenshot: short-zoom
+- tapOn: "1:1.*"
+- assertVisible:
+    text: "1:1.*"
+    checked: true
+- setOrientation: PORTRAIT
+- extendedWaitUntil:
+    visible:
+      text: "1:1.*"
+      checked: true
+    timeout: 6000
+- tapOn:
+    text: "Fit( entire widget)?"
+    index: 0
+- assertVisible:
+    text: "Fit( entire widget)?"
+    checked: true
+- takeScreenshot: preview-fit
+- tapOn: Back
+- tapOn: Settings
+- tapOn: Study goals
+- setOrientation: LANDSCAPE_LEFT
+- extendedWaitUntil:
+    visible: "Save goals"
+    timeout: 6000
+- assertVisible: "Total cards"
+- assertVisible: "New cards"
+- takeScreenshot: short-goals
+- tapOn: "30|Total cards 30"
+- tapOn: "15|New cards 15"
+- assertVisible:
+    text: "30|Total cards 30"
+    checked: true
+- assertVisible:
+    text: "15|New cards 15"
+    checked: true
+- setOrientation: PORTRAIT
+- extendedWaitUntil:
+    visible:
+      text: "30|Total cards 30"
+      checked: true
+    timeout: 6000
+- assertVisible:
+    text: "15|New cards 15"
+    checked: true
+- tapOn: Cancel
+- tapOn: Discard
+- assertVisible: "Total cards 20 · New cards 5"

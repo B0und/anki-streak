@@ -304,7 +304,7 @@ impl ui.App<Msg> for Model {
                 if s.page is .Goals || s.page is .Interval { commit_goals(mut s, mut cmds) }
                 if s.page is .Profile { social_action(mut s, .Save) }
                 if s.page is .Invite { social_action(mut s, .Preview) }
-                if !s.friends.invalid_field { cmds.focus(ui.Id.none()) }
+                if !s.friends.invalid_field && (!(s.page is .Invite) || invite_entered(s)) { cmds.focus(ui.Id.none()) }
             }
             .CheckField(id) => {
                 if s.page is .Profile { social_action(mut s, .Save) }

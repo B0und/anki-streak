@@ -13,13 +13,14 @@ fn press_width(mut v: ui.View<Msg>, p: Theme, text: str, glyph: Option<Icon> = .
 
 fn action_style(mut v: ui.View<Msg>, p: Theme, kind: ActionKind, enabled: bool) -> (ui.StyleId, u32) {
     let filled = kind is .Primary || kind is .Destructive
+    let quiet = kind is .Quiet || kind is .Danger
     let danger = kind is .Danger || kind is .Destructive
     let provider = kind is .Provider
     let tone = if danger { p.danger } else { p.accent }
-    let ink = if !enabled { blend(p.text, p.surface, 0.20) } else if kind is .Destructive {
+    let ink = if !enabled { if quiet { p.muted } else { blend(p.text, p.surface, 0.26) } } else if kind is .Destructive {
         if p.dark { 0x401016u32 } else { 0xffffffu32 }
     } else if filled { p.on_accent } else if provider { 0x202124 } else { tone }
-    let resting = if !enabled { rgb(blend(p.surface, p.text, 0.09)) } else if filled { rgb(tone) }
+    let resting = if quiet { ui.Color.clear() } else if !enabled { rgb(blend(p.surface, p.text, 0.09)) } else if filled { rgb(tone) }
         else if provider { rgb(0xffffff) } else if kind is .Secondary { rgb(p.subtle) } else { ui.Color.clear() }
     // Deepen dark fills and lift light fills so the pressed state preserves text contrast.
     let mix = if p.dark { 0xffffffu32 } else { 0x080910u32 }
@@ -30,7 +31,7 @@ fn action_style(mut v: ui.View<Msg>, p: Theme, kind: ActionKind, enabled: bool) 
         hover_bg: if enabled { .Some(rgb(hover)) } else { .None }
         pressed_bg: if enabled { .Some(rgb(down)) } else { .None }
         border: .Some(if enabled && provider && !p.dark { rgb(0x747775) } else { ui.Color.clear() })
-        border_w: if provider { 1.0 } else { 1.5 }, pressed_border: .Some(rgb(ink))
+        border_w: if provider { 1.0 } else { 1.5 }, pressed_border: if enabled { .Some(rgb(ink)) } else { .None }
     })
     (style, ink)
 }

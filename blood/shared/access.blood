@@ -53,13 +53,17 @@ fn feature(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, kind: Spot, body
     }
 }
 
-fn feature_text(mut v: ui.View<Msg>, p: Theme, width: f32, title: str, detail: str) {
+fn feature_text(mut v: ui.View<Msg>, p: Theme, width: f32, title: str, detail: str, announcement: str = "") {
     let wide = width >= 556.0 * p.scale
     let narrow = width < 238.0 * p.scale
     let align = if wide { ui.TextAlign.Left } else { ui.TextAlign.Center }
     v.col("intro", ui.Box { gap: 8.0 }) { mut v =>
         copy(mut v, p, "title", title, if wide { .Number } else if narrow { .Title } else { .Page }, p.text, align)
         v.describe_heading()
+        if !announcement.is_empty() {
+            v.describe_label(announcement)
+            v.describe_live_polite()
+        }
         copy(mut v, p, "detail", detail, if narrow { .Note } else { .Body }, p.muted, align)
     }
 }

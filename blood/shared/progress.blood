@@ -1,14 +1,5 @@
 namespace streak
 
-fn quest_name(s: Model, index: u64) -> str {
-    match index {
-        0 => tr(s, "First review of the day", "Первая карточка дня")
-        1 => goal_name(s, 0)
-        2 => goal_name(s, 1)
-        _ => tr(s, "Clear Anki’s queue", "Разобрать очередь Anki")
-    }
-}
-
 fn award_description(s: Model, i: u64) -> str {
     match i {
         0 => tr(s, "Review your first card.", "Повторить первую карточку.")
@@ -19,28 +10,56 @@ fn award_description(s: Model, i: u64) -> str {
 }
 
 priv fn progress_title(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, quests: bool, detail: str) {
-    let title = if quests { tr(s, "Daily quests", "Ежедневные задания") } else { tr(s, "Achievements", "Достижения") }
+    let title = if quests { tr(s, "Daily quests", "Задания на день") } else { tr(s, "Achievements", "Достижения") }
     let edit = tr(s, "Edit goals", "Изменить цели")
-    let available = width - 8.0 - press_width(mut v, p, edit)
-    let side = !quests || v.measure_text(title, type_style(p, .Title)) <= available
+    let available = width - 8.0 - v.measure_text(title, type_style(p, .Title))
+    let visible = if available >= press_width(mut v, p, edit) { edit } else { tr(s, "Edit", "Изменить") }
+    let side = !quests || available >= press_width(mut v, p, visible)
     adaptive(mut v, "head", side, ui.Box { min_h: p.hit, gap: 8.0, align: if side { .Center } else { .Start } }) { mut v =>
         v.col("summary", ui.Box { gap: 4.0 }) { mut v =>
             heading(mut v, "title", title, p)
             copy(mut v, p, "count", detail, .Note, p.muted)
         }
         if quests {
-            press(mut v, p, "goals", edit, .Go(.Goals), .Secondary)
+            press(mut v, p, "goals", visible, .Go(.Goals), .Secondary, .None, .Hug, true, edit)
         }
     }
 }
 
-priv fn quest_detail(s: Model, a: streak.core.Snapshot, index: u64, n: i64, target: i64, done: bool) -> str {
-    if done { return tr(s, "Done", "Готово") }
-    if index == 3 {
-        if a.due_reviews == 0 { return "" }
-        return tr(s, "${a.due_reviews} due", "Ещё ${a.due_reviews}")
+/// Anki sets the queue. Unlike the two personal goals it cannot be edited
+/// here, so keep its count and the direct study action together.
+priv fn queue_quest(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, width: f32) {
+    let title = study_action(s)
+    if !(s.status is .Ready) {
+        queue_summary(mut v, s, p, a, width)
+        if s.status is .Offline || s.status is .Reading {
+            study_controls(mut v, s, p, title, width, if s.status is .Reading { .Disabled } else { .Full })
+        } else { setup_buttons(mut v, s, p, width) }
+        return
     }
-    "$n / $target"
+    let empty = a.due_reviews == 0 && !a.queue_cleared
+    let zero = tr(s, "No reviews due", "Нет карточек к повторению")
+    let cue = if a.due_reviews > 0 { queue_width(mut v, s, p, a.due_reviews) }
+        else if empty { v.measure_text(zero, type_style(p, .Label)) }
+        else { 124.0 * p.scale }
+    let arrow = press_width(mut v, p, title, .Some(.External))
+    let plain = press_width(mut v, p, title)
+    let side = width >= cue + 8.0 + plain
+    let glyph = !side || width >= cue + 8.0 + arrow
+    let left = if side { width - 8.0 - if glyph { arrow } else { plain } } else { width }
+    adaptive(mut v, "queue", side, ui.Box { align: if side { .Center } else { .Start }, gap: 8.0 }) { mut v =>
+        if empty { copy(mut v, p, "empty", zero, .Label, p.text) }
+        else { queue_summary(mut v, s, p, a, left) }
+        study_controls(mut v, s, p, title, width, if glyph { .Full } else { .Text })
+    }
+    if empty {
+        let hint = if a.active_exclusions.is_empty() {
+            tr(s, "Learn a new card to complete this quest.", "Изучите новую карточку, чтобы выполнить задание.")
+        } else {
+            tr(s, "Study a card from an included deck to finish this quest.", "Для этого задания изучите карточку из выбранной колоды.")
+        }
+        copy(mut v, p, "condition", hint, .Note, p.muted)
+    }
 }
 
 priv fn study_counts(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, width: f32) {
@@ -63,23 +82,25 @@ priv fn quest_list(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snaps
     let count = score.completed
     let box = panel(mut v, p, p.inset, 8.0)
     let inner = width - p.inset * 2.0
+    let short = body_height(s, p, frame_for(s, v.width(), v.height())) < 192.0 * p.scale
     v.col("quests", box) { mut v =>
-        progress_title(mut v, s, p, inner, true, tr(s, "$count of 4 done", "Выполнено $count из 4"))
+        let detail = tr(s, "$count of 4 done", "Выполнено $count из 4")
+        if !short { progress_title(mut v, s, p, inner, true, detail) }
+        queue_quest(mut v, s, p, a, inner)
+        rule(mut v, p, "personal")
+        if short { progress_title(mut v, s, p, inner, true, detail) }
         study_counts(mut v, s, p, a, inner)
-        let targets = [1i64, s.prefs.reviewTarget, s.prefs.newTarget, 1i64]
-        let counts = [a.today, a.today, a.new_today, if a.queue_cleared { 1i64 } else { 0i64 }]
-        let glyphs: [Icon; 4] = [.Book, .Decks, .Layers, .Goal]
+        let targets = [1i64, s.prefs.reviewTarget, s.prefs.newTarget]
+        let counts = [a.today, a.today, a.new_today]
+        let glyphs: [Icon; 3] = [.Book, .Decks, .Layers]
         let show_icons = inner >= 236.0 * p.scale
         v.col("rows", ui.Box {}) { mut v =>
-            for i in 0..4u64 {
+            for i in 0..3u64 {
                 let goal = targets[i]
                 let n = std.num.min<i64>(counts[i], goal)
                 let done = score.quests[i]
-                let text = quest_detail(s, a, i, n, goal, done)
-                let name = if i == 3 && a.due_reviews == 0 {
-                    if done { tr(s, "Anki’s queue", "Очередь Anki") }
-                    else { tr(s, "No reviews due", "Нет карточек к повторению") }
-                } else { quest_name(s, i) }
+                let text = if done { tr(s, "Done", "Готово") } else { "$n / $goal" }
+                let name = if i == 0 { tr(s, "First review of the day", "Первая карточка дня") } else { goal_name(s, i - 1) }
                 let available = inner - if show_icons { 32.0f32 } else { 0.0f32 }
                 let inline = v.measure_text(text, type_style(p, .Note)) + 8.0 + 92.0 * p.scale <= available
                 if i > 0 { rule(mut v, p, "line-$i", if show_icons { 32.0 } else { 0.0 }) }
@@ -91,17 +112,7 @@ priv fn quest_list(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snaps
                     v.col("detail", ui.Box { gap: 8.0 }) { mut v =>
                         adaptive(mut v, "text", inline, ui.Box { gap: 8.0, align: if inline { .Center } else { .Start } }) { mut v =>
                             copy(mut v, p, "name", name, .Label, p.text)
-                            if !text.is_empty() { copy(mut v, p, "state", text, .Note, if done { p.good } else { p.muted }, .Right, .Hug) }
-                        }
-                        if i == 3 && !done && a.due_reviews == 0 {
-                            let hint = if a.active_exclusions.is_empty() {
-                                tr(s, "Learn a new card to complete this quest.",
-                                    "Изучите новую карточку, чтобы выполнить задание.")
-                            } else {
-                                tr(s, "Study a card from an included deck to finish this quest.",
-                                    "Для этого задания изучите карточку из выбранной колоды.")
-                            }
-                            copy(mut v, p, "condition", hint, .Note, p.muted)
+                            copy(mut v, p, "state", text, .Note, if done { p.good } else { p.muted }, .Right, .Hug)
                         }
                         if i == 1 || i == 2 {
                             let ink = if done { p.good } else if i == 1 { p.accent } else { p.info }
@@ -259,9 +270,6 @@ fn progress_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     adaptive(mut v, "progress", side, ui.Box { gap: p.gap }) { mut v =>
         v.col("tasks", ui.Box { gap: p.gap }) { mut v =>
             if s.activity is .Some(a) && s.score is .Some(score) {
-                if !(s.status is .Ready) {
-                    feedback(mut v, p, "status", status_label(s), if s.status is .Reading { .Working } else { .Warning })
-                }
                 quest_list(mut v, s, p, a, score, span)
             } else { unconnected_quests(mut v, s, p, span) }
             streak_record(mut v, s, p, span)

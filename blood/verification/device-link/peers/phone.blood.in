@@ -15,6 +15,7 @@ pub fn load(vm: u64, _reserved: u64) -> i32 needs { Android } {
 @export("Java_com_ankistreak_blood_Journey_newModel")
 pub fn new_model(_env: u64, _clazz: u64) -> u64 {
     let model = streak.create(.Android)
+    model.prefs.language = "en"
     model.prefs.profile = "phone-only"
     model.prefs.left = 47
     model.prefs.notifications = "on"
@@ -27,5 +28,24 @@ pub fn step(_env: u64, _clazz: u64, handle: u64, action: u64, value: u64) -> u64
     defer { std.hot.box_put<streak.Model>(handle, move s) }
     provide { Android } {
         java_output(streak.phone_step(mut s, java_text(action), java_text(value)))
+    }
+}
+
+@export("Java_com_ankistreak_blood_Journey_review")
+pub fn review(_env: u64, _clazz: u64, handle: u64, frame: u64, root: u64, art: u64) -> u64 {
+    let .Some(s) = std.hot.try_box_take<streak.Model>(handle) else { return 0 }
+    defer { std.hot.box_put<streak.Model>(handle, move s) }
+    provide { Android, std.sys.SystemFs } {
+        if frame == 0 || Android.length(frame) > streak.DOCUMENT_LIMIT { return 0 }
+        java_output(streak.trial_review(mut s, java_bytes(frame).view_of(), java_text(root), java_text(art)))
+    }
+}
+
+@export("Java_com_ankistreak_blood_Journey_restart")
+pub fn restart(_env: u64, _clazz: u64, handle: u64, root: u64, art: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<streak.Model>(handle) else { return false }
+    defer { std.hot.box_put<streak.Model>(handle, move s) }
+    provide { Android, std.sys.Host } {
+        streak.trial_restart(s, java_text(root), java_text(art))
     }
 }

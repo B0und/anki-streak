@@ -24,6 +24,7 @@ pub fn main() -> u8 {
         if !d.main.window.is_open() || expected == 0 { return 2 }
         d.main.scene.prefer(.Instant)
         d.main.load_art(d.art)
+        if expected == 2 && !streak.seed_trial(mut d.model, root) { return 16 }
         streak.agent_edit(mut d.model)
         d.dispatch(.Go(.Settings))
         d.dispatch(.Go(.Devices))
@@ -79,6 +80,10 @@ pub fn main() -> u8 {
                     d.dispatch(.Set(.Transparency(17)))
                     changed = true
                 }
+            } else if state == "preview" {
+                if !capture_peer(mut d, "preview-$reviewed") || !streak.preview_complete(d.model) { return 17 }
+                let msg = streak.approve(d.model)
+                d.dispatch(msg)
             } else if state == "received" && !captured {
                 if !capture_peer(mut d, "received") { return 13 }
                 captured = true
@@ -86,6 +91,7 @@ pub fn main() -> u8 {
                 let p = d.model.prefs
                 if !committed || !captured || !p.pinned || p.left != 523 || p.profile != "desktop-only" ||
                    p.transparency != 43 || p.character != "miku" || p.custom.len() != expected { return 8 }
+                if expected == 2 && !streak.trial_saved(p, root, "desktop-blood.json") { return 18 }
                 return 0
             }
             if d.device.handle != 0 { d.device_poll() }

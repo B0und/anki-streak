@@ -3,6 +3,7 @@
 // The optional client evidence contains only synthetic previews and review PNGs.
 // Add --placement NEW_DIRECTORY to replay the approved document and assets
 // in an isolated compositor without copying the fixture account or study state.
+// SYNC_DESIGN_DIR also exports both approved layouts for the loopback peers.
 // ANKI_STREAK_TEST_FONT may select a local .asfont atlas for the successful upload.
 // No account details, display server, desktop helpers or existing home are inherited.
 import { deepEqual, equal, ok } from 'node:assert/strict';
@@ -152,16 +153,22 @@ function checkTransfers(directory: string, response: Response, observed: Set<str
   return new Response(response.body!.pipeThrough(check), { headers: response.headers });
 }
 
-async function exportPlacement(home: string, snapshot: Snapshot, directory: string) {
+async function exportPlacement(home: string, snapshot: Snapshot, directory: string, fallback = '') {
   const config = join(home, '.config/AnkiStreak');
   const settings = JSON.parse(await readFile(join(config, 'desktop-blood.json'), 'utf8'));
   const { width, height, source } = snapshot;
   const original = settings.library.saved.find((item: { id: string }) => item.id === source);
   ok(original && original.design.name === 'Night sky');
+  const saved = [original];
+  if (fallback) {
+    const edited = settings.library.saved.find((item: { id: string }) => item.id === fallback);
+    ok(edited && fallback !== source && settings.library.fallback === fallback);
+    saved.push(edited);
+  }
   const placement = {
     pinned: true, positionLocked: true, left: 128, top: 96, compactWidth: width, compactHeight: height,
     language: 'en', appearance: 'light', character: 'miku', animate: 'off',
-    library: { saved: [original], sizes: [{ width, height, source }], fallback: '' },
+    library: { saved, sizes: [{ width, height, source }], fallback },
   };
   await mkdir(directory, { mode: 0o700 });
   await mkdir(join(directory, 'widget-assets'), { mode: 0o700 });
@@ -236,6 +243,7 @@ async function journey(directory?: string, placement?: string) {
     evidence.set('widget-default', last.image);
     evidence.set('review-default', await readFile(review));
     await assertLibrary(home, last);
+    if (process.env.SYNC_DESIGN_DIR) await exportPlacement(home, first, process.env.SYNC_DESIGN_DIR, last.source);
     await assertPrivate(backend.directory, [...signatures, last.image.subarray(0, 128)], last);
     console.log('Verified image, font and preview streams during relay and after session cleanup');
     console.log('Verified restart, asset rejection, dimensions, size overrides, defaults, private storage and revocation');

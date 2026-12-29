@@ -7,6 +7,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 final class Journey {
     static native long newModel();
+    static native byte[] review(long state, byte[] frame, byte[] root, byte[] art);
+    static native boolean restart(long state, byte[] root, byte[] art);
     static native byte[] step(long state, byte[] command, byte[] value);
     private record Event(long id, String op, String body) {}
     private final BlockingQueue<Event> events = new ArrayBlockingQueue<>(8);
@@ -54,7 +56,15 @@ final class Journey {
         }
     }
 
+    private boolean emptyGallery() throws IOException {
+        var dir = scratch.resolve("widget-assets");
+        if (Files.notExists(dir)) return true;
+        try (var files = Files.list(dir)) { return files.findAny().isEmpty(); }
+    }
+
     private void run(int themes) throws Exception {
+        byte[] art = System.getenv("ANKI_STREAK_ART_DIR").getBytes(UTF_8);
+        byte[] root = scratch.toString().getBytes(UTF_8);
         String invitation = waitFile("invite");
         String[] open = act("open", invitation);
         assert open[0].equals("deviceOpen") && open[2].equals(invitation);
@@ -67,11 +77,21 @@ final class Journey {
             assert expect("frame")[0].equals("review");
             verifyFiles(0);
             send(act("apply", ""), "deviceSend");
-            String[] save = expect("data");
+            String[] reply = expect("data");
+            byte[] digest = new byte[0];
+            if (themes == 2) {
+                assert reply[0].equals("inspect") : reply[0];
+                digest = review(state, phone.peek(epoch), root, art);
+                assert digest != null && digest.length == 64 : "Unrenderable offer";
+                verifyFiles(0);
+                assert emptyGallery();
+                reply = act("apply", "");
+            }
+            String[] save = reply;
             assert save[0].equals("saveDevice");
             assert save[2].contains("phone-only") && !save[2].contains("desktop-only") && save[2].contains("Orbit");
             assert save[1].contains("\"transparency\":30") && !save[1].contains("desktop-agent");
-            boolean saved = phone.commit(epoch, save[1].getBytes(UTF_8), () -> {
+            boolean saved = phone.commit(epoch, save[1].getBytes(UTF_8), digest, () -> {
                 if (!commit) return false;
                 try { Files.writeString(scratch.resolve("state.json"),save[2]); return true; }
                 catch (IOException failure) { throw new AssertionError(failure); }
@@ -79,6 +99,18 @@ final class Journey {
             assert saved == commit;
             verifyFiles(commit ? themes : 0);
             send(act(saved ? "saved" : "failed", ""), "deviceSend");
+            if (themes == 2) {
+                if (!saved) assert emptyGallery() : "Failed commit left private art";
+                else {
+                    try (var stream = Files.list(scratch.resolve("widget-assets"))) {
+                        var files = stream.toList();
+                        assert files.size() == 2;
+                        for (var file : files) assert Files.mismatch(file, desktop.resolve(scratch.relativize(file))) == -1;
+                    }
+                    assert restart(state, root, art) : "Restart or file round-trip changed the preview";
+                    System.out.println("PASS: default and exact overrides, RGBA and atlas, reviewed twice, restart and AnkiStyle pixel parity.");
+                }
+            }
         }
         for (String result : new String[]{"ready", "sent"}) {
             send(act("edit", ""), "deviceSend");

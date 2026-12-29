@@ -3,6 +3,8 @@
 # A local JVM supplies Android's event and preference callbacks for DeviceSync.
 set -euo pipefail
 cd "$(dirname -- "$0")/../../.."
+design=${SYNC_DESIGN_DIR:-}
+if [[ -n $design ]]; then design=$(realpath -- "$design"); fi
 captures=${SYNC_CAPTURE_DIR:-}
 if [[ -n $captures ]]; then captures=$(realpath -m -- "$captures"); fi
 source_dir="$PWD/blood/verification/device-link"
@@ -61,7 +63,9 @@ export HOME="$tmp/runtime" XDG_RUNTIME_DIR="$tmp/runtime"
 unset DISPLAY WAYLAND_DISPLAY
 # A small setup for screenshots, then the largest library of full-size pairs
 # that fits in one 16 MiB frame. Each pass uses two fresh stores.
-for count in 1 14; do
+counts=(1 14)
+if [[ -n $design ]]; then counts+=(2); fi
+for count in "${counts[@]}"; do
     run="$tmp/run-$count"
     mkdir -p "$run"/{linux,android}
     export ANKI_STREAK_CONFIG_DIR="$run/linux"
@@ -93,6 +97,12 @@ del settings["version"]
 settings.update(character="miku", transparency=0)
 (root / "setup.json").write_text(text(settings))
 PY
+    if [[ $count == 2 ]]; then
+        # The isolated desktop MCP journey exports just its approved drawings.
+        cp "$design/desktop-blood.json" "$run/linux/placement.json"
+        mkdir -m700 "$run/linux/widget-assets"
+        cp "$design/widget-assets/"{image-,font-}* "$run/linux/widget-assets/"
+    fi
     cd "$run"
     "$tmp/desktop" &
     pid=$!
@@ -103,5 +113,9 @@ done
 if [[ -n $captures ]]; then
     mkdir -p -- "$captures"
     cp "$tmp/run-1/linux"/linux-*.png "$captures/"
+    if [[ -n $design ]]; then
+        cp "$tmp/run-2/linux"/linux-preview-*.png "$tmp/run-2/android"/preview-*.png "$captures/"
+        cp "$tmp/run-2/android/trial.ankistyle" "$captures/"
+    fi
 fi
 echo 'PASS: desktop applied the return transfer after a fresh review.'

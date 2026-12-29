@@ -50,6 +50,7 @@ pub fn phone_step(mut s: Model, action: str, value: str) -> str {
         .Check => s.device.code.clone()
         .Ready => if s.device.note is .Sent { "sent" } else { "ready" }
         .Review => "review"
+        .Inspect => "inspect"
         _ => "error"
     }
 }
@@ -62,6 +63,7 @@ pub fn phase_check(s: Model) -> str {
         .Ready => if s.device.note is .RemoteSaveFailed { "retry" } else if s.device.note is .Received { "received" }
             else if s.device.note is .Sent { "sent" } else { "ready" }
         .Review => "review"
+        .Preview => "preview"
         _ => "wait"
     }
 }
@@ -70,4 +72,135 @@ pub fn pair_code(s: Model) -> str { s.device.code.clone() }
 pub fn approve(s: Model) -> Msg {
     if s.device.phase is .Check { return .Device(.Confirm(s.device.id)) }
     .Device(.Apply(s.device.review))
+}
+
+// Exercise both documents approved by the desktop SDK journey. The
+// applications still choose their own coordinates, density and pixel budget.
+pub fn seed_trial(mut s: Model, root: str) -> bool needs { std.sys.Fs } {
+    let source = load_prefs("", std.sys.Fs.read_text("$root/placement.json") ?? "")
+    let lib = source.library
+    if lib.sizes.len() != 1 || lib.saved.len() != 2 || lib.fallback.is_empty() ||
+        lib.assets(false).len() != 1 || lib.assets(true).len() != 1 ||
+        lib.sizes[0].source == lib.fallback { return false }
+    s.prefs.library = lib.clone()
+    true
+}
+
+pub fn trial_saved(p: Prefs, root: str, file: str) -> bool needs { std.sys.Fs } {
+    let from_disk = load_prefs("", std.sys.Fs.read_text("$root/$file") ?? "")
+    p.library.saved.len() == 2 && device_setup(p) == device_setup(from_disk)
+}
+
+pub fn preview_complete(s: Model) -> bool {
+    if s.device.incoming is .Some(style) { return style.ready(s) }
+    false
+}
+
+fn trial_kind(path: str) -> std.sys.FileKind needs { std.sys.Fs } {
+    let .Ok(info) = try std.sys.Fs.lstat(path) else { return .Other }
+    info.kind
+}
+
+fn bundled(art: str, key: str) -> Vec<u8> needs { std.sys.Fs } {
+    if !key.starts_with("Roboto-") { return [] }
+    std.sys.Fs.read("$art/$key") ?? []
+}
+
+fn trial_mount(mut s: Model, mut cache: WidgetCache, art: str) -> Vec<u8> needs { std.sys.Fs } {
+    for upload in cache.prepare(s, .None, |key: str| -> Vec<u8> { bundled(art, key) }) {
+        let .Some(frame) = upload.frame else { return [] }
+        if frame.missing || !frame.visible() { return [] }
+        cache.uploaded(upload.slot, ui.ImageId { raw: 7 })
+        cache.attach(mut s)
+        return frame.png() ?? []
+    }
+    []
+}
+
+pub fn trial_review(mut s: Model, data: [u8], root: str, art: str) -> str needs { std.sys.Fs } {
+    let .Some(source) = pending_bytes(s) else { return "" }
+    supply_bytes(mut s, source, data)
+    if !(s.device.phase is .Preview) || !s.prefs.library.saved.is_empty() { return "" }
+    let .Some(pending) = s.device.incoming else { return "" }
+    let digest = pending.digest.clone()
+    let exact = pending.prefs.library.sizes[0]
+    s.widgets = [
+        WidgetBounds { id: 8, width: exact.width, height: exact.height, density: 2750, budget: 790_000 }
+        WidgetBounds { id: 11, width: 281, height: 193, density: 2250, budget: 400_000 }
+    ]
+    let cache = WidgetCache {}
+    for i in 0..2u64 {
+        let png = trial_mount(mut s, mut cache, art)
+        if png.is_empty() || !preview_complete(s) || !(try std.sys.Fs.write("$root/preview-$i.png", png)).is_ok() { return "" }
+        if i == 0 {
+            let ticket = s.device.review
+            advance(mut s, .Device(.Next(ticket)))
+            advance(mut s, .Device(.Apply(ticket)))
+            if !s.requests.is_empty() || preview_complete(s) { return "" }
+        }
+    }
+    move digest
+}
+
+fn trial_pixels(p: Prefs, b: WidgetBounds, root: str, art: str) -> Vec<u8> needs { std.sys.Fs } {
+    let restored = create(.Android)
+    restored.prefs = p.clone()
+    // Both reviews used sample numbers. Bind those same numbers on restart.
+    restored.preview_face = .Some(true)
+    let resources = WidgetResources {}
+    let .Some(frame) = render_widget(mut resources, publication_scene(restored, b), |key: str| -> Vec<u8> {
+        if key.starts_with("Roboto-") { return bundled(art, key) }
+        read_design_asset(root, key, trial_kind)
+    }) else { return [] }
+    if frame.missing || !frame.visible() { return [] }
+    frame.png() ?? []
+}
+
+pub fn trial_restart(s: Model, root: str, art: str) -> bool needs { std.sys.Fs, std.sys.Random } {
+    if !trial_saved(s.prefs, root, "state.json") || s.widgets.len() != 2 { return false }
+    let first = load_prefs("", std.sys.Fs.read_text("$root/state.json") ?? "")
+    let .Some(bytes) = export_document(first, root, trial_kind) else { return false }
+    if !(try std.sys.Fs.write("$root/trial.ankistyle", bytes)).is_ok() { return false }
+    let .Ok(file) = try std.sys.Fs.read("$root/trial.ankistyle") else { return false }
+    let friend = create(.Linux)
+    friend.widgets = s.widgets.clone()
+    friend.prefs.language = "en"
+    friend.prefs.profile = "friend-only"
+    friend.prefs.reviewTarget = 131
+    advance(mut friend, .Go(.Widget))
+    advance(mut friend, .Go(.Studio))
+    advance(mut friend, .Studio(.Designs))
+    advance(mut friend, .Studio(.OpenDesign))
+    let open = friend.studio.id
+    let _ = take_requests(mut friend)
+    advance(mut friend, .Host("{\"event\":\"reply\",\"id\":$open,\"status\":200,\"body\":\"document\"}"))
+    supply_bytes(mut friend, IncomingBytes { id: open, file: true }, file.view_of())
+    let cache = WidgetCache {}
+    for i in 0..2u64 {
+        let .Ok(png) = try std.sys.Fs.read("$root/preview-$i.png") else { return false }
+        if trial_pixels(first, s.widgets[i], root, art) != png || trial_mount(mut friend, mut cache, art) != png { return false }
+        if i == 0 {
+            let ticket = transfer_ticket(friend)
+            advance(mut friend, .Studio(.Next(ticket)))
+        }
+    }
+    let ticket = transfer_ticket(friend)
+    advance(mut friend, .Studio(.Apply(ticket)))
+    let jobs = take_requests(mut friend)
+    if jobs.len() != 1 || jobs[0].op != "saveImport" || !friend.prefs.library.saved.is_empty() { return false }
+    let .Ok(save) = try std.json.decode<StyleCommit>(jobs[0].body) else { return false }
+    let dir = "$root/recipient"
+    if !(try std.sys.Fs.create_dir(dir)).is_ok() || install_document(dir, save.digest, file.view_of(), trial_kind).is_none() {
+        return false
+    }
+    if !(try std.sys.write_text("$dir/settings.json", save.settings)).is_ok() { return false }
+    advance(mut friend, .Host("{\"event\":\"reply\",\"id\":${jobs[0].id},\"status\":200}"))
+    let recipient = load_prefs("", std.sys.Fs.read_text("$dir/settings.json") ?? "")
+    if recipient.profile != "friend-only" || recipient.reviewTarget != 131 || recipient.library.saved.len() != 2
+        || friend.prefs.library != recipient.library { return false }
+    for i in 0..2u64 {
+        let .Ok(png) = try std.sys.Fs.read("$root/preview-$i.png") else { return false }
+        if trial_pixels(recipient, s.widgets[i], dir, art) != png { return false }
+    }
+    export_document(recipient, dir, trial_kind) == .Some(file.clone())
 }

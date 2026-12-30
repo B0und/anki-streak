@@ -71,6 +71,7 @@ android {
         release.res.srcDirs = ['release/res']
         e2e {
             java.srcDirs = ['e2e/java']
+            assets.srcDirs = ['../../tools/screenshots/fixtures']
             manifest.srcFile 'e2e/AndroidManifest.xml'
             res.srcDirs = ['e2e/res']
         }

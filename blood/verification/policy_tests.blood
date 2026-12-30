@@ -34,6 +34,7 @@ test "the local study day starts at four and cached history never crosses a cloc
             if change == 0 { assert decision is .Ok(.Ready(_, _)) }
             else { assert decision is .Ok(.Fresh) }
             assert streak.core.restore(wire, now, []).is_some() == (change == 0)
+            assert streak.core.restore_display(wire) is .Some(_)
             for trusted in [true, false] {
                 for force in [true, false] {
                     let later = study_read(now, 2, [])
@@ -47,6 +48,20 @@ test "the local study day starts at four and cached history never crosses a cloc
             }
         }
     }
+}
+
+test "display restore accepts stale complete snapshots and rejects corrupt ones" {
+    let read = study_read(study_clock(MARCH), 1, Vec.filled<i64>(118, 0))
+    let .Ok(.Ready(base, _)) = streak.core.refresh(read) else { return std.r#test.fail_msg("missing snapshot") }
+    let row = "\"todayRow\":${base.history.today_row}"
+    let wire = streak.core.encode_snapshot(base)
+    assert streak.core.restore_display(wire) is .Some(_)
+    assert streak.core.restore_display("") is .None
+    assert streak.core.restore_display("{}") is .None
+    assert streak.core.restore_display(wire.replace("\"kind\":\"ready\"", "\"kind\":\"unavailable\"")) is .None
+    assert streak.core.restore_display(wire.replace("\"today\":1", "\"today\":-1")) is .None
+    assert streak.core.restore_display(wire.replace(row, "\"todayRow\":7")) is .None
+    assert streak.core.restore_display(wire.replace("\"rewardDay\":\"2024-3-1\"", "\"rewardDay\":\"2024-3-2\"")) is .None
 }
 
 test "all five milestones use current preferences and independently deduplicate animation and posting" {

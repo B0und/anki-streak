@@ -44,6 +44,35 @@ test "compare reports peak RGB differences above tolerance and writes a saturate
     }
 }
 
+test "pixel checks allow only the specified RGB rounding and always compare alpha exactly" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let src = image.Image { w: 2, h: 1, pixels: [0, 0, 0, 255, 0, 0, 0, 254] }
+        std.sys.Fs.write("/ref.png", image.png_encode(src)?)?
+        let .Compare(args) = cli.parse<Command>([
+            "compare", "/ref.png", "/ref.png", "--output", "/sheet.png", "--max-rgb-delta", "2",
+        ])? else { assert false; return }
+        assert compare(args)? == 0
+        args.capture = "/actual.png"
+        src.pixels[0] = 2
+        std.sys.Fs.write(args.capture, image.png_encode(src)?)?
+        assert compare(args)? == 0
+        src.pixels[0] = 3
+        std.sys.Fs.write(args.capture, image.png_encode(src)?)?
+        assert compare(args)? == 1
+        args.max_rgb_delta = .Some(0)
+        src.pixels[0] = 1
+        std.sys.Fs.write(args.capture, image.png_encode(src)?)?
+        assert compare(args)? == 1
+        args.max_rgb_delta = .Some(2)
+        src.pixels[0] = 0
+        src.pixels[3] = 254
+        src.pixels[7] = 255
+        std.sys.Fs.write(args.capture, image.png_encode(src)?)?
+        assert compare(args)? == 1
+        assert load(args.output, .Some("20,22,22,23"))?.pixels == [3u8, 3, 3, 255, 3, 3, 3, 255]
+    }
+}
+
 test "golden detects equal-mean texture changes and alpha changes at partial edges" {
     let a = image.Image { w: 31, h: 31, pixels: Vec.filled(31 * 31 * 4, 100u8) }
     let b = image.Image { w: 31, h: 31, pixels: Vec.filled(31 * 31 * 4, 101u8) }

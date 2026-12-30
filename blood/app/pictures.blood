@@ -1,0 +1,91 @@
+/// Standalone test entry point. No desktop config, network or provider workers.
+namespace streak.app.pictures
+
+priv const ROLLOVER: i64 = 1_709_265_600_000 // 2024-03-01 04:00 UTC
+
+priv fn picture(dir: str, name: str, move model: streak.Model, w: f32 = 360.0, h: f32 = 760.0)
+    needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost, streak.app.SampleFrame } fails { std.sys.IoError } {
+    let path = "$dir/$name.png"
+    let surface = streak.app.Surface {
+        window: ui.Window.open(w, h, "anki-streak-test", .Light, .Headless {})
+        scene: ui.Scene.open_in<streak.Msg>(1, 512, w, h)
+    }
+    if !surface.window.is_open() { fail std.sys.io(.Invalid, path) }
+    defer surface.window.close()
+    surface.scene.prefer(.Instant)
+    surface.load_art("target/blood/art")
+    surface.bind(mut model, dir)
+    if model.widget_only && streak.app.SampleFrame.transparent(surface.window.host_handle()) == 0 { fail std.sys.io(.Invalid, path) }
+    surface.frame(model)
+    if surface.window.core.fb.runs.is_empty() || (model.widget_only && !surface.widget_fits()) || !surface.window.screenshot(path) {
+        fail std.sys.io(.Invalid, path)
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host, ui.WindowHost, streak.app.SampleFrame } {
+        let dir = std.sys.Env.arg(0) ?? "target/visual/linux/current"
+        std.sys.Fs.make_dir_all(dir)?
+        let prefs = streak.Prefs {
+            snapshot: std.sys.Fs.read_text("tools/screenshots/fixtures/study.json")?
+            profile: "AnkiDroid", awards: ["firstReview", "weekStreak"]
+        }
+        let clock = streak.Clock { at: ROLLOVER, zone: "UTC" }
+        let start = streak.app.Event { event: "start", clock: clock.clone(), settings: std.json.encode(prefs) }
+        let commands = ui.Cmds.new<streak.Msg>()
+        let phone = streak.create(.Android)
+        let before = start.clone()
+        before.clock.at -= 1
+        streak.prime_model(mut phone, std.json.encode(before))
+        picture(dir, "phone-ready", phone.clone())?
+
+        // Capture the same last good read before and after the provider replies.
+        ui.App.on(mut phone, .Host(std.json.encode(start)), mut commands)
+        picture(dir, "phone-rollover", phone.clone())?
+        let requests = streak.take_requests(mut phone)
+        let .Some(read) = requests.find { r => r.op == "decks" } else { fail std.sys.io(.Invalid, "expected deck read") }
+        let denied = phone.clone()
+        let failed = streak.app.Event { event: "reply", clock: clock.clone(), id: read.id, error: "permission" }
+        ui.App.on(mut denied, .Host(std.json.encode(failed)), mut commands)
+        picture(dir, "phone-permission", move denied)?
+        failed.error = "unavailable"
+        ui.App.on(mut phone, .Host(std.json.encode(failed)), mut commands)
+        ui.App.on(mut phone, .Go(.Progress), mut commands)
+        picture(dir, "phone-progress", phone.clone())?
+        ui.App.on(mut phone, .Go(.Widget), mut commands)
+        picture(dir, "phone-widget", phone.clone())?
+        ui.App.on(mut phone, .Go(.Settings), mut commands)
+        ui.App.on(mut phone, .Set(.Appearance(2)), mut commands)
+        picture(dir, "phone-settings-dark", phone.clone())?
+        ui.App.on(mut phone, .Go(.Goals), mut commands)
+        picture(dir, "phone-goals-dark", move phone)?
+
+        let desktop = streak.create(.Linux)
+        ui.App.on(mut desktop, .Host(std.json.encode(start)), mut commands)
+        let requests = streak.take_requests(mut desktop)
+        let .Some(read) = requests.find { r => r.op == "anki" } else { fail std.sys.io(.Invalid, "expected AnkiConnect read") }
+        failed.id = read.id
+        ui.App.on(mut desktop, .Host(std.json.encode(failed)), mut commands)
+        picture(dir, "desktop-offline", move desktop, streak.app.WIDTH, streak.app.HEIGHT)?
+
+        let widget = streak.WidgetState { settings: std.json.encode(prefs), clock, dark: false, ru: false }
+        picture(dir, "widget-saved", streak.restore_widget(.Linux, widget), 380.0, 165.0)?
+        prefs.character = "emilia"
+        prefs.transparency = 35
+        widget.ru = true
+        widget.settings = std.json.encode(prefs)
+        picture(dir, "widget-saved-small-ru", streak.restore_widget(.Linux, widget), 140.0, 70.0)?
+        prefs.compactLayout = "studyPulse"
+        widget.settings = std.json.encode(prefs)
+        picture(dir, "widget-pulse-small-ru", streak.restore_widget(.Linux, widget), 140.0, 70.0)?
+        widget.clock.at -= 1
+        prefs.tall = true
+        prefs.transparency = 0
+        widget.settings = std.json.encode(prefs)
+        picture(dir, "widget-week-ru", streak.restore_widget(.Linux, widget), 264.0, 166.0)?
+        prefs.tallLayout = "dailyQuests"
+        widget.ru = false
+        widget.settings = std.json.encode(prefs)
+        picture(dir, "widget-quests", streak.restore_widget(.Linux, widget), 380.0, 225.0)?
+    }
+}

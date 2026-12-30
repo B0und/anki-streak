@@ -1011,7 +1011,7 @@ fn settings_of(prefs: PrefsMap) -> ReadPrefs {
     }
 }
 
-fn same_members(left: Vec<str>, right: Vec<str>) -> bool {
+pub fn same_members(left: Vec<str>, right: Vec<str>) -> bool {
     // Set equality: ignore duplicates and ordering.
     let left_unique: Vec<str> = Vec.with_capacity<str>(left.len())
     for value in left {
@@ -1519,7 +1519,7 @@ pub fn day_at(clock: Clock, ago: u64) -> (i64, i64, i64) {
     civil_from_days(day - ago.to_i64())
 }
 
-pub fn current_snapshot_ok(snapshot: Snapshot, current: Clock, excluded: Option<Vec<str>>) -> bool {
+fn snapshot_structure_ok(snapshot: Snapshot) -> bool {
     if snapshot.kind != "ready" {
         return false
     }
@@ -1528,6 +1528,9 @@ pub fn current_snapshot_ok(snapshot: Snapshot, current: Clock, excluded: Option<
     }
     let scalars = [snapshot.today, snapshot.new_today, snapshot.due_reviews, snapshot.streak, snapshot.daily_reviewed, snapshot.daily_learned, snapshot.expires_at]
     if !counts(scalars) {
+        return false
+    }
+    if snapshot.expires_at <= snapshot.clock.at || snapshot.reward_day != reward_day(snapshot.clock) {
         return false
     }
     if snapshot.history.counts.len() != HISTORY_DAYS || !counts(snapshot.history.counts) {
@@ -1547,6 +1550,20 @@ pub fn current_snapshot_ok(snapshot: Snapshot, current: Clock, excluded: Option<
     }
     for value in snapshot.active_exclusions {
         if value.is_empty() { return false }
+    }
+    true
+}
+
+/// Restore the last complete snapshot for display even when a new read is due.
+pub fn restore_display(saved: str) -> Option<Snapshot> {
+    let .Ok(value) = parse_json_str(saved) else { return .None }
+    let .Ok(snapshot) = parse_snapshot(value) else { return .None }
+    if snapshot_structure_ok(snapshot) { .Some(snapshot) } else { .None }
+}
+
+pub fn current_snapshot_ok(snapshot: Snapshot, current: Clock, excluded: Option<Vec<str>>) -> bool {
+    if !snapshot_structure_ok(snapshot) {
+        return false
     }
     if !same_clock(snapshot.clock, current) || current.at >= snapshot.expires_at {
         return false

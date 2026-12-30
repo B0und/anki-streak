@@ -175,7 +175,7 @@ fn sync_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
         let profile = if s.prefs.profile.is_empty() || s.platform is .Android || s.status is .Waiting { "" } else { "${s.prefs.profile} · " }
         label(mut v, "status", "$profile${status_label(s)}", p.muted, 14.0)
         v.describe_live_polite()
-        if s.activity.is_none() {
+        if s.activity.is_none() || !(s.status is .Ready || s.status is .Reading) {
             label(mut v, "guide", guide(s), p.muted, 14.0)
             if !(s.status is .Missing) {
                 button(mut v, p, "connect", study_label(s), .Study, true)

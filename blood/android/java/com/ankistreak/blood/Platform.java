@@ -75,6 +75,12 @@ final class Platform {
             .put("changes", store.getLong("zoneChanges", 0));
     }
 
+    // BloodView reads this on its render thread before the first frame.
+    // The serial start event still owns migration, widget sizes and refresh.
+    byte[] initial() throws JSONException {
+        return store.contains("state") ? facts(true, false) : null;
+    }
+
     byte[] clock() throws JSONException { return bytes(time().toString()); }
 
     byte[] facts(boolean state, boolean sizes) throws JSONException {
@@ -104,7 +110,7 @@ final class Platform {
             } catch (Throwable failure) {
                 Log.w("AnkiStreak", "Account state unavailable", failure);
             }
-            data.put("settings", settings).put("background", activity == null)
+            data.put("settings", settings).put("background", activity == null).put("social", activity != null)
                 .put("account", signedIn).put("origin", Endpoint.ORIGIN);
         }
         if (state && !store.contains("state")) {
@@ -134,7 +140,10 @@ final class Platform {
 
     void attach() {
         serial.execute(() -> {
-            active = this;
+            synchronized (storage) {
+                active = this;
+                foregroundWrites.incrementAndGet();
+            }
             deliverStart(0);
         });
     }
@@ -161,7 +170,10 @@ final class Platform {
         account.media.foreground(false);
         serial.execute(() -> {
             account.cancel();
-            if (active == this) active = null;
+            synchronized (storage) {
+                if (active == this) active = null;
+                foregroundWrites.incrementAndGet();
+            }
         });
     }
 
@@ -186,26 +198,27 @@ final class Platform {
         background.execute(() -> {
             try {
                 Platform host = active;
+                if (host == null) host = new Platform(context.getApplicationContext());
                 if (Intent.ACTION_TIMEZONE_CHANGED.equals(reason)) {
-                    if (host == null) host = new Platform(context.getApplicationContext());
                     long next = host.store.getLong("zoneChanges", 0) + 1;
                     host.store.edit().putLong("zoneChanges", next).apply();
                 }
-                boolean delivered = false;
-                Platform attached = host != null && host.activity != null ? host : null;
-                if (reason != null && attached != null) {
+                if (reason != null && host.activity == null) {
+                    // Headless reads block this queue. Publish the cache first.
+                    try {
+                        if (host.store.contains("state")) Widgets.update(host.app, host.message("widget"));
+                    } catch (RuntimeException failure) {
+                        Log.w("AnkiStreak", "Cached widget publication unavailable", failure);
+                    }
+                    host.background(bytes(reason));
+                } else if (reason != null) {
                     synchronized (delivery) {
-                        if (attached.started && active == attached) {
-                            byte[] event = attached.signal(bytes("refresh"), bytes(reason));
-                            delivered = event != null && event.length > 0 && attached.activity.deliver(event);
+                        if (host.started && active == host) {
+                            byte[] event = host.signal(bytes("refresh"), bytes(reason));
+                            if (event != null && event.length > 0) host.activity.deliver(event);
                         }
                     }
                 }
-                if (reason != null && !delivered && attached == null) {
-                    host = new Platform(context.getApplicationContext());
-                    host.background(bytes(reason));
-                }
-                if (host == null) host = new Platform(context.getApplicationContext());
                 Widgets.update(host.app, host.message("widget"));
             } catch (Throwable failure) {
                 Log.w("AnkiStreak", "Widget refresh unavailable", failure);

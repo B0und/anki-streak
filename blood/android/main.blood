@@ -3,6 +3,7 @@ namespace streak.android
 extern service Android {
     fn register(vm: u64) -> i32 = "streak_register"
     fn attach() -> u64 = "streak_attach"
+    fn initial(activity: u64) -> u64 = "streak_initial"
     fn detach(activity: u64) = "streak_detach"
     fn length(data: u64) -> u64 = "streak_length"
     fn copy(data: u64, mut out: [u8]) = "streak_copy"
@@ -50,9 +51,12 @@ pub fn open(snapshot: [u8]) -> u64 {
         .Ok(value) => .Some(move value)
         .Err(_) => .None
     }
+    let model = streak.create(.Android)
+    let initial = provide { Android } { java_text(Android.initial(activity)) }
+    if !initial.is_empty() { streak.prime_model(mut model, initial) }
     std.hot.box_new<Activity>(Activity {
         activity
-        model: streak.create(.Android)
+        model
         surface: ui.android.Surface.new<streak.Msg>(384, .Dark)
         saved: move saved
     })

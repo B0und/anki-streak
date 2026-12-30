@@ -44,7 +44,7 @@ fn headings(mut sheet: image.Image, width: u64) {
     }
 }
 
-fn review_sheet(reference: image.Image, actual: image.Image, tolerance: u8) -> (image.Image, u64) fails { image.Error } {
+fn review_sheet(reference: image.Image, actual: image.Image, tolerance: u8, exact_alpha: bool) -> (image.Image, u64) fails { image.Error } {
     let width = reference.w.to_u64()
     let height = reference.h.to_u64()
     let stride = width + GUTTER
@@ -59,7 +59,8 @@ fn review_sheet(reference: image.Image, actual: image.Image, tolerance: u8) -> (
         for x in 0..width {
             let src = (y * width + x) * 4
             let dst = ((y + HEADER) * w.to_u64() + x) * 4
-            let peak = 0u8
+            let alpha = delta(reference.pixels[src + 3], actual.pixels[src + 3])
+            let peak = alpha
             for c in 0..3 {
                 let a = reference.pixels[src + c]
                 let b = actual.pixels[src + c]
@@ -67,9 +68,9 @@ fn review_sheet(reference: image.Image, actual: image.Image, tolerance: u8) -> (
                 peak = std.num.max(peak, diff)
                 sheet.pixels[dst + c] = a
                 sheet.pixels[dst + stride * 4 + c] = b
-                sheet.pixels[dst + stride * 8 + c] = std.num.min(diff, 85u8) * 3
+                sheet.pixels[dst + stride * 8 + c] = std.num.min(std.num.max(diff, alpha), 85u8) * 3
             }
-            if peak > tolerance { changed += 1 }
+            if peak > tolerance || (exact_alpha && alpha != 0) { changed += 1 }
         }
     }
     (sheet, changed)
@@ -83,22 +84,27 @@ fn align(reference: image.Image, move capture: image.Image, scale: bool) -> imag
     if a * 100 < b * 98 || a * 100 > b * 102 {
         fail cli.refuse("Use crops with matching aspect ratios for a scaled comparison.")
     }
-    // The RGB review ignores alpha, including when scaling the capture.
-    for i in 0..(capture.pixels.len() / 4) { capture.pixels[i * 4 + 3] = 255 }
     image.resize(capture, reference.w, reference.h)?
 }
 
 fn compare(args: CompareArgs) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { cli.Usage, std.sys.IoError, image.Error } {
     let reference = load(args.reference, args.reference_crop)?
     let actual = align(reference, load(args.capture, args.actual_crop)?, args.scale_for_review)?
-    let (sheet, changed) = review_sheet(reference, actual, args.pixel_tolerance)?
+    let check = args.max_rgb_delta.is_some()
+    let tolerance = args.max_rgb_delta ?? args.pixel_tolerance
+    let (sheet, changed) = review_sheet(reference, actual, tolerance, check)?
+    if check && changed == 0 { return 0 }
     let directory = std.path.parent_in(std.path.host_flavor(), args.output) ?? ""
     if !directory.is_empty() { std.sys.Fs.make_dir_all(directory)? }
     std.sys.Fs.write_atomic(args.output, image.png_encode(sheet)?.view_of())?
+    if check {
+        std.sys.Stdio.eprintln("$changed pixels exceed RGB delta $tolerance or differ in alpha. ${args.output}")
+        return 1
+    }
     let pixels = reference.w.to_u64() * reference.h.to_u64()
     let percent = (changed * 10000 + pixels / 2) / pixels
     let digits = "${percent / 100}.${percent / 10 % 10}${percent % 10}"
-    std.sys.Stdio.write_out("$digits% of pixels exceed a channel difference of ${args.pixel_tolerance}. ${args.output}\n")?
+    std.sys.Stdio.write_out("$digits% of pixels exceed a channel difference of $tolerance. ${args.output}\n")?
     if args.golden && first_changed_tile(reference, actual) is .Some((x, y)) {
         std.sys.Stdio.eprintln("Golden RGBA mismatch at tile ($x,$y), starting at pixel (${x * TILE},${y * TILE}).")
         return 1

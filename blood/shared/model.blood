@@ -153,6 +153,7 @@ pub struct Model {
     storage_error: bool = false
     access: str = "ready"
     status: Status = .Waiting
+    stale: bool = false
     read: Read = Read {}
     notification_id: u64 = 0
     notification_day: str = ""

@@ -96,6 +96,7 @@ public final class MainActivity extends Activity {
     boolean deliver(byte[] data) { return surface.postEvent(0, data); }
 
     // Invoked by the BloodView render thread.
+    byte[] initial() throws org.json.JSONException { return host.initial(); }
     void post(byte[] request, boolean read) { host.post(request, read); }
     byte[] asset(byte[] name) throws java.io.IOException { return Snapshot.read(this, name); }
     void icons(boolean dark) { runOnUiThread(() -> surface.setDarkStatusBarIcons(dark)); }

@@ -8,18 +8,14 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Parcelable;
 import android.provider.Settings;
-import android.util.SparseArray;
 import android.view.View;
 
 import androidx.core.content.FileProvider;
 
 import org.bloodlang.ui.BloodView;
-import org.json.JSONObject;
 
 import java.io.File;
-import java.nio.charset.StandardCharsets;
 import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
@@ -51,7 +47,6 @@ public final class MainActivity extends Activity {
         });
         surface = new BloodView(this, BloodView.Blending.SRGB);
         surface.setId(R.id.blood);
-        primeSnapshot(restoredSnapshot(state), false);
         surface.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             public void onViewAttachedToWindow(View view) { host.attach(); deliverLink(getIntent()); }
             public void onViewDetachedFromWindow(View view) { host.detach(); }
@@ -93,67 +88,6 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
 
-    @Override protected void onRestoreInstanceState(Bundle state) {
-        super.onRestoreInstanceState(state);
-        primeSnapshot(restoredSnapshot(state), true);
-    }
-
-    private byte[] restoredSnapshot(Bundle state) {
-        if (state == null) return null;
-        Bundle hierarchy = state.getBundle("android:viewHierarchyState");
-        if (hierarchy == null) return null;
-        SparseArray<Parcelable> views = hierarchy.getSparseParcelableArray("android:views");
-        if (views == null) return null;
-        Parcelable view = views.get(R.id.blood);
-        return view instanceof Bundle saved ? saved.getByteArray("snapshot") : null;
-    }
-
-    /** Merge the current persisted start event into Blood's restore slot so
-     * the first frame already contains the complete cached study data. */
-    private void primeSnapshot(byte[] existing, boolean refresh) {
-        byte[] event = host.primeEvent(refresh);
-        if (event == null || event.length == 0) return;
-        try {
-            String raw = existing == null ? "" : new String(existing, StandardCharsets.UTF_8).trim();
-            if (!raw.startsWith("{") || !raw.endsWith("}")) raw = "{\"session\":\"\",\"field\":0}";
-            String quoted = JSONObject.quote(new String(event, StandardCharsets.UTF_8));
-            String primed = setInitial(raw, quoted);
-            Bundle viewState = new Bundle();
-            viewState.putParcelable("view", new View.BaseSavedState((Parcelable) null));
-            viewState.putByteArray("snapshot", primed.getBytes(StandardCharsets.UTF_8));
-            SparseArray<Parcelable> container = new SparseArray<>();
-            container.put(R.id.blood, viewState);
-            surface.restoreHierarchyState(container);
-        } catch (RuntimeException failure) {
-            // The async start event still remains the authoritative fallback.
-        }
-    }
-
-    /** Replace or append the initial start event without parsing numeric fields,
-     * preserving raw u64 overlay ids above Java long range. */
-    private static String setInitial(String raw, String quoted) {
-        String key = "\"initial\":";
-        int at = raw.indexOf(key);
-        if (at >= 0) {
-            int i = at + key.length();
-            while (i < raw.length() && Character.isWhitespace(raw.charAt(i))) i++;
-            if (i < raw.length() && raw.charAt(i) == '"') {
-                int end = i + 1;
-                boolean escaped = false;
-                while (end < raw.length()) {
-                    char c = raw.charAt(end++);
-                    if (escaped) escaped = false;
-                    else if (c == '\\') escaped = true;
-                    else if (c == '"') break;
-                }
-                if (end <= raw.length()) return raw.substring(0, i) + quoted + raw.substring(end);
-            }
-        }
-        String body = raw.substring(0, raw.length() - 1);
-        String separator = body.trim().equals("{") || body.trim().endsWith(",") ? "" : ",";
-        return body + separator + key + quoted + "}";
-    }
-
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
         host.event("resume");
@@ -162,6 +96,7 @@ public final class MainActivity extends Activity {
     boolean deliver(byte[] data) { return surface.postEvent(0, data); }
 
     // Invoked by the BloodView render thread.
+    byte[] initial() throws org.json.JSONException { return host.initial(); }
     void post(byte[] request, boolean read) { host.post(request, read); }
     byte[] asset(byte[] name) throws java.io.IOException { return Snapshot.read(this, name); }
     void icons(boolean dark) { runOnUiThread(() -> surface.setDarkStatusBarIcons(dark)); }

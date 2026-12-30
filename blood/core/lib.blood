@@ -1011,7 +1011,7 @@ fn settings_of(prefs: PrefsMap) -> ReadPrefs {
     }
 }
 
-fn same_members(left: Vec<str>, right: Vec<str>) -> bool {
+pub fn same_members(left: Vec<str>, right: Vec<str>) -> bool {
     // Set equality: ignore duplicates and ordering.
     let left_unique: Vec<str> = Vec.with_capacity<str>(left.len())
     for value in left {
@@ -1554,24 +1554,11 @@ fn snapshot_structure_ok(snapshot: Snapshot) -> bool {
     true
 }
 
-/// Restore the last complete snapshot for display. Time, rollover, exclusion
-/// and access changes make data stale, not unusable.
+/// Restore the last complete snapshot for display even when a new read is due.
 pub fn restore_display(saved: str) -> Option<Snapshot> {
-    if saved.is_empty() { return .None }
-    let parsed = parse_json_str(saved)
-    let value = match parsed {
-        .Ok(v) => v,
-        .Err(_) => return .None,
-    }
-    let snapshot = match parse_snapshot(value) {
-        .Ok(snap) => snap,
-        .Err(_) => return .None,
-    }
-    if snapshot_structure_ok(snapshot) {
-        .Some(snapshot)
-    } else {
-        .None
-    }
+    let .Ok(value) = parse_json_str(saved) else { return .None }
+    let .Ok(snapshot) = parse_snapshot(value) else { return .None }
+    if snapshot_structure_ok(snapshot) { .Some(snapshot) } else { .None }
 }
 
 pub fn current_snapshot_ok(snapshot: Snapshot, current: Clock, excluded: Option<Vec<str>>) -> bool {

@@ -3,6 +3,7 @@ namespace streak.android
 extern service Android {
     fn register(vm: u64) -> i32 = "streak_register"
     fn attach() -> u64 = "streak_attach"
+    fn initial(activity: u64) -> u64 = "streak_initial"
     fn detach(activity: u64) = "streak_detach"
     fn length(data: u64) -> u64 = "streak_length"
     fn copy(data: u64, mut out: [u8]) = "streak_copy"
@@ -14,6 +15,12 @@ extern service Android {
 @export("JNI_OnLoad")
 pub fn load(vm: u64, _reserved: u64) -> i32 needs { Android } {
     Android.register(vm)
+}
+
+@derive(std.Json)
+struct Saved {
+    session: str
+    field: u64
 }
 
 @derive(Copy)
@@ -29,7 +36,7 @@ struct Activity {
     dark_icons: Option<bool> = .None
     model: streak.Model
     surface: ui.android.Surface<streak.Msg>
-    saved: Option<streak.AndroidSavedState> = .None
+    saved: Option<Saved> = .None
     focus: ui.Id = ui.Id.none()
     edges: Option<ui.android.Edges> = .None
     reader: streak.AndroidReader = streak.AndroidReader {}
@@ -40,23 +47,18 @@ struct Activity {
 pub fn open(snapshot: [u8]) -> u64 {
     let activity = provide { Android } { Android.attach() }
     if activity == 0 { return 0 }
-    let saved: Option<streak.AndroidSavedState> = match try std.json.decode_bytes<streak.AndroidSavedState>(snapshot) {
+    let saved: Option<Saved> = match try std.json.decode_bytes<Saved>(snapshot) {
         .Ok(value) => .Some(move value)
         .Err(_) => .None
     }
     let model = streak.create(.Android)
-    let restored: Option<streak.AndroidSavedState> = match saved {
-        .Some(s) => {
-            if !s.initial.is_empty() { streak.prime_model(mut model, s.initial.clone()) }
-            .Some(streak.AndroidSavedState { session: s.session, field: s.field })
-        }
-        .None => .None
-    }
+    let initial = provide { Android } { java_text(Android.initial(activity)) }
+    if !initial.is_empty() { streak.prime_model(mut model, initial) }
     std.hot.box_new<Activity>(Activity {
         activity
         model
         surface: ui.android.Surface.new<streak.Msg>(384, .Dark)
-        saved: restored
+        saved: move saved
     })
 }
 
@@ -82,7 +84,7 @@ pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
     if s.saved is .Some(saved) {
         return write_bytes(std.bytes.of_str(std.json.encode(saved)).view_of(), mut out)
     }
-    let state = streak.AndroidSavedState { session: streak.session(s.model), field: s.overlay.bits }
+    let state = Saved { session: streak.session(s.model), field: s.overlay.bits }
     write_bytes(std.bytes.of_str(std.json.encode(state)).view_of(), mut out)
 }
 

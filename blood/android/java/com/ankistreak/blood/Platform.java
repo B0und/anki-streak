@@ -45,8 +45,6 @@ final class Platform {
     // Set under delivery before the start event is queued so refresh events
     // cannot overtake it and pre-start model requests can be discarded.
     private volatile boolean started;
-    private final Object primeLock = new Object();
-    private byte[] primePayload;
     private final Context app;
     private final MainActivity activity;
     private final Account account;
@@ -77,45 +75,10 @@ final class Platform {
             .put("changes", store.getLong("zoneChanges", 0));
     }
 
-    private byte[] startForDelivery() {
-        synchronized (primeLock) {
-            if (primePayload != null) {
-                try {
-                    JSONObject data = new JSONObject(new String(primePayload, StandardCharsets.UTF_8));
-                    data.put("event", "start").put("trigger", "").put("background", false);
-                    try {
-                        data.put("widgets", Widgets.sizes(app));
-                    } catch (RuntimeException failure) {
-                        Log.w("AnkiStreak", "Widget dimensions unavailable", failure);
-                        data.put("widgets", new JSONArray());
-                    }
-                    return bytes(data.toString());
-                } catch (JSONException failure) {
-                    Log.w("AnkiStreak", "Start event unavailable", failure);
-                }
-            }
-        }
-        return message("start");
-    }
-
-    byte[] primeEvent(boolean refresh) {
-        synchronized (primeLock) {
-            if (!refresh && primePayload != null) return primePayload;
-            // Without persisted state there is nothing to prime, and legacy
-            // preference/portrait migration must stay on the serial worker.
-            if (!store.contains("state")) {
-                primePayload = null;
-                return null;
-            }
-            try {
-                primePayload = signal(bytes("start"), bytes("prime"));
-                return primePayload;
-            } catch (RuntimeException failure) {
-                Log.w("AnkiStreak", "Initial state unavailable", failure);
-                primePayload = null;
-                return null;
-            }
-        }
+    // BloodView reads this on its render thread before the first frame.
+    // The serial start event still owns migration, widget sizes and refresh.
+    byte[] initial() throws JSONException {
+        return store.contains("state") ? facts(true, false) : null;
     }
 
     byte[] clock() throws JSONException { return bytes(time().toString()); }
@@ -147,7 +110,7 @@ final class Platform {
             } catch (Throwable failure) {
                 Log.w("AnkiStreak", "Account state unavailable", failure);
             }
-            data.put("settings", settings).put("background", activity == null)
+            data.put("settings", settings).put("background", activity == null).put("social", activity != null)
                 .put("account", signedIn).put("origin", Endpoint.ORIGIN);
         }
         if (state && !store.contains("state")) {
@@ -187,7 +150,7 @@ final class Platform {
 
     private void deliverStart(int attempt) {
         if (active != this) return;
-        byte[] start = startForDelivery();
+        byte[] start = message("start");
         boolean delivered = false;
         synchronized (delivery) {
             if (start != null && start.length > 0) {
@@ -234,39 +197,28 @@ final class Platform {
     static void refresh(Context context, String reason, Runnable done) {
         background.execute(() -> {
             try {
-                // Publish the complete saved frame before touching the provider,
-                // so a launcher update never replaces it with a reduced/blank card.
-                if (reason != null) {
-                    try {
-                        Platform cached = active != null ? active : new Platform(context.getApplicationContext());
-                        if (!cached.store.getString("state", "").isEmpty()) {
-                            Widgets.update(cached.app, cached.message("widget"));
-                        }
-                    } catch (Throwable failure) {
-                        Log.w("AnkiStreak", "Cached widget publication unavailable", failure);
-                    }
-                }
                 Platform host = active;
+                if (host == null) host = new Platform(context.getApplicationContext());
                 if (Intent.ACTION_TIMEZONE_CHANGED.equals(reason)) {
-                    if (host == null) host = new Platform(context.getApplicationContext());
                     long next = host.store.getLong("zoneChanges", 0) + 1;
                     host.store.edit().putLong("zoneChanges", next).apply();
                 }
-                boolean delivered = false;
-                Platform attached = host != null && host.activity != null ? host : null;
-                if (reason != null && attached != null) {
+                if (reason != null && host.activity == null) {
+                    // Headless reads block this queue. Publish the cache first.
+                    try {
+                        if (host.store.contains("state")) Widgets.update(host.app, host.message("widget"));
+                    } catch (RuntimeException failure) {
+                        Log.w("AnkiStreak", "Cached widget publication unavailable", failure);
+                    }
+                    host.background(bytes(reason));
+                } else if (reason != null) {
                     synchronized (delivery) {
-                        if (attached.started && active == attached) {
-                            byte[] event = attached.signal(bytes("refresh"), bytes(reason));
-                            delivered = event != null && event.length > 0 && attached.activity.deliver(event);
+                        if (host.started && active == host) {
+                            byte[] event = host.signal(bytes("refresh"), bytes(reason));
+                            if (event != null && event.length > 0) host.activity.deliver(event);
                         }
                     }
                 }
-                if (reason != null && !delivered && attached == null) {
-                    host = new Platform(context.getApplicationContext());
-                    host.background(bytes(reason));
-                }
-                if (host == null) host = new Platform(context.getApplicationContext());
                 Widgets.update(host.app, host.message("widget"));
             } catch (Throwable failure) {
                 Log.w("AnkiStreak", "Widget refresh unavailable", failure);

@@ -212,11 +212,7 @@ fn desktop_home(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, phase: f32
             v.rect("line", ui.Box { h: .Fixed(1.0), style: rule })
             v.col("chart", ui.Box { align: .Center }) { mut v => history(mut v, s, p, a, width) }
         }
-        if s.status is .Reading && activity_stale(s) {
-            label(mut v, "cached", tr(s, "Showing saved progress", "Сохранённые данные"), p.muted, 14.0)
-        } else if !(s.status is .Ready || s.status is .Reading) {
-            label(mut v, "cached", status_label(s), p.muted, 14.0)
-        }
+        if showing_saved(s) { label(mut v, "cached", status_label(s), p.muted, 14.0) }
     } else {
         if s.fallback is .Some(last) {
             label(mut v, "last", "${last_streak_title(s)} · $last", p.text, 16.0, true)
@@ -298,7 +294,7 @@ fn phone_study(mut v: ui.View<Msg>, s: Model, p: Colors) {
     if s.platform is .Web && s.activity.is_some() { return }
     if s.status is .Missing || s.status is .Unsupported { return }
     let title = study_label(s)
-    if s.activity is .Some(a) && a.queue_cleared && a.new_today >= s.prefs.newTarget {
+    if s.activity is .Some(a) && a.queue_cleared && a.new_today >= s.prefs.newTarget && !showing_saved(s) {
         v.row("finished", ui.Box { align: .Center, min_h: 60.0, gap: 12.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
             v.col("text", ui.Box { gap: 3.0 }) { mut v =>
                 label(mut v, "complete", complete_text(s), p.text, 16.0, true)
@@ -343,14 +339,10 @@ fn home(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, side: bool) {
     phone_hero(mut v, s, p, width, phase)
     phone_study(mut v, s, p)
     if s.activity is .Some(a) {
-        if s.status is .Reading && activity_stale(s) {
-            label(mut v, "status", tr(s, "Showing saved progress", "Сохранённые данные"), p.muted)
-        } else if !(s.status is .Ready || s.status is .Reading) {
-            label(mut v, "status", status_label(s), p.muted)
-        }
+        if showing_saved(s) { label(mut v, "status", status_label(s), p.muted) }
         phone_metrics(mut v, s, p, a, phase)
         history(mut v, s, p, a, width)
-        if a.queue_cleared && a.new_today < s.prefs.newTarget {
+        if a.queue_cleared && a.new_today < s.prefs.newTarget && !showing_saved(s) {
             label(mut v, "complete", complete_text(s), p.accent, 15.0, true, .Center)
         }
     } else if !(s.status is .Reading) {

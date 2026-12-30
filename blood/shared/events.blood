@@ -44,40 +44,38 @@ fn notification_reply(mut s: Model, data: std.json.Value) {
 }
 
 fn expire_activity(mut s: Model) {
-    let .Some(_) = s.activity else {
-        s.stale = false
-        return
-    }
-    let stale = activity_stale(s)
-    if !stale {
-        s.stale = false
-        return
-    }
-    if s.stale { return }
     // Keep the complete cached snapshot on screen. Mark the fresh-to-stale
     // transition once so repeated clock events do not defeat retry backoff.
-    s.stale = true
-    if s.read.phase is .Idle && (s.status is .Ready || s.status is .Offline) {
-        s.status = .Offline
-    }
+    let previous = s.stale
+    s.stale = s.activity.is_some() && !current_activity(s)
+    if !s.stale || previous { return }
+    if s.read.phase is .Idle && s.status is .Ready { s.status = .Offline }
     s.last_attempt = -1
 }
 
 /// Populate the first Android frame from persisted state before `start`
-/// traverses the asynchronous platform queues. It restores display data only;
-/// the normal start event still owns scheduling and the background refresh.
+/// traverses the asynchronous platform queues. It restores display data only.
+/// The normal start event still owns scheduling and the background refresh.
 pub fn prime_model(mut s: Model, raw: str) {
     let data = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return }
     if clock_from(data) is .Some(now) { s.clock = now }
+    device_facts(mut s, data)
+    load_settings(mut s, data)
+    restore_activity(mut s)
+}
+
+fn device_facts(mut s: Model, data: std.json.Value) {
     s.dark = flag(data, "dark", s.dark)
     s.ru = flag(data, "ru", s.ru)
     s.access = string(data, "access", s.access)
     s.app_version = string(data, "version", s.app_version)
+}
+
+fn load_settings(mut s: Model, data: std.json.Value) {
     s.prefs = load_prefs(string(data, "legacy"), string(data, "settings"))
     s.friends.social = flag(data, "social", false) && !s.widget_only
     s.friends.account = flag(data, "account", false) && s.friends.social
     sync_portraits(mut s)
-    restore_activity(mut s)
 }
 
 fn tick(mut s: Model) {
@@ -110,22 +108,16 @@ fn receive(mut s: Model, raw: str) {
         s.clock = now
         expire_activity(mut s)
     }
-    s.dark = flag(data, "dark", s.dark)
-    s.ru = flag(data, "ru", s.ru)
-    s.access = string(data, "access", s.access)
-    s.app_version = string(data, "version", s.app_version)
+    device_facts(mut s, data)
     match event {
         "start" => {
             s.background = flag(data, "background", false)
             s.widget_only = flag(data, "widget", s.widget_only)
             s.updates = Updates {}
-            s.prefs = load_prefs(string(data, "legacy"), string(data, "settings"))
+            load_settings(mut s, data)
             read_widgets(mut s, data, true)
-            sync_portraits(mut s)
             s.image_support = !s.widget_only && flag(data, "images", false)
             if s.widget_only { s.prefs.pinned = true }
-            s.friends.social = flag(data, "social", false) && !s.widget_only
-            s.friends.account = flag(data, "account", false) && s.friends.social
             s.agent.origin = string(data, "origin", s.agent.origin)
             if s.friends.social && !s.friends.account { s.prefs.sharedProfile = "" }
             schedule(mut s)

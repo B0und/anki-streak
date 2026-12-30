@@ -9,7 +9,7 @@ extern int32_t blood_android_register_view(uint64_t);
 
 static JavaVM *vm;
 static jmethodID current, exchange, preview;
-static jmethodID post, icons, asset, snapshot_asset, execute, facts, clock_id;
+static jmethodID initial, post, icons, asset, snapshot_asset, execute, facts, clock_id;
 static jmethodID clip, rect, image, text;
 
 static JNIEnv *current_env(void) {
@@ -70,6 +70,11 @@ uint64_t streak_attach(void) {
     JNIEnv *env = current_env();
     jobject context = blood_android_open_context();
     return context ? (uintptr_t)(*env)->NewGlobalRef(env, context) : 0;
+}
+
+uint64_t streak_initial(uint64_t activity) {
+    JNIEnv *env = current_env();
+    return result(env, (*env)->CallObjectMethod(env, (jobject)(uintptr_t)activity, initial));
 }
 
 void streak_detach(uint64_t activity) {
@@ -161,6 +166,7 @@ int32_t streak_register(uint64_t java_vm) {
     current = (*env)->GetMethodID(env, media, "current", "(J)Z");
     exchange = (*env)->GetMethodID(env, media, "exchange", "(JJ[B[B)[B");
     preview = (*env)->GetMethodID(env, media, "preview", "([BII)[B");
+    initial = (*env)->GetMethodID(env, activity, "initial", "()[B");
     post = (*env)->GetMethodID(env, activity, "post", "([BZ)V");
     icons = (*env)->GetMethodID(env, activity, "icons", "(Z)V");
     asset = (*env)->GetMethodID(env, activity, "asset", "([B)[B");

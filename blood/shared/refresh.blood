@@ -73,31 +73,17 @@ fn recalculate(mut s: Model) {
     }
 }
 
-fn same_ids(left: Vec<str>, right: Vec<str>) -> bool {
-    if left.len() != right.len() { return false }
-    for value in left { if !right.contains(value) { return false } }
-    true
-}
-
-fn activity_stale(s: Model) -> bool {
+fn current_activity(s: Model) -> bool {
     let .Some(a) = s.activity else { return false }
-    !streak.core.current_snapshot_ok(a, s.clock.study(), .Some(s.prefs.excluded.clone()))
+    s.prefs.access != "profile" && streak.core.current_snapshot_ok(a, s.clock.study(), .Some(s.prefs.excluded.clone()))
 }
 
 fn restore_activity(mut s: Model) {
     s.activity = streak.core.restore_display(s.prefs.snapshot)
     s.fallback = if s.activity.is_none() { streak.core.saved_streak(s.prefs.snapshot) } else { .None }
-    s.score = .None
     recalculate(mut s)
-    let current = match s.activity {
-        .Some(a) => streak.core.current_snapshot_ok(a, s.clock.study(), .Some(s.prefs.excluded.clone())),
-        .None => false,
-    }
+    let current = current_activity(s)
     s.stale = s.activity.is_some() && !current
-    if s.platform is .Android && s.prefs.access == "unavailable" && (s.access == "ready" || s.access == "unavailable") {
-        s.status = .Offline
-        return
-    }
     if s.access != "ready" {
         s.status = access_status(s.access)
         return
@@ -106,7 +92,7 @@ fn restore_activity(mut s: Model) {
         s.status = .Waiting
         return
     }
-    s.status = if current { .Ready } else { .Offline }
+    s.status = if current && s.prefs.access == "ready" { .Ready } else { .Offline }
 }
 
 fn access_status(error: str) -> Status {
@@ -125,6 +111,7 @@ fn fail_read(mut s: Model, error: str) {
     s.read = Read {}
     if changed {
         clear_pending_notification(mut s)
+        s.prefs.access = "profile"
         s.prefs.sharedProfile = ""
         s.prefs.revision = ""
         s.decks.clear()
@@ -148,11 +135,7 @@ fn fail_read(mut s: Model, error: str) {
 priv fn begin_read(mut s: Model, force: bool, retry: bool, cause: RefreshCause) {
     // A stale display cache is still useful, but its saved history must not be
     // reused as if it belonged to the new rollover, clock or deck selection.
-    let fresh = match s.activity {
-        .Some(a) => streak.core.current_snapshot_ok(a, s.clock.study(), .Some(s.prefs.excluded.clone())),
-        .None => false,
-    }
-    s.read = Read { force: force || !fresh, retry, cause, started: .Some(current(s)) }
+    s.read = Read { force: force || !current_activity(s), retry, cause, started: .Some(current(s)) }
     if s.access != "ready" {
         let error = s.access.clone()
         fail_read(mut s, error)
@@ -211,15 +194,13 @@ fn read_decks(mut s: Model, body: str) -> Result<(), str> {
     s.read.known = r.known
     s.read.active = r.active
     s.read.decks = r.decks
-    let active_changed = match s.activity {
-        .Some(a) => !same_ids(a.active_exclusions, s.read.active),
-        .None => true,
-    }
-    if active_changed { s.read.force = true }
+    if s.activity is .Some(a) && !streak.core.same_members(a.active_exclusions, s.read.active) { s.read.force = true }
     if s.read.profile != s.prefs.profile {
         s.read.force = true
         if !s.prefs.profile.is_empty() {
             clear_pending_notification(mut s)
+            s.prefs.access = "profile"
+            s.stale = s.activity.is_some()
             s.prefs.sharedProfile = ""
             s.friends.reported = -1
             s.prefs.lastNotificationDay = ""

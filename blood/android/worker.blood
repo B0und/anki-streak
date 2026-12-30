@@ -47,10 +47,9 @@ fn signal(host: u64, event: str, reason: str) -> str needs { Worker, Android, Ar
         return std.json.encode(Response { clock: now(host), event: "actionError", op: reason.clone() })
     }
     let start = event == "start"
-    let prime = start && reason == "prime"
-    let raw = Worker.facts(host, start || event == "widget", !prime && (start || event == "resume"))
+    let raw = Worker.facts(host, start || event == "widget", start || event == "resume")
     let .Ok(data) = try std.json.decode<Signal>(java_text(raw)) else { return "" }
-    if !prime && data.settings.is_empty() && !data.previous.is_empty() {
+    if data.settings.is_empty() && !data.previous.is_empty() {
         data.settings = streak.import_android(data.previous, |path: str| -> std.sys.FileKind { file_kind(path) })
         data.previous = ""
     }

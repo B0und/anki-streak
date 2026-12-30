@@ -8,18 +8,35 @@ env:
 # English emulator, one Blood widget on the first home screen, and a fresh
 # AnkiDroid collection with one new card in each of Included and Excluded.
 # Set MAESTRO_REVIEWED to the number already answered today to reuse the fixture.
+# Populate the cache first. Revoking access must preserve both full layouts.
+- launchApp:
+    permissions:
+      com.ichi2.anki.permission.READ_WRITE_DATABASE: allow
+- extendedWaitUntil:
+    visible: "Cards today"
+    timeout: 30000
+- runFlow: blood-launcher.yaml
+- extendedWaitUntil:
+    visible:
+      id: "com.ankistreak.blood:id/card"
+      text: "${TODAY} cards? today ${STREAK}-day streak(?!.*Saved).*"
+    timeout: 30000
 - launchApp:
     permissions:
       com.ichi2.anki.permission.READ_WRITE_DATABASE: deny
 - extendedWaitUntil:
     visible: "Connect AnkiDroid"
     timeout: 15000
+- assertVisible: "Cards today"
+- assertVisible: "Allow access to AnkiDroid"
+- takeScreenshot: blood-saved-permission
 - runFlow: blood-launcher.yaml
 - extendedWaitUntil:
     visible:
       id: "com.ankistreak.blood:id/card"
-      text: ".*Allow access to AnkiDroid.*"
+      text: "${TODAY} cards? today ${STREAK}-day streak.* Saved"
     timeout: 15000
+- takeScreenshot: blood-launcher-saved
 - launchApp:
     permissions:
       com.ichi2.anki.permission.READ_WRITE_DATABASE: deny
@@ -29,6 +46,9 @@ env:
 - extendedWaitUntil:
     visible: "Cards today"
     timeout: 30000
+- extendedWaitUntil:
+    notVisible: "Allow access to AnkiDroid"
+    timeout: 15000
 - assertVisible: "17 weeks"
 - takeScreenshot: blood-dashboard
 - tapOn: "Today, ${TODAY} cards? reviewed"
@@ -40,7 +60,7 @@ env:
 - assertVisible: 17 weeks
 - pressKey: Home
 - extendedWaitUntil:
-    visible: "${TODAY} cards? today ${STREAK}-day streak.*"
+    visible: "${TODAY} cards? today ${STREAK}-day streak(?!.*Saved).*"
     timeout: 30000
 - takeScreenshot: blood-launcher
 - launchApp

@@ -175,6 +175,7 @@ test "Study Pulse keeps a prominent count and the localized caption on one line"
             (219.0f32, 92.0f32), (178.0f32, 77.0f32), (140.0f32, 68.0f32)] {
             let app = create(platform)
             app.widget_only = true
+            app.status = .Ready
             app.prefs.tall = false
             app.prefs.compactLayout = "studyPulse"
             app.prefs.character = "emilia"
@@ -217,6 +218,15 @@ test "Study Pulse keeps a prominent count and the localized caption on one line"
                         assert detail[1] >= height * 0.65 && detail[1] + detail[3] < height - 4.0
                         assert label[0] - count[0] - count[2] >= 4.5
                     }
+                    let live_runs = fb.runs.len()
+                    let saved = app.clone()
+                    saved.stale = true
+                    scene.invalidate()
+                    let _ = scene.step(saved, mut window, ui.OutlineText {})
+                    let runs = window.core.fb.runs
+                    assert runs.len() == live_runs + 1
+                    let badge = std.simd.f32x4.to_array(runs[runs.len() - 1].rect)
+                    assert badge[0] + badge[2] < count[0]
                 }
             }
         }

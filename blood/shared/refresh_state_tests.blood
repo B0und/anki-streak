@@ -104,7 +104,7 @@ test "an in-flight clock change gets one fresh read and a second change fails cl
     }
 }
 
-test "rollover retires live numbers without replacing the active read" {
+test "rollover keeps cached numbers without replacing the active read" {
     for platform in [Platform.Android, .Linux] {
         for event in ["tick", "resume", "reply"] {
             let s = create(platform)
@@ -133,7 +133,7 @@ test "rollover retires live numbers without replacing the active read" {
     }
 }
 
-test "idle resume and automatic tick retire expired activity before the first reply" {
+test "idle resume and automatic tick keep expired activity through the first reply" {
     for platform in [Platform.Android, .Linux] {
         for event in ["resume", "tick"] {
             let s = create(platform)
@@ -322,11 +322,26 @@ test "a ready Android provider cannot clear a saved read failure on redraw" {
         let state = WidgetState { settings: std.json.encode(app.prefs), clock: app.clock.clone(), dark: false, ru: false, access: "ready" }
         let widget = restore_widget(.Android, state)
         assert widget.status == access_status(access) && widget.activity.is_some() && widget.score.is_some()
-        assert widget.fallback.is_none()
+        assert widget.fallback.is_none() && !widget.stale && showing_saved(widget)
         state.access = "permission"
         let denied = restore_widget(.Android, state)
         assert denied.status is .Permission && denied.fallback.is_none() && denied.activity.is_some() && denied.score.is_some()
     }
+}
+
+priv fn frame_text(app: Model, width: f32 = 360.0, height: f32 = 760.0) -> Vec<str> {
+    let scene = ui.Scene.open<Msg>(1024, width, height)
+    scene.prefer(.Instant)
+    let window = ui.Window.headless(.Dark)
+    let _ = scene.step(app, mut window, ui.OutlineText {})
+    let fb = window.core.fb
+    let bytes = if fb.text.len() > 0 { fb.text.view_of() } else { scene.slab.v.decl.bytes.view_of() }
+    let lines: Vec<str> = []
+    for run in fb.runs {
+        let start = run.byte_off.to_u64()
+        lines.push(std.text.from_utf8_slice(bytes[start..(start + run.byte_len.to_u64())]) ?? "")
+    }
+    move lines
 }
 
 test "widget expiry keeps the complete cached snapshot instead of a fallback card" {
@@ -346,16 +361,7 @@ test "widget expiry keeps the complete cached snapshot instead of a fallback car
             let stale = restore_widget(platform, state)
             assert stale.activity is .Some(a) && a.today == 2 && a.streak == 1
             assert stale.score.is_some() && stale.fallback.is_none() && stale.status is .Offline && stale.stale
-            let scene = ui.Scene.open<Msg>(256, 140.0, 70.0)
-            let window = ui.Window.headless(.Dark)
-            let _ = scene.step(stale, mut window, ui.OutlineText {})
-            let fb = window.core.fb
-            let bytes = if fb.text.len() > 0 { fb.text } else { scene.slab.v.decl.bytes }
-            let lines: Vec<str> = []
-            for run in fb.runs {
-                let start = run.byte_off.to_u64()
-                lines.push(std.text.from_utf8_slice(bytes[start..(start + run.byte_len.to_u64())]) ?? "")
-            }
+            let lines = frame_text(stale, 140.0, 70.0)
             assert lines.len() == 4
             assert lines[0] == "2"
             assert lines[1] == if ru { "карты" } else { "cards" }
@@ -366,7 +372,59 @@ test "widget expiry keeps the complete cached snapshot instead of a fallback car
     }
 }
 
-test "rollover start and widget prime render the saved snapshot while refreshing" {
+test "rollover keeps the persisted read through failure until different counts and history arrive" {
+    for platform in [Platform.Android, .Linux] {
+        let s = create(platform)
+        s.clock.at = MORNING - 1
+        app_step(mut s, .Refresh)
+        finish_read(mut s)
+        let old = s.prefs.snapshot.clone()
+        let _ = take_requests(mut s)
+        app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":$MORNING}}"))
+        assert s.stale && s.read.force && s.read.phase is .Decks
+        let id = s.read.id
+        app_step(mut s, .Host("{\"event\":\"reply\",\"id\":$id,\"error\":\"unavailable\"}"))
+        assert s.status is .Offline && s.prefs.snapshot == old && s.activity is .Some(a) && a.today == 2
+
+        app_step(mut s, .Refresh)
+        for _ in 0..12 {
+            if s.read.phase is .Idle { break }
+            assert s.prefs.snapshot == old && s.score.is_some() && s.fallback.is_none()
+            assert s.activity is .Some(a) && a.today == 2 && a.new_today == 1 && a.queue_cleared
+            if s.read.phase is .Counts {
+                let body = if platform is .Android { "[5,4,7,2]" }
+                    else { multi_reply(["[1,2,3,4,5]", "[1,2,3,4]", "[1,2,3,4,5,6,7]", "[1,2]"]) }
+                host_response(mut s, s.read.id, body)
+            } else { advance_read(mut s) }
+        }
+        assert s.status is .Ready && !s.stale && s.prefs.snapshot != old
+        assert s.activity is .Some(a) && a.today == 5 && a.new_today == 4 && a.due_reviews == 2 && !a.queue_cleared
+        let settings = ""
+        for r in take_requests(mut s) { if r.op == "save" { settings = r.body.clone() } }
+        let widget = restore_widget(platform, WidgetState { settings, clock: s.clock.clone(), dark: false, ru: false })
+        assert widget.status is .Ready && widget.prefs.snapshot == s.prefs.snapshot
+        assert widget.activity is .Some(a) && a.today == 5 && a.new_today == 4 && a.history.counts[118] == 5
+    }
+}
+
+test "only streak-only saves use the fallback on launch and widget redraw" {
+    for platform in [Platform.Android, .Linux] {
+        for saved in [true, false] {
+            let snapshot = if saved { r#"{"streak":4}"# } else { "" }
+            let expected: Option<i64> = if saved { .Some(4) } else { .None }
+            let settings = std.json.encode(Prefs { snapshot })
+            let state = WidgetState { settings: settings.clone(), clock: Clock { at: MORNING }, dark: false, ru: false }
+            let widget = restore_widget(platform, state)
+            assert widget.activity.is_none() && widget.fallback == expected && widget.score.is_none()
+            let app = create(platform)
+            app_step(mut app, .Host("{\"event\":\"start\",\"clock\":{\"at\":$MORNING},\"settings\":${std.json.encode(settings)}}"))
+            assert app.activity.is_none() && app.fallback == expected && app.score.is_none()
+            assert app.status is .Reading && app.read.phase is .Decks
+        }
+    }
+}
+
+test "rollover startup and first frame show the saved snapshot while refreshing" {
     let hour: i64 = 3_600_000
     let day: i64 = 86_400_000
     for platform in [Platform.Android, .Linux] {
@@ -384,23 +442,9 @@ test "rollover start and widget prime render the saved snapshot while refreshing
             assert fresh.score.is_some() && fresh.fallback.is_none()
             assert fresh.status is .Reading && fresh.read.force && fresh.read.phase is .Decks
             assert fresh.prefs.snapshot == saved_snapshot
-            let scene = ui.Scene.open<Msg>(1024, 360.0, 760.0)
-            scene.prefer(.Instant)
-            let window = ui.Window.headless(.Dark)
-            let rendered = fresh.clone()
-            let _ = scene.step(rendered, mut window, ui.OutlineText {})
-            let fb = window.core.fb
-            let bytes: [u8] = if fb.text.len() > 0 { fb.text.view_of() } else { scene.slab.v.decl.bytes.view_of() }
-            let saved_status = false
-            let saved_cards = false
-            for run in fb.runs {
-                let start = run.byte_off.to_u64()
-                let text = std.text.from_utf8_slice(bytes[start..(start + run.byte_len.to_u64())]) ?? ""
-                assert text != "Last known streak"
-                if text == "Showing saved progress" { saved_status = true }
-                if text == "Cards today" { saved_cards = true }
-            }
-            assert saved_status && saved_cards
+            let lines = frame_text(fresh)
+            assert lines.contains("Showing saved progress") && lines.contains("Cards today")
+            assert !lines.contains("Last known streak") && !lines.contains("Today’s reviews complete")
             finish_read(mut fresh)
             let reward = if at == MORNING + day { "2024-3-2" } else { "2024-3-1" }
             assert fresh.activity is .Some(a) && a.clock.at == at && a.reward_day == reward
@@ -451,14 +495,14 @@ test "profile change preserves cached display until the new profile read finishe
     host_response(mut s, id, multi_reply([std.json.encode("Other"), "{\"Main\":7}"]))
     assert s.activity is .Some(a) && a.today == 2 && a.streak == 1
     assert s.score.is_some() && s.fallback.is_none()
-    assert s.status is .Reading && s.read.force && s.read.phase is .Media
+    assert s.status is .Reading && s.read.force && s.read.phase is .Media && showing_saved(s)
     for _ in 0..16 {
         if s.read.phase is .Idle { break }
         if s.read.phase is .Confirm {
             host_response(mut s, s.read.id, multi_reply([std.json.encode("Other")]))
         } else { advance_read(mut s) }
     }
-    assert s.prefs.profile == "Other" && s.activity is .Some(a) && a.today == 2
+    assert s.prefs.profile == "Other" && s.activity is .Some(a) && a.today == 2 && !showing_saved(s)
 }
 
 test "rollover during an in-flight read keeps urgency after that read fails" {
@@ -513,6 +557,14 @@ test "failed profile transition clears stale decks but keeps cached display" {
     app_step(mut s, .Host("{\"event\":\"reply\",\"id\":$id,\"error\":\"profile\"}"))
     assert s.decks.is_empty() && s.activity is .Some(a) && a.today == 2
     assert s.score.is_some() && s.fallback.is_none() && s.status is .ProfileChanged
+    let state = WidgetState { settings: std.json.encode(s.prefs), clock: s.clock.clone(), dark: false, ru: false }
+    let widget = restore_widget(.Linux, state)
+    assert widget.status is .ProfileChanged && showing_saved(widget)
+    let restarted = create(.Linux)
+    app_step(mut restarted, .Host("{\"event\":\"start\",\"clock\":{\"at\":$MORNING},\"settings\":${std.json.encode(state.settings)}}"))
+    assert restarted.status is .Reading && restarted.read.force && showing_saved(restarted)
+    finish_read(mut restarted)
+    assert !showing_saved(restarted) && restarted.prefs.access == "ready"
 }
 
 test "stale snapshot expiry preserves actionable access status" {
@@ -526,26 +578,6 @@ test "stale snapshot expiry preserves actionable access status" {
         app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":$MORNING}}"))
         assert s.status == status && s.activity is .Some(a) && a.today == 2
     }
-}
-
-test "Android saved-state envelope preserves high u64 ids and primes the cache" {
-    let app = create(.Android)
-    app.clock.at = MORNING
-    app_step(mut app, .Refresh)
-    finish_read(mut app)
-    let settings = std.json.encode(app.prefs)
-    let start = "{\"event\":\"start\",\"clock\":{\"at\":$MORNING,\"offset\":0,\"zone\":\"Local\",\"changes\":0},\"settings\":${std.json.encode(settings)},\"access\":\"ready\"}"
-    let envelope = "{\"session\":\"main\",\"field\":${std.u64.MAX},\"initial\":${std.json.encode(start)}}"
-    let .Ok(saved) = try std.json.decode<AndroidSavedState>(envelope) else { return std.r#test.fail_msg("invalid Android envelope") }
-    assert saved.session == "main" && saved.field == std.u64.MAX
-    let partial = "{\"initial\":\"\"}"
-    let .Ok(defaults) = try std.json.decode<AndroidSavedState>(partial) else { return std.r#test.fail_msg("missing envelope defaults") }
-    assert defaults.session.is_empty() && defaults.field == 0
-    let encoded = std.json.encode(AndroidSavedState { session: "s", field: std.u64.MAX })
-    assert encoded.contains("${std.u64.MAX}") && !encoded.contains("initial")
-    let primed = streak.android_primed_model(envelope)
-    assert primed.activity is .Some(a) && a.today == 2 && a.streak == 1
-    assert primed.score.is_some() && primed.fallback.is_none() && primed.status is .Ready
 }
 
 test "rollover urgency is consumed once and success clears retry urgency" {
@@ -573,7 +605,7 @@ test "rollover urgency is consumed once and success clears retry urgency" {
     }
 }
 
-test "addressed stale progress shows saved-data status" {
+test "Progress labels the saved data after rollover" {
     let s = create(.Android)
     s.clock.at = MORNING - 1
     app_step(mut s, .Refresh)
@@ -582,66 +614,19 @@ test "addressed stale progress shows saved-data status" {
     app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":$MORNING}}"))
     assert s.stale && s.activity is .Some(_)
     app_step(mut s, .Go(.Progress))
-    let scene = ui.Scene.open<Msg>(1024, 360.0, 760.0)
-    scene.prefer(.Instant)
-    let window = ui.Window.headless(.Dark)
-    let _ = scene.step(s, mut window, ui.OutlineText {})
-    let fb = window.core.fb
-    let bytes: [u8] = if fb.text.len() > 0 { fb.text.view_of() } else { scene.slab.v.decl.bytes.view_of() }
-    let saved = false
-    for run in fb.runs {
-        let start = run.byte_off.to_u64()
-        if (std.text.from_utf8_slice(bytes[start..(start + run.byte_len.to_u64())]) ?? "") == "Showing saved progress" {
-            saved = true
-        }
-    }
-    assert saved
+    assert frame_text(s).contains("Showing saved progress")
 }
 
 test "home and sync recovery keep cached data visible when access is lost" {
     let app = create(.Android)
     app.clock.at = MORNING
-    app.prefs.access = "permission"
-    app.access = "permission"
-    app.status = .Permission
-    let counts = Vec.filled<i64>(119, 0)
-    counts[118] = 2
-    app.activity = .Some(streak.core.Snapshot {
-        kind: "ready", today: 2, new_today: 1, due_reviews: 3, streak: 1
-        clock: app.clock.study(), history: streak.core.History { counts: move counts, today_row: 0 }
-        active_exclusions: [], configured_exclusions: [], older_days: .None
-        reward_day: "2024-3-1", expires_at: MORNING + 3_600_000, queue_cleared: false
-        daily_reviewed: 0, daily_learned: 0, celebrate: false
-    })
-    recalculate(mut app)
-    let scene = ui.Scene.open<Msg>(1024, 360.0, 760.0)
-    scene.prefer(.Instant)
-    let window = ui.Window.headless(.Dark)
-    let _ = scene.step(app.clone(), mut window, ui.OutlineText {})
-    let fb = window.core.fb
-    let bytes: [u8] = if fb.text.len() > 0 { fb.text.view_of() } else { scene.slab.v.decl.bytes.view_of() }
-    let status = false
-    let connect = false
-    let cards = false
-    for run in fb.runs {
-        let start = run.byte_off.to_u64()
-        let text = std.text.from_utf8_slice(bytes[start..(start + run.byte_len.to_u64())]) ?? ""
-        if text == "Allow access to AnkiDroid" { status = true }
-        if text == "Connect AnkiDroid" { connect = true }
-        if text == "Cards today" { cards = true }
-    }
-    assert status && connect && cards
-    ui.dispatch(mut scene, mut app, .Go(.Sync))
-    let _ = scene.step(app, mut window, ui.OutlineText {})
-    let fb2 = window.core.fb
-    let bytes2: [u8] = if fb2.text.len() > 0 { fb2.text.view_of() } else { scene.slab.v.decl.bytes.view_of() }
-    let guide = false
-    let action = false
-    for run in fb2.runs {
-        let start = run.byte_off.to_u64()
-        let text = std.text.from_utf8_slice(bytes2[start..(start + run.byte_len.to_u64())]) ?? ""
-        if text == "Allow read access to show your streak and review history." { guide = true }
-        if text == "Connect AnkiDroid" { action = true }
-    }
-    assert guide && action
+    app_step(mut app, .Refresh)
+    finish_read(mut app)
+    app_step(mut app, .Host(r#"{"event":"resume","access":"permission"}"#))
+    let home = frame_text(app)
+    assert home.contains("Allow access to AnkiDroid") && home.contains("Connect AnkiDroid") && home.contains("Cards today")
+    assert !home.contains("Today’s reviews complete")
+    app_step(mut app, .Go(.Sync))
+    let sync = frame_text(app)
+    assert sync.contains("Allow read access to show your streak and review history.") && sync.contains("Connect AnkiDroid")
 }

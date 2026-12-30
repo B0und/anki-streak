@@ -62,7 +62,7 @@ fn quest_list(mut v: ui.View<Msg>, s: Model, p: Colors, a: streak.core.Snapshot,
 const AWARD_ICONS: [Icon; 4] = [.Sparkles, .Check, .Fire, .Progress]
 
 fn progress_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
-    if s.stale { label(mut v, "saved", tr(s, "Showing saved progress", "Сохранённые данные"), p.muted, 14.0, true) }
+    if showing_saved(s) { label(mut v, "saved", saved_progress(s), p.muted, 14.0, true) }
     if s.activity is .Some(a) && s.score is .Some(score) {
         quest_list(mut v, s, p, a, score, width)
     } else {

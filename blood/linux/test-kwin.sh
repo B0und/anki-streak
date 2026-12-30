@@ -43,9 +43,14 @@ while (( $# )); do
     printf '\n' >&"${COPROC[1]}"
     read -rt 3 -u "${COPROC[0]}" state
     [[ $state == positioned ]]
-    # Each fake device adds a new pointer to the virtual seat. KWin can
-    # drop the press before the widget has received its first location.
-    for i in {1..100}; do (( $(locations) > before )) && break; sleep .02; done
+    # get_pointer in the client log means the request was queued. KWin may
+    # miss the first absolute move before it has processed that request.
+    # Reposition only while the button is up. Never replay a drag.
+    for i in {1..100}; do
+        (( $(locations) > before )) && break
+        if (( i % 5 == 0 )); then printf r >&"${COPROC[1]}"; fi
+        sleep .02
+    done
     (( $(locations) > before )) || { echo "Gesture $index received no pointer location" >&2; exit 1; }
     printf '\n' >&"${COPROC[1]}"
     read -rt 3 -u "${COPROC[0]}" state

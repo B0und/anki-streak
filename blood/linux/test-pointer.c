@@ -39,7 +39,14 @@ int main(int argc, char **argv) {
         if (!i) {
             puts("positioned");
             fflush(stdout);
-            if (getchar() == EOF) return 1;
+            int command;
+            while ((command = getchar()) == 'r') {
+                // KWin coalesces identical positions. Leave the widget first.
+                org_kde_kwin_fake_input_pointer_motion_absolute(input, wl_fixed_from_int(4), wl_fixed_from_int(4));
+                org_kde_kwin_fake_input_pointer_motion_absolute(input, wl_fixed_from_int(x), wl_fixed_from_int(y));
+                if (wl_display_roundtrip(d) < 0) return 1;
+            }
+            if (command != '\n') return 1;
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
         }
         usleep(3000);

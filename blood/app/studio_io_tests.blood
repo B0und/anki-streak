@@ -83,8 +83,21 @@ test "missing tools and invalid imports stop before any browser or files" {
     }
 }
 
+priv fn apply_control(model: streak.Model) -> u64 {
+    let view = ui.View.new<streak.Msg>(512, WIDTH, HEIGHT)
+    view.begin()
+    ui.App.draw(model, mut view)
+    view.finish_build()
+    for slot in view.decl.msg {
+        let .Some(id) = slot else { continue }
+        let .Studio(action) = view.msgs[id.to_u64()] else { continue }
+        if action is .Apply(ticket) { return ticket }
+    }
+    0
+}
+
 test "the picker can create a new filename and round-trip the exact design without a live desktop" {
-    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Random.Fixed } {
+    provide { std.sys.Host } {
         let scratch = std.r#test.TempDir.new_in("/tmp", "streak-dialog")?
         defer std.r#test.TempDir.close(move scratch)?
         let dir = std.r#test.TempDir.path(scratch)
@@ -110,18 +123,45 @@ test "the picker can create a new filename and round-trip the exact design witho
             std.sys.write_text(path, file)?
             let config = "$dir/user-$name"
             std.sys.Fs.make_dir_all(config)?
-            let incoming = studio_io(studio_job("openDesign"), [], config, tools)
+            let d = Desktop { config: config.clone(), art: "tools/font", dark: false, ru: false }
+            d.model.prefs.profile = "PRIVATE"
+            d.dispatch(.Go(.Widget))
+            d.dispatch(.Go(.Studio))
+            d.dispatch(.Studio(.Designs))
+            d.dispatch(.Studio(.OpenDesign))
+            let open = streak.take_requests(mut d.model)
+            assert open.len() == 1
+            let incoming = studio_io(open[0], [], config, tools)
             assert incoming.body == "document" && std.bytes.eq(incoming.document.view_of(), file) && std.sys.Fs.list(config)?.is_empty()
-            let hash = streak.document_digest(incoming.document.view_of())
-            let .Some(_) = streak.install_document(config, hash, incoming.document.view_of(), studio_kind) else { fail NotFound {} }
+            d.reply(move incoming)
+            assert streak.take_requests(mut d.model).is_empty() && apply_control(d.model) == 0
+            for i in streak.ART_COUNT..streak.art_count(d.model) {
+                assert !streak.studio_pixels(d.model, i).is_empty()
+                streak.set_image(mut d.model, i, ui.ImageId { raw: i.to_u32() })
+            }
+            let frames = streak.WidgetCache {}
+            for upload in frames.prepare(d.model, .None, |key: str| -> Vec<u8> { read_widget_asset(d.art, config, key) }) {
+                let .Some(frame) = upload.frame else { fail NotFound {} }
+                assert frame.visible() && frame.fits()
+                frames.uploaded(upload.slot, ui.ImageId { raw: 7 })
+            }
+            frames.attach(mut d.model)
+            let ticket = apply_control(d.model)
+            assert ticket != 0 && std.sys.Fs.list(config)?.is_empty()
+            std.sys.Fs.remove(path)?
+            d.dispatch(.Studio(.Apply(ticket)))
+            let save = streak.take_requests(mut d.model)
+            assert save.len() == 1 && save[0].op == "saveImport"
+            assert d.commit_document(save[0].body) && !d.commit_document(save[0].body)
+            d.reply(ResultBody { id: save[0].id, status: 200 })
             let items = std.sys.Fs.list("$config/characters")?
             assert items.len() == 1 && streak.custom_id(items[0].name)
-            let id = items[0].name
-            let settings = r#"{"compactLayout":"studyPulse","tallLayout":"dailyQuests","transparency":37,"profile":"PRIVATE","character":""#
-            settings.push("$id\",\"custom\":[{\"id\":\"$id\",")
-            settings.push(r#""name":"private portrait","palette":"roxy","waitingWidth":1,"waitingHeight":1,"happyWidth":2,"happyHeight":1}]}"#)
-            std.sys.Fs.remove(path)?
-            assert studio_io(studio_job("saveDesign", settings), [], config, tools).status == 200
+            let restored = streak.restore_widget(.Linux, streak.WidgetState {
+                settings: std.sys.Fs.read_text("$config/desktop-blood.json")?, clock: streak.Clock {}, dark: false, ru: false
+            })
+            assert restored.prefs.character == items[0].name && restored.prefs.profile == "PRIVATE"
+            assert d.model.prefs.character == restored.prefs.character
+            assert studio_io(studio_job("saveDesign", std.json.encode(restored.prefs)), [], config, tools).status == 200
             assert std.sys.Fs.read_text(path)? == file
             std.sys.Fs.remove(path)?
         }

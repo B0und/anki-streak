@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-if [[ -z ${LEADERBOARD_URL:-} && -f $HOME/.config/anki-streak/release.env ]]; then
+if [[ ${1:-} != --pictures && -z ${LEADERBOARD_URL:-} && -f $HOME/.config/anki-streak/release.env ]]; then
   set -a
   # shellcheck disable=SC1091
   . "$HOME/.config/anki-streak/release.env"
@@ -10,9 +10,10 @@ if [[ -z ${LEADERBOARD_URL:-} && -f $HOME/.config/anki-streak/release.env ]]; th
 fi
 case "$#:${1-}" in
     0:) prefix="$root/target/blood/linux/desktop" ;;
+    1:--pictures) prefix="$root/target/visual" ;;
     2:--prefix) prefix=$(realpath -m -- "$2") ;;
     1:--prefix=*) prefix=$(realpath -m -- "${1#*=}") ;;
-    *) echo "Usage: $0 [--prefix DIR]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--prefix DIR | --pictures]" >&2; exit 2 ;;
 esac
 wgpu=$(realpath -m -- "${WGPU_PREFIX:-/usr/local}")
 for path in include/webgpu/wgpu.h include/webgpu/webgpu.h lib/libwgpu_native.so; do
@@ -32,8 +33,14 @@ cd "$root"
 blood pkg fetch --frozen
 blood run streak.assets.main --frozen
 name=anki-streak-blood
+entry=streak.app.main
 lib="$prefix/lib/$name"
-mkdir -p "$lib" "$prefix/bin"
+if [[ ${1:-} == --pictures ]]; then
+    name=pictures
+    entry=streak.app.pictures.main
+    lib=$prefix
+fi
+mkdir -p "$lib"
 # Generate the two small client bindings used by the stationary Hyprland layer.
 proto=$(pkg-config --variable=pkgdatadir wayland-protocols)
 wire=$(mktemp -d)
@@ -44,8 +51,10 @@ generate_protocol() {
 }
 generate_protocol stable/viewporter/viewporter viewporter
 generate_protocol staging/single-pixel-buffer/single-pixel-buffer-v1 single-pixel
-STREAK_PROTOCOLS="$wire" BLOOD_CC="$root/blood/linux/wgpu-cc.sh" "${sdk[@]}" blood build streak.app.main --frozen -o "$lib/$name"
+STREAK_PROTOCOLS="$wire" BLOOD_CC="$root/blood/linux/wgpu-cc.sh" "${sdk[@]}" blood build "$entry" --frozen -o "$lib/$name"
 install -m644 "$wgpu/lib/libwgpu_native.so" "$lib/"
+if [[ ${1:-} == --pictures ]]; then exit 0; fi
+mkdir -p "$prefix/bin"
 cp -R target/blood/art "$lib/"
 origin=${LEADERBOARD_URL:-}
 origin=${origin%/}

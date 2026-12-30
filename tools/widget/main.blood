@@ -3,7 +3,7 @@ namespace streak.screenshot
 @derive(cli.Command)
 @cli.Command(name: "screenshot", about: "Compare widget captures or measure visible text edges.")
 enum Command {
-    @cli.Command(help: "Save the reference, capture and amplified RGB difference as one PNG")
+    @cli.Command(help: "Save the reference, capture and amplified RGBA difference as one PNG")
     Compare(CompareArgs)
     @cli.Command(help: "Report count and label positions and fail on excessive horizontal offset")
     Rail(RailArgs)
@@ -21,12 +21,14 @@ struct CompareArgs {
     reference_crop: Option<str>
     @cli.Command(help: "Capture bounds in pixels, left,top,right,bottom (exclusive)")
     actual_crop: Option<str>
-    @cli.Command(default: "16", help: "Report pixels exceeding this RGB channel difference")
+    @cli.Command(default: "16", help: "Report pixels exceeding this RGBA channel difference")
     pixel_tolerance: u8
     @cli.Command(help: "Resize the capture for review if aspect ratios agree within 2%")
     scale_for_review: bool
     @cli.Command(help: "Fail if a 30px tile's RGBA mean or standard deviation changes by more than 1", conflicts: "scale_for_review")
     golden: bool
+    @cli.Command(help: "Fail on any changed RGBA pixel", conflicts: "scale_for_review")
+    exact: bool
 }
 
 @derive(cli.Command)

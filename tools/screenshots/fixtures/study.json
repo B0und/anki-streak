@@ -1,0 +1,29 @@
+{
+  "kind": "ready", "today": 12, "newToday": 5, "dueReviews": 2, "streak": 23,
+  "clock": {"at": 1709265599000, "offset": 0, "zone": "UTC", "changes": 0},
+  "rewardDay": "2024-2-29", "expiresAt": 1709265600000,
+  "history": {
+    "todayRow": 3,
+    "counts": [
+       0, 0, 0, 0, 0, 0, 0,
+       0, 0, 0, 0, 0, 0, 0,
+       0, 0, 0, 0, 0, 0, 0,
+       0, 0, 0, 0, 0, 0, 0,
+       0, 0, 0, 0, 0, 0, 0,
+       0, 0, 0, 0, 0, 0, 0,
+       0, 0, 0, 0, 0, 0, 0,
+       0, 0, 0, 0, 0, 0, 0,
+       0, 0, 0, 0, 0, 0, 0,
+       0, 0, 0, 0, 0, 0, 0,
+       0, 0, 0, 0, 2, 1, 0,
+       0, 3, 0, 4, 8, 0, 0,
+       1, 0, 6, 9, 0, 4, 0,
+       6, 0, 4, 3, 0, 9,14,
+      12, 3, 6, 4,14,32, 7,
+       3,12,24,16, 8,18,14,
+      18,17, 7,12,14, 8,12
+    ]
+  },
+  "activeExclusions": [], "configuredExclusions": [],
+  "queueCleared": false, "dailyReviewed": 13, "dailyLearned": 3, "celebrate": false
+}

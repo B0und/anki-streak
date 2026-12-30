@@ -501,6 +501,32 @@ test "deck membership drift forces fresh history while cached display stays" {
     }
 }
 
+test "failed profile transition clears stale decks but keeps cached display" {
+    let s = create(.Linux)
+    s.clock.at = MORNING
+    app_step(mut s, .Refresh)
+    finish_read(mut s)
+    assert s.decks.len() == 1
+    app_step(mut s, .Refresh)
+    let id = s.read.id
+    app_step(mut s, .Host("{\"event\":\"reply\",\"id\":$id,\"error\":\"profile\"}"))
+    assert s.decks.is_empty() && s.activity is .Some(a) && a.today == 2
+    assert s.score.is_some() && s.fallback.is_none() && s.status is .ProfileChanged
+}
+
+test "stale snapshot expiry preserves actionable access status" {
+    for status in [Status.Permission, .Missing, .Unsupported, .ProfileChanged, .Waiting] {
+        let s = create(.Linux)
+        s.clock.at = MORNING - 1
+        app_step(mut s, .Refresh)
+        finish_read(mut s)
+        s.prefs.automatic = false
+        s.status = status
+        app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":$MORNING}}"))
+        assert s.status == status && s.activity is .Some(a) && a.today == 2
+    }
+}
+
 test "home and sync recovery keep cached data visible when access is lost" {
     let app = create(.Android)
     app.clock.at = MORNING

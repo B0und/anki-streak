@@ -126,6 +126,7 @@ fn fail_read(mut s: Model, error: str) {
         clear_pending_notification(mut s)
         s.prefs.sharedProfile = ""
         s.prefs.revision = ""
+        s.decks.clear()
         save(mut s)
     } else if error == "permission" || error == "missing" || error == "unsupported" {
         s.access = error.clone()

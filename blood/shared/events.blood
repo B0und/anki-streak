@@ -48,7 +48,7 @@ fn expire_activity(mut s: Model) {
     if !activity_stale(s) { return }
     // Keep the complete cached snapshot on screen. Only stale state and the
     // urgency marker change so the next tick refreshes immediately.
-    if s.read.phase is .Idle {
+    if s.read.phase is .Idle && (s.status is .Ready || s.status is .Offline) {
         s.status = .Offline
     }
     // Expiry can arrive on a non-study reply or mid-read. Keep the next tick

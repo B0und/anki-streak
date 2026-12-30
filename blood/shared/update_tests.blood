@@ -1,0 +1,211 @@
+namespace streak
+
+priv const UPDATE_DIGEST: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+priv fn test_step(mut s: Model, move action: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    ui.App.on(mut s, action, mut cmds)
+}
+
+priv fn test_reply(mut s: Model, id: u64, body: str, status: i64 = 200) {
+    test_step(mut s, .Host("{\"event\":\"reply\",\"id\":$id,\"status\":$status,\"body\":${std.json.encode(body)}}"))
+}
+
+priv fn test_progress(mut s: Model, id: u64, received: i64, size: i64, speed: i64) {
+    let payload = "{\"id\":$id,\"received\":$received,\"size\":$size,\"speed\":$speed}"
+    test_step(mut s, .Host("{\"event\":\"updateProgress\",\"trigger\":${std.json.encode(payload)}}"))
+}
+
+priv fn test_offer(auto: bool) -> str {
+    "{\"version\":\"1.15.0\",\"size\":30000000,\"digest\":\"$UPDATE_DIGEST\",\"auto\":$auto}"
+}
+
+priv fn test_started(auto: bool = true) -> Model {
+    let s = create(.Android)
+    s.prefs.autoDownload = enabled(auto)
+    test_step(mut s, .Host("{\"event\":\"start\",\"version\":\"1.14.5\",\"clock\":{\"at\":1000}}"))
+    let _ = take_requests(mut s)
+    move s
+}
+
+priv fn test_offer_id(mut s: Model, auto: bool) -> u64 {
+    let id = s.updates.id
+    test_reply(mut s, id, test_offer(auto))
+    move id
+}
+
+test "live Android starts update checks while widget and background starts stay quiet" {
+    let s = create(.Android)
+    test_step(mut s, .Host("{\"event\":\"start\",\"version\":\"1.14.5\",\"clock\":{\"at\":1000}}"))
+    assert s.app_version == "1.14.5" && s.updates.started && s.updates.phase is .Checking
+    let config = false
+    let check = false
+    for r in s.requests {
+        if r.op == "updateConfig" { config = r.body == "on" }
+        if r.op == "updateCheck" { check = r.id != 0 && r.body == "{\"auto\":true}" }
+    }
+    assert config && check && s.updates.id != 0
+    let id = s.updates.id
+    test_reply(mut s, id, "current")
+    assert s.updates.phase is .Idle && s.updates.last_check == 1000 && s.updates.id == 0
+
+    for background in [false, true] {
+        let widget = create(.Android)
+        test_step(mut widget, .Host(if background {
+            "{\"event\":\"start\",\"background\":true,\"version\":\"1.14.5\",\"clock\":{\"at\":1000}}"
+        } else {
+            "{\"event\":\"start\",\"widget\":true,\"version\":\"1.14.5\",\"clock\":{\"at\":1000}}"
+        }))
+        assert !widget.updates.started
+        for r in widget.requests { assert r.op != "updateCheck" && r.op != "updateConfig" }
+    }
+    let linux = create(.Linux)
+    test_step(mut linux, .Host("{\"event\":\"start\",\"version\":\"1.14.5\",\"clock\":{\"at\":1000}}"))
+    for r in linux.requests { assert r.op != "updateCheck" && r.op != "updateConfig" }
+}
+
+test "unmetered automatic updates download quietly, keep progress and dismiss without losing readiness" {
+    let s = test_started()
+    let check = test_offer_id(mut s, true)
+    assert check != 0 && s.updates.phase is .Downloading && s.updates.action is .Prepare
+    assert s.updates.version == "1.15.0" && s.updates.size == 30000000 && s.updates.prompt
+    let prepare = s.updates.id
+    assert prepare != check && s.requests.len() == 1 && s.requests[0].op == "updatePrepare"
+    test_progress(mut s, prepare + 1, 10, 30000000, 1000)
+    assert s.updates.received == 0
+    test_progress(mut s, prepare, 15000000, 30000000, 2000000)
+    assert s.updates.received == 15000000 && s.updates.speed == 2000000
+    test_reply(mut s, prepare, "prepared")
+    assert s.updates.phase is .Ready && s.updates.prepared && s.updates.prompt
+
+    test_step(mut s, .Update(.Later))
+    assert !s.updates.prompt && !update_prompt_open(s)
+    let _ = take_requests(mut s)
+    test_step(mut s, .Update(.Check))
+    let recheck = s.updates.id
+    let _ = take_requests(mut s)
+    test_reply(mut s, recheck, test_offer(false))
+    assert s.updates.phase is .Ready && s.updates.prepared && !s.updates.prompt && s.requests.is_empty()
+}
+
+test "metered or manual updates ask before downloading and recover install permission" {
+    let s = test_started(false)
+    let _ = test_offer_id(mut s, false)
+    assert s.updates.phase is .Available && s.updates.action is .None && s.updates.prompt
+    assert s.requests.is_empty()
+    test_step(mut s, .Update(.Install))
+    assert s.updates.phase is .Downloading && s.updates.action is .Install
+    let install = s.updates.id
+    assert s.requests.len() == 1 && s.requests[0].op == "updateInstall"
+    test_reply(mut s, install, "permission")
+    assert s.updates.phase is .Permission && s.updates.prepared
+    let _ = take_requests(mut s)
+    test_step(mut s, .Host("{\"event\":\"installAllowed\",\"trigger\":\"false\"}"))
+    assert s.requests.is_empty() && s.updates.phase is .Permission
+    test_step(mut s, .Host("{\"event\":\"installAllowed\",\"trigger\":\"true\"}"))
+    assert s.updates.action is .Install && s.requests.len() == 1
+    let resumed = s.updates.id
+    test_reply(mut s, resumed, "ready")
+    assert s.updates.phase is .Ready && s.updates.prepared && s.updates.action is .None
+}
+
+test "manual check failures surface while background failures preserve the ready update" {
+    let s = test_started()
+    let _ = test_offer_id(mut s, true)
+    let prepare = s.updates.id
+    test_reply(mut s, prepare, "prepared")
+    assert s.updates.phase is .Ready
+
+    test_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":400000}}"))
+    let auto = s.updates.id
+    assert auto != 0 && s.updates.phase is .Checking
+    test_reply(mut s, auto, "", 0)
+    assert s.updates.phase is .Ready && s.updates.error.is_empty()
+
+    test_step(mut s, .Update(.Check))
+    let manual = s.updates.id
+    test_reply(mut s, manual, "", 0)
+    assert s.updates.phase is .Error && s.updates.error == "check"
+}
+
+test "active checks run every five minutes and back dismisses the update prompt" {
+    let s = test_started()
+    let _ = test_offer_id(mut s, false)
+    assert update_prompt_open(s) && can_back(s)
+    test_step(mut s, .Back)
+    assert !s.updates.prompt && !update_prompt_open(s) && s.page is .Home
+
+    let _ = take_requests(mut s)
+    test_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":299999}}"))
+    assert s.updates.id == 0 && s.requests.is_empty()
+    test_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":301000}}"))
+    assert s.updates.phase is .Checking && s.updates.id != 0
+    let _ = take_requests(mut s)
+    test_reply(mut s, s.updates.id, "current")
+    assert s.updates.phase is .Idle && s.updates.last_check == 301000
+}
+
+test "back dismisses an Android update before closing the size picker or cancelling a trial" {
+    let s = test_started()
+    test_step(mut s, .Go(.Widget))
+    test_step(mut s, .Designer(.Preview(353, 151)))
+    test_step(mut s, .Go(.Layouts))
+    test_step(mut s, .Designer(.Try(1)))
+    test_step(mut s, .Designer(.Sizes))
+    let _ = test_offer_id(mut s, false)
+    assert update_prompt_open(s) && s.designer.choosing && s.designer.trial == "focus"
+    test_step(mut s, .Back)
+    assert !update_prompt_open(s) && s.designer.choosing && s.designer.trial == "focus"
+    test_step(mut s, .Back)
+    assert !s.designer.choosing && s.designer.trial == "focus"
+    test_step(mut s, .Back)
+    assert s.page is .Widget && s.designer.trial.is_empty()
+    let bounds = target_bounds(s)
+    assert bounds.width == 353 && bounds.height == 151
+    for r in s.requests { assert r.op != "save" }
+}
+
+test "auto-download migrates from the old Android preference and toggles configuration" {
+    let legacy = load_prefs(r#"{"autoDownload":"off"}"#, "")
+    assert legacy.autoDownload == "off"
+    let current = load_prefs("", "{}")
+    assert current.autoDownload == "on"
+    let s = test_started()
+    let _ = take_requests(mut s)
+    test_step(mut s, .Set(.AutoDownload))
+    assert s.prefs.autoDownload == "off"
+    let config = false
+    let saved = false
+    for r in s.requests {
+        if r.op == "updateConfig" { config = r.body == "off" }
+        if r.op == "save" { saved = r.body.contains("\"autoDownload\":\"off\"") }
+    }
+    assert config && saved
+}
+
+test "update page is reachable from Android settings with status and action" {
+    let s = test_started()
+    let _ = test_offer_id(mut s, false)
+    test_step(mut s, .Go(.Settings))
+    assert update_summary(s) == "Update available · v1.15.0"
+    test_step(mut s, .Go(.Updates))
+    assert s.page is .Updates && s.parent is .Settings
+    let scene = ui.Scene.open<Msg>(512, 360.0, 760.0)
+    scene.prefer(.Instant)
+    let window = ui.Window.headless(.Dark)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert window.core.fb.runs.len() > 0
+}
+
+test "a hidden update bar never consumes Back in Settings or App updates" {
+    let s = test_started()
+    let _ = test_offer_id(mut s, false)
+    test_step(mut s, .Go(.Settings))
+    test_step(mut s, .Go(.Updates))
+    test_step(mut s, .Back)
+    assert s.page is .Settings && !update_prompt_open(s)
+    test_step(mut s, .Back)
+    assert s.page is .Home && update_prompt_open(s)
+    test_step(mut s, .Back)
+    assert !update_prompt_open(s) && s.updates.phase is .Available
+}

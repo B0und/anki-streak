@@ -98,8 +98,11 @@ fn align(reference: image.Image, move capture: image.Image, scale: bool) -> imag
 fn compare(args: CompareArgs) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { cli.Usage, std.sys.IoError, image.Error } {
     if args.opaque && !args.exact { fail cli.refuse("Use --opaque with --exact.") }
     if args.exact && args.golden { fail cli.refuse("Choose one of --exact and --golden.") }
-    let reference = load(args.reference, args.reference_crop)?
-    let actual = align(reference, load(args.capture, args.actual_crop)?, args.scale_for_review)?
+    if args.desktop_bounds.is_some() && (!args.exact || args.opaque || args.reference_crop.is_some() || args.actual_crop.is_some()) {
+        fail cli.refuse("Use --desktop-bounds with --exact and two full desktop captures.")
+    }
+    let reference = load(args.reference, args.reference_crop, args.desktop_bounds)?
+    let actual = align(reference, load(args.capture, args.actual_crop, args.desktop_bounds)?, args.scale_for_review)?
     let (sheet, changed, pixels) = review_sheet(reference, actual, args)?
     if pixels == 0 { fail cli.refuse("No opaque reference pixels to compare.") }
     let directory = std.path.parent_in(std.path.host_flavor(), args.output) ?? ""

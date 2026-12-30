@@ -160,13 +160,15 @@ The last comparison uses 380 × 165 logical points at 2× and the same displayed
 
 The installed desktop binary ran in separate, private Wayland sessions. KWin 6.8.4 used a virtual output with Spectacle. Hyprland 0.57.2 ran nested with grim. Both used a black background, a 1024 × 720 output at 1× and a 380 × 165 widget at (128, 96). The table links the full captures and shows the two crops with their difference. All **62,700 composited pixels matched** on each row.
 
+On Hyprland the transparent parent surface spans the work area. Use `--desktop-bounds` on these full-screen fixtures to measure where the widget was actually painted. The check finds every non-black pixel, requires the expected rectangle with at least 90% coverage to allow rounded corners, and compares every RGBA value inside it. A stray pixel outside the rectangle fails the check. Use a solid black background and hide the pointer for this test.
+
 | Full captures | KWin, Hyprland and amplified difference |
 |---|---|
 | Daily Progress · [KWin](screenshots/widget-designer/kde-builtin.png) · [Hyprland](screenshots/widget-designer/hyprland-builtin.png) | ![Daily Progress on the two private desktops](screenshots/widget-designer/builtin-compare.png) |
 | Night sky · [KWin](screenshots/widget-designer/kde-night.png) · [Hyprland](screenshots/widget-designer/hyprland-night.png) | ![Uploaded artwork and custom type remain identical](screenshots/widget-designer/night-compare.png) |
 | Night sky, 40% transparency · [KWin](screenshots/widget-designer/kde-translucent.png) · [Hyprland](screenshots/widget-designer/hyprland-translucent.png) | ![The background dims equally while the artwork stays opaque](screenshots/widget-designer/translucent-compare.png) |
 
-A separate KWin run moved the widget and resized each corner. Eleven captures showed the same surface throughout, with matching held and released bounds for each operation. This covers the Hyprland compositor used by Omarchy and the KDE compositor under controlled settings. It does not cover a personal theme, per-monitor color management or every launcher’s padding policy.
+A separate KWin run moved the widget and resized each corner, including across the old size cutoffs. All 14 gestures kept the same surface. The held and released screenshots matched the expected bounds even after a one-pixel movement between grabs and a simulated GPU timeout. These checks cover the Hyprland compositor used by Omarchy and the KDE compositor under controlled settings. They do not cover a personal theme, per-monitor color management or every launcher’s padding policy.
 
 ### Responsive page review
 
@@ -220,13 +222,13 @@ blood/linux/widget-showcase.sh "$out/italic-desktop" --placement "$out/italic-pl
   "$out/italic-desktop/custom-source.png" --exact --output "$out/italic-diff.png"
 ```
 
-For a live compositor check, use a private virtual display and an empty HOME. Use the same [study fixture and environment](../blood/linux/widget-showcase.sh), copy the contents of the exported placement to `$HOME/.config/AnkiStreak/` there and start the built desktop binary with `--background`. Capture the full display with Spectacle or grim after study values appear. Keep the two outputs at the same scale with matching backdrops. The [KWin journey](../blood/linux/test-kwin.sh) also tests dragging. These commands recheck the published evidence without a running compositor.
+For a live compositor check, use a private virtual display and an empty HOME. Use the same [study fixture and environment](../blood/linux/widget-showcase.sh), copy the contents of the exported placement to `$HOME/.config/AnkiStreak/` there and start the built desktop binary with `--background`. Capture the full display with Spectacle or grim after study values appear. Keep the two outputs at the same scale with matching black backdrops and no notifications. These commands recheck the published evidence without a running compositor.
 
 ```bash
 images=docs/screenshots/widget-designer
 for name in builtin night translucent; do
   "$out/compare" compare "$images/kde-$name.png" "$images/hyprland-$name.png" \
-    --reference-crop 128,96,508,261 --actual-crop 128,96,508,261 \
+    --desktop-bounds 128,96,508,261 \
     --exact --output "$out/$name-diff.png"
 done
 "$out/compare" compare "$images/android-pinned-preview.png" "$images/android-pinned-launcher.png" \
@@ -238,6 +240,18 @@ done
 ```
 
 The [pixel comparator](../tools/widget/compare.blood) uses exclusive right and bottom coordinates. `--exact` fails on one differing channel, including alpha. `--opaque` restricts it to fully opaque reference pixels and fails if there are none. `--scale-for-review` cannot be combined with `--exact`.
+
+### Moving and resizing on a private desktop
+
+After building the desktop app, run the [KWin test](../blood/linux/kwin_tests.blood) with KWin, Spectacle and plasma-wayland-protocols installed. The [nested Hyprland test](../blood/linux/test-hyprland.sh) lists its additional dependencies in the script header. It checks where the widget was drawn and saved, verifies that immediate re-grabs keep the correct corner, and sends six clicks outside the widget to a separate background client.
+
+```bash
+blood test --frozen blood/linux --engine native --timeout 120 --show-output
+blood/linux/test-hyprland.sh
+blood/linux/test-hyprland.sh --small --stall --late-bind --no-animations
+```
+
+Each Hyprland option works independently. `--small` starts at 240 × 152, `--stall` pauses the app for 80 ms during the drag, and `--late-bind` adds two startup moves before the usual 64 gestures. Animations are enabled unless you pass `--no-animations`.
 
 ### Disposable Android fixture
 

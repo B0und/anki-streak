@@ -225,6 +225,31 @@ test "a changed destination, appearance, language, layout, expiry or forged scop
     }
 }
 
+test "an update check cannot acknowledge a design write or drop a concurrent update preference" {
+    let s = proposal()
+    assert mount_review(mut s)
+    let check = s.updates.id
+    let ticket = s.agent.ticket
+    app_step(mut s, .Agent(.Review(ticket, true)))
+    let write = s.agent.id
+    assert check != 0 && check != write && s.writing.is_some()
+    let _ = take_requests(mut s)
+    host_response(mut s, check, "current")
+    assert s.updates.id == 0 && s.writing.is_some() && s.prefs.library.saved.is_empty()
+    app_step(mut s, .Set(.AutoDownload))
+    assert s.save_pending && s.prefs.autoDownload == "off"
+    host_response(mut s, write)
+    assert !s.save_pending && s.writing.is_none() && s.prefs.library.saved.len() == 1
+    let saves = 0u64
+    for r in s.requests {
+        if r.op != "save" { continue }
+        let prefs = load_prefs("", r.body)
+        assert prefs.autoDownload == "off" && prefs.library == s.prefs.library
+        saves += 1
+    }
+    assert saves == 1
+}
+
 test "durable approval is atomic with refresh, duplicate replies and session revocation" {
     let candidate = proposal()
     assert mount_review(mut candidate)

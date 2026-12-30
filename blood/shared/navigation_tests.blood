@@ -53,13 +53,14 @@ priv fn routes(platform: Platform, width: f32, height: f32) needs { std.r#test.A
         assert restored.page is .Home && !can_back(restored)
     }
     for page in PAGES {
+        if platform is .Linux && page is .Updates { continue }
         let found = false
         for key in states { if key.0 == page { found = true; break } }
         if !found { std.r#test.fail_msg("unreachable ${page_title(queue[0], page)} at width $width") }
     }
     // Keep silent losses of alternate entry points visible even if a page
     // remains reachable through a different screen.
-    let expected = if platform is .Android { (50u64, 352u64) } else { (64u64, 573u64) }
+    let expected = if platform is .Android { (51u64, 363u64) } else { (64u64, 573u64) }
     if states.len() != expected.0 || edges != expected.1 {
         std.r#test.fail_msg("Found ${states.len()} page and parent pairs and $edges links at width $width")
     }

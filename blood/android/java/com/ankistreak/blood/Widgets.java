@@ -35,7 +35,7 @@ public class Widgets extends AppWidgetProvider {
 
     // Render on the same worker as widget updates. The launcher can show the
     // selected Blood frame before the user confirms the pin request.
-    static Bundle preview(Context app, JSONObject request, byte[] model) {
+    static synchronized Bundle preview(Context app, JSONObject request, byte[] model) {
         try {
             SizeF viewport = new SizeF(request.getInt("width"), request.getInt("height"));
             Bundle options = new Bundle();
@@ -127,7 +127,7 @@ public class Widgets extends AppWidgetProvider {
         return views;
     }
 
-    static void update(Context context, byte[] model) {
+    static synchronized void update(Context context, byte[] model) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         JSONArray plans = sizes(context);
         for (int i = 0; i < plans.length(); i++) {

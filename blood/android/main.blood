@@ -152,7 +152,7 @@ priv fn route(mut s: Activity, ev: ui.engine.HostEvent, data: [u8]) {
             ui.dispatch(mut s.surface.inner.window, mut s.model, .Submit)
         }
     } else {
-        ui.android.route(mut s.surface.inner.window, mut s.model, ev)
+        streak.android_input(mut s.surface.inner.window, mut s.model, ev)
     }
 }
 

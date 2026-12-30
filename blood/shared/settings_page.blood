@@ -100,7 +100,10 @@ fn settings_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
             let stamp = "${padded(time / 60)}:${padded(time % 60)}"
             tr(s, "Connected · $stamp", "Подключено · $stamp")
         } else { status_label(s) }
-        link_row(mut v, s, p, .Sync, .Refresh, p.accent, summary, false)
+        link_row(mut v, s, p, .Sync, .Refresh, p.accent, summary, s.platform is .Android)
+        if s.platform is .Android {
+            link_row(mut v, s, p, .Updates, .Download, blue, update_summary(s), false)
+        }
     }
 }
 

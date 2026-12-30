@@ -51,15 +51,17 @@ final class LockApps {
         }
         protect(new Intent(Settings.ACTION_SETTINGS), only);
         protect(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), only);
-        protect(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + app.getPackageName())), only);
+        Uri ownPackage = Uri.parse("package:" + app.getPackageName());
+        protect(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, ownPackage), only);
+        protect(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, ownPackage), only);
         protect(new Intent(Intent.ACTION_DIAL), only);
         protect(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:")), only);
         protect(new Intent(Intent.ACTION_CALL_BUTTON), only);
         protect(new Intent("android.intent.action.INSTALL_PACKAGE", Uri.parse("content://example.invalid/app.apk")), only);
-        protect(new Intent("android.intent.action.UNINSTALL_PACKAGE", Uri.parse("package:" + app.getPackageName())), only);
+        protect(new Intent("android.intent.action.UNINSTALL_PACKAGE", ownPackage), only);
         protect(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://example.invalid/app.apk"),
             "application/vnd.android.package-archive"), only);
-        protect(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + app.getPackageName())), only);
+        protect(new Intent(Intent.ACTION_DELETE, ownPackage), only);
         for (String scheme : new String[]{"tel", "sms", "smsto", "mms", "mmsto", "mailto", "imto", "sip"}) {
             protect(new Intent(Intent.ACTION_SENDTO, Uri.parse(scheme + ":")), only);
             protect(new Intent(Intent.ACTION_VIEW, Uri.parse(scheme + ":")), only);

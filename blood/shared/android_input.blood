@@ -1,0 +1,27 @@
+namespace streak
+
+pub fn android_input(mut scene: ui.Scene<Msg>, mut s: Model, ev: ui.engine.HostEvent) {
+    let before = scene.focused()
+    let editing = !before.is_none() && (ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP) &&
+        ui.engine.current_field(scene, before).is_some()
+    // Let a successful action dismiss the IME at release. A new field
+    // owns its own focus, and a cancelled press should leave editing intact.
+    if editing && ev.kind == ui.engine.EV_UP && !scene.pressed().is_none() {
+        let target = scene.pressed()
+        if ui.engine.current_field(scene, target).is_none() &&
+            scene.pick(.Control, ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0) is .Some(pick) &&
+            pick.target.owner.key == target.bits {
+            scene.input(mut s, .Focus { id: ui.Id.none() })
+        }
+    }
+    ui.android.route(mut scene, mut s, ev)
+    if ev.kind != ui.engine.EV_DOWN || !editing || scene.focused() == before { return }
+    // Blood focuses a pressed button on DOWN. If that hides an active
+    // editor, Android can collapse the IME and move the button before UP.
+    // Keep the editor alive during the press. Native pointer capture still
+    // decides whether release, a drag or cancellation completes the action.
+    let pressed = scene.pressed()
+    if !pressed.is_none() && ui.engine.current_field(scene, pressed).is_none() {
+        scene.input(mut s, .Focus { id: before })
+    }
+}

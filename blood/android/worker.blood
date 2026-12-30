@@ -21,6 +21,7 @@ struct Signal {
     previous: str = ""
     widgets: std.json.Value = .Null
     origin: str = ""
+    version: str = ""
     background: bool = false
     account: bool = false
     social: bool = false
@@ -116,7 +117,7 @@ fn perform(host: u64, req: streak.Request) -> str needs { Worker, Android } {
         reply.error = if op == "save" { "storageError" } else { "unavailable" }
     } else {
         match req.op {
-            "api" | "credential" | "media" => return ""
+            "api" | "credential" | "media" | "updateCheck" | "updatePrepare" | "updateInstall" => return ""
             "save" | "clear" => reply.status = 200
             "decks" | "cards" => {
                 if body.starts_with("[") { reply.body = move body } else { reply.error = move body }

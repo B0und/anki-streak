@@ -13,6 +13,31 @@ priv fn launch() -> LockLaunch {
     }
 }
 
+test "Android restores the released Updates route while lock and updater requests stay independent" {
+    let s = create(.Android)
+    let local = std.json.encode(std.json.encode(launch().local))
+    app_step(mut s, .Host("{\"event\":\"start\",\"version\":\"1.15.4\",\"access\":\"permission\",\"lock\":$local}"))
+    assert s.app_version == "1.15.4" && s.status is .Permission && s.updates.phase is .Checking
+    assert s.lock.local.service && s.lock.draft.apps.contains("test.arcade")
+    let check = s.updates.id
+    for r in take_requests(mut s) { assert !r.body.contains("test.arcade") }
+
+    // Page 19 was already persisted by Android before the lock pages existed.
+    restore_session(mut s, r#"{"page":19,"parent":4,"goal":0,"draft":{},"text":"","anchor":0,"caret":0,"selected":-1,"discard":-1}"#)
+    assert s.page is .Updates && s.parent is .Settings && s.requests.is_empty()
+    app_step(mut s, .Back)
+    app_step(mut s, .Go(.AnkiLock))
+    app_step(mut s, .Go(.LockApps))
+    let picker = s.lock.apps_id
+    assert check != 0 && picker != 0 && picker != check
+    host_response(mut s, check, "current")
+    assert s.updates.phase is .Idle && s.lock.apps_id == picker
+    host_response(mut s, picker, r#"[{"id":"test.arcade","label":"Orbit"}]"#)
+    assert s.lock.apps.len() == 1 && s.lock.draft.apps.contains("test.arcade")
+    app_step(mut s, .Host("{\"event\":\"resume\",\"access\":\"ready\",\"lock\":$local}"))
+    assert s.read.phase is .Decks && s.lock.local.service && s.lock.draft.apps.contains("test.arcade")
+}
+
 test "a picker draft and an existing accessibility grant are not consent" {
     let s = create(.Android)
     s.lock.local.service = true

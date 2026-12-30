@@ -27,8 +27,8 @@ struct CompareArgs {
     scale_for_review: bool
     @cli.Command(help: "Fail if a 30px tile's RGBA mean or standard deviation changes by more than 1", conflicts: "scale_for_review")
     golden: bool
-    @cli.Command(help: "Fail on any changed RGBA pixel", conflicts: "scale_for_review")
-    exact: bool
+    @cli.Command(help: "Fail on any larger RGB channel change or any alpha change", conflicts: "scale_for_review")
+    max_rgb_delta: Option<u8>
 }
 
 @derive(cli.Command)

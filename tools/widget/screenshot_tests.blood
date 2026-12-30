@@ -44,15 +44,27 @@ test "compare reports peak RGB differences above tolerance and writes a saturate
     }
 }
 
-test "exact compares every pixel including alpha and highlights transparency changes" {
+test "pixel checks allow only the specified RGB rounding and always compare alpha exactly" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         let src = image.Image { w: 2, h: 1, pixels: [0, 0, 0, 255, 0, 0, 0, 254] }
         std.sys.Fs.write("/ref.png", image.png_encode(src)?)?
         let .Compare(args) = cli.parse<Command>([
-            "compare", "/ref.png", "/ref.png", "--output", "/sheet.png", "--exact",
+            "compare", "/ref.png", "/ref.png", "--output", "/sheet.png", "--max-rgb-delta", "2",
         ])? else { assert false; return }
         assert compare(args)? == 0
         args.capture = "/actual.png"
+        src.pixels[0] = 2
+        std.sys.Fs.write(args.capture, image.png_encode(src)?)?
+        assert compare(args)? == 0
+        src.pixels[0] = 3
+        std.sys.Fs.write(args.capture, image.png_encode(src)?)?
+        assert compare(args)? == 1
+        args.max_rgb_delta = .Some(0)
+        src.pixels[0] = 1
+        std.sys.Fs.write(args.capture, image.png_encode(src)?)?
+        assert compare(args)? == 1
+        args.max_rgb_delta = .Some(2)
+        src.pixels[0] = 0
         src.pixels[3] = 254
         src.pixels[7] = 255
         std.sys.Fs.write(args.capture, image.png_encode(src)?)?

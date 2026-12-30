@@ -13,7 +13,9 @@ the launcher receives the saved widget after permission is revoked.
 
 Both commands render twice from the same [study data](fixtures/study.json).
 The phone rollover frame is taken at 04:00 UTC with the provider read still
-pending. Any change in dimensions, RGBA pixels or filenames fails the check.
+pending. Both renders must match exactly. Against the baseline, Linux allows
+up to 2/255 per RGB channel for software renderer rounding across machines.
+Android pixels, alpha, dimensions and filenames must match exactly.
 Inspect the new frames and comparison sheets under `target/visual/<platform>/`.
 For an intended change, rerun the same command with `--approve` and commit
 the reviewed PNGs. Approval replaces only that platform’s baselines.

@@ -29,7 +29,7 @@ A saved desktop Agent edit follows [this same path](portable-widget-designs.md).
 | --- | --- |
 | Appearance, character or palette, background transparency, compact and tall layouts | Language, selected widget size, launcher placement, bounds, pin and position lock |
 | Review, new-card and streak targets, celebration trigger and animation | Collection, exclusions, study history, streak data, achievements and notification history |
-| Selected custom themes, their palettes, dimensions and names | Permissions, notifications, automatic refresh, Anki connection, accounts, credentials and Agent sessions |
+| Selected custom themes, their palettes, dimensions and names | Permissions, notifications, automatic refresh, Android update downloads, Anki connection, accounts, credentials and Agent sessions |
 | Active default, exact size rules, referenced drawings, normalized pixels and glyph masks | Inactive gallery designs, pending proposals and source files |
 
 Each included custom theme has two files. The review explains why the waiting and happy originals are included. A character layer can select them directly. A built-in rule or an uncovered size can also use them. If a custom default supplies its own art at every size and no other rule needs the selected portraits, only their palette travels. Choosing to include extra themes adds their names and both original poses. All media waits for approval. A receiving library keeps its own themes. A matching identity is reused only when the metadata and both files agree.

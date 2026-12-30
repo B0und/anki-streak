@@ -45,11 +45,14 @@ final class Platform {
     // Set under delivery before the start event is queued so refresh events
     // cannot overtake it and pre-start model requests can be discarded.
     private volatile boolean started;
+    // Owned by serial. A cold pairing link must wait for a successful start,
+    // including the case where the first start delivery has to be retried.
+    private String pendingDeviceLink;
     private final Context app;
     private final MainActivity activity;
     private final Account account;
-    private final DeviceSync device;
     private final Updates updates;
+    private final DeviceSync device;
     private final SharedPreferences store;
     private final long writeEpoch;
     private final String pixelCheck;
@@ -58,8 +61,8 @@ final class Platform {
         app = context.getApplicationContext();
         activity = context instanceof MainActivity main ? main : null;
         account = new Account(app);
-        device = new DeviceSync(bytes(app.getNoBackupFilesDir().getAbsolutePath()), this::deviceEvent);
         updates = new Updates(app);
+        device = new DeviceSync(() -> bytes(app.getNoBackupFilesDir().getAbsolutePath()), this::deviceEvent);
         store = app.getSharedPreferences("blood", Context.MODE_PRIVATE);
         writeEpoch = foregroundWrites.get();
         pixelCheck = BuildConfig.DEBUG && activity != null &&
@@ -160,6 +163,11 @@ final class Platform {
             }
         }
         if (delivered) {
+            if (pendingDeviceLink != null) {
+                String link = pendingDeviceLink;
+                pendingDeviceLink = null;
+                activity.deliver(signal(bytes("deviceLink"), bytes(link)));
+            }
             if (!pixelCheck.isEmpty()) redraw(app, () -> {});
             return;
         }
@@ -167,12 +175,14 @@ final class Platform {
             + (start == null ? "null" : start.length + " bytes") + ")");
         if (attempt < 2) new Handler(Looper.getMainLooper()).postDelayed(
             () -> serial.execute(() -> deliverStart(attempt + 1)), 250);
+        else pendingDeviceLink = null;
     }
 
     void detach() {
         device.foreground(false);
         account.media.foreground(false);
         serial.execute(() -> {
+            pendingDeviceLink = null;
             account.cancel();
             if (active == this) active = null;
         });
@@ -190,14 +200,17 @@ final class Platform {
         }
         serial.execute(() -> {
             if (active != this) return;
-            if (!started && !name.equals("pause")) return;
+            if (!started && !name.equals("pause")) {
+                if (name.equals("deviceLink")) pendingDeviceLink = argument;
+                return;
+            }
             activity.deliver(signal(bytes(name), argument == null ? null : bytes(argument)));
             if (name.equals("pause")) account.stopPolling();
         });
     }
 
     private boolean deviceEvent(long id, String operation, String body) {
-        if (active != this || activity == null) return false;
+        if (active != this || !started || activity == null) return false;
         try {
             return activity.deliver(bytes(new JSONObject().put("event", "device").put("id", id)
                 .put("clock", time()).put("op", operation).put("body", body).toString()));

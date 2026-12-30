@@ -182,6 +182,35 @@ test "the foreground inbox polls once per minute and never repeats a claimed not
     }
 }
 
+test "Android update checks and nudge notifications accept only their own live replies" {
+    for update_first in [true, false] {
+        let s = waiting(.Android)
+        update_start(mut s)
+        app_step(mut s, .Host(r#"{"event":"tick","version":"1.15.4","nudgeAllowed":true}"#))
+        let check = s.updates.id
+        let claim = s.friends.inbox.claim
+        assert check > 0 && claim > 0 && claim != check
+        let _ = take_requests(mut s)
+        if update_first { host_response(mut s, check, "current") }
+        assert s.friends.inbox.claim == claim
+        host_response(mut s, claim, NOTE)
+        let post = s.friends.inbox.posting
+        assert post > 0 && post != check && s.requests.len() == 1 && s.requests[0].op == "notify"
+        if !update_first {
+            assert s.updates.id == check && s.updates.phase is .Checking
+            host_response(mut s, check, "current")
+        }
+        assert s.updates.id == 0 && s.updates.phase is .Idle && s.updates.last_check == NOW
+        for id in [claim, check] {
+            app_step(mut s, .Host("{\"event\":\"reply\",\"id\":$id,\"clock\":{\"at\":1},\"version\":\"old\",\"nudgeAllowed\":false}"))
+        }
+        assert s.clock.at == NOW && s.app_version == "1.15.4" && s.friends.inbox.allowed
+        assert s.friends.inbox.posting == post
+        host_response(mut s, post, "posted")
+        assert s.friends.inbox.posting == 0 && !s.friends.inbox.blocked
+    }
+}
+
 test "a late claim cannot override revoked consent, quiet hours, a new review, mute or permission loss" {
     for platform in [Platform.Android, .Linux] {
         let base = waiting(platform)

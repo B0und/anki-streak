@@ -47,6 +47,30 @@ test "Android checks local consent independently of automatic widget refresh" {
     }
 }
 
+test "headless Android refresh preserves account choices without starting social or update work" {
+    let p = enabled_prefs()
+    p.autoDownload = "off"
+    p.boardView = 4
+    let saved = std.json.encode(std.json.encode(p))
+    for live in [true, false] {
+        let s = create(.Android)
+        let start = "{\"event\":\"start\",\"trigger\":\"widget\",\"background\":${!live},\"social\":$live,\"account\":true,"
+        start.push("\"version\":\"1.15.4\",\"nudgeAllowed\":$live,\"clock\":${std.json.encode(morning())},\"settings\":$saved}")
+        app_step(mut s, .Host(move start))
+        assert s.app_version == "1.15.4" && s.friends.inbox.allowed == live
+        assert s.updates.started == live && (s.friends.id != 0) == live
+        finish_read(mut s)
+        assert s.prefs.statsProfile == "AnkiDroid" && s.prefs.nudgesEnabled && s.prefs.boardView == 4
+        assert s.prefs.autoDownload == "off"
+        let configured = false
+        for r in take_requests(mut s) {
+            if !live { assert r.op != "api" && r.op != "notify" && !r.op.starts_with("update") }
+            if r.op == "updateConfig" { configured = r.body == "off" }
+        }
+        assert configured == live
+    }
+}
+
 test "Android leaves expired or discontinuous local readings unclaimed" {
     let active = enabled_prefs()
     let time = morning()

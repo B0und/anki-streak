@@ -81,7 +81,8 @@ fn receive(mut s: Model, raw: str) {
     let id = field(data, "id").as_u64() ?? 0
     if event == "reply" && (id == 0 || (id != s.read.id && id != s.friends.id
         && id != s.friends.report_id && id != s.friends.study_id && id != s.friends.inbox.claim
-        && id != s.friends.inbox.posting && id != s.agent.id && id != s.notification_id)) { return }
+        && id != s.friends.inbox.posting && id != s.agent.id && id != s.notification_id
+        && id != s.updates.id)) { return }
     if clock_from(data) is .Some(now) {
         s.clock = now
         expire_activity(mut s)
@@ -90,10 +91,12 @@ fn receive(mut s: Model, raw: str) {
     s.ru = flag(data, "ru", s.ru)
     s.access = string(data, "access", s.access)
     if s.platform is .Android { s.friends.inbox.allowed = flag(data, "nudgeAllowed", s.friends.inbox.allowed) }
+    s.app_version = string(data, "version", s.app_version)
     match event {
         "start" => {
             s.background = flag(data, "background", false)
             s.widget_only = flag(data, "widget", s.widget_only)
+            s.updates = Updates {}
             s.prefs = load_prefs(string(data, "legacy"), string(data, "settings"))
             read_widgets(mut s, data, true)
             sync_portraits(mut s)
@@ -112,6 +115,7 @@ fn receive(mut s: Model, raw: str) {
             if s.platform is .Android && s.background {
                 android_refresh(mut s, string(data, "trigger"))
             } else { refresh(mut s, false) }
+            update_start(mut s)
         }
         "invite" => open_invitation(mut s, string(data, "trigger"))
         "pause" => {
@@ -124,6 +128,7 @@ fn receive(mut s: Model, raw: str) {
             if (s.page is .Friends || s.page is .Leaders || !s.prefs.statsProfile.is_empty())
                 && s.friends.confirm is .None && s.friends.recipient.is_empty() { load_board(mut s) }
             if s.read.phase is .Idle || s.access != "ready" { refresh(mut s, false) }
+            update_resume(mut s)
         }
         "actionError" => {
             s.notice = if string(data, "op") == "pin" {
@@ -139,9 +144,13 @@ fn receive(mut s: Model, raw: str) {
             agent_tick(mut s)
             friends_tick(mut s)
             tick(mut s)
+            update_tick(mut s)
         }
+        "updateProgress" => update_progress(mut s, string(data, "trigger"))
+        "installAllowed" => update_permission(mut s, string(data, "trigger") == "true")
         "reply" => {
             if id == s.notification_id { return notification_reply(mut s, data) }
+            if id == s.updates.id { return update_reply(mut s, data) }
             if id == s.friends.id { return social_reply(mut s, data) }
             if id == s.friends.report_id { return report_reply(mut s, data) }
             if id == s.friends.study_id { return study_report_reply(mut s, data) }

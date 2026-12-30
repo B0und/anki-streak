@@ -1,0 +1,166 @@
+/// A saved design is immutable. The small assignment table is the only thing
+/// that changes when someone tries a different layout on an existing widget.
+namespace streak
+
+const MAX_DESIGNS: u64 = 12
+const MAX_SIZES: u64 = 32
+const MAX_DESIGN_ASSETS: u64 = 24
+const DESIGNS: [str; 5] = ["dailyProgress", "focus", "first", "dailyQuests", "studyPulse"]
+
+@derive(std.Json, Eq)
+pub struct SavedDesign {
+    pub id: str
+    pub design: streak.core.WidgetDesign
+}
+
+@derive(std.Json, Eq)
+pub struct Assignment {
+    pub width: u64
+    pub height: u64
+    pub source: str
+}
+
+@derive(std.Json, Eq)
+pub struct DesignLibrary {
+    pub saved: Vec<SavedDesign> = []
+    pub sizes: Vec<Assignment> = []
+    pub fallback: str = ""
+}
+
+fn design_id(d: streak.core.WidgetDesign) -> str {
+    let bytes = std.bytes.of_str(streak.core.encode_design(d))
+    let hash = std.crypto.sha256(bytes.view_of())
+    "design-${std.enc.hex_str(hash[0..16])}"
+}
+
+fn built_in_design(source: str) -> bool {
+    for name in DESIGNS { if source == name { return true } }
+    false
+}
+
+fn DesignLibrary.known(library: DesignLibrary, source: str) -> bool {
+    if built_in_design(source) { return true }
+    for saved in library.saved { if saved.id == source { return true } }
+    false
+}
+
+fn DesignLibrary.assets(library: DesignLibrary, font: bool) -> Vec<str> {
+    let keys: Vec<str> = []
+    for saved in library.saved {
+        for item in saved.design.layers {
+            let key = if font { item.font } else { item.image }
+            if streak.core.design_asset_id(key, if font { "font-" } else { "image-" }) && !keys.contains(key) {
+                keys.push(key.clone())
+            }
+        }
+    }
+    move keys
+}
+
+fn DesignLibrary.within_limits(library: DesignLibrary) -> bool {
+    library.saved.len() <= MAX_DESIGNS && library.sizes.len() <= MAX_SIZES
+        && library.assets(true).len() <= MAX_DESIGN_ASSETS && library.assets(false).len() <= MAX_DESIGN_ASSETS
+}
+
+fn DesignLibrary.exact(library: DesignLibrary, width: u64, height: u64) -> str {
+    for rule in library.sizes {
+        if rule.width == width && rule.height == height { return rule.source.clone() }
+    }
+    ""
+}
+
+fn read_library(v: std.json.Value) -> DesignLibrary {
+    let library = DesignLibrary {}
+    if field(v, "saved") is .List { items } {
+        for i in 0..std.num.min<u64>(items.len(), MAX_DESIGNS) {
+            let .Some(design) = streak.core.parse_design(field(items[i], "design")) else { continue }
+            let id = string(items[i], "id")
+            if id != design_id(design) || library.known(id) { continue }
+            library.saved.push(SavedDesign { id, design })
+        }
+    }
+    let fallback = string(v, "fallback")
+    if library.known(fallback) { library.fallback = move fallback }
+    if field(v, "sizes") is .List { items } {
+        for i in 0..std.num.min<u64>(items.len(), MAX_SIZES) {
+            let width = field(items[i], "width").as_u64() ?? 0
+            let height = field(items[i], "height").as_u64() ?? 0
+            let source = string(items[i], "source")
+            if streak.core.design_size(width, height) && library.known(source) && library.exact(width, height).is_empty() {
+                library.sizes.push(Assignment { width, height, source })
+            }
+        }
+    }
+    if library.within_limits() { move library } else { DesignLibrary {} }
+}
+
+fn DesignLibrary.assign(mut library: DesignLibrary, width: u64, height: u64, source: str, all: bool) -> bool {
+    if !streak.core.design_size(width, height) || (!source.is_empty() && !library.known(source)) { return false }
+    library.sizes.retain({ rule => rule.width != width || rule.height != height })
+    if all { library.fallback = source.clone() }
+    else if !source.is_empty() {
+        if library.sizes.len() >= MAX_SIZES { return false }
+        library.sizes.push(Assignment { width, height, source: source.clone() })
+    }
+    true
+}
+
+fn DesignLibrary.in_use(library: DesignLibrary, id: str) -> bool {
+    if id == library.fallback { return true }
+    for rule in library.sizes { if rule.source == id { return true } }
+    false
+}
+
+fn source_name(s: Model, source: str) -> str {
+    for i in 0..DESIGNS.len() { if source == DESIGNS[i] { return layout_name(s, i) } }
+    for saved in s.prefs.library.saved { if saved.id == source { return saved.design.name.clone() } }
+    tr(s, "Automatic", "Автоматически")
+}
+
+fn design_visible(d: streak.core.WidgetDesign, b: WidgetBounds) -> bool {
+    for layer in d.layers { if streak.core.layer_visible(layer, b.width, b.height) { return true } }
+    false
+}
+
+fn design_source(p: Prefs, b: WidgetBounds) -> str {
+    let exact = p.library.exact(b.width, b.height)
+    for source in [exact, p.library.fallback.clone()] {
+        if built_in_design(source) { return source.clone() }
+        for item in p.library.saved {
+            if item.id == source && design_visible(item.design, b) { return item.id.clone() }
+        }
+    }
+    let legacy = if b.tall() { p.tallLayout } else { p.compactLayout }
+    if legacy == "current" { "dailyProgress" } else { legacy.clone() }
+}
+
+fn resolve_design(p: Prefs, b: WidgetBounds, source: str) -> Option<streak.core.WidgetDesign> {
+    for item in p.library.saved { if item.id == source { return .Some(item.design.clone()) } }
+    if !built_in_design(source) { return .None }
+    let layout = if source == "dailyProgress" { "current" } else { source.clone() }
+    .Some(template(layout, b.width, b.height, b.tall()))
+}
+
+fn design_assets_available(s: Model, design: streak.core.WidgetDesign) -> bool {
+    let images = s.prefs.library.assets(false)
+    let fonts = s.prefs.library.assets(true)
+    for layer in design.layers {
+        let image = layer.image
+        if custom_id(image) && !known_character(s.prefs, image) { return false }
+        if image.starts_with("image-") && !images.contains(image) && !s.agent.assets.contains(image) { return false }
+        if layer.font != "roboto" && !fonts.contains(layer.font) && !s.agent.assets.contains(layer.font) { return false }
+    }
+    true
+}
+/// Garbage collect only after a fully readable settings snapshot. A future
+/// document version or malformed library must not destroy recoverable art.
+pub fn recover_design_assets(config: str, raw: str, kind: |str| -> std.sys.FileKind from { kind })
+    needs { std.sys.Fs } {
+    let .Ok(data) = try std.json.Value.parse(raw) else { return }
+    let .Ok(library) = try data.get("library") else { return }
+    let .Ok(stored) = try std.json.decode<DesignLibrary>(library.encode()) else { return }
+    if read_library(library) != stored { return }
+    let keep = stored.assets(true)
+    for id in stored.assets(false) { keep.push(id.clone()) }
+    prune_design_assets(config, keep.view_of(), kind)
+}

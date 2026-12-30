@@ -5,7 +5,7 @@ fn connect(mut relay: Relay, r: Request, mut out: Vec<Answer>, now: i64) needs {
     let version = number_field(v, "version")
     let name = text_field(v, "device")
     let images = flag_field(v, "images")
-    if !(version == 1 || version == 2) || !streak.core.safe_label(name)
+    if !(version == 1 || version == 2 || (version == 3 && images)) || !streak.core.safe_label(name)
         || !streak.core.fits_field(name, 80) || (has_field(v, "images") && !images)
         || !has_only(v, ["version", "device", "images"]) { return reply_to(mut out, r.id, 400) }
     for i in 0..relay.devices.len() {
@@ -22,7 +22,7 @@ fn connect(mut relay: Relay, r: Request, mut out: Vec<Answer>, now: i64) needs {
     let code = std.text.ascii_upper_str(std.enc.hex_str(secret.view_of()))
     let expires = now + streak.core.PAIRING_MS
     relay.devices.push(Device {
-        id: id.clone(), account: r.account.clone(), login: r.login.clone(), name, modern: version == 2, images
+        id: id.clone(), account: r.account.clone(), login: r.login.clone(), name, version, images
         seen: now, active: now, pairing: digest(code), pair_until: expires
     })
     reply_to(mut out, r.id, 200, "{\"sessionId\":\"$id\",\"code\":\"$code\",\"serverTime\":$now,\"pairingExpiresAt\":$expires}")
@@ -33,16 +33,25 @@ fn result(mut d: Device, request: std.json.Value, mut out: Vec<Answer>, now: i64
 {
     let key = text_field(request, "requestId")
     let data = member(request, "result")
-    if !streak.core.url_token(key) || !valid_result(data) || !has_only(request, ["requestId", "result"]) { return 400 }
+    if !streak.core.url_token(key) || !has_only(request, ["requestId", "result"]) { return 400 }
+    let status = text_field(data, "status")
     if key != d.job.key {
-        // The transfer endpoint can close before a device sees the acknowledgment.
+        // Transfers and local review can time out before the client learns
+        // that the proposal has expired. Never upgrade a terminal outcome.
         for record in d.records {
-            if key == record.key && transferring(record.kind) && record.done { return 204 }
+            if key != record.key || !record.done { continue }
+            if transferring(record.kind) && valid_result(data) { return 204 }
+            if record.kind is .DesignApply && (status == "denied" || status == "failed") && valid_result(data) { return 204 }
         }
         return 404
     }
     if !d.job.delivered || now >= d.job.deadline { return 409 }
-    let status = text_field(data, "status")
+    if d.job.kind is .Inspect && status == "ok" {
+        if !valid_inventory(data) { return 400 }
+    } else {
+        if !valid_result(data) { return 400 }
+        if design_operation(d.job.kind) && !has_only(data, ["status", "message"]) { return 400 }
+    }
     match d.job.kind {
         .None => return 404
         .Approval => {
@@ -62,7 +71,7 @@ fn result(mut d: Device, request: std.json.Value, mut out: Vec<Answer>, now: i64
                 disconnect(mut d, mut out)
             } else { return 400 }
         }
-        .Preview | .Stage => {
+        .Preview | .Stage | .DesignPreview | .StageImage | .StageFont => {
             if !(status == "ok" || status == "failed") { return 400 }
             // A device can acknowledge after the HTTP pair has expired. Only a
             // completed stream may register a portrait or successful preview.
@@ -71,8 +80,12 @@ fn result(mut d: Device, request: std.json.Value, mut out: Vec<Answer>, now: i64
                 else { text_field(data, "message") }
             finish_media(mut d, mut out, ok, detail)
         }
-        .Read | .Create | .Update => {
-            let success = if d.job.kind is .Read { "ok" } else { "applied" }
+        .DesignApply => {
+            if !(status == "applied" || status == "denied" || status == "failed") { return 400 }
+            finish_design(mut d, status, now)
+        }
+        .Read | .Inspect | .Create | .Update => {
+            let success = if reads(d.job.kind) { "ok" } else { "applied" }
             if !(status == success || status == "failed") { return 400 }
             let body = data.encode()
             if d.job.kind is .Create && status == "applied" {
@@ -80,15 +93,7 @@ fn result(mut d: Device, request: std.json.Value, mut out: Vec<Answer>, now: i64
                 let second = d.job.happy.clone()
                 d.assets.retain({ asset => asset != first && asset != second })
             }
-            if !(d.job.kind is .Read) {
-                for i in 0..d.records.len() {
-                    if d.records[i].key == key {
-                        d.records[i].done = true
-                        d.records[i].result = body.clone()
-                        break
-                    }
-                }
-            }
+            if !reads(d.job.kind) { remember(mut d, body) }
             notify_callers(mut d, mut out, body)
         }
     }

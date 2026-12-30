@@ -36,7 +36,12 @@ fn media_field(data: std.json.Value, key: str) -> str {
     (data.get(key) ?? .Null).as_str() ?? ""
 }
 
-fn transfer(mut s: Transfers, host: u64, raw: u64) -> u64
+fn upload_failure(diagnose: bool, stage: str) -> u64 needs { Android } {
+    if diagnose { Android.pixel_report(std.bytes.of_str("asset failure $stage").view_of()) }
+    0
+}
+
+fn transfer(mut s: Transfers, host: u64, raw: u64, diagnose: bool) -> u64
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock, Android, Artwork, Relay }
 {
     let request = java_text(raw)
@@ -52,33 +57,43 @@ fn transfer(mut s: Transfers, host: u64, raw: u64) -> u64
             || -> bool { live(host, generation, deadline) }) else { return 0 }
         return java_output(reply)
     }
-    let preview = kind == "preview"
-    if !preview && kind != "stage" { return 0 }
+    let preview = kind == "preview" || kind == "designPreview"
+    let asset = kind == "stageImage" || kind == "stageFont"
+    if !preview && !asset && kind != "stage" { return 0 }
     let token = media_field(data, if preview { "uploadToken" } else { "downloadToken" })
     defer std.text.zeroize(mut token)
     if token.len() != 43 || !streak.url_token(token) { return 0 }
     let path = std.bytes.of_str("/v1/transfer/$token")
     defer path.zeroize()
     let png = if preview {
-        let bytes = Relay.preview(host, raw, streak.PREVIEW_WIDTH.to_u32(), streak.PREVIEW_HEIGHT.to_u32())
+        let width = (data.get("width") ?? .Null).as_u64() ?? streak.PREVIEW_WIDTH
+        let height = (data.get("height") ?? .Null).as_u64() ?? streak.PREVIEW_HEIGHT
+        let bytes = Relay.preview(host, raw, width.to_u32(), height.to_u32())
         if bytes == 0 || Android.length(bytes) == 0 || Android.length(bytes) > 1024 * 1024 { return 0 }
         bytes
     } else { 0u64 }
     if !live(host, generation, deadline) { return 0 }
     let response = Relay.exchange(host, generation, deadline, path.view_of(), png)
-    if response == 0 || !live(host, generation, deadline) { return 0 }
+    if response == 0 { return upload_failure(diagnose && asset, "exchange") }
+    if !live(host, generation, deadline) { return upload_failure(diagnose && asset, "expired") }
     if preview { return java_output("") }
     let encoded = java_bytes(response)
     defer encoded.zeroize()
+    if asset {
+        let key = streak.upload_key(kind, media_field(data, "asset"))
+        if streak.store_design_asset(s.root, key, encoded.view_of(), file_kind,
+            || -> bool { live(host, generation, deadline) }) is .Failed(stage) { return upload_failure(diagnose, stage) }
+        return java_output("")
+    }
     let .Some(reply) = s.staged.stage(media_field(data, "asset"), encoded.view_of()) else { return 0 }
     if !live(host, generation, deadline) { return 0 }
     java_output(reply)
 }
 
 @export("Java_com_ankistreak_blood_Media_run")
-pub fn run_transfer(_env: u64, host: u64, handle: u64, raw: u64) -> u64 {
+pub fn run_transfer(_env: u64, host: u64, handle: u64, raw: u64, diagnose: bool) -> u64 {
     let .Some(state) = std.hot.try_box_take<Transfers>(handle) else { return 0 }
-    let result = provide { Android, Artwork, Relay, std.sys.Host } { transfer(mut state, host, raw) }
+    let result = provide { Android, Artwork, Relay, std.sys.Host } { transfer(mut state, host, raw, diagnose) }
     std.hot.box_put<Transfers>(handle, move state)
     result
 }

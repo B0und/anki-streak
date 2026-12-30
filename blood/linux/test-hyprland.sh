@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run after build.sh. Combine --small (360×176), --stall (80 ms mid-grab)
+# Run after build.sh. Combine --small (240×152), --stall (80 ms mid-grab)
 # and --late-bind (connect the pointer after the first absolute move).
 # Animations are enabled by default. Repeat with --no-animations for comparison.
 # Needs a render node, bubblewrap, KWin, Hyprland (Lua config),
@@ -15,7 +15,7 @@ height=260
 if [[ ${1-} == --private ]]; then private=true; shift; fi
 for option in "$@"; do
     case "$option" in
-        --small) width=360; height=176 ;;
+        --small) width=240; height=152 ;;
         --stall) stall=true ;;
         --late-bind) late=true ;;
         --no-animations) animations=false ;;

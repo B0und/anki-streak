@@ -1,0 +1,208 @@
+/// One straight-alpha sRGB framebuffer for the in-app texture, launcher
+/// bitmap, desktop layer and sample PNG. No host font or layout lookup.
+namespace streak
+
+@derive(Copy)
+struct PixelBox {
+    x: u64
+    y: u64
+    w: u64
+    h: u64
+}
+
+pub struct WidgetLine {
+    pub id: str
+    pub text: str
+    pub ink: LetterMetrics
+    pub box: LetterBox
+}
+
+pub struct WidgetFrame {
+    pub width: u64
+    pub height: u64
+    pub pixels: Vec<u8>
+    pub lines: Vec<WidgetLine> = []
+    pub missing: bool = false
+}
+
+pub fn WidgetFrame.png(frame: WidgetFrame) -> Vec<u8> fails { image.Error } {
+    image.png_encode(image.Image { w: frame.width.to_u32(), h: frame.height.to_u32(), pixels: frame.pixels.clone() })?
+}
+
+pub fn WidgetFrame.visible(frame: WidgetFrame) -> bool {
+    for i in 0..(frame.width * frame.height) { if frame.pixels[i * 4 + 3] != 0 { return true } }
+    false
+}
+
+priv fn pixel_box(layer: streak.core.WidgetLayer, w: u64, h: u64) -> PixelBox {
+    let x = (w * layer.x + 5000) / 10_000
+    let y = (h * layer.y + 5000) / 10_000
+    let right = (w * (layer.x + layer.w) + 5000) / 10_000
+    let bottom = (h * (layer.y + layer.h) + 5000) / 10_000
+    PixelBox { x, y, w: right - x, h: bottom - y }
+}
+
+priv fn over(mut dst: [u8], at: u64, red: u32, green: u32, blue: u32, alpha: u32) {
+    if alpha == 0 { return }
+    if alpha == 255 || dst[at + 3] == 0 {
+        dst[at] = red.to_u8()
+        dst[at + 1] = green.to_u8()
+        dst[at + 2] = blue.to_u8()
+        dst[at + 3] = alpha.to_u8()
+        return
+    }
+    let foreground = alpha * 255
+    let background = dst[at + 3].to_u32() * (255 - alpha)
+    let weight = foreground + background
+    dst[at] = ((red * foreground + dst[at].to_u32() * background + weight / 2) / weight).to_u8()
+    dst[at + 1] = ((green * foreground + dst[at + 1].to_u32() * background + weight / 2) / weight).to_u8()
+    dst[at + 2] = ((blue * foreground + dst[at + 2].to_u32() * background + weight / 2) / weight).to_u8()
+    dst[at + 3] = ((weight + 127) / 255).to_u8()
+}
+
+priv fn corners(x: u64, y: u64, w: u64, h: u64, radius: f32) -> f32 {
+    if radius <= 0.0 { return 1.0 }
+    let dx = radius - std.num.min(x, w - 1 - x).to_f32() - 0.5
+    let dy = radius - std.num.min(y, h - 1 - y).to_f32() - 0.5
+    if dx <= 0.0 || dy <= 0.0 { return 1.0 }
+    std.num.clamp<f32>(radius + 0.5 - std.f32.sqrt(dx * dx + dy * dy), 0.0, 1.0)
+}
+
+priv fn ellipse(x: u64, y: u64, w: u64, h: u64) -> f32 {
+    let u = (2.0 * x.to_f32() + 1.0) / w.to_f32() - 1.0
+    let v = (2.0 * y.to_f32() + 1.0) / h.to_f32() - 1.0
+    let d = u * u + v * v
+    if d < 0.5 { return 1.0 }
+    let nx = 2.0 * u / w.to_f32()
+    let ny = 2.0 * v / h.to_f32()
+    std.num.clamp<f32>(0.5 + (1.0 - d) / (2.0 * std.f32.sqrt(nx * nx + ny * ny)), 0.0, 1.0)
+}
+
+priv fn fill_box(mut frame: WidgetFrame, b: PixelBox, color: u32, alpha: u8, r: f32, oval: bool = false, stroke: u64 = 0) {
+    let radius = std.num.min<f32>(r, std.num.min(b.w, b.h).to_f32() * 0.5)
+    let red = (color >> 16) & 255
+    let green = (color >> 8) & 255
+    let blue = color & 255
+    let count = frame.pixels.len()
+    for y in 0..b.h {
+        let start = ((b.y + y) * frame.width + b.x) * 4
+        for x in 0..b.w {
+            if stroke != 0 && x >= stroke && y >= stroke && x + stroke < b.w && y + stroke < b.h { continue }
+            let mask = if oval { ellipse(x, y, b.w, b.h) } else { corners(x, y, b.w, b.h, radius) }
+            over(mut frame.pixels[0..count], start + x * 4, red, green, blue, std.f32.round(alpha.to_f32() * mask).to_u32())
+        }
+    }
+}
+
+priv fn clip_widget(mut frame: WidgetFrame, radius: f32) {
+    let w = frame.width
+    let h = frame.height
+    let r = std.num.min<f32>(radius, std.num.min(w, h).to_f32() * 0.5)
+    let corner = std.f32.ceil(r).to_u64()
+    for y in 0..corner {
+        for x in 0..corner {
+            let a = corners(x, y, w, h, r)
+            if a >= 1.0 { continue }
+            for row in [y, h - 1 - y] {
+                for col in [x, w - 1 - x] {
+                    let i = (row * w + col) * 4 + 3
+                    frame.pixels[i] = std.f32.round(frame.pixels[i].to_f32() * a).to_u8()
+                }
+            }
+        }
+    }
+}
+
+// Filter premultiplied samples, then return to straight RGBA. Cropping a very
+// narrow source to a wide rectangle never allocates a huge intermediate image.
+@derive(Copy)
+priv struct SamplePair { first: u64, next: u64, weight: u32, visible: bool }
+
+priv fn pair(position: u64, extent: u64, step: f32, offset: f32) -> SamplePair {
+    let at = (position.to_f32() + 0.5 - offset) / step
+    let value = std.num.clamp<f32>(at - 0.5, 0.0, (extent - 1).to_f32())
+    let first = value.to_u64()
+    SamplePair { first, next: std.num.min(first + 1, extent - 1),
+        weight: std.f32.round((value - first.to_f32()) * 256.0).to_u32(), visible: at >= 0.0 && at < extent.to_f32() }
+}
+
+priv fn image_over(mut dst: [u8], at: u64, src: [u8], width: u64, u: SamplePair, v: SamplePair, alpha: u32) {
+    let a = (v.first * width + u.first) * 4
+    let b = (v.first * width + u.next) * 4
+    let c = (v.next * width + u.first) * 4
+    let d = (v.next * width + u.next) * 4
+    let wa = (256 - u.weight) * (256 - v.weight) * src[a + 3].to_u32()
+    let wb = u.weight * (256 - v.weight) * src[b + 3].to_u32()
+    let wc = (256 - u.weight) * v.weight * src[c + 3].to_u32()
+    let wd = u.weight * v.weight * src[d + 3].to_u32()
+    let sum = wa + wb + wc + wd
+    if sum == 0 { return }
+    let rgb = [0u32; 3]
+    for k in 0..3u64 {
+        rgb[k] = (src[a + k].to_u32() * wa + src[b + k].to_u32() * wb + src[c + k].to_u32() * wc
+            + src[d + k].to_u32() * wd + sum / 2) / sum
+    }
+    over(mut dst, at, rgb[0], rgb[1], rgb[2], (sum * alpha + 8_355_840) / 16_711_680)
+}
+
+priv fn paint_image(mut frame: WidgetFrame, b: PixelBox, layer: PaintLayer, data: [u8], r: f32) {
+    if data.len() < 8 { frame.missing = true; return }
+    let width = std.bytes.load_u32_le(data, 0).to_u64()
+    let height = std.bytes.load_u32_le(data, 4).to_u64()
+    if width == 0 || height == 0 || width > 512 || height > 512 || data.len() != 8 + width * height * 4 {
+        frame.missing = true
+        return
+    }
+    let fit = layer.item.fit
+    let sx = b.w.to_f32() / width.to_f32()
+    let sy = b.h.to_f32() / height.to_f32()
+    if fit != "stretch" {
+        sx = if fit == "cover" { std.num.max(sx, sy) } else if fit == "height" { sy } else { std.num.min(sx, sy) }
+        sy = sx
+    }
+    let x0 = (b.w.to_f32() - width.to_f32() * sx) * 0.5
+    let y0 = (b.h.to_f32() - height.to_f32() * sy) * match layer.item.valign { "bottom" => 1.0f32, "center" => 0.5f32, _ => 0.0f32 }
+    let columns: Vec<SamplePair> = Vec.with_capacity(b.w)
+    for x in 0..b.w { columns.push(pair(x, width, sx, x0)) }
+    let src = data[8..data.len()]
+    let radius = std.num.min<f32>(r, std.num.min(b.w, b.h).to_f32() * 0.5)
+    let count = frame.pixels.len()
+    for y in 0..b.h {
+        let v = pair(y, height, sy, y0)
+        if !v.visible { continue }
+        let start = ((b.y + y) * frame.width + b.x) * 4
+        for x in 0..b.w {
+            if !columns[x].visible { continue }
+            let alpha = std.f32.round(layer.alpha.to_f32() * corners(x, y, b.w, b.h, radius)).to_u32()
+            image_over(mut frame.pixels[0..count], start + x * 4, src, width, columns[x], v, alpha)
+        }
+    }
+}
+
+priv fn paint_shape(mut frame: WidgetFrame, b: PixelBox, layer: PaintLayer, k: f32) {
+    let radius = layer.item.radius.to_f32() * k
+    match layer.item.kind {
+        "circle" => {
+            let d = std.num.min(b.w, b.h)
+            let square = PixelBox { x: b.x + (b.w - d) / 2, y: b.y + (b.h - d) / 2, w: d, h: d }
+            fill_box(mut frame, square, layer.ink, layer.alpha, 0.0, true)
+        }
+        "bar" => {
+            fill_box(mut frame, b, layer.ink, layer.alpha / 5, radius)
+            let filled = b
+            filled.w = b.w * layer.value / layer.target
+            fill_box(mut frame, filled, layer.ink, layer.alpha, radius)
+        }
+        "quests" => {
+            let gap = std.num.min<u64>(std.f32.round(4.0 * k).to_u64(), b.w / 8)
+            for i in 0..4u64 {
+                let x = (b.w + gap) * i / 4
+                let end = (b.w + gap) * (i + 1) / 4 - gap
+                let rect = PixelBox { x: b.x + x, y: b.y, w: end - x, h: b.h }
+                fill_box(mut frame, rect, layer.ink, if i < layer.value { layer.alpha } else { layer.alpha / 5 }, radius)
+            }
+        }
+        "outline" => fill_box(mut frame, b, layer.ink, layer.alpha, 0.0, false, std.num.max<u64>(1, std.f32.round(k).to_u64()))
+        _ => fill_box(mut frame, b, layer.ink, layer.alpha, radius, layer.item.kind == "ellipse")
+    }
+}

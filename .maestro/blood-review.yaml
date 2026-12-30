@@ -9,7 +9,7 @@ env:
 - extendedWaitUntil:
     visible:
       id: "com.ankistreak.blood:id/card"
-      text: "${REVIEWED} cards? today [01]-day streak.*"
+      text: "${REVIEWED} cards?( today)? [01]-day streak.*"
     timeout: 30000
 - takeScreenshot: blood-launcher-before-review
 - launchApp: com.ichi2.anki

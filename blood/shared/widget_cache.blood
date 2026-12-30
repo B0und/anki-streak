@@ -1,0 +1,107 @@
+namespace streak
+
+struct MountedFrame {
+    scene: WidgetScene
+    visual: WidgetVisual
+    fits: bool
+}
+
+pub struct WidgetCache {
+    resources: WidgetResources = WidgetResources {}
+    slots: Vec<MountedFrame> = []
+}
+
+pub struct WidgetUpload {
+    pub slot: u64
+    pub previous: ui.ImageId
+    pub frame: Option<WidgetFrame> = .None
+}
+
+fn usable_frame(visual: WidgetVisual) -> bool {
+    !visual.missing && !visual.empty && !visual.image.is_none()
+}
+
+pub fn WidgetFrame.fits(frame: WidgetFrame) -> bool {
+    if frame.missing { return false }
+    for line in frame.lines {
+        let a = line.ink
+        let box = line.box
+        if a.size == 0.0 || a.x < box.x - 0.001 || a.y < box.y - 0.001
+            || a.x + a.w > box.x + box.w + 0.001 || a.y + a.h > box.y + box.h + 0.001
+            || a.x + a.w > frame.width.to_f32() + 0.001 || a.y + a.h > frame.height.to_f32() + 0.001 { return false }
+    }
+    true
+}
+
+pub fn WidgetCache.fits(cache: WidgetCache) -> bool {
+    for slot in cache.slots { if !slot.fits || slot.visual.image.is_none() { return false } }
+    !cache.slots.is_empty()
+}
+
+fn visible_scenes(s: Model, placed: Option<WidgetBounds>) -> Vec<WidgetScene> {
+    if placed is .Some(b) { return [publication_scene(s, b)] }
+    let scenes: Vec<WidgetScene> = []
+    let b = target_bounds(s)
+    if s.page is .Widget && !s.designer.choosing {
+        let name = preview_source(s, b)
+        let sample = s.activity.is_none() && !s.designer.trial.is_empty()
+        if resolve_design(s.prefs, b, name) is .Some(d) {
+            scenes.push(scene_for(s, b, d, WidgetDisplay { preview: true, sample }))
+        }
+    } else if s.page is .Layouts {
+        let start = s.designer.gallery * GALLERY_PAGE
+        b.budget = std.num.min<u64>(b.budget, 140_000)
+        for i in start..std.num.min<u64>(start + GALLERY_PAGE, design_count(s)) {
+            let name = gallery_source(s, i)
+            if resolve_design(s.prefs, b, name) is .Some(d) {
+                scenes.push(scene_for(s, b, d, WidgetDisplay { preview: true, sample: s.activity.is_none() }))
+            }
+        }
+    } else if s.page is .Agent && s.agent.phase is .Review && s.agent.preview is .Some(proposal) {
+        scenes.push(scene_for(s, proposal.bounds, proposal.design, WidgetDisplay { sample: s.activity.is_none() }))
+    }
+    move scenes
+}
+
+/// Return only changed bitmaps. Settings, a drag frame and an agent sample
+/// can coexist with different density/opacity on the same logical model.
+pub fn WidgetCache.prepare(mut cache: WidgetCache, s: Model, placed: Option<WidgetBounds>,
+    read: |str| -> Vec<u8> from { read }) -> Vec<WidgetUpload> {
+    let desired = visible_scenes(s, placed)
+    let review = if placed.is_none() && s.page is .Agent && s.agent.phase is .Review { s.agent.ticket } else { 0 }
+    let changes: Vec<WidgetUpload> = []
+    while cache.slots.len() > desired.len() {
+        let index = cache.slots.len() - 1
+        let previous = cache.slots[index].visual.image
+        cache.slots.truncate(index)
+        changes.push(WidgetUpload { slot: index, previous })
+    }
+    for i in 0..desired.len() {
+        let previous = ui.ImageId.none()
+        if i < cache.slots.len() {
+            if cache.slots[i].scene == desired[i] && cache.slots[i].visual.review == review { continue }
+            previous = cache.slots[i].visual.image
+        }
+        let frame = render_widget(mut cache.resources, desired[i], read)
+        let fits = false
+        let missing = true
+        let empty = false
+        if frame is .Some(output) { fits = output.fits(); missing = output.missing; empty = !output.visible() }
+        let visual = WidgetVisual { image: ui.ImageId.none(), description: desired[i].description.clone(),
+            controls: desired[i].controls, missing, empty, review }
+        let slot = MountedFrame { scene: desired[i].clone(), visual, fits }
+        if i < cache.slots.len() { cache.slots[i] = move slot }
+        else { cache.slots.push(move slot) }
+        changes.push(WidgetUpload { slot: i, previous, frame })
+    }
+    move changes
+}
+
+pub fn WidgetCache.uploaded(mut cache: WidgetCache, slot: u64, image: ui.ImageId) {
+    if slot < cache.slots.len() { cache.slots[slot].visual.image = image }
+}
+
+pub fn WidgetCache.attach(cache: WidgetCache, mut model: Model) {
+    model.designer.visuals.clear()
+    for slot in cache.slots { model.designer.visuals.push(slot.visual.clone()) }
+}

@@ -36,10 +36,15 @@ test "MCP stateless initialization, notifications, catalog and protocol errors" 
         let list = post(mut gateway, mut relay, 3, r#"{"jsonrpc":"2.0","id":"list","method":"tools/list"}"#)?
         let catalog = member(member(as_object(list[0].body), "result"), "tools")
         let .List(tools) = catalog else { assert false; return }
-        assert tools.len() == 7
+        assert tools.len() == 13
         assert text_field(tools[0], "name") == "get_character_requirements"
         assert flag_field(member(tools[0], "annotations"), "readOnlyHint")
         assert has_field(member(tools[6], "inputSchema"), "required")
+        for i in [7u64, 8] { assert flag_field(member(tools[i], "annotations"), "readOnlyHint") }
+        assert text_field(tools[11], "name") == "preview_widget_design"
+        let fields = member(member(tools[11], "inputSchema"), "properties")
+        assert member(fields, "design") == as_object(streak.core.design_schema())
+        assert text_field(tools[12], "name") == "apply_widget_design"
 
         let modern = post(mut gateway, mut relay, 4, r#"{"jsonrpc":"2.0","id":"client","method":"tools/call","params":{"name":"get_character_requirements","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}"#)?
         assert text_field(member(as_object(modern[0].body), "result"), "resultType") == "complete"
@@ -52,11 +57,59 @@ test "MCP stateless initialization, notifications, catalog and protocol errors" 
     }
 }
 
+test "MCP publishes the bounded design format offline and rejects extra data before touching the device" {
+    provide { std.sys.Random.Live } {
+        let gateway = Gateway {}
+        let relay = Relay { origin: "http://localhost" }
+        let info = post(mut gateway, mut relay, 1, r#"{"jsonrpc":"2.0","id":"info","method":"tools/call","params":{"name":"get_widget_design_requirements"}}"#)?
+        let requirements = tool_text(info[0])
+        assert member(requirements, "format") == as_object(streak.core.design_requirements())
+        assert number_field(member(requirements, "preview"), "maxBytes") == streak.core.PREVIEW_BYTES.to_i64()
+        assert number_field(member(requirements, "preview"), "maxPixels") == streak.core.DESIGN_PREVIEW_PIXELS.to_i64()
+        assert number_field(member(requirements, "uploads"), "maxPerSession") == streak.core.MAX_DESIGN_UPLOADS.to_i64()
+        assert number_field(requirements, "reviewMs") == DESIGN_REVIEW_MS
+        let example = member(member(requirements, "format"), "example").encode()
+        relay.devices.push(Device {
+            id: "s", account: "alice", login: "login", name: "Linux", version: 3, images: true,
+            seen: 1, active: 1, pairing: "", pair_until: 0, grant: "grant", poll: 91, ready: "token"
+        })
+        let prefix = r#"{"jsonrpc":"2.0","id":"preview","method":"tools/call","params":{"name":"preview_widget_design","arguments":{"sessionId":"s","requestId":"one","readinessToken":"token","width":300,"height":120,"happy":true,"design":"#
+        let body = "$prefix$example}}}"
+        for payload in [
+            body.replace("\"layers\":", "\"html\":\"<img/>\",\"layers\":")
+            body.replace("\"layers\":", "\"src\":\"https://invalid.invalid/\",\"layers\":")
+            body.replace("\"happy\":true", "\"happy\":\"true\"")
+            body.replace("\"height\":120", "\"height\":0")
+            body.replace("\"width\":300", "\"script\":\"payload\",\"width\":300")
+        ] {
+            let reply = post(mut gateway, mut relay, 2, payload)?
+            assert reply.len() == 1 && text_field(tool_text(reply[0]), "reason") == "invalid_arguments"
+            assert relay.devices[0].ready == "token" && relay.devices[0].poll == 91
+        }
+        let sent = post(mut gateway, mut relay, 3, body)?
+        assert text_field(tool_text(sent[0]), "status") == "preview"
+        assert sent[1].id == 91 && text_field(as_object(sent[1].body), "kind") == "designPreview"
+        assert gateway.pending.is_empty()
+    }
+}
+
+test "Widget consent localizes the requested access and escapes client-provided values" {
+    for (languages, language) in [("", "en"), ("RU-ru,en", "ru"), ("ru;q=0,en", "en"), ("en;q=0.1,ru;q=0.8", "ru")] {
+        let fields = r#""clientName":"<b>untrusted</b>","redirectUri":"http://localhost/?<b>","scope":"widget:read","query":"x\" onfocus=\"x""#
+        let page = consent(Request { id: 1, body: "{\"languages\":\"$languages\",$fields}" })
+        assert page.status == 200 && page.body.contains("<html lang=\"$language\">")
+        assert page.body.contains("widget:read") && !page.body.contains("widget:write") && !page.body.contains("offline_access")
+        assert !page.body.contains("each design separately") && !page.body.contains("Каждый макет")
+        assert !page.body.contains("<b>") && !page.body.contains("onfocus=\"x")
+        assert page.body.contains("formnovalidate") && page.body.contains("aria-describedby=\"hint\"")
+    }
+}
+
 test "MCP invalid edits do not consume readiness and deferred replies preserve the device poll" {
     provide { std.sys.Random.Live } {
         let gateway = Gateway {}
         let relay = Relay { origin: "http://localhost", devices: [Device {
-            id: "s", account: "alice", login: "login", name: "Linux", modern: true, images: true,
+            id: "s", account: "alice", login: "login", name: "Linux", version: 2, images: true,
             seen: 1, active: 1, pairing: "", pair_until: 0, grant: "grant", poll: 91, ready: "token"
         }] }
         let bad = post(mut gateway, mut relay, 15, r#"{"jsonrpc":"2.0","id":"edit","method":"tools/call","params":{"name":"update_widget_settings","arguments":{"sessionId":"s","requestId":"one","readinessToken":"token","patch":{"theme":"2b","transparency":101}}}}"#)?
@@ -83,7 +136,7 @@ test "MCP callers may reuse JSON-RPC ids without sharing cancellation" {
     provide { std.sys.Random.Live } {
         let gateway = Gateway {}
         let relay = Relay { origin: "http://localhost", devices: [Device {
-            id: "s", account: "alice", login: "login", name: "Android", modern: true, images: true,
+            id: "s", account: "alice", login: "login", name: "Android", version: 2, images: true,
             seen: 1, active: 1, pairing: "", pair_until: 0, grant: "grant", poll: 25
         }] }
         let status = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_connection_status"}}"#

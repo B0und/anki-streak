@@ -29,7 +29,7 @@ struct WidgetInput {
 
 fn WidgetInput.release(mut b: WidgetInput, d: Drag, area: Placement, prefs: streak.Prefs) {
     if !d.active { b.action = .Open }
-    else if !prefs.positionLocked { b.place = .Some(d.location(area, prefs.tall)) }
+    else if !prefs.positionLocked { b.place = .Some(d.location(area)) }
 }
 
 // Sway keeps an implicit pointer grab in the coordinate space at button
@@ -211,10 +211,10 @@ fn axis(pos: i64, length: i64, delta: i64, side: i64, limit: i64, minimum: i64) 
     }
 }
 
-fn Drag.location(d: Drag, bounds: Placement, tall: bool) -> Placement {
+fn Drag.location(d: Drag, bounds: Placement) -> Placement {
     let p = d.origin
-    let (x, w) = axis(p.x, p.w, d.dx, d.side_x, bounds.w, 304)
-    let (y, h) = axis(p.y, p.h, d.dy, d.side_y, bounds.h, if tall { 180 } else { 132 })
+    let (x, w) = axis(p.x, p.w, d.dx, d.side_x, bounds.w, 140)
+    let (y, h) = axis(p.y, p.h, d.dy, d.side_y, bounds.h, 70)
     Placement { x, y, w, h }
 }
 
@@ -230,7 +230,7 @@ priv fn Widget.resize(mut w: Widget, mut model: streak.Model) needs { ui.WindowH
 fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str) needs { std.sys.Fs, ui.WindowHost, WidgetLayer } {
     let p = fit(model.prefs, w.viewport)
     if w.drag is .Some(d) && d.active && !model.prefs.positionLocked {
-        p = d.location(w.viewport, model.prefs.tall)
+        p = d.location(w.viewport)
     }
     // Resizing reallocates the swapchain. Coalesce motion while previewing,
     // but always apply the final placement on release.

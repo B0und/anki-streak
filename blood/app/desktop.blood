@@ -37,6 +37,42 @@ fn has_flag(name: str) -> bool needs { std.sys.Env } {
     false
 }
 
+fn argument(name: str) -> str needs { std.sys.Env } {
+    let i = 0u64
+    while std.sys.Env.arg(i) is .Some(arg) {
+        if arg == name { return std.sys.Env.arg(i + 1) ?? "" }
+        i += 1
+    }
+    ""
+}
+
+fn capture_viewport() -> (f32, f32) needs { std.sys.Env } {
+    if has_flag("--headless-render") {
+        let pair = argument("--viewport").split("x")
+        if pair.len() == 2 {
+            let w = std.num.parse_u64(pair[0]) ?? 0
+            let h = std.num.parse_u64(pair[1]) ?? 0
+            if w >= 280 && w <= 1920 && h >= 320 && h <= 1440 { return (w.to_f32(), h.to_f32()) }
+        }
+    }
+    (WIDTH, HEIGHT)
+}
+
+// Static captures precede the headless host's scripted Tab and Space
+// events. Drive the same actions as taps and never persist a trial.
+fn capture_page(mut d: Desktop) -> bool needs { std.sys.Env } {
+    if has_flag("--characters") { d.dispatch(.Go(.Characters)); return true }
+    let trial: Option<u64> = try std.num.parse_u64(argument("--try-layout"))
+    if !has_flag("--widget-page") && !has_flag("--sizes") && !has_flag("--layouts") && !trial.is_some() { return false }
+    d.dispatch(.Go(.Widget))
+    if has_flag("--sizes") { d.dispatch(.Designer(.Sizes)) }
+    else if has_flag("--layouts") || trial.is_some() {
+        d.dispatch(.Go(.Layouts))
+        if trial is .Some(i) { d.dispatch(.Designer(.Try(i))) }
+    }
+    true
+}
+
 fn release_origin() -> str needs { std.sys.Env, std.sys.Fs } {
     let configured = std.text.trim(std.sys.Env.var_non_empty("LEADERBOARD_URL") ?? "")
     let value = if !configured.is_empty() { configured }
@@ -101,6 +137,8 @@ fn custom_texture(mut window: ui.Window, config: str, name: str, previous: ui.Im
 }
 
 fn Surface.load_art(mut surface: Surface, dir: str) needs { std.sys.Fs, ui.WindowHost, std.sys.Stdio } {
+    surface.art = dir.clone()
+    surface.frames = streak.WidgetCache {}
     register_face(mut surface.window, dir, "Roboto-Regular.ttf", ui.FACE_USER, 0)
     register_face(mut surface.window, dir, "Roboto-Bold.ttf", ui.FACE_USER + 1u8, 3)
     surface.images.clear()
@@ -141,6 +179,7 @@ fn Surface.bind(mut surface: Surface, mut model: streak.Model, config: str) need
     }
     for image in spare { surface.window.release_image(image) }
     set_images(mut model, surface.images)
+    surface.bind_widget(mut model, config)
     // poll_inputs can already have drawn the new picker page with the old
     // image map. Rebuild that frame before presenting the new textures.
     if changed { surface.scene.invalidate() }

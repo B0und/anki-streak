@@ -1,0 +1,237 @@
+/// The portable document contains only drawing instructions and symbolic
+/// references. Statistics, device identifiers, paths and bytes live elsewhere.
+namespace streak.core
+
+pub const DESIGN_BYTES: u64 = 16_384
+pub const DESIGN_LAYERS: u64 = 32
+const DESIGN_IMAGES: u64 = 4
+const DESIGN_FONTS: u64 = 2
+pub const DESIGN_TEXT_GAP: u64 = 5
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct WidgetDesign {
+    pub version: u64 = 1
+    pub name: str
+    pub width: u64 = 360
+    pub height: u64 = 120
+    pub radius: u64 = 20
+    pub layers: Vec<WidgetLayer>
+}
+
+/// Positions and extents use ten-thousandths of the corresponding axis.
+/// Text size and radii use logical points at the design's reference size.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct WidgetLayer {
+    pub id: str
+    pub kind: str
+    pub x: u64 = 0
+    pub y: u64 = 0
+    pub w: u64 = 10_000
+    pub h: u64 = 10_000
+    pub color: str = "ink"
+    pub opacity: u64 = 100
+    pub background: bool = false
+    pub radius: u64 = 0
+    pub text: str = ""
+    pub binding: str = ""
+    pub size: u64 = 16
+    pub font: str = "roboto"
+    pub weight: u64 = 400
+    pub align: str = "left"
+    pub baseline: u64 = 0
+    pub after: str = ""
+    pub image: str = ""
+    pub fit: str = "contain"
+    pub valign: str = "bottom"
+    pub minWidth: u64 = 0
+    pub maxWidth: u64 = 4096
+    pub minHeight: u64 = 0
+    pub maxHeight: u64 = 4096
+}
+
+pub fn design_size(width: u64, height: u64) -> bool {
+    width >= 80 && width <= 4096 && height >= 50 && height <= 4096
+}
+
+pub fn layer_visible(item: WidgetLayer, width: u64, height: u64) -> bool {
+    item.opacity > 0 && width >= item.minWidth && width <= item.maxWidth
+        && height >= item.minHeight && height <= item.maxHeight
+}
+
+pub fn design_asset_id(id: str, prefix: str) -> bool {
+    (prefix == "font-" || prefix == "image-") && id.len() == prefix.len() + 32
+        && id.starts_with(prefix) && url_token(id)
+}
+
+const INKS: [str; 7] = ["ink", "card", "shade", "pulseSurface", "pulseFooter", "ivory", "muted"]
+const PORTRAITS: [str; 9] = ["miku", "2b", "emilia", "rudeus", "roxy", "sylphiette", "eris", "ruijerd", "astolfo"]
+const BINDINGS: [str; 20] = [
+    "today", "newToday", "streak", "dailyReviewed", "dailyLearned", "reviewTarget", "newTarget"
+    "quests", "questCount", "questLabel", "cardsLabel", "cardsShort", "streakLabel", "streakCaption"
+    "todayLabel", "reviewGoal", "newGoal", "avgReviewsLabel", "avgNewLabel", "streakTitle"
+]
+
+priv fn listed(key: str, keys: [str]) -> bool {
+    for name in keys { if name == key { return true } }
+    false
+}
+
+// A short, visible line of copy. Keep punctuation for ratios, decimals,
+// times and ordinary labels while excluding markup, paths and URI schemes.
+priv fn design_copy(value: str, limit: u64) -> bool {
+    if !fits_field(value, limit, true) || !custom_name(value) { return false }
+    for c: u32 in value.chars() {
+        // Invisible fillers, joiners and variation selectors can conceal
+        // arbitrary data, even in otherwise short and ordinary labels.
+        if !safe_label_char(c) || c == 0x34f || c == 0x115f || c == 0x1160 || c == 0x17b4 || c == 0x17b5
+            || (c >= 0x180b && c <= 0x180f) || c == 0x2800 || c == 0x3164 || c == 0xffa0
+            || (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0xe0000 && c <= 0xe0fff) { return false }
+    }
+    if value.contains(":") {
+        for word in std.text.ascii_lower_str(value).split(" ") {
+            if word.starts_with("javascript:") || word.starts_with("vbscript:")
+                || word.starts_with("http:") || word.starts_with("https:") || word.starts_with("file:") { return false }
+        }
+    }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c == '<' || c == '>' || c == '\\' || c == '{' || c == '}' || c == 96 { return false }
+        if c == '/' || c == ':' || c == '.' {
+            let digit = i > 0 && std.text.is_ascii_digit(value.byte(i - 1))
+            let end = i + 1 == value.len()
+            let next_digit = !end && std.text.is_ascii_digit(value.byte(i + 1))
+            if digit && next_digit { continue }
+            if c == '/' && (i == 0 || value.byte(i - 1) != ' ' || end) { return false }
+            if !end && value.byte(i + 1) != ' ' { return false }
+        }
+    }
+    true
+}
+
+pub fn valid_design_name(name: str) -> bool { design_copy(name, 48) }
+
+priv fn design_color(value: str) -> bool {
+    if listed(value, INKS) { return true }
+    if value.len() != 7 || value.byte(0) != '#' { return false }
+    for i in 1..7u64 {
+        let c = value.byte(i)
+        if !std.text.is_ascii_digit(c) && !(c >= 'A' && c <= 'F') && !(c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+priv fn valid_layer(item: WidgetLayer) -> bool {
+    if item.id.len() > 32 || !url_token(item.id) || !design_color(item.color) { return false }
+    if item.x >= 10_000 || item.y >= 10_000 || item.w == 0 || item.h == 0
+        || item.w > 10_000 - item.x || item.h > 10_000 - item.y { return false }
+    if item.opacity > 100 || item.radius > 512 || item.minWidth > item.maxWidth
+        || item.minHeight > item.maxHeight || !design_size(item.maxWidth, item.maxHeight) { return false }
+
+    // Reject data for another kind, e.g. a hidden text payload on an image.
+    if item.background && !listed(item.kind, ["rect", "ellipse", "circle", "image"]) { return false }
+    if item.radius > 0 && !listed(item.kind, ["rect", "image", "bar", "quests"]) { return false }
+    if item.kind != "image" && (!item.image.is_empty() || item.fit != "contain" || item.valign != "bottom") { return false }
+    if item.kind != "text" && (!item.text.is_empty() || item.size != 16 || item.font != "roboto"
+        || item.weight != 400 || item.align != "left" || item.baseline != 0 || !item.after.is_empty()) { return false }
+    if item.kind != "text" && item.kind != "bar" && !item.binding.is_empty() { return false }
+    match item.kind {
+        "text" => {
+            if item.size < 4 || item.size > 512 || item.weight < 400 || item.weight > 900
+                || item.weight % 100 != 0 || !listed(item.align, ["left", "center", "right"]) { return false }
+            if item.font != "roboto" && !design_asset_id(item.font, "font-") { return false }
+            if item.baseline != 0 && (item.baseline <= item.y || item.baseline >= item.y + item.h) { return false }
+            if item.text.is_empty() { listed(item.binding, BINDINGS) }
+            else { item.binding.is_empty() && design_copy(item.text, 128) }
+        }
+        "image" => listed(item.fit, ["contain", "cover", "stretch", "height"]) && listed(item.valign, ["top", "center", "bottom"])
+            && (item.image == "character" || listed(item.image, PORTRAITS)
+                || custom_id(item.image) || design_asset_id(item.image, "image-"))
+        "bar" => item.binding == "reviewGoal" || item.binding == "newGoal"
+        "week" => item.w >= 7 && item.h >= 6
+        "quests" => item.w >= 4
+        "rect" | "ellipse" | "circle" => true
+        _ => false
+    }
+}
+
+pub fn valid_design(d: WidgetDesign) -> bool {
+    if d.version != 1 || !valid_design_name(d.name) || !design_size(d.width, d.height)
+        || d.radius > 512 || d.layers.is_empty() || d.layers.len() > DESIGN_LAYERS { return false }
+    let ids: Vec<str> = []
+    let fonts: Vec<str> = []
+    let images: Vec<str> = []
+    let visible = false
+    for item in d.layers {
+        if !valid_layer(item) || ids.contains(item.id) { return false }
+        // A single forward pass resolves all text runs. A reference can
+        // never be cyclic, self-referential, or point outside this design.
+        if !item.after.is_empty() {
+            for i in 0..ids.len() {
+                let prev = d.layers[i]
+                if prev.id == item.after && prev.kind == "text"
+                    && (prev.x + prev.w) * d.width + DESIGN_TEXT_GAP * 10_000 < (item.x + item.w) * d.width { break }
+            } else { return false }
+        }
+        ids.push(item.id.clone())
+        if layer_visible(item, d.width, d.height) { visible = true }
+        if item.font != "roboto" && !fonts.contains(item.font) { fonts.push(item.font.clone()) }
+        if (item.image.starts_with("image-") || custom_id(item.image)) && !images.contains(item.image) {
+            images.push(item.image.clone())
+        }
+    }
+    visible && fonts.len() <= DESIGN_FONTS && images.len() <= DESIGN_IMAGES && std.json.encode(d).len() <= DESIGN_BYTES
+}
+
+/// Both the relay and device use this boundary. The derived decoder rejects
+/// duplicate keys, unknown fields, wrong types and non-integral numbers.
+pub fn parse_design(v: std.json.Value) -> Option<WidgetDesign> {
+    if v.get_view("version").is_none() { return .None }
+    let body = v.encode()
+    if body.len() > DESIGN_BYTES { return .None }
+    let .Ok(d) = try std.json.decode<WidgetDesign>(body) else { return .None }
+    if valid_design(d) { .Some(move d) } else { .None }
+}
+
+priv fn changed_property<T: std.Eq + std.Json>(mut out: str, key: str, value: T, default: T) {
+    if value != default { out.push(",\"$key\":${std.json.encode(value)}") }
+}
+
+/// Keep stable IDs and reference dimensions explicit. Omit the remaining
+/// defaults so an agent can round-trip and edit one field in a small request.
+pub fn encode_design(d: WidgetDesign) -> str {
+    let out = "{\"version\":${d.version},\"name\":${std.json.encode(d.name)},\"width\":${d.width},\"height\":${d.height},\"radius\":${d.radius},\"layers\":["
+    let base = WidgetLayer { id: "", kind: "" }
+    for i in 0..d.layers.len() {
+        let l = d.layers[i]
+        if i > 0 { out.push(",") }
+        out.push("{\"id\":${std.json.encode(l.id)},\"kind\":${std.json.encode(l.kind)}")
+        changed_property(mut out, "x", l.x, base.x)
+        changed_property(mut out, "y", l.y, base.y)
+        changed_property(mut out, "w", l.w, base.w)
+        changed_property(mut out, "h", l.h, base.h)
+        changed_property(mut out, "color", l.color, base.color)
+        changed_property(mut out, "opacity", l.opacity, base.opacity)
+        changed_property(mut out, "background", l.background, base.background)
+        changed_property(mut out, "radius", l.radius, base.radius)
+        changed_property(mut out, "text", l.text, base.text)
+        changed_property(mut out, "binding", l.binding, base.binding)
+        changed_property(mut out, "size", l.size, base.size)
+        changed_property(mut out, "font", l.font, base.font)
+        changed_property(mut out, "weight", l.weight, base.weight)
+        changed_property(mut out, "align", l.align, base.align)
+        changed_property(mut out, "baseline", l.baseline, base.baseline)
+        changed_property(mut out, "after", l.after, base.after)
+        changed_property(mut out, "image", l.image, base.image)
+        changed_property(mut out, "fit", l.fit, base.fit)
+        changed_property(mut out, "valign", l.valign, base.valign)
+        changed_property(mut out, "minWidth", l.minWidth, base.minWidth)
+        changed_property(mut out, "maxWidth", l.maxWidth, base.maxWidth)
+        changed_property(mut out, "minHeight", l.minHeight, base.minHeight)
+        changed_property(mut out, "maxHeight", l.maxHeight, base.maxHeight)
+        out.push("}")
+    }
+    out.push("]}")
+    move out
+}

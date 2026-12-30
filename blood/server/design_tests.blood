@@ -1,0 +1,256 @@
+namespace streak.server
+
+priv const COUNTER: str = r#"{"version":1,"name":"Counter","layers":[{"id":"hero","kind":"text","binding":"today","size":54}]}"#
+
+priv fn designer() -> Service {
+    let service = active_agent()
+    service.relay.devices[0].version = 3
+    move service
+}
+
+priv fn preview_request(key: str = "sample", token: str = "token", design: str = COUNTER) -> Request {
+    agent_call(1, "preview_widget_design",
+        "{\"sessionId\":\"session\",\"requestId\":\"$key\",\"readinessToken\":\"$token\",\"width\":360,\"height\":120,\"design\":$design,\"happy\":true}")
+}
+
+priv fn apply_request(token: str = "token", proposal: str = "sample", key: str = "apply", scope: str = "size") -> Request {
+    agent_call(2, "apply_widget_design",
+        "{\"sessionId\":\"session\",\"requestId\":\"$key\",\"readinessToken\":\"$token\",\"previewId\":\"$proposal\",\"scope\":\"$scope\"}")
+}
+
+priv fn renew(mut s: Service, now: i64 = 100) -> std.json.Value
+    needs { sql.Db, std.sys.Random } fails { sql.Error, std.sys.IoError }
+{
+    let _ = agent_turn(mut s, agent_phone(61), now)?
+    let probe = agent_turn(mut s, agent_call(62), now)?
+    let key = text_field(as_object(probe[0].body), "requestId")
+    let _ = agent_turn(mut s, agent_result(63, key, "ready"), now)?
+    as_object(agent_turn(mut s, agent_phone(64), now)?[0].body)
+}
+
+priv fn stream_design(mut s: Service, request: Request) -> std.json.Value
+    needs { sql.Db, std.sys.Random } fails { sql.Error, std.sys.IoError }
+{
+    let sent = agent_turn(mut s, request)?
+    let command = as_object(sent[1].body)
+    let preview = request.path == "preview_widget_design"
+    let ticket = as_object(sent[0].body)
+    let url = text_field(ticket, if preview { "downloadUrl" } else { "uploadUrl" })
+    let client = std.text.strip_prefix(url, s.relay.origin) ?? ""
+    let peer = text_field(command, if preview { "uploadToken" } else { "downloadToken" })
+    let device = "/v1/transfer/$peer"
+    let put = Request { id: 8, kind: "transfer", path: if preview { device.clone() } else { client.clone() }, method: "PUT", length: "12" }
+    let get = Request { id: 9, kind: "transfer", path: if preview { client } else { device }, method: "GET" }
+    let _ = agent_turn(mut s, put)?
+    let _ = agent_turn(mut s, get)?
+    let _ = agent_turn(mut s, Request { id: 0, kind: "complete", peer: put.id })?
+    let _ = agent_turn(mut s, agent_result(10, text_field(command, "requestId"), "ok"))?
+    move command
+}
+
+test "Only v3 with image support advertises design tools and old sessions stay usable" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        for version in [1i64, 2, 3, 4] {
+            for images in [false, true] {
+                let s = designer()
+                let extra = if images { ",\"images\":true" } else { "" }
+                let connect = Request {
+                    id: 45, account: "alice", login: "login", method: "POST", path: "/v1/agent/connect"
+                    body: "{\"version\":$version,\"device\":\"linux\"$extra}"
+                }
+                let result = agent_turn(mut s, connect)?
+                let supported = version < 3 || (version == 3 && images)
+                assert result[result.len() - 1].status == (if supported { 200 } else { 400 })
+                if supported {
+                    let info = ready(s.relay.devices[0])
+                    assert info.contains("get_widget_design") == (version == 3)
+                    assert info.contains("create_character") == images && info.contains("get_widget_settings")
+                }
+            }
+        }
+        let old = active_agent()
+        let rejected = agent_turn(mut old, preview_request())?
+        assert text_field(as_object(rejected[0].body), "reason") == "unsupported"
+        assert old.relay.devices[0].poll == 91
+        let read = agent_call(3, "get_widget_settings", r#"{"sessionId":"session"}"#)
+        assert agent_turn(mut old, read)?[0].id == 91
+    }
+}
+
+test "Design operations enforce approved grant and scope before consuming the phone poll" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        let s = designer()
+        let ticket = r#"{"sessionId":"session","requestId":"one","readinessToken":"token"}"#
+        for request in [
+            apply_request(), preview_request(), agent_call(3, "get_widget_design", r#"{"sessionId":"session"}"#)
+            agent_call(4, "begin_widget_image_upload", ticket), agent_call(5, "begin_widget_font_upload", ticket)
+        ] {
+            let other = request.clone()
+            other.grant = "different"
+            assert agent_turn(mut s, other)?[0].body == BUSY
+            let wrong = request.clone()
+            wrong.scope = if request.path == "preview_widget_design" || request.path == "get_widget_design" { "widget:write" } else { "widget:read" }
+            let denied = as_object(agent_turn(mut s, wrong)?[0].body)
+            assert text_field(denied, "status") == "insufficient_scope"
+        }
+        assert s.relay.devices[0].poll == 91 && s.relay.devices[0].records.is_empty()
+    }
+}
+
+test "Inspection and preview agree on every generated logical target" (seed: u64, mut t: std.Tape) {
+    for _ in 0..16 {
+        let w = t.uint_span(0, 4608)
+        let h = t.uint_span(0, 4608)
+        let size = "\"width\":$w,\"height\":$h"
+        let inspect = inspect_parameters(as_object("{$size}"))
+        let preview = design_preview_parameters(as_object("{$size,\"happy\":true,\"design\":$COUNTER}"))
+        let allowed = w >= 80 && h >= 50 && w <= 4096 && h <= 4096
+        assert inspect.is_some() == allowed && preview.is_some() == allowed
+        if inspect is .Some(fields) { assert fields == ",\"source\":\"current\",$size" }
+        if preview is .Some(fields) { assert fields.starts_with(",$size,") }
+    }
+}
+
+test "Export accepts exact dimensions and design inventory only, without private fields" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        let s = designer()
+        for bad in [r#""width":240"#, r#""height":120"#, r#""source":"../theme""#, r#""source":"design-""#,
+            r#""width":79,"height":120"#, r#""width":200,"height":4097"#, r#""width":200.25,"height":120"#] {
+            let invalid = agent_call(2, "get_widget_design", "{\"sessionId\":\"session\",$bad}")
+            assert agent_turn(mut s, invalid)?[0].body == INVALID
+        }
+        let query = agent_call(3, "get_widget_design", r#"{"sessionId":"session","source":"studyPulse","width":380,"height":122}"#)
+        let command = as_object(agent_turn(mut s, query)?[0].body)
+        assert text_field(command, "kind") == "inspect" && text_field(command, "source") == "studyPulse"
+        assert number_field(command, "width") == 380 && number_field(command, "height") == 122
+        let key = text_field(command, "requestId")
+        let fields = r#""targets":[{"width":380,"height":122,"pinned":true}],"saved":[{"id":"design-0123456789abcdef","name":"Счётчик"}],"images":[],"fonts":[],"theme":"miku","transparency":0"#
+        let inventory = "{\"status\":\"ok\",\"width\":380,\"height\":122,\"source\":\"studyPulse\",\"design\":$COUNTER,$fields}"
+        let reply = agent_result(4, key, "ok")
+        for bad in [
+            inventory.replace("\"pinned\":true", "\"pinned\":true,\"id\":14")
+            inventory.replace("\"saved\":[", "\"history\":[],\"saved\":[")
+            inventory.replace("\"fonts\":[]", "\"fonts\":[\"/path/to/file\"]")
+            inventory.replace("\"layers\":", "\"script\":\"payload\",\"layers\":")
+            inventory.replace("\"binding\":\"today\"", "\"binding\":\"profile\"")
+        ] {
+            reply.body = "{\"requestId\":\"$key\",\"result\":$bad}"
+            assert agent_turn(mut s, reply)?[0].status == 400
+        }
+        reply.body = "{\"requestId\":\"$key\",\"result\":$inventory}"
+        let out = agent_turn(mut s, reply)?
+        assert out.len() == 2 && out[0].id == 3 && as_object(out[0].body) == as_object(inventory)
+        assert out[1].status == 204 && s.relay.devices[0].records.is_empty()
+    }
+}
+
+test "Only the latest completed design preview can be proposed, including after a failed transfer" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        let s = designer()
+        assert text_field(as_object(agent_turn(mut s, apply_request())?[0].body), "reason") == "preview_required"
+        let sample = stream_design(mut s, preview_request())?
+        assert text_field(sample, "kind") == "designPreview"
+        assert number_field(sample, "width") == 360 && number_field(sample, "height") == 120
+        assert text_field(member(sample, "design"), "name") == "Counter"
+        assert s.relay.devices[0].job.command.is_empty() && s.relay.devices[0].records[0].fingerprint.len() == 64
+        let equivalent = r#"{"name":"Counter","version":1,"layers":[{"size":54,"id":"hero","binding":"today","kind":"text"}]}"#
+        let replay = as_object(agent_turn(mut s, preview_request("sample", "token", equivalent))?[0].body)
+        assert text_field(replay, "status") == "ok" && !has_field(replay, "downloadUrl")
+        let changed = preview_request("sample", "token", COUNTER.replace("54", "53"))
+        assert text_field(as_object(agent_turn(mut s, changed)?[0].body), "reason") == "request_id_conflict"
+        let current = renew(mut s)?
+        let replace = preview_request("new", text_field(current, "readinessToken"))
+        let sent = agent_turn(mut s, replace)?
+        assert text_field(as_object(sent[0].body), "previewId") == "new"
+        // A device's "ok" alone cannot establish that the agent saw the PNG.
+        assert agent_turn(mut s, agent_result(33, "new", "ok"))?[0].status == 204
+        let status = renew(mut s)?
+        assert !flag_field(member(status, "lastTransfer"), "ok")
+        for id in ["sample", "new", "unknown"] {
+            let request = apply_request(text_field(status, "readinessToken"), id)
+            assert text_field(as_object(agent_turn(mut s, request)?[0].body), "reason") == "preview_required"
+        }
+    }
+}
+
+test "Design decisions survive the poll timeout, consume the preview once and replay exact outcomes" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        for scope in ["size", "default"] {
+            for decision in ["applied", "failed", "denied", "expired"] {
+                let s = designer()
+                let _ = stream_design(mut s, preview_request())?
+                let ready = renew(mut s)?
+                let request = apply_request(text_field(ready, "readinessToken"), "sample", "apply", scope)
+                let out = agent_turn(mut s, request)?
+                assert out.len() == 2 && text_field(as_object(out[0].body), "status") == "pending"
+                let cmd = as_object(out[1].body)
+                assert text_field(cmd, "kind") == "designApply" && text_field(cmd, "previewId") == "sample"
+                assert text_field(cmd, "scope") == scope && !has_field(cmd, "design")
+                let deadline = number_field(cmd, "deadline")
+                let waiting = agent_turn(mut s, agent_call(7), deadline - 1)?
+                assert text_field(as_object(waiting[0].body), "status") == "awaiting_design_approval"
+                let retry = agent_turn(mut s, request, deadline - 1)?
+                assert retry.len() == 1 && retry[0].body == out[0].body
+                let now = if decision == "expired" { deadline } else { deadline - 1 }
+                let result = agent_result(11, "apply", if decision == "expired" { "failed" } else { decision.clone() })
+                assert agent_turn(mut s, result, now)?[0].status == 204
+                assert agent_turn(mut s, agent_result(12, "apply", "applied"), now)?[0].status == 404
+                let replay = as_object(agent_turn(mut s, request, now)?[0].body)
+                assert text_field(replay, "status") == decision && text_field(replay, "scope") == scope
+                let final = renew(mut s, now)?
+                assert member(final, "lastDesign") == replay
+                let next = apply_request(text_field(final, "readinessToken"), "sample", "retry", scope)
+                assert text_field(as_object(agent_turn(mut s, next, now)?[0].body), "reason") == "preview_required"
+            }
+        }
+    }
+}
+
+test "Design review is private to the grant and cannot outlive revocation" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        for resolved in [false, true] {
+            let s = designer()
+            let _ = stream_design(mut s, preview_request())?
+            let ready = renew(mut s)?
+            let request = apply_request(text_field(ready, "readinessToken"))
+            let _ = agent_turn(mut s, request)?
+            if resolved {
+                let _ = agent_turn(mut s, agent_result(4, "apply", "denied"))?
+                let _ = renew(mut s)?
+                let _ = agent_turn(mut s, agent_call(5, "get_widget_design", r#"{"sessionId":"session"}"#))?
+                let busy = as_object(agent_turn(mut s, agent_call(6))?[0].body)
+                assert text_field(busy, "status") == "busy"
+                assert text_field(member(busy, "lastDesign"), "status") == "denied"
+            }
+            assert agent_turn(mut s, agent_call(7, "get_connection_status", "{}", "other"))?[0].body == BUSY
+            let _ = agent_turn(mut s, Request { id: 0, kind: "revoke", grant: "grant" })?
+            assert s.relay.devices.is_empty()
+            assert agent_turn(mut s, agent_result(8, "apply", "applied"))?[0].status == 410
+            assert agent_turn(mut s, request)?[0].body == UNAVAILABLE
+        }
+    }
+}
+
+test "Widget image and font transfers use single-use live streams and a separate bounded quota" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        let s = designer()
+        let token = "token"
+        for i in 0..=streak.core.MAX_DESIGN_UPLOADS {
+            let kind = if i % 2 == 0 { "image" } else { "font" }
+            let request = agent_call(1, "begin_widget_${kind}_upload",
+                "{\"sessionId\":\"session\",\"requestId\":\"stage$i\",\"readinessToken\":\"$token\"}")
+            if i == streak.core.MAX_DESIGN_UPLOADS {
+                assert text_field(as_object(agent_turn(mut s, request)?[0].body), "reason") == "upload_limit"
+                break
+            }
+            let cmd = stream_design(mut s, request)?
+            assert text_field(cmd, "kind") == (if kind == "image" { "stageImage" } else { "stageFont" })
+            let status = renew(mut s)?
+            let last = member(status, "lastTransfer")
+            assert flag_field(last, "ok") && text_field(last, "kind") == kind
+            assert text_field(last, "asset") == text_field(cmd, "asset")
+            assert s.relay.devices[0].assets.is_empty() && s.relay.devices[0].stages == 0
+            token = text_field(status, "readinessToken")
+        }
+    }
+}

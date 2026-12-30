@@ -1,0 +1,77 @@
+namespace streak.core
+
+priv fn choices(values: [str]) -> str {
+    let list: Vec<str> = []
+    for value in values { list.push(value.clone()) }
+    std.json.encode(list)
+}
+
+/// Describe the fields to editors without embedding executable expressions.
+/// The decoder also enforces relationships between fields, e.g. x + w.
+pub fn design_schema() -> str {
+    """
+    {"type":"object","required":["version","name","layers"],"additionalProperties":false,"properties":{
+      "version":{"type":"integer","const":1},
+      "name":{"type":"string","minLength":1,"maxLength":48},
+      "width":{"type":"integer","minimum":80,"maximum":4096,"default":360},
+      "height":{"type":"integer","minimum":50,"maximum":4096,"default":120},
+      "radius":{"type":"integer","minimum":0,"maximum":512,"default":20},
+      "layers":{"type":"array","minItems":1,"maxItems":$DESIGN_LAYERS,"items":{
+        "type":"object","required":["id","kind"],"additionalProperties":false,"properties":{
+          "id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,32}$$"},
+          "kind":{"type":"string","enum":["text","rect","ellipse","circle","image","bar","week","quests"]},
+          "x":{"type":"integer","minimum":0,"maximum":9999,"default":0},
+          "y":{"type":"integer","minimum":0,"maximum":9999,"default":0},
+          "w":{"type":"integer","minimum":1,"maximum":10000,"default":10000},
+          "h":{"type":"integer","minimum":1,"maximum":10000,"default":10000},
+          "color":{"type":"string","anyOf":[{"enum":${choices(INKS)}},{"pattern":"^#[0-9A-Fa-f]{6}$$"}],"default":"ink"},
+          "opacity":{"type":"integer","minimum":0,"maximum":100,"default":100},
+          "background":{"type":"boolean","default":false},
+          "radius":{"type":"integer","minimum":0,"maximum":512,"default":0},
+          "text":{"type":"string","maxLength":128},
+          "binding":{"type":"string","enum":${choices(BINDINGS)}},
+          "size":{"type":"integer","minimum":4,"maximum":512,"default":16},
+          "weight":{"type":"integer","enum":[400,500,600,700,800,900],"default":400},
+          "font":{"type":"string","pattern":"^(roboto|font-[A-Za-z0-9_-]{32})$$","default":"roboto"},
+          "align":{"type":"string","enum":["left","center","right"],"default":"left"},
+          "baseline":{"type":"integer","minimum":0,"maximum":9999,"default":0},
+          "after":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,32}$$"},
+          "image":{"type":"string","anyOf":[{"enum":${choices(PORTRAITS)}},{"pattern":"^(character|custom-[0-9a-f]{32}|image-[A-Za-z0-9_-]{32})$$"}]},
+          "fit":{"type":"string","enum":["contain","cover","stretch","height"],"default":"contain"},
+          "valign":{"type":"string","enum":["top","center","bottom"],"default":"bottom"},
+          "minWidth":{"type":"integer","minimum":0,"maximum":4096,"default":0},
+          "maxWidth":{"type":"integer","minimum":80,"maximum":4096,"default":4096},
+          "minHeight":{"type":"integer","minimum":0,"maximum":4096,"default":0},
+          "maxHeight":{"type":"integer","minimum":50,"maximum":4096,"default":4096}
+        }
+      }}
+    }}
+    """
+}
+
+pub fn design_requirements() -> str {
+    let example = WidgetDesign { name: "Evening", width: 320, height: 128, radius: 16, layers: [
+        WidgetLayer { id: "paper", kind: "rect", color: "#162635", background: true }
+        WidgetLayer { id: "count", kind: "text", binding: "today", x: 700, w: 4600, h: 6500,
+            size: 52, color: "#FAECD4", weight: 700 }
+        WidgetLayer { id: "label", kind: "text", binding: "cardsLabel", x: 700, y: 6500,
+            w: 5200, h: 2100, color: "#FAECD4" }
+        WidgetLayer { id: "art", kind: "image", image: "character", x: 6100, y: 500, w: 3900, h: 9500 }
+    ] }
+    """
+    {
+      "schema":${design_schema()},
+      "maxBytes":$DESIGN_BYTES,
+      "maxCustomImages":$DESIGN_IMAGES,
+      "maxCustomFonts":$DESIGN_FONTS,
+      "limits":"The byte budget applies to both the supplied JSON object and its encoding with defaults filled in. Use at most 48 UTF-16 units for a name and 128 for a text layer.",
+      "coordinates":"Use integer logical width and height. Place layers back to front with unique IDs. x and w are ten-thousandths of width, y and h of height. x+w and y+h must each be at most 10000. Size and radii use reference logical points.",
+      "responsive":"Frames scale with their respective axes. Size and radii scale by the smaller axis ratio. Use inclusive minWidth, maxWidth, minHeight and maxHeight for alternate layers at different logical sizes. Keep content visible at the reference size and each intended target.",
+      "layout":"A circle stays round and centered inside its frame. An ellipse fills both axes. Set background on rect, circle, ellipse or image layers that should respond to background transparency. Use radius for rect, image, bar and quests. Image fit height preserves height and crops the sides. Set after to an earlier text layer ID to start at least $DESIGN_TEXT_GAP logical points after its ink. Leave more than $DESIGN_TEXT_GAP points between the two frames' right edges.",
+      "text":"Set text to one short plain line or choose a binding. Labels follow the device language. Keep paths, markup, links, controls and scripts out of names and text. Baseline 0 centers text vertically. A nonzero baseline is an absolute y inside the layer.",
+      "data":"today and newToday are counts. dailyReviewed and dailyLearned are averages. quests is a number, questCount includes the total. reviewGoal and newGoal provide progress captions or fill a bar. week and quests layers draw their own indicators.",
+      "assets":"Use character for the current portrait or a local image ID. Omit unused properties. Asset bytes and study data stay outside the design.",
+      "example":${encode_design(example)}
+    }
+    """
+}

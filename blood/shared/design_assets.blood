@@ -1,0 +1,137 @@
+/// Only normalized pixels and inert font masks reach the private store.
+/// The caller supplies lstat-style kinds because Bionic's stat layout may
+/// differ from the host CPU's when Android uses a native bridge.
+namespace streak
+
+priv fn design_key(key: str) -> bool {
+    streak.core.design_asset_id(key, "font-") || streak.core.design_asset_id(key, "image-")
+}
+
+priv fn design_folder(config: str, kind: |str| -> std.sys.FileKind from { kind })
+    -> Option<str> {
+    if !config.starts_with("/") || !(kind(config) is .Dir) { return .None }
+    let dir = std.path.join(config, "widget-assets")
+    if !(kind(dir) is .Dir) { return .None }
+    .Some(move dir)
+}
+
+// Only constant failure stages can reach debug diagnostics. No paths, user
+// content, system errors or identifiers cross this boundary.
+pub enum AssetWrite { Stored, Failed(str) }
+
+// CreateNew reserves a fresh key without replacing a file or following a
+// symlink. Do not rely on hard links being available inside the app sandbox.
+// No design may reference this key until both syncs and the final liveness
+// check succeed. A process death leaves an unreferenced file for recovery.
+priv fn publish_design_asset(dir: str, key: str, data: [u8], live: || -> bool from { live })
+    -> AssetWrite needs { std.sys.Fs } {
+    if !live() { return .Failed("expired") }
+    let path = std.path.join(dir, key)
+    let .Ok(fd) = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600u32)
+        else { return .Failed("open") }
+    let stage = ""
+    let offset = 0u64
+    while offset < data.len() {
+        let end = std.num.min(offset + 32768, data.len())
+        if !(try std.sys.Fs.write_all(fd, data[offset..end])).is_ok() { stage = "write"; break }
+        if !live() { stage = "expired"; break }
+        offset = end
+    }
+    if stage.is_empty() && !(try std.sys.Fs.sync(fd, .Stable)).is_ok() { stage = "file-sync" }
+    if !(try std.sys.Fs.close(move fd)).is_ok() && stage.is_empty() { stage = "close" }
+    if stage.is_empty() && !(try sync_directory(dir)).is_ok() { stage = "folder-sync" }
+    if stage.is_empty() && !live() { stage = "expired" }
+    if stage.is_empty() { return .Stored }
+    std.sys.Fs.remove(path) ?? ()
+    .Failed(move stage)
+}
+
+pub fn store_design_asset(config: str, key: str, src: [u8],
+    kind: |str| -> std.sys.FileKind from { kind }, live: || -> bool from { live })
+    -> AssetWrite needs { std.sys.Fs } {
+    if !design_key(key) { return .Failed("key") }
+    if !live() { return .Failed("expired") }
+    if !config.starts_with("/") || !(kind(config) is .Dir) { return .Failed("root") }
+    let dir = std.path.join(config, "widget-assets")
+    if !(kind(dir) is .Dir) {
+        if !(try std.sys.Fs.create_dir_mode(dir, 0o700u32)).is_ok() || !(kind(dir) is .Dir) {
+            return .Failed("mkdir")
+        }
+        if !(try sync_directory(config)).is_ok() { return .Failed("root-sync") }
+    }
+    if key.starts_with("font-") {
+        if decode_face(src).is_none() { return .Failed("font-decode") }
+        return publish_design_asset(dir, key, src, live)
+    }
+    let .Some(image) = decode_portrait(src) else { return .Failed("image-decode") }
+    publish_design_asset(dir, key, image.data, live)
+}
+
+pub fn read_design_asset(config: str, key: str, kind: |str| -> std.sys.FileKind from { kind })
+    -> Vec<u8> needs { std.sys.Fs } {
+    if !design_key(key) { return [] }
+    let .Some(dir) = design_folder(config, kind) else { return [] }
+    let path = std.path.join(dir, key)
+    if !(kind(path) is .File) { return [] }
+    read_widget_file(path, key.starts_with("font-"))
+}
+
+/// Existing character pairs and new image layers store the same RGBA payload.
+/// A caller can request a mood, never a path relative to the private store.
+pub fn read_stored_character(config: str, key: str, kind: |str| -> std.sys.FileKind from { kind })
+    -> Vec<u8> needs { std.sys.Fs } {
+    let parts = key.split("/")
+    if parts.len() != 2 || !streak.core.custom_id(parts[0]) || (parts[1] != "waiting" && parts[1] != "happy") { return [] }
+    if !config.starts_with("/") || !(kind(config) is .Dir) { return [] }
+    let base = std.path.join(config, "characters")
+    let entry = std.path.join(base, parts[0])
+    let path = std.path.join(entry, "${parts[1]}.rgba")
+    if !(kind(base) is .Dir) || !(kind(entry) is .Dir) || !(kind(path) is .File) { return [] }
+    read_widget_file(path, false)
+}
+
+priv fn read_widget_file(path: str, font: bool) -> Vec<u8> needs { std.sys.Fs } {
+    let .Ok(fd) = try std.sys.Fs.open(path, .ReadNonBlockNoFollow) else { return [] }
+    defer std.sys.Fs.close_quiet(move fd)
+    let limit = if font { FACE_BYTES } else { 8 + 4 * PORTRAIT_EDGE * PORTRAIT_EDGE }
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() <= limit {
+        let remaining = limit + 1 - bytes.len()
+        let .Ok(n) = try std.sys.Fs.read_some_max(fd, mut bytes, remaining) else { return [] }
+        if n == 0 { break }
+    }
+    if bytes.len() > limit || bytes.len() < 8 { return [] }
+    if font {
+        if decode_face(bytes.view_of()).is_none() { return [] }
+    } else {
+        let w = std.bytes.load_u32_le(bytes.view_of(), 0).to_u64()
+        let h = std.bytes.load_u32_le(bytes.view_of(), 4).to_u64()
+        if w == 0 || h == 0 || w > PORTRAIT_EDGE || h > PORTRAIT_EDGE || bytes.len() != 8 + w * h * 4 { return [] }
+    }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+pub fn remove_design_assets(config: str, keys: [str], kind: |str| -> std.sys.FileKind from { kind })
+    needs { std.sys.Fs } {
+    let .Some(dir) = design_folder(config, kind) else { return }
+    for key in keys {
+        if !design_key(key) { continue }
+        let path = std.path.join(dir, key)
+        if kind(path) is .File { std.sys.Fs.remove(path) ?? () }
+    }
+}
+
+/// Recover interrupted uploads once persisted references are loaded and
+/// before opening a new session. Ignore unrecognized files and never recurse.
+pub fn prune_design_assets(config: str, keep: [str], kind: |str| -> std.sys.FileKind from { kind })
+    needs { std.sys.Fs } {
+    let .Some(dir) = design_folder(config, kind) else { return }
+    let .Ok(entries) = try std.sys.Fs.list(dir) else { return }
+    for entry in entries {
+        let key = entry.name
+        let retained = for saved in keep { if saved == key { break true } } else { false }
+        if !design_key(key) || retained { continue }
+        let path = std.path.join(dir, key)
+        if kind(path) is .File { std.sys.Fs.remove(path) ?? () }
+    }
+}

@@ -5,6 +5,15 @@ namespace streak
 pub const PREVIEW_WIDTH: u64 = 360
 pub const PREVIEW_HEIGHT: u64 = 120
 
+pub fn upload_key(kind: str, asset: str) -> str {
+    if asset.len() != 32 || !url_token(asset) { return "" }
+    match kind {
+        "stageImage" => "image-$asset"
+        "stageFont" => "font-$asset"
+        _ => ""
+    }
+}
+
 @derive(std.Json)
 pub struct CustomCharacter {
     id: str

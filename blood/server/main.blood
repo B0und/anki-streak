@@ -47,7 +47,7 @@ fn control(mut relay: Relay, r: Request, mut out: Vec<Answer>, now: i64)
             return
         }
         if r.kind == "paired" && !r.session.is_empty() && relay.devices[i].id == r.session {
-            if relay.devices[i].modern && relay.devices[i].grant.is_empty() && relay.devices[i].approval.is_empty() {
+            if relay.devices[i].version >= 2 && relay.devices[i].grant.is_empty() && relay.devices[i].approval.is_empty() {
                 relay.devices[i].paired = true
                 deliver(mut relay.devices[i], mut out)?
             }
@@ -73,10 +73,10 @@ fn handle(mut service: Service, r: Request, mut out: Vec<Answer>, now: i64)
     needs { sql.Db, std.sys.Random } fails { std.sys.IoError, sql.Error }
 {
     housekeeping(mut service.relay, r, mut out, now)
+    if (r.kind == "http" || r.kind == "mcp") && r.body.len() > 32768 { return reply_to(mut out, r.id, 413) }
     if r.kind == "mcp" { return mcp_request(mut service.gateway, mut service.relay, r, mut out, now)? }
     if r.kind == "cancel" { mcp_cancel(mut service.gateway, r.peer) }
     if r.kind != "http" { return control(mut service.relay, r, mut out, now)? }
-    if r.body.len() > 32768 { return reply_to(mut out, r.id, 413) }
     if r.path.starts_with("/v1/agent/") { return phone(mut service.relay, r, mut out, now)? }
     let response = friends(mut service.friends, r, now, service.client_id)?
     out.push(move response)

@@ -1,0 +1,59 @@
+namespace streak
+
+fn review_ready(s: Model) -> bool {
+    if !design_access(s) || !(s.agent.phase is .Review) || !(s.page is .Agent) || s.designer.visuals.len() != 1 { return false }
+    let frame = s.designer.visuals[0]
+    frame.review == s.agent.ticket && usable_frame(frame)
+}
+
+/// The headless integration driver reads only the prompts displayed here.
+/// It cannot ask the relay to bypass local approval or submit a document.
+pub enum AgentPrompt { Busy, Enable, Code(str), Permission(u64), Layout(u64) }
+
+pub fn agent_prompt(s: Model) -> AgentPrompt {
+    if !(s.page is .Agent) || !s.friends.account || s.background { return .Busy }
+    match s.agent.phase {
+        .Off => .Enable
+        .Waiting => if s.agent.code.is_empty() { .Busy } else { .Code(s.agent.code.clone()) }
+        .Approval => .Permission(s.agent.ticket)
+        .Review => if review_ready(s) { .Layout(s.agent.ticket) } else { .Busy }
+        _ => .Busy
+    }
+}
+
+fn review_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, proposal: Proposal) {
+    let b = proposal.bounds
+    let size = b.label()
+    let card = panel(mut v, p, 16.0, 12.0)
+    let inner = width - 32.0
+    v.col("review-${s.agent.ticket}", card) { mut v =>
+        heading(mut v, "title", agent_status(s), p)
+        v.describe_live_polite()
+        label(mut v, "client", s.agent.client, p.muted, 14.0)
+        label(mut v, "name", proposal.design.name, p.text, 19.0, true)
+        preview_stage(mut v, s, p, b, "", inner, if width >= 600.0 { 180.0 } else { 156.0 })
+        let summary = "${target_title(s, b)}  ·  $size"
+        label(mut v, "size", summary, p.accent, 15.0, true)
+        if s.activity.is_none() {
+            label(mut v, "sample", tr(s, "Preview with sample numbers", "Пример с вымышленными данными"), p.muted, 14.0)
+        }
+        let scope = if proposal.default_layout {
+            tr(s, "Use this layout for $size and every size without its own layout. Other overrides stay in place.",
+                "Этот макет станет общим для $size и всех размеров без своего макета. Остальные настройки сохранятся.")
+        } else if b.pinned() {
+            tr(s, "Only widgets at $size will change.", "Изменятся только виджеты размера $size.")
+        } else {
+            tr(s, "Save this layout for $size. It will appear when a widget has this size.",
+                "Сохранить макет для $size. Он появится на виджетах этого размера.")
+        }
+        label(mut v, "scope", scope, p.text, 15.0)
+        let ticket = s.agent.ticket
+        v.row("choice", ui.Box { gap: 10.0 }) { mut v =>
+            button(mut v, p, "decline", tr(s, "Decline", "Отклонить"), .Agent(.Review(ticket, false)))
+            if agent_prompt(s) is .Layout(_) {
+                button(mut v, p, "apply", tr(s, "Apply layout", "Применить"), .Agent(.Review(ticket, true)), true)
+            }
+        }
+    }
+    button(mut v, p, "end", tr(s, "End session", "Завершить сеанс"), .Agent(.End))
+}

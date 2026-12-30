@@ -1,0 +1,365 @@
+namespace streak
+
+priv const DEVICE: str = r#"{"event":"start","clock":{"at":1000},"account":true,"social":true,"images":true,"widgets":[{"id":7742,"width":360,"height":120,"density":2750,"budget":400000,"sizes":[{"width":510,"height":96}]}]}"#
+priv const PAIRED: str = r#"{"sessionId":"session","code":"example"}"#
+priv const ALLOW: str = r#"{"kind":"approve","requestId":"approval","client":"Client","deadline":12000}"#
+priv const ART_TOKEN: str = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFG"
+priv const SAMPLE_ART: str = "0123456789abcdefghijklmnopqrstuv"
+priv const SINGLE: str = r##"{"version":1,"name":"Azure","layers":[{"id":"sky","kind":"rect","color":"#0033bb"}]}"##
+priv const APPLY: str = r#"{"kind":"designApply","requestId":"apply","deadline":12000,"scope":"size","previewId":"preview"}"#
+
+priv fn device() -> Model {
+    let s = create(.Android)
+    app_step(mut s, .Host(DEVICE))
+    app_step(mut s, .Go(.Agent))
+    let _ = take_requests(mut s)
+    app_step(mut s, .Agent(.Connect))
+    move s
+}
+
+priv fn reply_now(mut s: Model, body: str = "", status: i64 = 200) {
+    let id = s.agent.id
+    let _ = take_requests(mut s)
+    host_response(mut s, id, body, status)
+}
+
+priv fn active_device() -> Model {
+    let s = device()
+    reply_now(mut s, PAIRED)
+    reply_now(mut s, ALLOW)
+    let ticket = s.agent.ticket
+    app_step(mut s, .Agent(.Decide(ticket, true)))
+    reply_now(mut s)
+    move s
+}
+
+priv fn sample_request(design: str, width: u64 = 360, height: u64 = 120) -> str {
+    "{\"kind\":\"designPreview\",\"requestId\":\"preview\",\"deadline\":12000,\"width\":$width,\"height\":$height,\"happy\":true,\"uploadToken\":\"$ART_TOKEN\",\"design\":$design}"
+}
+
+priv fn proposal() -> Model {
+    let s = active_device()
+    reply_now(mut s, sample_request(SINGLE))
+    reply_now(mut s)
+    reply_now(mut s)
+    reply_now(mut s, APPLY)
+    move s
+}
+
+priv fn mount_review(mut s: Model) -> bool {
+    let cache = WidgetCache {}
+    for upload in cache.prepare(s, .None, |_: str| -> Vec<u8> { [] }) {
+        let .Some(frame) = upload.frame else { return false }
+        if frame.width != 990 || frame.height != 330 || !frame.visible() || !frame.fits() { return false }
+        cache.uploaded(upload.slot, ui.ImageId { raw: 7 })
+    }
+    cache.attach(mut s)
+    review_ready(s)
+}
+
+priv fn sent(s: Model) -> str {
+    for call in s.requests {
+        if call.id == s.agent.id && call.op == "api" {
+            if (try std.json.decode<HttpRequest>(call.body)) is .Ok(req) { return req.body.clone() }
+        }
+    }
+    ""
+}
+
+test "native clients negotiate layout support and fall back without exposing it to old sessions" {
+    let s = device()
+    for (version, images) in [(3i64, true), (2, true), (1, true), (1, false)] {
+        let body = std.json.Value.parse(sent(s))?
+        assert integer(body, "version", 0) == version
+        assert flag(body, "images", false) == images
+        assert design_access(s) == (version == 3)
+        if images { reply_now(mut s, "", 400) }
+    }
+    reply_now(mut s, PAIRED)
+    reply_now(mut s, ALLOW)
+    let ticket = s.agent.ticket
+    app_step(mut s, .Agent(.Decide(ticket, true)))
+    reply_now(mut s)
+    assert s.agent.phase is .Active
+    reply_now(mut s, sample_request(SINGLE))
+    assert s.agent.phase is .Ended && s.agent.preview.is_none()
+}
+
+test "inspection exports a reusable document, dimensions and symbols with no private profile, observations or launcher IDs" {
+    let s = active_device()
+    s.prefs.profile = "Secret profile"
+    s.prefs.snapshot = "987654"
+    s.prefs.revision = "secret collection path"
+    s.prefs.reviewTarget = 4321
+    s.prefs.sharedProfile = "Secret account"
+    s.prefs.compactLayout = "focus"
+    let command = r#"{"kind":"inspect","requestId":"read","deadline":12000}"#
+    reply_now(mut s, command)
+    let body = sent(s)
+    for private in ["Secret", "987654", "7742", "collection path", "4321", "history", "snapshot", "session"] {
+        assert !body.contains(private)
+    }
+    let result = field(std.json.Value.parse(body)?, "result")
+    assert string(result, "source") == "focus" && integer(result, "height", 0) == 120
+    assert streak.core.parse_design(field(result, "design")) == .Some(template("focus", 360, 120, false))
+    let .List { items } = field(result, "targets") else { assert false; return }
+    assert items.len() == 2 && flag(items[0], "pinned", false) && !flag(items[1], "pinned", true)
+    for source in DESIGNS {
+        reply_now(mut s)
+        reply_now(mut s, "{\"kind\":\"inspect\",\"source\":\"$source\",\"requestId\":\"read\",\"deadline\":12000,\"width\":240,\"height\":170}")
+        let result = field(std.json.Value.parse(sent(s))?, "result")
+        assert string(result, "source") == source && integer(result, "width", 0) == 240
+        let .Some(design) = resolve_design(s.prefs, WidgetBounds { width: 240, height: 170 }, source) else { assert false; return }
+        assert streak.core.parse_design(field(result, "design")) == .Some(design)
+    }
+}
+
+test "layout preview rejects unknown local files, injected fields, bad bounds, failed uploads and wrong receipts" {
+    let sample = sample_request(SINGLE)
+    let image = "{\"version\":1,\"name\":\"Artwork\",\"layers\":[{\"id\":\"art\",\"kind\":\"image\",\"image\":\"image-$SAMPLE_ART\"}]}"
+    let font = "{\"version\":1,\"name\":\"Type\",\"layers\":[{\"id\":\"type\",\"kind\":\"text\",\"text\":\"OK\",\"font\":\"font-$SAMPLE_ART\"}]}"
+    for malformed in [sample_request(image), sample_request(font), sample.replace("360", "4097"),
+        sample.replace("true", "1"), sample.replace(ART_TOKEN, "not-valid"), sample.replace("rect", "html"),
+        sample.replace("\"design\":", "\"path\":\"/tmp/art\",\"design\":"),
+        sample.replace("\"design\":", "\"design\":{},\"design\":"), APPLY] {
+        let s = active_device()
+        reply_now(mut s, malformed)
+        assert s.agent.call is .Result && sent(s).contains("failed") && s.agent.preview.is_none()
+        assert s.prefs.library.saved.is_empty()
+        for req in s.requests { assert req.op == "api" }
+    }
+    let s = active_device()
+    reply_now(mut s, sample)
+    assert s.agent.transfer is .DesignPreview(_) && s.agent.preview.is_none()
+    assert s.requests.len() == 1 && s.requests[0].op == "media"
+    let body = s.requests[0].body
+    assert body.contains("\"density\":2750") && body.contains("\"budget\":400000") && !body.contains("snapshot")
+    let .Some(scene) = remote_scene(body) else { assert false; return }
+    let (w, h) = scene.bounds.pixels()
+    assert w * h <= 252000 && scene.description == "Azure"
+    let id = s.agent.id
+    host_response(mut s, id + 3)
+    assert s.agent.call is .Media && s.agent.preview.is_none()
+    reply_now(mut s, "", 500)
+    assert sent(s).contains("failed") && s.agent.preview.is_none()
+    reply_now(mut s)
+    reply_now(mut s, APPLY)
+    assert sent(s).contains("failed") && s.writing.is_none()
+}
+
+test "agent and editor agree on an unplaced size and a scale change requires a new preview" {
+    for selected in [true, false] {
+        let s = active_device()
+        if selected { app_step(mut s, .Designer(.Preview(220, 100))) }
+        reply_now(mut s, sample_request(SINGLE, 220, 100))
+        assert s.requests.len() == 1 && s.requests[0].op == "media"
+        let .Some(sample) = remote_scene(s.requests[0].body) else { assert false; return }
+        assert sample.bounds.pixels() == (605u64, 275u64)
+        assert sample.bounds.density == 2750
+        reply_now(mut s)
+        reply_now(mut s)
+        editor_density(mut s, 1750)
+        reply_now(mut s, APPLY)
+        assert sent(s).contains("failed") && s.agent.phase is .Active && s.writing.is_none()
+    }
+}
+
+test "an approval requires the same proposal, a mounted frame on the review page and a fresh user gesture" {
+    let s = proposal()
+    assert s.agent.phase is .Review && s.agent.call is .Idle
+    let ticket = s.agent.ticket
+    app_step(mut s, .Agent(.Review(ticket, true)))
+    assert s.writing.is_none() && s.agent.phase is .Review && s.requests.is_empty()
+    assert mount_review(mut s)
+    assert agent_prompt(s) is .Layout(_)
+    s.designer.visuals[0].review = ticket - 1
+    app_step(mut s, .Agent(.Review(ticket, true)))
+    assert s.writing.is_none() && !review_ready(s)
+    s.designer.visuals[0].review = ticket
+    s.designer.visuals[0].missing = true
+    app_step(mut s, .Agent(.Review(ticket, true)))
+    s.designer.visuals[0].missing = false
+    app_step(mut s, .Agent(.Review(ticket - 1, true)))
+    app_step(mut s, .Go(.Widget))
+    app_step(mut s, .Agent(.Review(ticket, true)))
+    assert s.writing.is_none() && s.agent.phase is .Review && s.requests.is_empty()
+    app_step(mut s, .Go(.Agent))
+    app_step(mut s, .Agent(.Review(ticket, false)))
+    app_step(mut s, .Agent(.Review(ticket, true)))
+    assert s.requests.len() == 1 && sent(s).contains("denied") && s.agent.preview.is_none()
+    reply_now(mut s)
+    reply_now(mut s, APPLY)
+    assert sent(s).contains("failed") && s.prefs.library.saved.is_empty()
+}
+test "a changed destination, appearance, language, layout, expiry or forged scope invalidates the consent" {
+    let candidate = proposal()
+    assert mount_review(mut candidate)
+    for i in 0..10u64 {
+        let s = candidate.clone()
+        let ticket = s.agent.ticket
+        match i {
+            0 => s.prefs.transparency = 12
+            1 => s.prefs.language = "ru"
+            2 => s.prefs.character = "emilia"
+            3 => s.widgets[0].height = 155
+            4 => s.widgets[0].density = 2000
+            5 => s.prefs.library.fallback = "focus"
+            6 => app_step(mut s, .Host(r#"{"event":"tick","clock":{"at":12000}}"#))
+            7 => app_step(mut s, .Host(r#"{"event":"pause"}"#))
+            8 => app_step(mut s, .Agent(.End))
+            _ => app_step(mut s, .Host(r#"{"event":"tick","clock":{"at":900}}"#))
+        }
+        app_step(mut s, .Agent(.Review(ticket, true)))
+        assert s.writing.is_none() && s.prefs.library.saved.is_empty()
+        assert !(s.agent.phase is .Review)
+        for req in s.requests { assert req.op != "save" }
+    }
+    for invalid in [APPLY.replace("size", "other"), APPLY.replace("\"preview\"", "\"older\""),
+        APPLY.replace("\"scope\":", "\"design\":$SINGLE,\"scope\":")] {
+        let s = active_device()
+        reply_now(mut s, sample_request(SINGLE))
+        reply_now(mut s)
+        reply_now(mut s)
+        reply_now(mut s, invalid)
+        assert s.agent.phase is .Active && sent(s).contains("failed") && s.writing.is_none()
+    }
+}
+
+test "an update check cannot acknowledge a design write or drop a concurrent update preference" {
+    let s = proposal()
+    assert mount_review(mut s)
+    let check = s.updates.id
+    let ticket = s.agent.ticket
+    app_step(mut s, .Agent(.Review(ticket, true)))
+    let write = s.agent.id
+    assert check != 0 && check != write && s.writing.is_some()
+    let _ = take_requests(mut s)
+    host_response(mut s, check, "current")
+    assert s.updates.id == 0 && s.writing.is_some() && s.prefs.library.saved.is_empty()
+    app_step(mut s, .Set(.AutoDownload))
+    assert s.save_pending && s.prefs.autoDownload == "off"
+    host_response(mut s, write)
+    assert !s.save_pending && s.writing.is_none() && s.prefs.library.saved.len() == 1
+    let saves = 0u64
+    for r in s.requests {
+        if r.op != "save" { continue }
+        let prefs = load_prefs("", r.body)
+        assert prefs.autoDownload == "off" && prefs.library == s.prefs.library
+        saves += 1
+    }
+    assert saves == 1
+}
+
+test "durable approval is atomic with refresh, duplicate replies and session revocation" {
+    let candidate = proposal()
+    assert mount_review(mut candidate)
+    for ok in [true, false] {
+        for close in [true, false] {
+            for edit in [true, false] {
+                let s = candidate.clone()
+                let ticket = s.agent.ticket
+                app_step(mut s, .Agent(.Review(ticket, true)))
+                let write = s.agent.id
+                assert s.writing.is_some() && s.agent.call is .DesignSave && write != ticket
+                assert s.requests.len() == 1 && s.requests[0].op == "save"
+                let stored = load_prefs("", s.requests[0].body)
+                assert stored.library.saved.len() == 1 && stored.library.saved[0].design.name == "Azure"
+                assert stored.library.exact(360, 120) == stored.library.saved[0].id
+                assert !s.requests[0].body.contains(ART_TOKEN) && !s.requests[0].body.contains("session")
+                assert design_source(s.prefs, target_bounds(s)) == "dailyProgress"
+                let _ = take_requests(mut s)
+                app_step(mut s, .Agent(.Review(ticket, true)))
+                app_step(mut s, .Designer(.Inherit))
+                if edit { app_step(mut s, .Set(.Transparency(28))) }
+                assert s.requests.is_empty() && s.writing.is_some()
+                if close {
+                    app_step(mut s, .Host(r#"{"event":"pause"}"#))
+                    let _ = take_requests(mut s)
+                }
+                host_response(mut s, write, "", if ok { 200 } else { 500 })
+                assert s.writing.is_none() && !s.save_pending
+                assert s.storage_error == !ok && s.prefs.library.saved.is_empty() == !ok
+                assert s.prefs.transparency == (if edit { 28 } else { 0 })
+                if close { assert s.agent.phase is .Ended && s.agent.id == 0 }
+                else { assert s.agent.call is .Result && sent(s).contains(if ok { "applied" } else { "failed" }) }
+                let saves = 0u64
+                for call in take_requests(mut s) {
+                    if call.op == "save" {
+                        saves += 1
+                        let latest = load_prefs("", call.body)
+                        assert latest.library == s.prefs.library && latest.transparency == 28
+                    } else { assert !close && call.op == "api" }
+                }
+                assert saves == (if edit { 1 } else { 0 })
+                host_response(mut s, write, "", if ok { 500 } else { 200 })
+                assert s.requests.is_empty() && s.prefs.library.saved.is_empty() == !ok
+            }
+        }
+    }
+}
+
+test "on session close only acknowledged assets unused by the installed or pending layout are released" {
+    for font in [true, false] {
+        let s = active_device()
+        let kind = if font { "stageFont" } else { "stageImage" }
+        let key = if font { "font-$SAMPLE_ART" } else { "image-$SAMPLE_ART" }
+        let request = "{\"kind\":\"$kind\",\"requestId\":\"asset\",\"deadline\":12000,\"asset\":\"$SAMPLE_ART\",\"downloadToken\":\"$ART_TOKEN\"}"
+        reply_now(mut s, request)
+        assert s.agent.call is .Media && s.agent.assets.is_empty()
+        reply_now(mut s)
+        assert s.agent.assets == [key.clone()]
+        reply_now(mut s)
+        reply_now(mut s, request)
+        assert s.agent.call is .Result && sent(s).contains("failed")
+        let _ = take_requests(mut s)
+        for used in [true, false] {
+            let client = s.clone()
+            if used {
+                let layer = if font { streak.core.WidgetLayer { id: "type", kind: "text", font: key.clone(), text: "OK" } }
+                    else { streak.core.WidgetLayer { id: "art", kind: "image", image: key.clone() } }
+                let d = streak.core.WidgetDesign { name: "Saved", layers: [move layer] }
+                client.prefs.library.saved.push(SavedDesign { id: design_id(d), design: d })
+            }
+            app_step(mut client, .Agent(.End))
+            let released = 0u64
+            for op in take_requests(mut client) {
+                if op.op == "removeAssets" { assert op.body == "[\"$key\"]"; released += 1 }
+            }
+            assert released == (if used { 0 } else { 1 })
+        }
+    }
+}
+
+test "generated review interleavings cannot commit through a reused ticket or an unmounted frame" (seed: u64, mut t: std.Tape) {
+    let s = proposal()
+    let ticket = s.agent.ticket
+    let approved = false
+    let committed = false
+    for _ in 0..32 {
+        let event = t.uint_span(0, 10)
+        match event {
+            0 => app_step(mut s, .Agent(.Review(ticket + 1, true)))
+            1 => app_step(mut s, .Agent(.Review(ticket, false)))
+            2 => app_step(mut s, .Go(.Widget))
+            3 => app_step(mut s, .Go(.Agent))
+            4 => if s.page is .Agent && s.agent.phase is .Review {
+                // Real upload is checked in the end-to-end gesture test.
+                s.designer.visuals = [WidgetVisual { image: ui.ImageId { raw: 7 }, description: "Azure", review: ticket }]
+            }
+            5 => s.designer.visuals.clear()
+            6 => {
+                if s.agent.phase is .Review && s.page is .Agent && !s.designer.visuals.is_empty() { approved = true }
+                app_step(mut s, .Agent(.Review(ticket, true)))
+            }
+            7 => app_step(mut s, .Host(r#"{"event":"tick","clock":{"at":12000}}"#))
+            8 => app_step(mut s, .Agent(.End))
+            _ => if s.writing is .Some(write) {
+                committed = approved && event == 9
+                host_response(mut s, write.id, "", if event == 9 { 200 } else { 500 })
+            }
+        }
+        assert !s.writing.is_some() || approved
+        assert !s.prefs.library.saved.is_empty() == committed
+        for request in take_requests(mut s) { assert request.op != "save" || approved }
+    }
+}

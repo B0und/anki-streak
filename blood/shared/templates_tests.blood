@@ -1,0 +1,91 @@
+namespace streak
+
+test "the five built-in layouts export valid editable designs at exact viewport sizes" {
+    for layout in ["current", "focus", "dailyQuests", "first", "studyPulse"] {
+        for (w, h) in [(80u64, 50u64), (140, 70), (140, 150), (219, 92), (220, 92), (264, 166),
+            (360, 104), (380, 165), (380, 225), (320, 420), (4096, 50), (80, 4096), (4096, 4096)] {
+            let d = template(layout, w, h, h >= 150 && h * 100 >= 52 * w)
+            assert d.width == w && d.height == h
+            assert d.layers[0].background && d.layers[0].kind == "rect"
+            assert streak.core.valid_design(d)
+            let json = streak.core.encode_design(d)
+            assert streak.core.parse_design(std.json.Value.parse(json)?) == .Some(d)
+        }
+    }
+}
+
+priv fn template_part(d: streak.core.WidgetDesign, id: str) -> streak.core.WidgetLayer {
+    for layer in d.layers { if layer.id == id { return layer.clone() } }
+    streak.core.WidgetLayer { id: "", kind: "", w: 0, h: 0 }
+}
+
+priv fn check_template_edges(d: streak.core.WidgetDesign) needs { std.r#test.Asserts } {
+    let count = template_part(d, "value")
+    let caption = template_part(d, "caption")
+    let image = template_part(d, "portrait")
+    assert count.kind == "text" && caption.kind == "text" && image.kind == "image"
+    assert count.x == caption.x && count.size > caption.size
+    for i in 0..d.layers.len() {
+        let a = d.layers[i]
+        assert a.w > 0 && a.h > 0 && a.x + a.w <= 10_000 && a.y + a.h <= 10_000
+        if a.background { continue }
+        for j in 0..i {
+            let b = d.layers[j]
+            // The caption's measured leading edge follows the preceding
+            // number. Its maximum frame starts at the same leading inset.
+            if b.background || a.after == b.id { continue }
+            assert a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y
+        }
+    }
+}
+
+test "text, portraits and footers stay separate on both sides of every built-in breakpoint" {
+    for (w, h) in [(80u64, 50u64), (139, 149), (140, 70), (140, 150), (140, 180), (141, 151),
+        (219, 92), (220, 92), (239, 230), (240, 230), (264, 166), (280, 84), (360, 104),
+        (380, 165), (380, 225), (300, 480), (512, 512), (80, 4096), (4096, 50)] {
+        let tall = h >= 150 && h * 100 >= 52 * w
+        for layout in ["dailyProgress", "focus", "dailyQuests", "first", "studyPulse"] {
+            let d = template(layout, w, h, tall)
+            check_template_edges(d)
+            if layout == "studyPulse" {
+                let top = template_part(d, "background")
+                let footer = template_part(d, "footer")
+                let value = template_part(d, "value")
+                let caption = template_part(d, "caption")
+                assert top.background && footer.background && top.h == footer.y && footer.y + footer.h == 10_000
+                assert top.color == "pulseSurface" && footer.color == "pulseFooter"
+                assert value.baseline == caption.baseline && value.baseline > 0 && value.baseline < top.h
+                assert caption.after == "value" && caption.w > value.w
+                assert template_part(d, "streak").x == value.x
+                assert template_part(d, "streak").binding == if w < 220 { "streakLabel" } else { "streak" }
+                assert (template_part(d, "dailyReviewed").kind == "text") == (w >= 220)
+                assert (template_part(d, "dailyLearned").kind == "text") == (w >= 220)
+            } else if layout == "dailyProgress" {
+                let week = template_part(d, "week")
+                assert (week.kind == "week") == tall
+                if tall {
+                    let divider = template_part(d, "divider")
+                    assert week.x == template_part(d, "value").x && week.x * 2 + week.w == 10_000
+                    assert week.y > divider.y + divider.h && week.y + week.h < 10_000
+                    assert week.h * h >= 175_000 && week.w * w >= 650_000
+                }
+            } else if layout == "dailyQuests" {
+                assert template_part(d, "quests").kind == "quests"
+                assert (template_part(d, "reviewGoal-bar").kind == "bar") == tall
+                assert (template_part(d, "newGoal-bar").kind == "bar") == tall
+            }
+        }
+    }
+}
+
+test "generated widget bounds preserve template containment and disjoint foreground layers" (seed: u64, mut tape: std.Tape) {
+    // Sample small cells frequently, where the layout breakpoints and
+    // localized label limits compete for the same space.
+    let small = seed % 3 == 0
+    let w = 80 + tape.pick(if small { 161 } else { 4017 })
+    let h = 50 + tape.pick(if small { 201 } else { 4047 })
+    let key = ["dailyProgress", "focus", "dailyQuests", "first", "studyPulse"][seed % 5]
+    let d = template(key, w, h, h >= 150 && h * 100 >= 52 * w)
+    check_template_edges(d)
+    assert streak.core.valid_design(d)
+}

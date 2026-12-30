@@ -145,6 +145,26 @@ test "active checks run every five minutes and back dismisses the update prompt"
     assert s.updates.phase is .Idle && s.updates.last_check == 301000
 }
 
+test "back dismisses an Android update before closing the size picker or cancelling a trial" {
+    let s = test_started()
+    test_step(mut s, .Go(.Widget))
+    test_step(mut s, .Designer(.Preview(353, 151)))
+    test_step(mut s, .Go(.Layouts))
+    test_step(mut s, .Designer(.Try(1)))
+    test_step(mut s, .Designer(.Sizes))
+    let _ = test_offer_id(mut s, false)
+    assert update_prompt_open(s) && s.designer.choosing && s.designer.trial == "focus"
+    test_step(mut s, .Back)
+    assert !update_prompt_open(s) && s.designer.choosing && s.designer.trial == "focus"
+    test_step(mut s, .Back)
+    assert !s.designer.choosing && s.designer.trial == "focus"
+    test_step(mut s, .Back)
+    assert s.page is .Widget && s.designer.trial.is_empty()
+    let bounds = target_bounds(s)
+    assert bounds.width == 353 && bounds.height == 151
+    for r in s.requests { assert r.op != "save" }
+}
+
 test "auto-download migrates from the old Android preference and toggles configuration" {
     let legacy = load_prefs(r#"{"autoDownload":"off"}"#, "")
     assert legacy.autoDownload == "off"

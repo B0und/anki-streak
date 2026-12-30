@@ -16,7 +16,7 @@ appId: com.ankistreak.anime
 - extendedWaitUntil:
     visible:
       id: "com.ankistreak.anime:id/card"
-      text: "[0-9]+ cards? today.*"
+      text: "[0-9]+ cards?( today)? (streak [0-9]+|[0-9]+-day streak).*"
     timeout: 30000
 - takeScreenshot: blood-upgrade-launcher-after
 - tapOn:
@@ -33,19 +33,21 @@ appId: com.ankistreak.anime
 - tapOn: Back
 - assertVisible: "1 excluded"
 - tapOn: Widget
-- tapOn: Compact
+# The old release stored Study Pulse for compact cells. The actual pin
+# may have changed dimensions, so inspect a known compact viewport.
+- tapOn: "[0-9]+ × [0-9]+|Choose size"
+- assertVisible: "(On home screen|[0-9]+ widgets) +· +[0-9]+ × [0-9]+"
+- tapOn: "360 × 120"
 - assertVisible: Emilia
-- assertVisible: "avg. reviews"
+- assertVisible: Study Pulse
+- assertVisible: "[0-9]+ cards? today streak [0-9]+ avg[.] reviews [0-9]+ avg[.] new [0-9]+"
 - takeScreenshot: blood-upgrade-after
 - launchApp
 - tapOn: Settings
 - assertVisible: "30 reviews · 15 new"
 - tapOn: Widget
-# A cold start follows the pinned widget's real size. Study Pulse was saved
-# for Compact even if the launcher allocated a tall slot.
-- tapOn: Compact
-- assertVisible:
-    text: Compact
-    checked: true
+- tapOn: "[0-9]+ × [0-9]+|Choose size"
+- tapOn: "360 × 120"
 - assertVisible: Emilia
-- assertVisible: "avg. reviews"
+- assertVisible: Study Pulse
+- assertVisible: "[0-9]+ cards? today streak [0-9]+ avg[.] reviews [0-9]+ avg[.] new [0-9]+"

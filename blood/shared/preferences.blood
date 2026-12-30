@@ -50,15 +50,6 @@ fn apply_preference(mut s: Model, pref: Preference) {
         .Language(i) => if i < 3 { s.prefs.language = LANGUAGES[i].clone() }
         .Appearance(i) => if i < 3 { s.prefs.appearance = APPEARANCES[i].clone() }
         .Character(i) => if i < art_count(s) / 2 { s.prefs.character = character_at(s, i).key.clone() }
-        .Tall(tall) => {
-            if s.platform is .Android && tall != s.prefs.tall { s.selected_widget = 0 }
-            s.prefs.tall = tall
-        }
-        .Layout(i) => {
-            if i >= 5 || !valid_layout(LAYOUTS[i], s.prefs.tall) { return }
-            if s.prefs.tall { s.prefs.tallLayout = LAYOUTS[i].clone() }
-            else { s.prefs.compactLayout = LAYOUTS[i].clone() }
-        }
         .Transparency(n) => {
             s.drag_alpha = .None
             s.prefs.transparency = std.num.clamp<i64>(n, 0, 100)
@@ -71,13 +62,12 @@ fn apply_preference(mut s: Model, pref: Preference) {
         }
         .ResetSize => {
             if s.prefs.positionLocked { return }
-            if s.prefs.tall {
-                s.prefs.tallWidth = 380
-                s.prefs.tallHeight = 225
-            } else {
-                s.prefs.compactWidth = 380
-                s.prefs.compactHeight = 165
-            }
+            s.prefs.tall = false
+            s.prefs.compactWidth = 380
+            s.prefs.compactHeight = 165
+            s.designer.preview = .None
+            s.designer.desktop = .None
+            s.designer.trial = ""
         }
         .Automatic => {
             s.prefs.automatic = !s.prefs.automatic

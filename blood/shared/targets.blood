@@ -1,0 +1,284 @@
+/// Launcher bounds are logical units. Density and the shared RemoteViews
+/// bitmap budget are used only after the layout has been selected.
+namespace streak
+
+@derive(Copy, Eq)
+pub struct WidgetBounds {
+    pub id: u64 = 0
+    pub width: u64
+    pub height: u64
+    pub density: u64 = 2000
+    pub budget: u64 = 1_600_000
+    pub alternate: bool = false
+}
+
+fn tall_size(width: f32, height: f32) -> bool { height >= 150.0 && height >= width * 0.52 }
+
+fn WidgetBounds.tall(b: WidgetBounds) -> bool { tall_size(b.width.to_f32(), b.height.to_f32()) }
+
+fn WidgetBounds.same(a: WidgetBounds, b: WidgetBounds) -> bool {
+    a.width == b.width && a.height == b.height
+}
+
+fn WidgetBounds.label(b: WidgetBounds) -> str { "${b.width} × ${b.height}" }
+
+fn WidgetBounds.pinned(b: WidgetBounds) -> bool { b.id != 0 && !b.alternate }
+
+pub fn WidgetBounds.pixels(b: WidgetBounds) -> (u64, u64) {
+    if !streak.core.design_size(b.width, b.height) { return (0, 0) }
+    let limit = std.num.clamp<u64>(b.budget, 1, 1_600_000)
+    let w = b.width.to_f32()
+    let h = b.height.to_f32()
+    let density = std.num.clamp<u64>(b.density, 100, 8000).to_f32() * 0.001
+    let bound = std.num.min<f32>(4096.0 / std.num.max(w, h), std.f32.sqrt(limit.to_f32() / (w * h)))
+    let scale = std.num.min<f32>(density, bound)
+    let width = std.num.clamp<u64>(std.f32.round(w * scale).to_u64(), 1, std.num.min<u64>(4096, limit))
+    let height = std.num.clamp<u64>(std.f32.round(h * scale).to_u64(), 1, std.num.min<u64>(4096, limit / width))
+    (width, height)
+}
+
+priv fn reported_size(item: std.json.Value, parent: std.json.Value, alternate: bool) -> Option<WidgetBounds> {
+    let id = field(parent, "id").as_u64() ?? 0
+    let w = field(item, "width").as_f64() ?? 0.0
+    let h = field(item, "height").as_f64() ?? 0.0
+    if !(id > 0 && w >= 80.0 && h >= 50.0 && w <= 4096.0 && h <= 4096.0) { return .None }
+    let density = std.num.clamp<u64>(field(parent, "density").as_u64() ?? 2000, 100, 8000)
+    let budget = std.num.clamp<u64>(field(parent, "budget").as_u64() ?? 800_000, 1, 1_600_000)
+    .Some(WidgetBounds { id, width: (w + 0.5).to_u64(), height: (h + 0.5).to_u64(), density, budget, alternate })
+}
+
+fn read_widgets(mut s: Model, event: std.json.Value, first: bool) {
+    if !(s.platform is .Android) || s.background || s.widget_only { return }
+    let .List { items } = field(event, "widgets") else { return }
+    let prior = target_bounds(s)
+    s.widgets.clear()
+    // Put actual pins before alternate orientations, even if a different
+    // widget uses the same dimensions in landscape.
+    for i in 0..std.num.min<u64>(items.len(), MAX_SIZES) {
+        if reported_size(items[i], items[i], false) is .Some(b) { s.widgets.push(b) }
+    }
+    let density = field(event, "widgetDensity").as_u64() ?? 0
+    if density > 0 { s.designer.density = std.num.clamp<u64>(density, 100, 8000) }
+    else if !s.widgets.is_empty() { s.designer.density = s.widgets[0].density }
+    for i in 0..std.num.min<u64>(items.len(), MAX_SIZES) {
+        let .List { items: variants } = field(items[i], "sizes") else { continue }
+        for j in 0..std.num.min<u64>(variants.len(), 16) {
+            if s.widgets.len() >= MAX_SIZES { break }
+            let .Some(b) = reported_size(variants[j], items[i], true) else { continue }
+            let exists = for pin in s.widgets { if pin.same(b) { break true } } else { false }
+            if !exists { s.widgets.push(b) }
+        }
+    }
+    if first { s.designer.preview = .None }
+    let selected = for pin in s.widgets {
+        if pin.id == s.selected_widget && !pin.alternate { break true }
+    } else { false }
+    if !selected { s.selected_widget = if s.widgets.is_empty() { 0 } else { s.widgets[0].id } }
+    if !target_bounds(s).same(prior) { s.designer.trial = ""; s.flip = false }
+}
+
+// A draft without a launcher allocation still has a real display density.
+// Resolve this again after rotation or restoration, never from saved UI state.
+fn unpinned_bounds(s: Model, width: u64, height: u64) -> WidgetBounds {
+    let density = if s.platform is .Linux && s.prefs.pinned && s.designer.desktop is .Some(b) {
+        b.density
+    } else { s.designer.density }
+    WidgetBounds { width, height, density }
+}
+
+fn local_bounds(s: Model) -> WidgetBounds {
+    if s.platform is .Linux && s.prefs.pinned && s.designer.desktop is .Some(b) { return b }
+    let (w, h) = widget_size(s.prefs)
+    let b = unpinned_bounds(s, w.to_u64(), h.to_u64())
+    if s.platform is .Linux && s.prefs.pinned { b.id = 1 }
+    b
+}
+
+fn candidates(s: Model) -> Vec<WidgetBounds> {
+    let choices: Vec<WidgetBounds> = []
+    for pin in s.widgets {
+        let exists = for other in mut choices {
+            if other.same(pin) {
+                if pin.id == s.selected_widget && !pin.alternate { other = pin }
+                break true
+            }
+        } else { false }
+        if !exists { choices.push(pin) }
+    }
+    if choices.is_empty() { choices.push(local_bounds(s)) }
+    move choices
+}
+
+fn unpinned_assignments(s: Model) -> Vec<WidgetBounds> {
+    let placed = candidates(s)
+    let result: Vec<WidgetBounds> = []
+    for rule in s.prefs.library.sizes {
+        let item = WidgetBounds { width: rule.width, height: rule.height }
+        if for pin in placed { if pin.same(item) { break true } } else { false } { continue }
+        result.push(item)
+    }
+    move result
+}
+
+fn target_bounds(s: Model) -> WidgetBounds {
+    if s.designer.preview is .Some(b) {
+        for pin in s.widgets { if pin.same(b) { return pin } }
+        if s.platform is .Linux && local_bounds(s).same(b) { return local_bounds(s) }
+        return unpinned_bounds(s, b.width, b.height)
+    }
+    for pin in s.widgets { if pin.id == s.selected_widget && !pin.alternate { return pin } }
+    if !s.widgets.is_empty() { return s.widgets[0] }
+    local_bounds(s)
+}
+
+pub fn preview_check(s: Model) -> Option<WidgetBounds> {
+    if s.pixel_check.is_empty() || !(s.page is .Widget) || s.designer.choosing || s.flip ||
+        !s.designer.trial.is_empty() || s.drag_alpha.is_some() { return .None }
+    let b = target_bounds(s)
+    if b.pinned() { .Some(b) } else { .None }
+}
+
+fn choose_widget(mut s: Model, id: u64) {
+    for pin in candidates(s) {
+        if pin.id == id && !pin.alternate {
+            s.selected_widget = id
+            s.designer.preview = .None
+            end_size_choice(mut s)
+            return
+        }
+    }
+}
+
+pub fn desktop_bounds(mut s: Model, b: WidgetBounds) {
+    if !(s.platform is .Linux) || !streak.core.design_size(b.width, b.height) { return }
+    let prior = target_bounds(s)
+    s.designer.desktop = .Some(b)
+    if !prior.same(target_bounds(s)) { s.designer.trial = "" }
+}
+
+pub fn editor_density(mut s: Model, density: u64) {
+    s.designer.density = std.num.clamp<u64>(density, 100, 8000)
+}
+
+fn typed_size(raw: str) -> Option<WidgetBounds> {
+    if raw.len() > 32 { return .None }
+    let parts = raw.replace("×", "x").replace("X", "x").replace("х", "x").replace("Х", "x").split("x")
+    if parts.len() != 2 { return .None }
+    let w = std.num.parse_u64(parts[0].trim()) ?? 0
+    let h = std.num.parse_u64(parts[1].trim()) ?? 0
+    if !streak.core.design_size(w, h) { return .None }
+    .Some(WidgetBounds { width: w, height: h })
+}
+
+@derive(Copy, Eq)
+pub enum DesignerMsg {
+    Sizes, Preview(u64, u64), Custom, Resize, Try(u64), Apply(bool), Cancel,
+    Inherit, ClearDefault, Remove(u64), ConfirmRemove, Gallery(u64)
+}
+
+struct Designer {
+    density: u64 = 2000
+    preview: Option<WidgetBounds> = .None
+    desktop: Option<WidgetBounds> = .None
+    choosing: bool = false
+    trial: str = ""
+    remove: str = ""
+    gallery: u64 = 0
+    visuals: Vec<WidgetVisual> = []
+}
+
+fn end_size_choice(mut s: Model) {
+    s.designer.choosing = false
+    s.designer.trial = ""
+    s.flip = false
+    set_field(mut s, "")
+}
+
+fn design_count(s: Model) -> u64 { DESIGNS.len() + s.prefs.library.saved.len() }
+
+fn gallery_source(s: Model, i: u64) -> str {
+    if i < s.prefs.library.saved.len() { return s.prefs.library.saved[s.prefs.library.saved.len() - 1 - i].id.clone() }
+    if i < design_count(s) { return DESIGNS[i - s.prefs.library.saved.len()].clone() }
+    ""
+}
+
+const GALLERY_PAGE: u64 = 6
+
+fn designer_action(mut s: Model, action: DesignerMsg) {
+    if s.writing.is_some() && (action is .Apply(_) || action is .ConfirmRemove || action is .Inherit || action is .ClearDefault) { return }
+    let b = target_bounds(s)
+    match action {
+        .Sizes => {
+            s.designer.choosing = !s.designer.choosing
+            if s.designer.choosing {
+                let text = "${b.width} x ${b.height}"
+                s.editor.set(text.clone(), 0, text.len())
+            } else { set_field(mut s, "") }
+        }
+        .Preview(width, height) => {
+            if !streak.core.design_size(width, height) { return }
+            s.designer.preview = .Some(WidgetBounds { width, height })
+            end_size_choice(mut s)
+        }
+        .Custom => if typed_size(s.editor.value) is .Some(size) {
+            s.designer.preview = .Some(size)
+            end_size_choice(mut s)
+        }
+        .Resize => {
+            if !(s.platform is .Linux) || s.prefs.positionLocked || b.width < 140 || b.height < 70 { return }
+            s.designer.preview = .None
+            s.designer.desktop = .None
+            let x = s.prefs.left
+            let y = s.prefs.top
+            place_widget(mut s, x, y, b.width.to_i64(), b.height.to_i64())
+        }
+        .Try(i) => {
+            if !(s.page is .Layouts) || i >= design_count(s) { return }
+            s.designer.trial = gallery_source(s, i)
+            enter(mut s, .Widget)
+        }
+        .Cancel => {
+            s.designer.trial = ""
+            s.designer.remove = ""
+            s.flip = false
+        }
+        .Gallery(i) => if i <= (design_count(s) - 1) / GALLERY_PAGE {
+            s.designer.gallery = i
+            s.designer.remove = ""
+        }
+        .Remove(i) => if i < s.prefs.library.saved.len() {
+            let key = gallery_source(s, i)
+            if !s.prefs.library.in_use(key) { s.designer.remove = move key }
+        }
+        .ConfirmRemove => {
+            let key = std.mem.replace(mut s.designer.remove, "")
+            if key.is_empty() || s.prefs.library.in_use(key) { return }
+            s.prefs.library.saved.retain({ item => item.id != key })
+            if key == s.designer.trial { s.designer.trial = "" }
+            s.designer.gallery = 0
+            save(mut s)
+        }
+        .ClearDefault => {
+            s.prefs.library.fallback = ""
+            save(mut s)
+        }
+        .Apply(all) => {
+            let source = s.designer.trial.clone()
+            if source.is_empty() || s.flip { return }
+            if !s.designer.visuals.is_empty() && !usable_frame(s.designer.visuals[0]) { return }
+            let .Some(d) = resolve_design(s.prefs, b, source) else { return }
+            if !design_visible(d, b) { return }
+            if !s.prefs.library.assign(b.width, b.height, source, all) {
+                s.notice = tr(s, "Remove a size override first.", "Сначала сбросьте один из размеров.")
+                return
+            }
+            s.designer.trial = ""
+            save(mut s)
+        }
+        .Inherit => {
+            let _ = s.prefs.library.assign(b.width, b.height, "", false)
+            s.designer.trial = ""
+            save(mut s)
+        }
+    }
+}

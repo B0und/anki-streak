@@ -11,6 +11,7 @@ struct Viewport {
 struct Options {
     id: u64
     pixels: u64
+    density: u64
     landscape: bool
     portrait: Viewport
     rotated: Viewport
@@ -23,44 +24,59 @@ struct Layout {
     id: u64
     width: u64
     height: u64
+    density: u64
     budget: u64
     sizes: Vec<Viewport>
 }
 
+priv fn usable(size: Viewport) -> bool {
+    size.width >= 80.0 && size.height >= 50.0 && size.width <= 4096.0 && size.height <= 4096.0
+}
+
 priv fn add_viewport(mut sizes: Vec<Viewport>, size: Viewport) {
-    if size.width < 1.0 || size.height < 1.0 || size.width > 4096.0 || size.height > 4096.0 { return }
+    if !usable(size) { return }
     for other in sizes {
         if other.width == size.width && other.height == size.height { return }
     }
     sizes.push(size)
 }
 
-priv fn distance(a: Viewport, b: Viewport) -> f32 {
-    std.f32.abs(a.width - b.width) + std.f32.abs(a.height - b.height)
+priv fn closest(exact: [Viewport], target: Viewport) -> Viewport {
+    let best = target
+    let distance = -1.0f32
+    for size in exact {
+        if !usable(size) { continue }
+        let dx = size.width - target.width
+        let dy = size.height - target.height
+        let d = dx * dx + dy * dy
+        if distance < 0.0 || d < distance { best = size; distance = d }
+    }
+    best
 }
 
-priv fn launcher_layout(options: Options) -> Option<Layout> {
+fn launcher_layout(options: Options) -> Option<Layout> {
+    if options.id == 0 { return .None }
     let sizes: Vec<Viewport> = []
-    // Android permits at most 16 size-specific RemoteViews in one map.
-    if options.sizes.len() <= 16 {
-        for size in options.sizes { add_viewport(mut sizes, size) }
-    }
-    if sizes.is_empty() {
-        add_viewport(mut sizes, options.portrait)
-        add_viewport(mut sizes, options.rotated)
+    // Preserve portrait then landscape for the legacy two-view constructor.
+    // Prefer both real launcher variants even if a foldable reports more
+    // than Android's 16-entry RemoteViews map permits.
+    let exact = options.sizes.view_of()
+    add_viewport(mut sizes, closest(exact, options.portrait))
+    add_viewport(mut sizes, closest(exact, options.rotated))
+    for size in exact {
+        if sizes.len() == 16 { break }
+        add_viewport(mut sizes, size)
     }
     if sizes.is_empty() { add_viewport(mut sizes, options.fallback) }
-    if sizes.is_empty() { return .None }
+    if sizes.is_empty() || options.pixels < sizes.len() { return .None }
 
     let target = if options.landscape { options.rotated } else { options.portrait }
-    let current = sizes[0]
-    for size in sizes {
-        if distance(size, target) < distance(current, target) { current = size }
-    }
+    let current = closest(sizes.view_of(), target)
+    let density = std.num.clamp<u64>(options.density, 100, 8000)
     // RemoteViews counts the bitmaps in all variants toward a single limit.
     let budget = std.num.min<u64>(1_600_000, options.pixels) / sizes.len()
     .Some(Layout { id: options.id, width: std.f32.round(current.width).to_u64(),
-        height: std.f32.round(current.height).to_u64(), budget, sizes: move sizes })
+        height: std.f32.round(current.height).to_u64(), density, budget, sizes: move sizes })
 }
 
 @export("Java_com_ankistreak_blood_Widgets_layout")

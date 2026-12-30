@@ -47,6 +47,7 @@ pub struct Prefs {
     pub excluded: Vec<str> = []
     pub awards: Vec<str> = []
     pub custom: Vec<CustomCharacter> = []
+    pub library: DesignLibrary = DesignLibrary {}
     pub profile: str = ""
     pub revision: str = ""
     pub snapshot: str = ""
@@ -73,8 +74,6 @@ pub enum Preference {
     Language(u64)
     Appearance(u64)
     Character(u64)
-    Tall(bool)
-    Layout(u64)
     Transparency(i64)
     Lock
     ResetSize
@@ -105,6 +104,7 @@ pub enum Msg {
     Medal(u64)
     Flip
     ChooseWidget(u64)
+    Designer(DesignerMsg)
     PortraitPage(u64)
     DragAlpha(Option<i64>)
     Set(Preference)
@@ -136,12 +136,15 @@ pub struct Model {
     ru: bool = false
     images: Vec<ui.ImageId> = []
     image_support: bool = false
+    pub pixel_check: str = ""
     preview_face: Option<bool> = .None
     requests: Vec<Request> = []
     serial: u64 = 0
     background: bool = false
     friends: Friends = Friends {}
     agent: Agent = Agent {}
+    writing: Option<DesignWrite> = .None
+    save_pending: bool = false
     page: Page = .Home
     parent: Page = .Settings
     draft: Goals = Goals {}
@@ -166,6 +169,7 @@ pub struct Model {
     flip: bool = false
     widgets: Vec<WidgetBounds> = []
     selected_widget: u64 = 0
+    designer: Designer = Designer {}
     portrait_page: u64 = 0
     drag_alpha: Option<i64> = .None
     celebrated: bool = false
@@ -186,6 +190,7 @@ pub struct WidgetState {
     pub dark: bool
     pub ru: bool
     pub access: str = "ready"
+    pub pixelCheck: str = ""
 }
 
 pub fn restore_widget(platform: Platform, state: WidgetState) -> Model {
@@ -249,6 +254,7 @@ impl ui.App<Msg> for Model {
                 edited(mut s)
             }
             .Submit => {
+                if s.page is .Widget && s.designer.choosing { designer_action(mut s, .Custom) }
                 if s.page is .Goals || s.page is .Interval { commit_goals(mut s, mut cmds) }
                 if s.page is .Profile { social_action(mut s, .Save) }
                 if s.page is .Invite { social_action(mut s, .Preview) }
@@ -265,7 +271,8 @@ impl ui.App<Msg> for Model {
                 }
             }
             .Flip => s.flip = !s.flip
-            .ChooseWidget(id) => s.selected_widget = id
+            .ChooseWidget(id) => choose_widget(mut s, id)
+            .Designer(action) => designer_action(mut s, action)
             .PortraitPage(n) => if s.page is .Characters && n <= (art_count(s) / 2 - 1) / CHARACTERS_PER_PAGE {
                 s.portrait_page = n
             }

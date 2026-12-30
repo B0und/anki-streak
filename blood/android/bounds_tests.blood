@@ -1,0 +1,72 @@
+namespace streak.android
+
+priv fn dp(width: f32, height: f32) -> Viewport { Viewport { width, height } }
+
+priv fn launcher() -> Options {
+    Options { id: 21, pixels: 1080 * 2400, density: 2750, landscape: false,
+        portrait: dp(360.0, 120.0), rotated: dp(531.0, 88.0), fallback: dp(280.0, 68.0), sizes: [] }
+}
+
+test "legacy portrait and landscape positions stay stable across rotation" {
+    let options = launcher()
+    for landscape in [false, true] {
+        options.landscape = landscape
+        let .Some(plan) = launcher_layout(options) else { return std.r#test.fail_msg("missing plan") }
+        assert plan.sizes.len() == 2 && plan.sizes[0].width == 360.0 && plan.sizes[1].width == 531.0
+        assert plan.id == 21 && plan.density == 2750 && plan.budget == 800_000
+        assert plan.width == if landscape { 531 } else { 360 }
+        assert plan.height == if landscape { 88 } else { 120 }
+    }
+}
+
+test "exact launcher keys keep their fractions while logical bounds match the editor" {
+    let input = r#"{"id":11,"pixels":921600,"density":2625,"landscape":true,
+        "portrait":{"width":360,"height":120},"rotated":{"width":531,"height":88},
+        "fallback":{"width":280,"height":68},"sizes":[{"width":530.5,"height":88.25},
+        {"width":360.25,"height":119.75},{"width":0,"height":0},{"width":530.5,"height":88.25}]}"#
+    let data = std.json.decode<Options>(input)?
+    let .Some(plan) = launcher_layout(data) else { return std.r#test.fail_msg("missing plan") }
+    let wire = std.json.decode<Layout>(std.json.encode(plan))?
+    assert wire.id == 11 && wire.budget == 460_800 && wire.density == 2625
+    assert wire.width == 531 && wire.height == 88 && wire.sizes.len() == 2
+    assert wire.sizes[0].width == 360.25 && wire.sizes[0].height == 119.75
+    assert wire.sizes[1].width == 530.5 && wire.sizes[1].height == 88.25
+}
+
+test "empty, duplicate and unsupported host sizes use the provider dimensions last" {
+    let options = launcher()
+    options.portrait = dp(0.0, 0.0)
+    options.rotated = dp(4097.0, 80.0)
+    options.sizes = [dp(0.0, 0.0), dp(79.0, 300.0), dp(260.0, 49.0)]
+    let .Some(plan) = launcher_layout(options) else { return std.r#test.fail_msg("missing fallback") }
+    assert plan.width == 280 && plan.height == 68 && plan.budget == 1_600_000
+    options.fallback = dp(0.0, 0.0)
+    assert launcher_layout(options).is_none()
+    options.sizes = [dp(333.0, 111.0), dp(333.0, 111.0)]
+    let .Some(exact) = launcher_layout(options) else { return std.r#test.fail_msg("missing exact size") }
+    assert exact.sizes.len() == 1 && exact.width == 333 && exact.height == 111
+    options.pixels = 0
+    assert launcher_layout(options).is_none()
+}
+
+test "the map limit keeps both orientations and shares one total bitmap allocation" {
+    let options = launcher()
+    for i in 0..50u64 { options.sizes.push(dp(400.0 + i.to_f32(), 101.0)) }
+    options.sizes.push(dp(360.2, 120.3))
+    options.sizes.push(dp(530.8, 87.6))
+    for landscape in [false, true] {
+        options.landscape = landscape
+        let .Some(plan) = launcher_layout(options) else { return std.r#test.fail_msg("missing plan") }
+        assert plan.sizes.len() == 16 && plan.budget == 100_000
+        assert plan.width == if landscape { 531 } else { 360 }
+        let total = 0u64
+        for size in plan.sizes {
+            let b = streak.WidgetBounds { id: plan.id, width: std.f32.round(size.width).to_u64(),
+                height: std.f32.round(size.height).to_u64(), density: plan.density, budget: plan.budget }
+            let (w, h) = b.pixels()
+            assert w > 0 && h > 0 && w * h <= plan.budget
+            total += w * h
+        }
+        assert total <= options.pixels && total <= 1_600_000
+    }
+}

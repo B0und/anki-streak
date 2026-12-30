@@ -4,6 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { z } from 'zod';
+import { designJourney } from './design';
 
 const response = z.object({
   status: z.string(),
@@ -49,6 +50,7 @@ export async function connectHarness(origin: string, pairingCode: string) {
   equal(consent.status, 200);
   const html = await consent.text();
   ok(html.includes('Maestro MCP'));
+  ok(html.includes('lang="en"') && html.includes('sample statistics') && html.includes('each design separately'));
   const body = new URLSearchParams();
   new HTMLRewriter().on('input[name="oauth_query"]', {
     element(node) {
@@ -66,6 +68,14 @@ export async function connectHarness(origin: string, pairingCode: string) {
     method: 'POST', body: new URLSearchParams({ decision: 'deny', oauth_query: changed.toString() }), redirect: 'manual',
   });
   equal(invalid.status, 400);
+  const noCode = await fetch(endpoint, {
+    method: 'POST', headers: { 'accept-language': 'ru-RU,ru;q=0.9,en;q=0.5' },
+    body: new URLSearchParams({ decision: 'approve', oauth_query: signed }), redirect: 'manual',
+  });
+  equal(noCode.status, 400);
+  const errorPage = await noCode.text();
+  ok(errorPage.includes('lang="ru"') && errorPage.includes('aria-invalid="true"'));
+  ok(errorPage.includes('Код неверный') && errorPage.includes('Каждый макет нужно одобрить отдельно'));
   body.set('decision', 'approve');
   body.set('pairing_code', pairingCode);
   const redirect = await fetch(endpoint, { method: 'POST', body, redirect: 'manual' });
@@ -145,6 +155,7 @@ export async function connectHarness(origin: string, pairingCode: string) {
 
   let pendingUpload: string | undefined;
   return {
+    design: designJourney(client, origin),
     verifyRevoked,
     async revoke() {
       equal((await status()).status, 'ready');

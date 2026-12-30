@@ -1,0 +1,212 @@
+/// A proposal is tied to one completed sample transfer, the current appearance
+/// and a destination. The agent can never submit a new document at approval.
+namespace streak
+
+struct Proposal {
+    id: str
+    bounds: WidgetBounds
+    design: streak.core.WidgetDesign
+    appearance: AgentAppearance
+    original: str
+    ru: bool
+    default_layout: bool = false
+}
+
+struct DesignWrite {
+    id: u64
+    after: DesignLibrary
+    bounds: WidgetBounds
+}
+
+@derive(Copy, std.Json)
+priv struct DesignTarget { width: u64, height: u64, pinned: bool }
+
+@derive(std.Json)
+priv struct NamedDesign { id: str, name: str }
+
+fn design_access(s: Model) -> bool {
+    s.agent.protocol is .Current && s.agent.images && !s.background && !s.widget_only && !(s.platform is .Web)
+}
+
+// Check the command envelope locally as well as at the MCP boundary. In
+// particular, an apply request can name only the previously shown sample.
+fn design_fields(data: std.json.Value, kind: str) -> bool {
+    let .Object { keys, .. } = data else { return false }
+    if keys.len() > 8 { return false }
+    for i in 0..keys.len() {
+        let key = keys[i]
+        for j in 0..i { if key == keys[j] { return false } }
+        if key == "kind" || key == "requestId" || key == "deadline" { continue }
+        let accepted = match kind {
+            "inspect" => key == "source" || key == "width" || key == "height"
+            "designApply" => key == "previewId" || key == "scope"
+            "designPreview" => key == "width" || key == "height" || key == "happy" || key == "design" || key == "uploadToken"
+            "stageImage" | "stageFont" => key == "asset" || key == "downloadToken"
+            _ => false
+        }
+        if !accepted { return false }
+    }
+    true
+}
+
+priv fn command_bounds(s: Model, raw: std.json.Value, optional: bool) -> Option<WidgetBounds> {
+    let current = target_bounds(s)
+    if optional && !(try raw.get("width")).is_ok() && !(try raw.get("height")).is_ok() { return .Some(current) }
+    let width = field(raw, "width").as_u64() ?? 0
+    let height = field(raw, "height").as_u64() ?? 0
+    if !streak.core.design_size(width, height) { return .None }
+    for item in candidates(s) { if item.width == width && item.height == height { return .Some(item) } }
+    .Some(unpinned_bounds(s, width, height))
+}
+
+fn design_failure(mut s: Model, reason: str) {
+    s.agent.recent = .Failed
+    agent_result(mut s, "{\"status\":\"failed\",\"message\":${std.json.encode(reason)}}")
+}
+
+fn agent_inspect(mut s: Model, data: std.json.Value) {
+    let .Some(b) = command_bounds(s, data, true) else { return design_failure(mut s, "Invalid dimensions") }
+    let requested = if (try data.get("source")).is_ok() { string(data, "source") } else { "current" }
+    let source = if requested == "current" { design_source(s.prefs, b) } else { requested.clone() }
+    let .Some(design) = resolve_design(s.prefs, b, source) else { return design_failure(mut s, "Unknown layout") }
+    let targets: Vec<DesignTarget> = []
+    for pin in candidates(s) {
+        targets.push(DesignTarget { width: pin.width, height: pin.height, pinned: pin.pinned() })
+    }
+    let saved: Vec<NamedDesign> = []
+    for entry in s.prefs.library.saved {
+        saved.push(NamedDesign { id: entry.id.clone(), name: entry.design.name.clone() })
+    }
+    // No serialized Prefs, study observations, account, launcher IDs, paths
+    // or local bytes. A binding is returned verbatim, never its current value.
+    let result = "{\"status\":\"ok\",\"width\":${b.width},\"height\":${b.height},\"source\":${std.json.encode(source)},"
+    result.push("\"design\":${streak.core.encode_design(design)},\"targets\":${std.json.encode(targets)},")
+    result.push("\"saved\":${std.json.encode(saved)},\"images\":${std.json.encode(s.prefs.library.assets(false))},")
+    result.push("\"fonts\":${std.json.encode(s.prefs.library.assets(true))},\"theme\":${std.json.encode(s.prefs.character)},")
+    result.push("\"transparency\":${s.prefs.transparency}}")
+    s.agent.recent = .Read
+    agent_result(mut s, result)
+}
+
+fn design_transfer(mut s: Model, data: std.json.Value) -> Option<str> {
+    let .Some(b) = command_bounds(s, data, false) else { return .None }
+    let .Some(design) = streak.core.parse_design(field(data, "design")) else { return .None }
+    if !design_visible(design, b) || !design_assets_available(s, design) { return .None }
+    let token = string(data, "uploadToken")
+    let .Some(happy) = field(data, "happy").as_bool() else { return .None }
+    if token.len() != 43 || !url_token(token) { return .None }
+    let custom: Vec<CustomCharacter> = []
+    for item in s.prefs.custom {
+        let needed = for layer in design.layers { if layer.image == item.id { break true } } else { false }
+        if item.id == s.prefs.character || needed { custom.push(item.clone()) }
+    }
+    let ru = russian(s)
+    let body = "{\"kind\":\"designPreview\",\"sessionId\":${std.json.encode(s.agent.session)},\"deadline\":${s.agent.deadline},"
+    body.push("\"width\":${b.width},\"height\":${b.height},\"density\":${b.density},\"budget\":${b.budget},")
+    body.push("\"theme\":${std.json.encode(s.prefs.character)},\"transparency\":${s.prefs.transparency},\"ru\":$ru,")
+    body.push("\"happy\":$happy,\"custom\":${std.json.encode(custom)},\"uploadToken\":${std.json.encode(token)},")
+    body.push("\"design\":${streak.core.encode_design(design)}}")
+    s.agent.transfer = .DesignPreview(Proposal {
+        id: s.agent.command.clone(), bounds: b, design, ru
+        appearance: agent_appearance(s.prefs), original: design_source(s.prefs, b)
+    })
+    .Some(move body)
+}
+
+priv fn current_proposal(s: Model, proposal: Proposal) -> bool {
+    let b = proposal.bounds
+    if proposal.appearance.theme != s.prefs.character || proposal.appearance.transparency != s.prefs.transparency ||
+        proposal.ru != russian(s) || proposal.original != design_source(s.prefs, b) || !design_assets_available(s, proposal.design) {
+        return false
+    }
+    for pin in candidates(s) { if pin.same(b) { return pin == b } }
+    b == unpinned_bounds(s, b.width, b.height)
+}
+
+fn start_review(mut s: Model, data: std.json.Value, ticket: u64) {
+    let .Some(proposal) = s.agent.preview else { return design_failure(mut s, "Preview this design first") }
+    let scope = string(data, "scope")
+    if proposal.id != string(data, "previewId") || (scope != "default" && scope != "size")
+        || !current_proposal(s, proposal) || s.writing.is_some() {
+        return design_failure(mut s, "The widget changed. Preview the design again.")
+    }
+    s.agent.phase = .Review
+    s.agent.ticket = ticket
+    s.agent.recent = .None
+    s.agent.preview = .Some(Proposal { default_layout: scope == "default", ..proposal.clone() })
+}
+
+fn review_design(mut s: Model, ticket: u64, allow: bool) {
+    if !design_access(s) || !(s.page is .Agent) || !(s.agent.phase is .Review) || ticket != s.agent.ticket { return }
+    if allow && !review_ready(s) { return }
+    let .Some(proposal) = std.mem.replace(mut s.agent.preview, .None) else { return agent_close(mut s, .Lost) }
+    s.agent.phase = .Active
+    s.agent.activity = s.clock.at
+    if !allow {
+        s.agent.recent = .Declined
+        return agent_result(mut s, "{\"status\":\"denied\"}")
+    }
+    if s.writing.is_some() || !current_proposal(s, proposal) || s.clock.at >= s.agent.deadline {
+        return design_failure(mut s, "The widget changed. Preview the design again.")
+    }
+    let next = s.prefs.library.clone()
+    let key = design_id(proposal.design)
+    if !next.known(key) { next.saved.push(SavedDesign { id: key.clone(), design: proposal.design.clone() }) }
+    let b = proposal.bounds
+    if !next.assign(b.width, b.height, key, proposal.default_layout) || !next.within_limits() {
+        s.notice = tr(s, "Remove an unused layout or size to make room.", "Удалите неиспользуемый макет или размер.")
+        return design_failure(mut s, "The layout library is full")
+    }
+    // Keep the installed layout visible until the platform confirms a
+    // durable write. An unrelated refresh may also request a save meanwhile.
+    let body = std.json.encode(Prefs { library: next.clone(), ..s.prefs.clone() })
+    let id = request(mut s, "save", body)
+    s.writing = .Some(DesignWrite { id, after: move next, bounds: b })
+    s.agent.call = .DesignSave
+    s.agent.id = id
+}
+
+fn design_saved(mut s: Model, ok: bool) {
+    let .Some(write) = std.mem.replace(mut s.writing, .None) else { return }
+    let connected = s.agent.id == write.id && s.agent.call is .DesignSave
+    if ok { s.prefs.library = move write.after }
+    else {
+        s.storage_error = true
+        if !connected {
+            let unused = write.after.assets(false)
+            for key in write.after.assets(true) { unused.push(key.clone()) }
+            remove_unused(mut s, unused)
+        }
+    }
+    if s.save_pending {
+        s.save_pending = false
+        save(mut s)
+    }
+    // Closing an approved session may race a durable save. Still handle
+    // storage failure locally, without re-opening a poll or replying as a new client.
+    if !connected { return }
+    if !ok { return design_failure(mut s, "Could not save this layout") }
+    s.agent.recent = .DesignApplied
+    s.designer.preview = if write.bounds.pinned() { .None } else { .Some(write.bounds) }
+    if write.bounds.pinned() { s.selected_widget = write.bounds.id }
+    s.designer.trial = ""
+    s.flip = false
+    agent_result(mut s, "{\"status\":\"applied\"}")
+}
+
+priv fn remove_unused(mut s: Model, keys: Vec<str>) {
+    let images = if s.writing is .Some(write) { write.after.assets(false) } else { s.prefs.library.assets(false) }
+    let fonts = if s.writing is .Some(write) { write.after.assets(true) } else { s.prefs.library.assets(true) }
+    let drop: Vec<str> = []
+    for key in keys {
+        if !images.contains(key) && !fonts.contains(key) { drop.push(key.clone()) }
+    }
+    if !drop.is_empty() { emit(mut s, "removeAssets", std.json.encode(drop)) }
+}
+
+fn discard_uploads(mut s: Model) {
+    let keys = s.agent.assets.clone()
+    // An unacknowledged transfer does not own its destination. Workers
+    // cancel these by generation and startup recovers an interrupted write.
+    remove_unused(mut s, keys)
+}

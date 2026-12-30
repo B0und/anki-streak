@@ -124,7 +124,7 @@ for flow in "$@"; do
   case ${flow##*/} in
     blood-add-review.yaml) app=com.ichi2.anki ;;
     blood-upgrade-before.yaml|blood-upgrade-after.yaml) app=com.ankistreak.anime ;;
-    blood-credential.yaml|blood-images.yaml|blood-friends.yaml) app=com.ankistreak.blood.e2e ;;
+    blood-credential.yaml|blood-images.yaml|blood-design.yaml|blood-design-pixels.yaml|blood-friends.yaml) app=com.ankistreak.blood.e2e ;;
     *) app=com.ankistreak.blood ;;
   esac
   if [[ -z ${versions[$app]:-} ]]; then
@@ -143,5 +143,25 @@ for flow in "$@"; do
   status=0
   wait "$test_pid" || status=$?
   test_pid=
-  if (( status )); then exit "$status"; fi
+  if (( status )); then
+    if [[ ${flow##*/} == blood-design.yaml ]]; then
+      # Only fixed, local stage names can appear here. Never dump a logcat
+      # buffer, request body, path, session token or image to CI artifacts.
+      process=$(adb -s "$serial" shell pidof -s "$app" | tr -d '\r' || true)
+      if [[ $process =~ ^[0-9]+$ ]]; then
+        adb -s "$serial" logcat --pid="$process" -v raw -d BloodWidget:I '*:S' |
+          grep -E '^asset failure (exchange|expired|key|root|mkdir|root-sync|font-decode|image-decode|open|write|file-sync|close|folder-sync)$' |
+          tail -8 | tee "$root/target/blood/android/journey/widget-upload.txt" || true
+      fi
+    fi
+    exit "$status"
+  fi
+  if [[ ${flow##*/} == blood-pixels.yaml || ${flow##*/} == blood-design-pixels.yaml ]]; then
+    result=widget-pixels
+    if [[ $app == *.e2e ]]; then result=widget-design-pixels; fi
+    process=$(adb -s "$serial" shell pidof -s "$app" | tr -d '\r')
+    [[ $process =~ ^[0-9]+$ ]] || fail 'The debug journey ended before frame comparison.'
+    adb -s "$serial" logcat --pid="$process" -v raw -d BloodWidget:I '*:S' |
+      awk -f .maestro/widget-pixels.awk | tee "$root/target/blood/android/journey/$result.txt"
+  fi
 done

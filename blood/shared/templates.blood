@@ -1,0 +1,210 @@
+/// Built-ins are ordinary editable documents. The same template feeds the
+/// picker, the pinned widget and the agent's export, with no study data in it.
+namespace streak
+
+@derive(Copy)
+priv struct BoardSize {
+    w: f32
+    h: f32
+}
+
+priv fn unit_edge(position: f32, extent: f32) -> u64 {
+    std.f32.round(std.num.clamp<f32>(position / extent, 0.0, 1.0) * 10_000.0).to_u64()
+}
+
+// Quantize the two edges, so adjoining layers share the very same seam.
+priv fn frame_at(b: BoardSize, id: str, kind: str, left: f32, top: f32, width: f32, height: f32)
+    -> streak.core.WidgetLayer {
+    let x = std.num.min<u64>(9999, unit_edge(left, b.w))
+    let y = std.num.min<u64>(9999, unit_edge(top, b.h))
+    let w = std.num.max(x + 1, unit_edge(left + width, b.w)) - x
+    let h = std.num.max(y + 1, unit_edge(top + height, b.h)) - y
+    streak.core.WidgetLayer { id: id.clone(), kind: kind.clone(), x, y, w, h }
+}
+
+priv fn template_text(b: BoardSize, id: str, binding: str, x: f32, y: f32, w: f32, h: f32,
+    color: str, size: f32, weight: u64 = 400) -> streak.core.WidgetLayer {
+    let item = frame_at(b, id, "text", x, y, w, h)
+    item.binding = binding.clone()
+    item.color = color.clone()
+    item.size = std.f32.round(std.num.clamp<f32>(size, 4.0, 512.0)).to_u64()
+    item.weight = weight
+    move item
+}
+
+priv fn pulse_layers(b: BoardSize) -> Vec<streak.core.WidgetLayer> {
+    let narrow = b.w < 220.0
+    let tiny = b.w < 140.0
+    let inset: f32 = if tiny { b.w * 0.06 } else if narrow { 9.0 } else { 12.0 }
+    let target = if tiny { b.w * 0.34 } else if narrow { std.num.min<f32>(b.h * 0.8, b.w * 0.4) }
+        else { std.num.min<f32>(b.h * 0.75, b.w * 0.35) }
+    let rail = std.num.clamp<f32>(b.w * 0.285, target, b.h * 1.15)
+    let available = b.w - rail - inset
+    let footer = std.f32.round(b.h * 0.42)
+    let head = b.h - footer
+    let top = frame_at(b, "background", "rect", 0.0, 0.0, b.w, head)
+    let lower = frame_at(b, "footer", "rect", 0.0, head, b.w, footer)
+    top.background = true
+    top.color = "pulseSurface"
+    lower.background = true
+    lower.color = "pulseFooter"
+
+    let art_width = rail - if tiny { 4.0 } else if narrow { 7.0 } else { inset * 0.5 }
+    let art_height = std.num.min<f32>(b.h - 12.0, art_width * 1.32)
+    let art = frame_at(b, "portrait", "image", 0.0, b.h - art_height, art_width, art_height)
+    art.image = "character"
+    art.fit = "height"
+
+    // A long count shrinks to leave room for the localized caption. Anchor
+    // both lines to the same baseline without assuming the number of digits.
+    let large = std.num.min<f32>(46.0, head * if narrow { 0.65f32 } else { 0.76f32 })
+    let small = std.num.min<f32>(15.0, head * 0.32)
+    let reserve = std.num.min<f32>(available * 0.58, small * 7.0)
+    let count_width = std.num.max<f32>(10.0, available - streak.core.DESIGN_TEXT_GAP.to_f32() - reserve)
+    let value = template_text(b, "value", "today", rail, 0.0, count_width, head, "ivory", large, 700)
+    let caption = template_text(b, "caption", if tiny { "cardsShort" } else { "cardsLabel" }, rail, 0.0, available, head, "muted", small)
+    value.baseline = unit_edge(head * 0.5 + large * 0.33, b.h)
+    caption.baseline = value.baseline
+    caption.after = "value"
+    let layers: Vec<streak.core.WidgetLayer> = [move top, move lower, move art, move value, move caption]
+    if narrow {
+        let size = std.num.min<f32>(14.0, footer * 0.36)
+        layers.push(template_text(b, "streak", "streakLabel", rail, head, available, footer, "ink", size))
+    } else {
+        let column = available / 3.0
+        let labels = ["streakTitle", "avgReviewsLabel", "avgNewLabel"]
+        let values = ["streak", "dailyReviewed", "dailyLearned"]
+        let label_size = std.num.min<f32>(11.0, footer * 0.26)
+        let metric_size = std.num.min<f32>(18.0, footer * 0.4)
+        let label_h = label_size * 1.3
+        let metric_h = metric_size * 1.2
+        let y = head + (footer - label_h - metric_h) * 0.5
+        for i in 0..3u64 {
+            let x = rail + i.to_f32() * column
+            layers.push(template_text(b, labels[i], labels[i], x, y, column - 3.0, label_h, "muted", label_size))
+            layers.push(template_text(b, values[i], values[i], x, y + label_h, column - 3.0, metric_h, "ink", metric_size, 700))
+        }
+    }
+    move layers
+}
+
+priv fn daily_footer(mut layers: Vec<streak.core.WidgetLayer>, b: BoardSize, inset: f32, footer: f32, week: bool) {
+    let y = b.h - footer
+    let divider = frame_at(b, "divider", "rect", 0.0, y, b.w, 1.0)
+    divider.opacity = 20
+    layers.push(move divider)
+    let width = b.w - inset * 2.0
+    if week {
+        // The compound layer starts at the day markers. Give the first row
+        // breathing room under the divider and center the weekday ink below.
+        let content = (footer - 1.0) * 0.64
+        let top = y + (footer - content) * 0.5 + 2.0
+        layers.push(frame_at(b, "week", "week", inset, top, width, content))
+        return
+    }
+    let stacked = b.w < 140.0
+    let track = if stacked { width } else { (width - 12.0) * 0.5 }
+    let size: f32 = if b.w < 240.0 { 10.0 } else { 13.0 }
+    let line = size * 1.2
+    let row = if stacked { footer * 0.5 } else { footer }
+    let gap: f32 = if stacked { 2.0 } else { 5.0 }
+    for i in 0..2u64 {
+        let key = if i == 0 { "reviewGoal" } else { "newGoal" }
+        let x = inset + if stacked { 0.0 } else { i.to_f32() * (track + 12.0) }
+        let top = y + (row - line - gap - 4.0) * 0.5 + if stacked { i.to_f32() * row } else { 0.0 }
+        layers.push(template_text(b, key, key, x, top, track, line, "ink", size, 700))
+        let bar = frame_at(b, "$key-bar", "bar", x, top + line + gap, track, 4.0)
+        bar.binding = key.clone()
+        bar.radius = 2
+        layers.push(move bar)
+    }
+}
+
+priv fn study_layers(b: BoardSize, layout: str, tall: bool) -> Vec<streak.core.WidgetLayer> {
+    let narrow = b.w < 240.0
+    let tiny = b.w < 140.0
+    let first = layout == "first"
+    let focus = layout == "focus"
+    let quests = layout == "dailyQuests"
+    let week = tall && !first && !focus && !quests
+    let scale = if tall { std.num.min<f32>(b.w / 356.0, b.h / 210.0) } else { std.num.min<f32>(b.w / 304.0, b.h / 132.0) }
+    let unit = std.num.clamp<f32>(scale, 0.74, 1.65)
+    let inset = if narrow { std.num.min<f32>(10.0, b.w * 0.08) } else { 16.0 * unit }
+    let footer: f32 = if week { if narrow { 36.0 } else { 46.0 * unit } }
+        else if tall && quests { if narrow { 44.0 } else { 52.0 } } else { 0.0 }
+    let body = b.h - footer
+    let short = body < 100.0
+    let threshold: f32 = if tiny { 96.0 } else if narrow && !week && !quests { 145.0 } else { 230.0 }
+    let stacked = (tall && body >= std.num.max<f32>(threshold, b.w * 0.82))
+        || (tiny && body >= std.num.max<f32>(120.0, b.w))
+    // At the smallest preview sizes the localized detail needs the entire
+    // bottom line. End the portrait at that line, above a fine separator.
+    let full_detail = tiny && !stacked && !focus && !quests
+    let height = if stacked { body * 0.42 } else { body }
+    let end = if week { inset } else if tiny { b.w * 0.045 } else { 6.0f32 }
+    let art_width = if stacked { b.w * 0.88 } else if week { (b.w - inset * 2.0 - 8.0) * 0.52 }
+        else if !tall { b.w * 0.46 - 6.0 } else if quests { b.w * 0.55 - 6.0 } else { b.w * 0.59 - 6.0 }
+    let left = if stacked { (b.w - art_width) * 0.5 } else { b.w - end - art_width }
+    let width = if stacked { b.w - inset * 2.0 } else { left - inset - if tiny { 3.0 } else { 5.0 } }
+
+    let cap: f32 = if narrow && tall { 42.0 } else if tall { 64.0 * unit } else { 52.0 * unit }
+    let large = if focus { std.num.min<f32>(cap * 1.28, height * 0.62) } else { std.num.min<f32>(cap, height * 0.45) }
+    let small = if short || narrow { 11.0f32 } else { 15.0 * unit }
+    let detail = if short { 12.0f32 } else if narrow { 14.0f32 } else { 18.0 * unit }
+    let head = large * if week { 0.82f32 } else { 0.87f32 }
+    let line = small * 1.2
+    let foot = if focus { 0.0f32 } else if quests { 5.0f32 } else { detail * 1.2 }
+    let desired = if focus { 0.0f32 } else if week { 30.0 * unit } else if short || quests { 8.0 * unit } else { 14.4 * unit }
+    let rule: f32 = if full_detail { 1.0 } else { 0.0 }
+    let spare = height - head - line - foot - rule
+    let gap = std.num.clamp<f32>(spare - 6.0, 0.0, desired)
+    let top = std.num.clamp<f32>((spare - gap) * 0.5 + height * if week { 0.068f32 } else { 0.026f32 },
+        0.0, std.num.max<f32>(0.0, spare - gap))
+    let value = if quests { "questCount" } else if first { "streak" } else { "today" }
+    let caption = if quests { "questLabel" } else if first { "streakCaption" }
+        else if (short && narrow) || (tiny && !stacked) { "cardsShort" } else { "cardsLabel" }
+    let y = top + head + line + gap
+    let art_top: f32 = if stacked { height } else if tiny { 5.0 } else { 10.0 }
+    let art_bottom = if full_detail { y } else { body }
+    let art = frame_at(b, "portrait", "image", left, art_top, art_width, art_bottom - art_top)
+    art.image = "character"
+    let layers: Vec<streak.core.WidgetLayer> = [
+        streak.core.WidgetLayer { id: "background", kind: "rect", color: "card", background: true }
+        move art
+        template_text(b, "value", value, inset, top, width, head, "ivory", large, 700)
+        template_text(b, "caption", caption, inset, top + head, width, line, "muted", small)
+    ]
+    if quests {
+        let progress = frame_at(b, "quests", "quests", inset, y, std.num.min<f32>(width, 108.0), foot)
+        progress.radius = 2
+        layers.push(move progress)
+    } else if !focus {
+        let binding = if first { "todayLabel" } else { "streakLabel" }
+        let span = if full_detail { b.w - inset * 2.0 } else { width }
+        if full_detail {
+            let divider = frame_at(b, "divider", "rect", 0.0, y, b.w, rule)
+            divider.opacity = 20
+            layers.push(move divider)
+        }
+        layers.push(template_text(b, "secondary", binding, inset, y + rule, span, foot, "ink", detail, if first { 700 } else { 400 }))
+    }
+    if footer > 0.0 { daily_footer(mut layers, b, inset, footer, week) }
+    move layers
+}
+
+pub fn template(layout: str, width: u64, height: u64, tall: bool) -> streak.core.WidgetDesign {
+    let w = std.num.clamp<u64>(width, 80, 4096)
+    let h = std.num.clamp<u64>(height, 50, 4096)
+    let b = BoardSize { w: w.to_f32(), h: h.to_f32() }
+    let name = match layout {
+        "focus" => "Daily Focus"
+        "first" => "Streak First"
+        "dailyQuests" => "Daily quests"
+        "studyPulse" => "Study Pulse"
+        _ => "Daily Progress"
+    }
+    let pulse = layout == "studyPulse"
+    let layers = if pulse { pulse_layers(b) } else { study_layers(b, layout, tall && h >= 150) }
+    let radius = if pulse { 11u64 } else if w < 140 { std.num.min<u64>(w, h) / 5 } else { 20u64 }
+    streak.core.WidgetDesign { name, width: w, height: h, radius, layers: move layers }
+}

@@ -19,12 +19,14 @@ struct Signal {
     settings: str = ""
     previous: str = ""
     widgets: std.json.Value = .Null
+    widgetDensity: u64 = 0
     origin: str = ""
     version: str = ""
     background: bool = false
     account: bool = false
     social: bool = false
     images: bool = false
+    pixelCheck: str = ""
 }
 
 @derive(std.Json)
@@ -56,7 +58,12 @@ fn signal(host: u64, event: str, reason: str) -> str needs { Worker, Android, Ar
     if event == "widget" {
         return std.json.encode(streak.WidgetState {
             clock: move data.clock, settings: move data.settings, dark: data.dark, ru: data.ru, access: move data.access
+            pixelCheck: move data.pixelCheck
         })
+    }
+    if start && !data.background {
+        let root = java_text(Worker.execute(host, 0, std.bytes.of_str("assetRoot").view_of(), []))
+        streak.recover_design_assets(root, data.settings, file_kind)
     }
     data.event = event.clone()
     data.trigger = reason.clone()
@@ -103,7 +110,13 @@ fn api_route(raw: str) -> str {
     }
 }
 
-fn perform(host: u64, req: streak.Request) -> str needs { Worker, Android } {
+fn perform(host: u64, req: streak.Request) -> str needs { Worker, Android, Artwork, std.sys.Fs } {
+    if req.op == "removeAssets" {
+        let keys = std.json.decode<Vec<str>>(req.body) ?? []
+        let root = java_text(Worker.execute(host, 0, std.bytes.of_str("assetRoot").view_of(), []))
+        streak.remove_design_assets(root, keys.view_of(), file_kind)
+        return ""
+    }
     let op = if req.op == "api" { api_route(req.body) } else { req.op.clone() }
     let id = req.id
     if op.is_empty() { return std.json.encode(Response { clock: now(host), id, status: 400 }) }
@@ -130,7 +143,7 @@ fn perform(host: u64, req: streak.Request) -> str needs { Worker, Android } {
 
 @export("Java_com_ankistreak_blood_Platform_dispatch")
 pub fn dispatch_request(_env: u64, host: u64, raw: u64) -> u64 {
-    provide { Android, Worker } {
+    provide { Android, Worker, Artwork, std.sys.SystemFs } {
         let .Ok(req) = try std.json.decode<streak.Request>(java_text(raw)) else { return 0 }
         let reply = perform(host, req)
         if reply.is_empty() { 0 } else { java_output(reply) }

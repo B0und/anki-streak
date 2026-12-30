@@ -27,6 +27,9 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.N
     for font in ["Roboto-Regular.ttf", "Roboto-Bold.ttf"] {
         let _ = std.sys.Fs.copy_file("blood/fonts/$font", "$ART/$font")?
     }
+    for face in ["Roboto-Regular.asfont", "Roboto-Bold.asfont"] {
+        let _ = std.sys.Fs.copy_file("tools/font/$face", "$ART/$face")?
+    }
     for entry in std.sys.Fs.list("assets/portraits")? {
         if entry.kind is .File && std.text.ends_with(entry.name, ".webp") {
             portrait(entry.name)?

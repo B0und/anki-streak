@@ -1,11 +1,27 @@
 namespace streak.linux
 
-@derive(Copy, std.Json, Eq, std.Show)
+@derive(Copy, Eq, std.Show)
 priv struct Geometry {
     left: u64
     top: u64
+    width: u64
+    height: u64
+}
+
+@derive(Copy, std.Json)
+priv struct SavedPlacement {
+    left: u64
+    top: u64
+    tall: bool
     tallWidth: u64
     tallHeight: u64
+    compactWidth: u64
+    compactHeight: u64
+}
+
+priv fn SavedPlacement.geometry(p: SavedPlacement) -> Geometry {
+    let (width, height) = if p.tall { (p.tallWidth, p.tallHeight) } else { (p.compactWidth, p.compactHeight) }
+    Geometry { left: p.left, top: p.top, width, height }
 }
 
 // The virtual compositor has a black background and exactly one mapped panel.
@@ -40,7 +56,7 @@ priv fn visible_widget(path: str, handles: bool) -> Geometry needs { std.sys.Fs 
             }
         }
     }
-    Geometry { left, top, tallWidth: right - left, tallHeight: bottom - top }
+    Geometry { left, top, width: right - left, height: bottom - top }
 }
 
 priv fn kwin_gestures() needs { std.sys.Fs, std.sys.Process, std.sys.Env }
@@ -71,9 +87,9 @@ priv fn kwin_gestures() needs { std.sys.Fs, std.sys.Process, std.sys.Env }
         (124, 564, 56, -44, 168, 228, 500, 304),
     ]
     let targets: Vec<Geometry> = []
-    for (x, y, dx, dy, left, top, tallWidth, tallHeight) in moves {
+    for (x, y, dx, dy, left, top, width, height) in moves {
         for n in [x, y, dx, dy] { cmd.args.push("$n") }
-        targets.push(Geometry { left, top, tallWidth, tallHeight })
+        targets.push(Geometry { left, top, width, height })
     }
     // Repeat a corner resize in one batch, during the previous commit,
     // and after the compositor has had time to apply it.
@@ -83,7 +99,7 @@ priv fn kwin_gestures() needs { std.sys.Fs, std.sys.Process, std.sys.Env }
         let y = p.top + 8
         for arg in ["--regrab", "$gap", "$x", "$y", "40", "40"] { cmd.args.push(arg.clone()) }
         targets.push(Geometry { left: p.left + 30, top: p.top + 30,
-            tallWidth: p.tallWidth - 30, tallHeight: p.tallHeight - 30 })
+            width: p.width - 30, height: p.height - 30 })
     }
     // A one-pixel unheld motion can arrive in the old coordinate space.
     // The following press must still catch the same corner.
@@ -92,13 +108,13 @@ priv fn kwin_gestures() needs { std.sys.Fs, std.sys.Process, std.sys.Env }
     let y = before.top + 8
     for arg in ["--nudge", "80", "$x", "$y", "32", "32"] { cmd.args.push(arg.clone()) }
     targets.push(Geometry { left: before.left + 22, top: before.top + 22,
-        tallWidth: before.tallWidth - 22, tallHeight: before.tallHeight - 22 })
+        width: before.width - 22, height: before.height - 22 })
     // A move commits immediately, before the next redraw. Exercise the
     // same timing with and without a motion between grabs.
     for action in ["--regrab", "--nudge"] {
         let p = targets[targets.len() - 1]
-        let cx = p.left + p.tallWidth / 2
-        let cy = p.top + p.tallHeight / 2
+        let cx = p.left + p.width / 2
+        let cy = p.top + p.height / 2
         for arg in [action.clone(), "2", "$cx", "$cy", "40", "40"] { cmd.args.push(arg.clone()) }
         targets.push(Geometry { left: p.left + 30, top: p.top + 30, ..p })
     }
@@ -109,7 +125,20 @@ priv fn kwin_gestures() needs { std.sys.Fs, std.sys.Process, std.sys.Env }
     let py = p.top + 8
     for arg in ["--timeout", "$px", "$py", "-40", "-40"] { cmd.args.push(arg.clone()) }
     targets.push(Geometry { left: p.left - 30, top: p.top - 30,
-        tallWidth: p.tallWidth + 30, tallHeight: p.tallHeight + 30 })
+        width: p.width + 30, height: p.height + 30 })
+    // Cross both legacy size slots after exercising the full-size grabs.
+    // The one-pixel nudge above needs room to shrink without hitting 70 px.
+    let last = targets[targets.len() - 1]
+    let right = last.left + last.width - 12
+    let bottom = last.top + last.height - 12
+    let dx = 216 - last.width.to_i64()
+    let dy = 112 - last.height.to_i64()
+    for arg in ["$right", "$bottom", "$dx", "$dy"] { cmd.args.push(arg.clone()) }
+    targets.push(Geometry { width: 216, height: 112, ..last })
+    let start_x = last.left + 12
+    let start_y = last.top + 12
+    for arg in ["$start_x", "$start_y", "-92", "-74"] { cmd.args.push(arg.clone()) }
+    targets.push(Geometry { left: last.left - 92, top: last.top - 74, width: 308, height: 186 })
     run(cmd)?
     let trace = std.sys.Fs.read_text("$dir/widget.log")?
     verify(std.text.count(trace, "Skipped one widget frame") == 1, "Did not exercise the frame timeout")?
@@ -117,7 +146,7 @@ priv fn kwin_gestures() needs { std.sys.Fs, std.sys.Process, std.sys.Env }
         "KWin remapped or detached the widget during a gesture")?
     for i in 0..targets.len() {
         let expected = targets[i]
-        let saved = std.json.decode_bytes<Geometry>(std.sys.Fs.read("$dir/$i.json")?)?
+        let saved = std.json.decode_bytes<SavedPlacement>(std.sys.Fs.read("$dir/$i.json")?)?.geometry()
         verify(saved == expected, "Gesture $i saved $saved, expected $expected")?
         for phase in ["held", "drop"] {
             let frame = visible_widget("$dir/$phase-$i.png", i >= moves.len())?

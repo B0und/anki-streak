@@ -1,0 +1,222 @@
+namespace streak.core
+
+test "portable design decodes sparse objects with inert defaults" {
+    let source = r#"{"version":1,"name":"Morning","layers":[{"id":"base","kind":"rect"}]}"#
+    let d = std.json.decode<WidgetDesign>(source)?
+    assert d == WidgetDesign { name: "Morning", layers: [WidgetLayer { id: "base", kind: "rect" }] }
+    assert (try std.json.decode<WidgetDesign>(source.replace("\"kind\"", "\"hidden\":false,\"kind\""))).is_err()
+    assert (try std.json.decode<WidgetDesign>(source.replace("\"kind\"", "\"kind\":\"text\",\"kind\""))).is_err()
+}
+
+test "portable design validation only accepts local references" {
+    let source = r#"{"version":1,"name":"Morning","layers":[{"id":"photo","kind":"image","image":"character"}]}"#
+    assert parse_design(std.json.Value.parse(source)?).is_some()
+    for bad in ["https://a.com", "file:///app", "../a", "data:image/svg", "stale", "image-1"] {
+        assert parse_design(std.json.Value.parse(source.replace("character", bad))?).is_none()
+    }
+}
+
+test "compact design encoding preserves every non-default value" {
+    let d = WidgetDesign { name: "Окно \"лето\"", width: 120, height: 224, radius: 5, layers: [
+        WidgetLayer { id: "n", kind: "text", x: 1, y: 1, w: 3456, h: 5678, text: "Уже 12/24"
+            size: 15, weight: 800, opacity: 85, baseline: 3450, color: "#Aa00FF", align: "center",
+            font: "font-0123456789abcdef0123456789ABCDEF", minWidth: 80, maxWidth: 240, minHeight: 150, maxHeight: 450 }
+        WidgetLayer { id: "unit", kind: "text", after: "n", binding: "cardsShort", align: "right" }
+        WidgetLayer { id: "art", kind: "image", fit: "cover", image: "miku", valign: "top", radius: 12, background: true }
+        WidgetLayer { id: "g", kind: "bar", binding: "newGoal" }
+    ] }
+    let wire = encode_design(d)
+    assert !wire.contains("roboto")
+    assert wire.len() < std.json.encode(d).len()
+    assert parse_design(std.json.Value.parse(wire)?) == .Some(d)
+}
+
+test "the design tool documents only usable properties and validated sample layers" {
+    let instructions = std.json.Value.parse(design_requirements())?
+    let example = instructions.get("example")?
+    assert parse_design(example).is_some()
+    let schema = instructions.get("schema")?
+    assert schema == std.json.Value.parse(design_schema())?
+    let properties = schema.get("properties")?.get("layers")?.get("items")?.get("properties")?
+    let dense = std.json.Value.parse(std.json.encode(WidgetLayer { id: "n", kind: "rect" }))?
+    let .Object { keys, .. } = dense else { return std.r#test.fail_msg("missing design properties") }
+    for i in 0..keys.len() { assert properties.get_view(keys[i]).is_some() }
+    let pattern = properties.get("id")?.get("pattern")?.as_str() ?? ""
+    assert pattern.ends_with("$$")
+}
+
+priv fn accepts_document(raw: str) -> bool {
+    let .Ok(value) = try std.json.Value.parse(raw) else { return false }
+    parse_design(value).is_some()
+}
+
+test "wire decoding rejects duplicate keys, including identical and escaped aliases" {
+    let valid = r#"{"version":1,"name":"A","layers":[{"id":"hero","kind":"text","binding":"today"}]}"#
+    assert accepts_document(valid)
+    for (field, duplicate) in [
+        (r#""version":1"#, r#""version":1,"version":1"#)
+        (r#""name":"A""#, r#""name":"B","\u006eame":"A""#)
+        (r#""layers":["#, r#""layers":[],"layers":["#)
+        (r#""id":"hero""#, r#""id":"one","id":"hero""#)
+        (r#""kind":"text""#, r#""kind":"image","k\u0069nd":"text""#)
+        (r#""binding":"today""#, r#""binding":"streak","binding":"today""#)
+    ] {
+        let wire = valid.replace(field, duplicate)
+        assert !accepts_document(wire)
+        assert (try std.json.decode<WidgetDesign>(wire)).is_err()
+    }
+    for wire in [
+        "", "{}", "[]", "true", "null", r#"{"name":"A","layers":[{"id":"a","kind":"rect"}]}"#
+        valid.replace("1", "2"), valid.replace("1", "1.0"), valid.replace("1", "1e0")
+        valid.replace("1", "true"), valid.replace("1", "\"1\""), valid.replace("1", "null")
+        valid.replace("1", "1,\"metadata\":{}"), valid.replace("1", "1,\"profile\":\"secret\"")
+        valid.replace("\"hero\"", "\"hero\",\"url\":\"hidden\""), valid.replace("today", "profile")
+        valid.replace("today", ""), valid.replace("hero", ""), valid.replace("A", "A\\u202e")
+        valid.replace(r#""today""#, r#""today","text":"hidden""#), valid.replace(r#""text""#, r#""data""#)
+        valid.replace("{\"id\"", "{\"id\":\"hero\",\"kind\":\"rect\"},{\"id\"")
+        valid.replace("\"A\"", "[\"A\"]"), valid.replace("\"A\"", "null"), valid.replace("text", "html")
+    ] { assert !accepts_document(wire) }
+}
+
+test "schema enforces scalar types and bounds before arithmetic" {
+    for invalid in [
+        r#""x":1"#, r#""y":1"#, r#""x":0.0"#, r#""y":"0""#, r#""w":0"#, r#""h":0"#, r#""w":10001"#
+        r#""x":9999,"w":2"#, r#""y":9999,"h":2"#, r#""h":-1"#, r#""w":1e4"#, r#""y":-0"#
+        r#""x":18446744073709551615"#, r#""w":18446744073709551616"#, r#""y":null"#
+        r#""opacity":101"#, r#""radius":513"#, r#""background":1"#, r#""color":"blue""#
+        r##""color":"#aabbccdd""##, r##""color":"#aaaaaZ""##, r##""color":"#bbb""##
+        r#""maxWidth":4097"#, r#""maxHeight":49"#, r#""minWidth":240,"maxWidth":239"#
+        r#""minHeight":150,"maxHeight":149"#, r#""minWidth":361"#, r#""opacity":0"#
+        r#""text":"hidden""#, r#""binding":"today""#, r#""image":"character""#, r#""alpha":99"#
+    ] {
+        let raw = "{\"version\":1,\"name\":\"A\",\"layers\":[{\"id\":\"a\",\"kind\":\"rect\",$invalid}]}"
+        assert !accepts_document(raw)
+    }
+    for invalid in [
+        r#""size":3"#, r#""size":513"#, r#""weight":300"#, r#""weight":450"#, r#""weight":1000"#
+        r#""baseline":10000"#, r#""y":20,"h":50,"baseline":20"#, r#""align":"start""#
+        r#""font":"../fonts/face.ttf""#, r#""font":"font-0000000000000000000000000000000!""#
+        r#""after":"a""#, r#""after":"unknown""#, r#""background":true"#, r#""text":"hidden""#
+    ] {
+        let raw = "{\"version\":1,\"name\":\"A\",\"layers\":[{\"id\":\"a\",\"kind\":\"text\",\"binding\":\"today\",$invalid}]}"
+        assert !accepts_document(raw)
+    }
+    for (w, h) in [(0u64, 50u64), (79, 120), (80, 49), (4097, 120), (360, 4097), (std.u64.MAX, std.u64.MAX)] {
+        assert !valid_design(WidgetDesign { name: "A", width: w, height: h, layers: [WidgetLayer { id: "n", kind: "rect" }] })
+    }
+}
+
+test "one-line copy allows ordinary typography in both languages and rejects invisible controls or links" {
+    for name in ["Сегодня", "День 3/7", "Week 1 — 3.5", "Серия: 7 дней", "Morning 08:15", "It's Friday!", "Мой виджет №2"] {
+        assert valid_design_name(name)
+    }
+    for name in ["", " ", " padded", "padded ", "/private/app", "..", "\\\\server", "file:///data", "data:font",
+        "javascript:alert(1)", "<script>", "https://example.net", "foo.example", "a\nb", "abc\t", "x\u{00ad}z",
+        "а\u{200b}б", "A\u{2028}B", "a\u{202d}", "\u{202e}name", "a\u{2067}b", "\u{feff}abc", "foo{bar}"
+        "JavaScript: alert(5)", "vbscript: open()", "a\u{034f}", "\u{2800}", "a\u{3164}", "a\u{e017f}"] {
+        assert !valid_design_name(name)
+        assert !valid_design(WidgetDesign { name: "A", layers: [WidgetLayer { id: "title", kind: "text", text: name.clone() }] })
+    }
+    assert valid_design_name(std.text.repeat("я", 48))
+    assert !valid_design_name(std.text.repeat("я", 49))
+    assert !valid_design_name(std.text.repeat("🌗", 25))
+    assert !valid_design(WidgetDesign { name: "A", layers: [WidgetLayer { id: "title", kind: "text", text: std.text.repeat("Я", 129) }] })
+}
+
+test "text joins reserve the whole gap and can only refer to preceding text" {
+    let d = WidgetDesign { name: "One line", width: 100, layers: [
+        WidgetLayer { id: "a", kind: "text", binding: "today", w: 9400 }
+        WidgetLayer { id: "b", kind: "text", binding: "cardsShort", after: "a" }
+    ] }
+    assert valid_design(d)
+    d.layers[0].w = 9500
+    assert !valid_design(d)
+    d.layers[0] = WidgetLayer { id: "a", kind: "rect", w: 1000 }
+    assert !valid_design(d)
+    d.layers[0] = WidgetLayer { id: "a", kind: "text", binding: "today", w: 1000, after: "b" }
+    d.layers[1].after = ""
+    d.layers[1].w = 200
+    assert !valid_design(d)
+}
+
+test "a compound indicator needs enough units for each part" {
+    for (kind, w, h) in [("week", 7u64, 6u64), ("quests", 4, 1)] {
+        let d = WidgetDesign { name: "Week", layers: [WidgetLayer { id: "week", kind: kind.clone(), w, h }] }
+        assert valid_design(d)
+        d.layers[0].w = w - 1
+        assert !valid_design(d)
+        d.layers[0].w = w
+        d.layers[0].h = h - 1
+        assert !valid_design(d)
+    }
+}
+
+test "asset, layer, document and per-size visibility budgets are independent" {
+    let d = WidgetDesign { name: "A", layers: [] }
+    assert !valid_design(d)
+    for i in 0..32u64 {
+        d.layers.push(WidgetLayer { id: "a$i", kind: "text", binding: "today" })
+    }
+    assert valid_design(d)
+    d.layers.push(WidgetLayer { id: "extra", kind: "ellipse" })
+    assert !valid_design(d)
+    let _ = d.layers.pop()?
+    for item in mut d.layers {
+        item.binding = ""
+        item.text = std.text.repeat("界", 128)
+    }
+    assert std.json.encode(d).len() > DESIGN_BYTES && !valid_design(d)
+    assert !accepts_document(std.json.encode(d))
+    d.layers.clear()
+    let prefix = std.text.repeat("a", 31)
+    for i in 0..4u64 {
+        d.layers.push(WidgetLayer { id: "a$i", kind: "image", image: "image-$prefix$i" })
+    }
+    for i in 0..2u64 {
+        d.layers.push(WidgetLayer { id: "b$i", kind: "text", binding: "streak", font: "font-$prefix$i" })
+    }
+    d.layers.push(WidgetLayer { id: "again", kind: "image", image: "image-${prefix}0" })
+    assert valid_design(d)
+    d.layers.push(WidgetLayer { id: "extra", kind: "image", image: "image-${prefix}9" })
+    assert !valid_design(d)
+    let _ = d.layers.pop()?
+    d.layers.push(WidgetLayer { id: "extra", kind: "text", text: "T", font: "font-${prefix}9" })
+    assert !valid_design(d)
+    let item = WidgetLayer { id: "hero", kind: "text", binding: "today", minWidth: 140, maxWidth: 220, minHeight: 70, maxHeight: 120 }
+    assert layer_visible(item, 140, 70) && layer_visible(item, 220, 120)
+    assert !layer_visible(item, 139, 120) && !layer_visible(item, 220, 121)
+}
+
+test "generated sparse documents round-trip and oversized frames fail closed" (seed: u64, mut tape: std.Tape) {
+    let kind = ["text", "bar", "image", "rect", "week", "ellipse", "quests", "circle"][seed % 8]
+    let min_w = if kind == "week" { 7u64 } else if kind == "quests" { 4u64 } else { 1u64 }
+    let min_h = if kind == "week" { 6u64 } else { 1u64 }
+    let x = tape.pick(10_001 - min_w)
+    let y = tape.pick(10_001 - min_h)
+    let item = WidgetLayer {
+        id: "n-$seed", kind: kind.clone(), x, y
+        w: min_w + tape.pick(10_001 - min_w - x), h: min_h + tape.pick(10_001 - min_h - y)
+        opacity: 1 + tape.pick(100), color: INKS[tape.pick(INKS.len())].clone()
+    }
+    match kind {
+        "text" => {
+            item.size = 4 + tape.pick(509)
+            item.weight = 400 + tape.pick(6) * 100
+            item.binding = BINDINGS[tape.pick(BINDINGS.len())].clone()
+        }
+        "bar" => item.binding = if tape.pick(2) == 1 { "newGoal" } else { "reviewGoal" }
+        "image" => {
+            item.image = PORTRAITS[tape.pick(PORTRAITS.len())].clone()
+            item.fit = ["contain", "cover", "stretch", "height"][tape.pick(4)].clone()
+        }
+        "rect" | "quests" => item.radius = tape.pick(513)
+        _ => {}
+    }
+    let d = WidgetDesign { name: "Проверка", width: 80 + tape.pick(4017), height: 50 + tape.pick(4047),
+        radius: tape.pick(513), layers: [move item] }
+    let json = encode_design(d)
+    let .Some(decoded) = parse_design(std.json.Value.parse(json)?) else { return std.r#test.fail_msg("lost a valid design") }
+    assert d == decoded && encode_design(decoded) == json
+    d.layers[0].w = 10_001 - x
+    assert !accepts_document(encode_design(d))
+}

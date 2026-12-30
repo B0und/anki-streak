@@ -18,62 +18,166 @@ priv fn resume_widget(mut s: Model, sizes: str) {
     app_step(mut s, .Host("{\"event\":\"resume\",\"widgets\":[$sizes]}"))
 }
 
-test "Android opens the only pinned widget class and edits its layout without saving selection" {
-    for tall in [false, true] {
-        let sizes = if tall { TALL } else { "$SHORT,$SECOND" }
-        let s = open_widget(.Android, !tall, sizes)
-        assert s.prefs.tall == tall
-        assert selected_bounds(s, candidates(s)).id != 0
-        for req in take_requests(mut s) { assert req.op != "save" }
-        app_step(mut s, .Set(.Layout(1)))
-        assert (s.prefs.tallLayout == "focus") == tall
-        assert (s.prefs.compactLayout == "focus") != tall
-    }
-}
-
-test "saved class survives ambiguous or absent pins and other platforms" {
-    for tall in [false, true] {
-        for sizes in ["", "$SHORT,$TALL"] {
-            let s = open_widget(.Android, tall, sizes)
-            assert s.prefs.tall == tall
-        }
-        for platform in [Platform.Linux, .Web] {
-            let s = open_widget(platform, tall, if tall { SHORT } else { TALL })
-            assert s.prefs.tall == tall
-        }
-    }
-}
-
-test "Android follows the selected widget across launcher resizes until a manual class switch" {
-    let s = open_widget(.Android, false, "$SHORT,$SECOND,$TALL")
+test "all pinned sizes are selectable at once and follow the selected launcher ID across a resize" {
+    let s = open_widget(.Android, true, "$SHORT,$SECOND,$TALL")
+    assert candidates(s).len() == 3 && target_bounds(s).id == 7
     app_step(mut s, .ChooseWidget(9))
+    assert target_bounds(s).width == 380 && !target_bounds(s).tall()
     resume_widget(mut s, "$SHORT,$TALL,$RESIZED")
-    assert s.prefs.tall && selected_bounds(s, candidates(s)).id == 9
-    resume_widget(mut s, "$SHORT,$SECOND,$TALL")
-    assert !s.prefs.tall && selected_bounds(s, candidates(s)).id == 9
-    for req in take_requests(mut s) { assert req.op != "save" }
-    app_step(mut s, .Set(.Tall(true)))
-    resume_widget(mut s, "$SHORT,$SECOND,$TALL")
-    assert s.prefs.tall && selected_bounds(s, candidates(s)).id == 8
-}
-
-test "a sole Android widget follows resize and unrelated resumes respect manual preview choice" {
-    let s = open_widget(.Android, false, SECOND)
-    resume_widget(mut s, RESIZED)
-    assert s.prefs.tall && selected_bounds(s, candidates(s)).id == 9
-    app_step(mut s, .Set(.Tall(false)))
-    resume_widget(mut s, RESIZED)
-    assert !s.prefs.tall && selected_bounds(s, candidates(s)).id == 0
-}
-
-test "duplicate launcher dimensions retain the selected Android ID until it disappears" {
-    let s = open_widget(.Android, false, "$SHORT,$SECOND,$TALL")
-    app_step(mut s, .ChooseWidget(9))
-    let same_size = r#"{"id":9,"width":360,"height":240}"#
-    resume_widget(mut s, "$SHORT,$TALL,$same_size")
-    let choices = candidates(s)
-    assert choices.len() == 1 && selected_bounds(s, choices).id == 9
+    assert target_bounds(s).id == 9 && target_bounds(s).tall()
+    let duplicate = r#"{"id":9,"width":360,"height":240}"#
+    resume_widget(mut s, "$SHORT,$TALL,$duplicate")
+    assert candidates(s).len() == 2 && target_bounds(s).id == 9
     resume_widget(mut s, "$SHORT,$TALL")
-    resume_widget(mut s, "$SHORT,$TALL,$SECOND")
-    assert s.prefs.tall && selected_bounds(s, candidates(s)).id == 8
+    assert target_bounds(s).id == 7
+    for req in take_requests(mut s) { assert req.op != "save" }
+}
+
+test "launcher variants retain the exact bitmap budget and selected orientation" {
+    let main = r#"{"id":7,"width":360,"height":120,"density":2750,"budget":400000,"sizes":[{"width":360.3,"height":119.8},{"width":530.6,"height":88.2}]}"#
+    let s = open_widget(.Android, true, "$main,$TALL")
+    assert candidates(s).len() == 3
+    let b = target_bounds(s)
+    assert b.density == 2750 && b.budget == 400_000 && b.pinned()
+    assert b.pixels() == (990u64, 330u64)
+    app_step(mut s, .Designer(.Preview(531, 88)))
+    assert target_bounds(s).alternate && target_bounds(s).budget == b.budget
+    app_step(mut s, .Pin)
+    let pin = take_requests(mut s)
+    assert pin[pin.len() - 1].body.contains("\"width\":531,\"height\":88")
+}
+
+test "try and cancel are local, apply is exact, default covers new sizes without losing other assignments" {
+    for platform in [Platform.Android, .Linux, .Web] {
+        let s = open_widget(platform, false, "$SHORT,$TALL")
+        let initial = std.json.encode(s.prefs)
+        let actual = target_bounds(s)
+        app_step(mut s, .Designer(.Sizes))
+        app_step(mut s, .Text("353 × 151"))
+        app_step(mut s, .Submit)
+        assert !target_bounds(s).pinned() && target_bounds(s).width == 353
+        app_step(mut s, .Go(.Layouts))
+        app_step(mut s, .Designer(.Try(1)))
+        assert s.page is .Widget && s.designer.trial == "focus"
+        app_step(mut s, .Back)
+        assert s.designer.trial.is_empty() && initial == std.json.encode(s.prefs)
+        for req in take_requests(mut s) { assert req.op != "save" }
+        app_step(mut s, .Go(.Layouts))
+        app_step(mut s, .Designer(.Try(4)))
+        app_step(mut s, .Designer(.Apply(false)))
+        let custom = target_bounds(s)
+        assert design_source(s.prefs, custom) == "studyPulse"
+        assert design_source(s.prefs, actual) == "dailyProgress"
+        app_step(mut s, .ChooseWidget(actual.id))
+        app_step(mut s, .Go(.Layouts))
+        app_step(mut s, .Designer(.Try(3)))
+        app_step(mut s, .Designer(.Apply(true)))
+        let restored = load_prefs("", std.json.encode(s.prefs))
+        assert restored.library == s.prefs.library
+        assert design_source(restored, actual) == "dailyQuests"
+        assert design_source(restored, custom) == "studyPulse"
+        assert design_source(restored, WidgetBounds { width: 777, height: 245 }) == "dailyQuests"
+        app_step(mut s, .Designer(.Preview(custom.width, custom.height)))
+        app_step(mut s, .Designer(.Inherit))
+        assert design_source(s.prefs, custom) == "dailyQuests"
+    }
+}
+
+test "malformed and extreme size strings do not modify the selection" {
+    let s = open_widget(.Android, false, SHORT)
+    let b = target_bounds(s)
+    for raw in ["", "79x51", "4097 x 150", "-200 x 100", "3e2x150", "10/10", "0x0", "120x140x200"] {
+        app_step(mut s, .Text(raw.clone()))
+        app_step(mut s, .Designer(.Custom))
+        assert target_bounds(s) == b
+    }
+    assert typed_size("356 Х 73").is_some()
+}
+
+test "every generated bitmap stays within its shared launcher allocation" (seed: u64, mut t: std.Tape) {
+    for _ in 0..64 {
+        let b = WidgetBounds { width: t.uint_span(80, 4096), height: t.uint_span(50, 4096),
+            density: t.uint_span(500, 5000), budget: t.uint_span(100_000, 1_600_000) }
+        let (w, h) = b.pixels()
+        assert w > 0 && h > 0 && w * h <= b.budget && w <= 4096 && h <= 4096
+    }
+}
+test "a desktop resize follows the actual geometry and preserves legacy layouts at their saved sizes" {
+    let old = r#"{"pinned":true,"tall":true,"compactWidth":230,"compactHeight":176,"compactLayout":"first","tallWidth":460,"tallHeight":165,"tallLayout":"focus"}"#
+    let left = WidgetBounds { width: 230, height: 176 }
+    let right = WidgetBounds { width: 460, height: 165 }
+    let s = create(.Linux)
+    app_step(mut s, .Host("{\"event\":\"start\",\"settings\":${std.json.encode(old)}}"))
+    assert target_bounds(s).same(right) && design_source(s.prefs, right) == "focus"
+    assert design_source(s.prefs, left) == "first"
+    assert unpinned_assignments(s) == [left]
+    app_step(mut s, .Designer(.Preview(left.width, left.height)))
+    app_step(mut s, .Designer(.Inherit))
+    let copy = desktop_prefs("", std.json.encode(s.prefs))
+    assert design_source(copy, left) == "focus" && copy.library.sizes.len() == 1
+    app_step(mut s, .Place(20, 20, 140, 70))
+    assert widget_size(s.prefs) == (140i64, 70i64)
+    app_step(mut s, .Place(30, 30, 320, 260))
+    assert widget_size(s.prefs) == (320i64, 260i64)
+    app_step(mut s, .Set(.ResetSize))
+    assert widget_size(s.prefs) == (380i64, 165i64)
+}
+
+test "a fitted preview, draft and custom size survive recreation without assigning anything" {
+    let s = open_widget(.Android, false, "$SHORT,$TALL")
+    app_step(mut s, .Designer(.Preview(241, 130)))
+    app_step(mut s, .Go(.Layouts))
+    app_step(mut s, .Designer(.Try(1)))
+    app_step(mut s, .Designer(.Sizes))
+    app_step(mut s, .Text("293 x 105"))
+    let copy = open_widget(.Android, false, "$SHORT,$TALL")
+    restore_session(mut copy, session(s))
+    assert copy.page is .Widget && copy.designer.choosing && copy.editor.value == "293 x 105"
+    assert copy.designer.trial == "focus" && target_bounds(copy).width == 241
+    assert copy.prefs.library.sizes.is_empty() && copy.prefs.library.fallback.is_empty()
+    app_step(mut copy, .Submit)
+    assert target_bounds(copy).width == 293 && copy.designer.trial.is_empty()
+}
+
+test "unplaced sizes use the current display scale before the first pin, after recovery and on a second desktop output" {
+    let s = create(.Android)
+    app_step(mut s, .Host(r#"{"event":"start","widgets":[],"widgetDensity":2625}"#))
+    app_step(mut s, .Go(.Widget))
+    assert target_bounds(s).density == 2625 && !target_bounds(s).pinned()
+    app_step(mut s, .Designer(.Preview(360, 120)))
+    assert target_bounds(s).pixels() == (945u64, 315u64)
+    let _ = take_requests(mut s)
+    app_step(mut s, .Pin)
+    let pin = take_requests(mut s)
+    assert pin.len() == 1 && pin[0].body.contains("\"density\":2625")
+    let copy = create(.Android)
+    app_step(mut copy, .Host(r#"{"event":"start","widgets":[],"widgetDensity":1750}"#))
+    restore_session(mut copy, session(s))
+    assert target_bounds(copy).pixels() == (630u64, 210u64)
+    let desk = create(.Linux)
+    editor_density(mut desk, 1250)
+    app_step(mut desk, .Designer(.Preview(360, 120)))
+    assert target_bounds(desk).pixels() == (450u64, 150u64)
+    desk.prefs.pinned = true
+    desktop_bounds(mut desk, WidgetBounds { id: 1, width: 321, height: 110, density: 1500 })
+    assert target_bounds(desk).pixels() == (540u64, 180u64)
+}
+
+test "a debug pixel comparison follows the user-selected pin and ignores drafts" {
+    let s = open_widget(.Android, false, "$SHORT,$TALL")
+    assert preview_check(s).is_none()
+    s.pixel_check = "per-launch-test-salt"
+    assert preview_check(s) == .Some(target_bounds(s))
+    app_step(mut s, .ChooseWidget(8))
+    assert preview_check(s) == .Some(target_bounds(s))
+    app_step(mut s, .Flip)
+    assert preview_check(s).is_none()
+    app_step(mut s, .Flip)
+    app_step(mut s, .Go(.Layouts))
+    app_step(mut s, .Designer(.Try(2)))
+    assert preview_check(s).is_none()
+    app_step(mut s, .Designer(.Cancel))
+    assert preview_check(s).is_some()
+    app_step(mut s, .Designer(.Preview(244, 140)))
+    assert preview_check(s).is_none() && !session(s).contains("per-launch-test-salt")
 }

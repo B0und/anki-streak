@@ -1,22 +1,22 @@
 namespace streak.app
 
-priv fn drag_path(width: i64, height: i64, x: i64, y: i64, dx: i64, dy: i64, tall: bool) -> Placement {
+priv fn drag_path(width: i64, height: i64, x: i64, y: i64, dx: i64, dy: i64) -> Placement {
     let origin = Placement { x: 360, y: 180, w: width, h: height }
     let drag = press(x, y, origin)
     let moved = Drag { dx, dy, ..drag }
-    moved.location(Placement { w: 1280, h: 800 }, tall)
+    moved.location(Placement { w: 1280, h: 800 })
 }
 
 test "moving keeps compact, tall and imported small widget dimensions" {
-    for (width, height, tall) in [(380i64, 165i64, false), (497, 436, true), (140, 70, false), (240, 150, true)] {
-        let p = drag_path(width, height, width / 2, height / 2, -120, 45, tall)
+    for (width, height) in [(380i64, 165i64), (497, 436), (140, 70), (240, 150)] {
+        let p = drag_path(width, height, width / 2, height / 2, -120, 45)
         assert p == Placement { x: 240, y: 225, w: width, h: height }
     }
 }
 
 test "all four corners keep the opposite corner fixed" {
     for (x, y) in [(12i64, 12i64), (448, 12), (12, 248), (448, 248)] {
-        let p = drag_path(460, 260, x, y, -56, 32, true)
+        let p = drag_path(460, 260, x, y, -56, 32)
         assert p.x == if x == 12 { 304 } else { 360 }
         assert p.y == if y == 12 { 212 } else { 180 }
         assert p.x + p.w == if x == 12 { 820 } else { 764 }
@@ -25,11 +25,11 @@ test "all four corners keep the opposite corner fixed" {
 }
 
 test "moving snaps to work area margins and resizing respects size limits" {
-    assert drag_path(460, 260, 200, 80, -330, -150, false) == Placement { x: 20, y: 20, w: 460, h: 260 }
-    assert drag_path(460, 260, 200, 80, 9999, 9999, false) == Placement { x: 800, y: 520, w: 460, h: 260 }
-    assert drag_path(460, 260, 4, 4, 9999, 9999, true) == Placement { x: 516, y: 260, w: 304, h: 180 }
-    assert drag_path(460, 260, 456, 256, -9999, -9999, false) == Placement { x: 360, y: 180, w: 304, h: 132 }
-    assert drag_path(460, 260, 4, 4, -9999, -9999, true) == Placement { x: 20, y: 20, w: 800, h: 420 }
+    assert drag_path(460, 260, 200, 80, -330, -150) == Placement { x: 20, y: 20, w: 460, h: 260 }
+    assert drag_path(460, 260, 200, 80, 9999, 9999) == Placement { x: 800, y: 520, w: 460, h: 260 }
+    assert drag_path(460, 260, 4, 4, 9999, 9999) == Placement { x: 680, y: 370, w: 140, h: 70 }
+    assert drag_path(460, 260, 456, 256, -9999, -9999) == Placement { x: 360, y: 180, w: 140, h: 70 }
+    assert drag_path(460, 260, 4, 4, -9999, -9999) == Placement { x: 20, y: 20, w: 800, h: 420 }
 }
 
 test "motions on either side of a Wayland commit use their own coordinate origin" {
@@ -41,9 +41,9 @@ test "motions on either side of a Wayland commit use their own coordinate origin
     let queued = drag.motion(next, old, 400, 399, -44, -44)
     let fresh = drag.motion(next, old, 400, 401, 0, 0)
     let expected = Placement { x: 112, y: 188, w: 636, h: 388 }
-    assert queued.location(bounds, true) == expected
-    assert fresh.location(bounds, true) == expected
-    assert drag.motion(next, old, 0, 399, -44, -44).location(bounds, true) == expected
+    assert queued.location(bounds) == expected
+    assert fresh.location(bounds) == expected
+    assert drag.motion(next, old, 0, 399, -44, -44).location(bounds) == expected
 }
 
 test "a click tolerates jitter and a drag returning home stays a drag" {
@@ -58,10 +58,10 @@ test "a second press at the same screen point grabs the moved corner" {
     let start = Placement { x: 440, y: 342, w: 460, h: 260 }
     let bounds = Placement { w: 1440, h: 900 }
     let forward = press(8, 8, start).motion(start, start, 1, 2, 48, 48)
-    let moved = forward.location(bounds, false)
+    let moved = forward.location(bounds)
     let back = press(48, 48, moved, .Some(forward.pointer()))
     assert back.side_x == -1 && back.side_y == -1
-    assert back.motion(moved, moved, 3, 4, -32, -32).location(bounds, false) == start
+    assert back.motion(moved, moved, 3, 4, -32, -32).location(bounds) == start
 }
 
 test "a stationary Hyprland input plane is independent of queued visual commits" {
@@ -74,7 +74,7 @@ test "a stationary Hyprland input plane is independent of queued visual commits"
         // The last real pointer sample is (488,390) regardless of how
         // many frames a compositor has had time to paint.
         let moved = d.motion(p, initial, 0, 0, 488 - p.x, 390 - p.y, .Hyprland)
-        assert moved.location(area, false) == target
+        assert moved.location(area) == target
         assert moved.pointer() == (488, 390)
     }
 }
@@ -87,7 +87,7 @@ test "a Sway grab uses the press origin across repeated layer commits" {
     for step in 1..6i64 {
         let delta = 10 * step
         let moved = drag.motion(shown, start, 1, 2, 111 + delta, 73 + delta, .Press)
-        shown = moved.location(bounds, false)
+        shown = moved.location(bounds)
         assert shown == Placement { x: 40 + delta, y: 42 + delta, ..start }
     }
 }
@@ -104,7 +104,7 @@ test "generated drag previews keep their bounds and opposite corner after saving
         let y = if moving { h / 2 } else if t.bool() { 8 } else { h - 8 }
         let down = press(x, y, origin)
         let drag = down.motion(origin, origin, 1, 2, t.int_span(-7680, 7680), t.int_span(-4320, 4320))
-        let p = drag.location(bounds, tall)
+        let p = drag.location(bounds)
         t.show("width", p.w)
         t.show("height", p.h)
         if p.x < 20 || p.y < 20 || p.x + p.w > bounds.w - 20 || p.y + p.h > bounds.h - 20 { return false }
@@ -118,7 +118,13 @@ test "generated drag previews keep their bounds and opposite corner after saving
         model.prefs.tall = tall
         let cmds = ui.Cmds.new<streak.Msg>()
         ui.App.on(mut model, .Place(p.x, p.y, p.w, p.h), mut cmds)
-        fit(model.prefs, bounds) == p
+        if fit(model.prefs, bounds) != p { return false }
+        let writes = streak.take_requests(mut model)
+        if writes.len() != 1 || writes[0].op != "save" { return false }
+        let restored = streak.create(.Linux)
+        let settings = std.json.encode(writes[0].body)
+        ui.App.on(mut restored, .Host("{\"event\":\"start\",\"settings\":$settings}"), mut cmds)
+        fit(restored.prefs, bounds) == p
     }
 }
 
@@ -148,9 +154,9 @@ test "a press before the first Hyprland coordinate cannot resize a widget" {
         let d = press(x, y, p)
         assert d.unlocated && !d.active && d.side_x == 0 && d.side_y == 0
         let first = d.motion(p, p, 1, 2, 231, 130, .Hyprland)
-        assert !first.unlocated && first.active && first.location(area, false) == p
+        assert !first.unlocated && first.active && first.location(area) == p
         let moved = first.motion(p, p, 1, 3, 271, 170, .Hyprland)
-        assert moved.location(area, false) == Placement { x: 480, y: 382, ..p }
+        assert moved.location(area) == Placement { x: 480, y: 382, ..p }
     }
 }
 
@@ -158,12 +164,12 @@ test "a new grab across polls uses the old coordinate space until KWin acknowled
     let area = Placement { w: 1024, h: 720 }
     let p = Placement { x: 360, y: 100, w: 460, h: 260 }
     let first = press(8, 8, p).motion(p, p, 1, 2, 48, 48)
-    let moved = first.location(area, false)
+    let moved = first.location(area)
     let again = press(48, 48, moved, .Some(first.pointer()))
     let expected = Placement { x: 390, y: 130, w: 430, h: 230 }
-    assert again.motion(moved, p, 0, 7, 38, 38).location(area, false) == expected
-    assert again.motion(moved, p, 8, 7, 38, 38).location(area, false) == expected
-    assert again.motion(moved, p, 8, 9, -2, -2).location(area, false) == expected
+    assert again.motion(moved, p, 0, 7, 38, 38).location(area) == expected
+    assert again.motion(moved, p, 8, 7, 38, 38).location(area) == expected
+    assert again.motion(moved, p, 8, 9, -2, -2).location(area) == expected
 }
 
 test "one pixel of motion between grabs preserves the new corner and center" {
@@ -171,7 +177,7 @@ test "one pixel of motion between grabs preserves the new corner and center" {
     let old = Placement { x: 360, y: 100, w: 460, h: 260 }
     for (x, y) in [(8i64, 8i64), (230, 130)] {
         let first = press(x, y, old).motion(old, old, 1, 2, x + 40, y + 40)
-        let p = first.location(area, false)
+        let p = first.location(area)
         // The extra motion is relative to the old layer until the server
         // acknowledges the new origin. DOWN can be dispatched later.
         for (applied, event, offset) in [(0u64, 3u64, 41i64), (4, 3, 41), (4, 5, 1)] {
@@ -179,7 +185,7 @@ test "one pixel of motion between grabs preserves the new corner and center" {
             let point = (at.x + x + offset, at.y + y + offset)
             let again = press(x + offset, y + offset, p, .Some(point))
             let back = again.motion(p, old, 4, 6, x - 9, y - 9)
-            let result = back.location(area, false)
+            let result = back.location(area)
             assert result.x == 390 && result.y == 130
             assert result.w == p.w + (if x == 8 { 10 } else { 0 })
             assert result.h == p.h + (if x == 8 { 10 } else { 0 })
@@ -200,7 +206,7 @@ test "resize feedback follows the new bounds on every outward corner drag" {
             let dx = if x == 8 { -40i64 } else { 40 }
             let dy = if y == 8 { -40i64 } else { 40 }
             let drag = press(x, y, old).motion(old, old, 1, 2, x + dx, y + dy)
-            let p = drag.location(area, false)
+            let p = drag.location(area)
             let cursor = drag.pointer()
             let (over, active) = pointer_feedback(old, .Some(cursor), .Some(drag))
             assert !over && active

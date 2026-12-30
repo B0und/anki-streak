@@ -1,0 +1,35 @@
+appId: com.ankistreak.blood.e2e
+---
+# Start on Agent mode in the isolated images journey. Only the local OAuth
+# fixture receives the one-time code. Capture the prompt after it disappears.
+- assertVisible: Sign in to use Agent mode
+- tapOn: Sign in with Google
+- extendedWaitUntil:
+    visible: Enable agent mode
+    timeout: 20000
+- tapOn: Enable agent mode
+- extendedWaitUntil:
+    visible: Waiting for your agent
+    timeout: 15000
+- copyTextFrom: "[0-9A-F]{16}"
+- runScript:
+    file: friends/agent.js
+    env:
+      ACTION: pair
+- assertTrue: ${output.agentStatus === 'paired'}
+- runScript:
+    file: friends/agent.js
+    env:
+      ACTION: status
+- assertTrue: ${output.agentStatus === 'awaiting_approval'}
+- extendedWaitUntil:
+    visible: "Approve this agent[?]"
+    timeout: 15000
+- assertNotVisible: Copy code
+- assertVisible: Maestro MCP
+- assertVisible: "(?s)It can read layouts, text and sizes, add art and fonts, and request previews with sample numbers[.] You approve each layout here[.]"
+- takeScreenshot: blood-agent-initial-consent
+- tapOn: Approve
+- extendedWaitUntil:
+    visible: Session active
+    timeout: 15000

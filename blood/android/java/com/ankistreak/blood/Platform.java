@@ -51,6 +51,7 @@ final class Platform {
     private final Updates updates;
     private final SharedPreferences store;
     private final long writeEpoch;
+    private final String pixelCheck;
 
     Platform(Context context) {
         app = context.getApplicationContext();
@@ -59,6 +60,9 @@ final class Platform {
         updates = new Updates(app);
         store = app.getSharedPreferences("blood", Context.MODE_PRIVATE);
         writeEpoch = foregroundWrites.get();
+        pixelCheck = BuildConfig.DEBUG && activity != null &&
+            "pixels".equals(activity.getIntent().getStringExtra("bloodJourney"))
+            ? java.util.UUID.randomUUID().toString() : "";
     }
 
     private native void background(byte[] reason);
@@ -106,6 +110,7 @@ final class Platform {
             }
             data.put("settings", settings).put("background", activity == null)
                 .put("account", signedIn).put("origin", Endpoint.ORIGIN);
+            if (!pixelCheck.isEmpty()) data.put("pixelCheck", pixelCheck);
         }
         if (state && !store.contains("state")) {
             try {
@@ -121,6 +126,7 @@ final class Platform {
         }
         if (sizes) {
             try {
+                data.put("widgetDensity", Math.round(app.getResources().getDisplayMetrics().density * 1000));
                 data.put("widgets", Widgets.sizes(app));
             } catch (Throwable failure) {
                 Log.w("AnkiStreak", "Widget dimensions unavailable", failure);
@@ -135,6 +141,7 @@ final class Platform {
     void attach() {
         serial.execute(() -> {
             active = this;
+            if (!pixelCheck.isEmpty()) Log.i("BloodWidget", "begin");
             deliverStart(0);
         });
     }
@@ -150,7 +157,10 @@ final class Platform {
                 if (!delivered) started = false;
             }
         }
-        if (delivered) return;
+        if (delivered) {
+            if (!pixelCheck.isEmpty()) redraw(app, () -> {});
+            return;
+        }
         Log.w("AnkiStreak", "Start event was not delivered (attempt " + (attempt + 1) + ", "
             + (start == null ? "null" : start.length + " bytes") + ")");
         if (attempt < 2) new Handler(Looper.getMainLooper()).postDelayed(
@@ -255,6 +265,7 @@ final class Platform {
             if (active == this) activity.deliver(reply(id, status, bytes(result), bytes(error)));
         };
         switch (op) {
+            case "assetRoot" -> { return bytes(app.getNoBackupFilesDir().getAbsolutePath()); }
             case "api", "poll", "disconnect" -> account.request(op, new JSONObject(body), callback);
             case "credential" -> account.credential(activity, body, callback);
             case "media" -> account.media.request(data, callback);
@@ -267,7 +278,18 @@ final class Platform {
                     if (activity == null && (active != null || foregroundWrites.get() != writeEpoch)) {
                         return new byte[0];
                     }
-                    if (!store.edit().putString("state", body).commit()) return null;
+                    String previous;
+                    try {
+                        previous = store.getString("state", null);
+                    } catch (ClassCastException invalid) {
+                        // Startup treats a non-string value as missing. Let the next save repair it.
+                        previous = null;
+                    }
+                    if (!store.edit().putString("state", body).commit()) {
+                        // A failed commit still changed SharedPreferences in memory.
+                        store.edit().putString("state", previous).apply();
+                        return null;
+                    }
                     if (activity != null) foregroundWrites.incrementAndGet();
                 }
                 if (activity != null) redraw(app, () -> {});

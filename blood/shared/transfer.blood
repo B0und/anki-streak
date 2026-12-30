@@ -12,6 +12,8 @@ struct Staged {
 enum Transfer {
     Idle
     Stage(str)
+    Asset(str)
+    DesignPreview(Proposal)
     Preview
     Create(CustomCharacter, u64, u64)
     Saving(str, str)
@@ -68,6 +70,17 @@ fn prepare_transfer(mut s: Model, kind: str, data: std.json.Value) -> Option<str
     let sessionId = a.session.clone()
     let deadline = a.deadline
     match kind {
+        "designPreview" => design_transfer(mut s, data)
+        "stageImage" | "stageFont" => {
+            let asset = string(data, "asset")
+            let key = upload_key(kind, asset)
+            let token = string(data, "downloadToken")
+            if a.design_uploads >= streak.core.MAX_DESIGN_UPLOADS || key.is_empty() || a.assets.contains(key)
+                || token.len() != 43 || !url_token(token) { return .None }
+            s.agent.design_uploads += 1
+            s.agent.transfer = .Asset(move key)
+            .Some(std.json.encode(Download { kind: kind.clone(), sessionId, deadline, asset, downloadToken: token }))
+        }
         "stage" => {
             let asset = string(data, "asset")
             let token = string(data, "downloadToken")
@@ -136,7 +149,17 @@ fn finish_transfer(mut s: Model, ok: bool, body: str) {
         s.agent.recent = .Created
         return agent_result(mut s, "{\"status\":\"applied\",\"theme\":${std.json.encode(id)}}")
     }
+    if ok && operation is .Asset(key) { s.agent.assets.push(key.clone()) }
     if !ok || s.background || s.clock.at >= s.agent.deadline { return media_failure(mut s) }
+    if operation is .Asset(_) {
+        s.agent.recent = .Received
+        return agent_result(mut s, "{\"status\":\"ok\"}")
+    }
+    if operation is .DesignPreview(proposal) {
+        s.agent.preview = .Some(proposal.clone())
+        s.agent.recent = .Previewed
+        return agent_result(mut s, "{\"status\":\"ok\"}")
+    }
     if operation is .Preview {
         s.agent.recent = .Previewed
         return agent_result(mut s, "{\"status\":\"ok\"}")

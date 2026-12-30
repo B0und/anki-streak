@@ -39,10 +39,11 @@ public class Widgets extends AppWidgetProvider {
         try {
             SizeF viewport = new SizeF(request.getInt("width"), request.getInt("height"));
             Bundle options = new Bundle();
-            options.putParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW, card(app, viewport, model, request.getInt("budget")));
+            options.putParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW,
+                card(app, viewport, model, request.getInt("density"), request.getInt("budget")));
             return options;
         } catch (JSONException | RuntimeException unavailable) {
-            Log.w("AnkiStreak", "Widget preview unavailable", unavailable);
+            Log.w("AnkiStreak", "Widget preview unavailable");
             return null;
         }
     }
@@ -98,6 +99,7 @@ public class Widgets extends AppWidgetProvider {
                     }
                     AppWidgetProviderInfo info = manager.getAppWidgetInfo(id);
                     byte[] plan = layout(new JSONObject().put("id", id).put("landscape", wide)
+                        .put("density", Math.round(display.density * 1000))
                         .put("pixels", (long)display.widthPixels * display.heightPixels).put("sizes", sizes)
                         .put("portrait", size(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH),
                             options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)))
@@ -114,13 +116,13 @@ public class Widgets extends AppWidgetProvider {
         return result;
     }
 
-    private static RemoteViews card(Context context, SizeF size, byte[] model, int budget) {
+    private static RemoteViews card(Context context, SizeF size, byte[] model, int density, int budget) {
         int width = Math.round(size.getWidth()), height = Math.round(size.getHeight());
-        Snapshot frame = new Snapshot(context, width, height, budget);
-        if (!frame.paint(model, width, height, false)) throw new IllegalStateException("Widget drawing failed");
+        Snapshot frame = new Snapshot(context);
+        if (!frame.paint(model, width, height, density, budget)) throw new IllegalStateException("Widget drawing failed");
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget);
         views.setImageViewBitmap(R.id.card, frame.bitmap);
-        if (frame.description.length() > 0) views.setContentDescription(R.id.card, frame.description.toString());
+        if (!frame.description.isEmpty()) views.setContentDescription(R.id.card, frame.description);
         views.setOnClickPendingIntent(R.id.card, Platform.launch(context));
         return views;
     }
@@ -132,24 +134,28 @@ public class Widgets extends AppWidgetProvider {
             try {
                 JSONObject plan = plans.getJSONObject(i);
                 JSONArray sizes = plan.getJSONArray("sizes");
+                int density = plan.getInt("density");
                 int budget = plan.getInt("budget");
                 RemoteViews views;
                 if (sizes.length() == 1) {
-                    views = card(context, viewport(sizes, 0), model, budget);
+                    views = card(context, viewport(sizes, 0), model, density, budget);
                 } else if (Build.VERSION.SDK_INT >= 31) {
+                    // The launcher matches the original fractional dp keys.
+                    // Only the shared logical canvas is rounded to whole dp.
                     Map<SizeF, RemoteViews> variants = new LinkedHashMap<>();
                     for (int j = 0; j < sizes.length(); j++) {
                         SizeF size = viewport(sizes, j);
-                        variants.put(size, card(context, size, model, budget));
+                        variants.put(size, card(context, size, model, density, budget));
                     }
                     views = new RemoteViews(variants);
                 } else {
-                    views = new RemoteViews(card(context, viewport(sizes, 1), model, budget),
-                        card(context, viewport(sizes, 0), model, budget));
+                    // The legacy constructor takes landscape, then portrait.
+                    views = new RemoteViews(card(context, viewport(sizes, 1), model, density, budget),
+                        card(context, viewport(sizes, 0), model, density, budget));
                 }
                 manager.updateAppWidget(plan.getInt("id"), views);
             } catch (Exception failure) {
-                Log.w("AnkiStreak", "Widget publication unavailable", failure);
+                Log.w("AnkiStreak", "Widget publication unavailable");
             }
         }
     }

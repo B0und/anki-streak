@@ -1,0 +1,58 @@
+appId: com.ankistreak.blood.e2e
+---
+# Run after blood-design.yaml on an English test launcher with an E2E pin.
+# Keep the client-approved design, including its uploaded artwork and type.
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: Cards today
+    timeout: 30000
+- tapOn: Widget
+- assertVisible: "On home screen|[0-9]+ widgets"
+- runFlow:
+    when:
+      notVisible: Night sky
+    commands:
+      - tapOn: Layout
+      - tapOn: Night sky
+      - tapOn: "Apply to [0-9]+ × [0-9]+"
+      - assertNotVisible: Try layout
+- assertVisible: Night sky
+- assertVisible: Use default layout
+- waitForAnimationToEnd
+
+# Compare source pixels on a fresh process, with no draft or live session.
+- launchApp:
+    stopApp: true
+    arguments:
+      bloodJourney: pixels
+- extendedWaitUntil:
+    visible: Cards today
+    timeout: 30000
+- tapOn: Widget
+- assertVisible: "On home screen|[0-9]+ widgets"
+- assertVisible: Night sky
+- assertVisible: "[0-9]+ cards? today [0-9]+-day streak"
+- assertVisible: Widget defaults
+- assertVisible: This layout uses its own artwork[.]
+- assertNotVisible: Flip preview mood
+- assertNotVisible: "Some artwork or fonts are missing.*"
+- waitForAnimationToEnd
+- takeScreenshot: blood-design-pixels-preview
+- pressKey: Home
+- waitForAnimationToEnd
+- repeat:
+    times: 3
+    while:
+      notVisible:
+        id: "com.ankistreak.blood.e2e:id/card"
+    commands:
+      - swipe:
+          direction: LEFT
+      - waitForAnimationToEnd
+- extendedWaitUntil:
+    visible:
+      id: "com.ankistreak.blood.e2e:id/card"
+      text: "[0-9]+ cards? today [0-9]+-day streak"
+    timeout: 15000
+- takeScreenshot: blood-design-pixels-launcher

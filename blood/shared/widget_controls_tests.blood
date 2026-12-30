@@ -1,0 +1,57 @@
+namespace streak
+
+test "appearance controls describe the actual layers at the selected size" {
+    let d = streak.core.WidgetDesign { name: "Changing light", layers: [
+        streak.core.WidgetLayer { id: "sky", kind: "rect", background: true, color: "#161c35" }
+        streak.core.WidgetLayer { id: "photo", kind: "image", image: "image-12345678901234567890123456789012", maxHeight: 140 }
+        streak.core.WidgetLayer { id: "named", kind: "image", image: "roxy", minHeight: 141, maxHeight: 200 }
+        streak.core.WidgetLayer { id: "time", kind: "text", binding: "today", minHeight: 141 }
+        streak.core.WidgetLayer { id: "current", kind: "image", image: "character", minHeight: 201 }
+    ] }
+    assert streak.core.valid_design(d)
+    let s = create(.Android)
+    s.page = .Widget
+    s.prefs.library.fallback = design_id(d)
+    s.prefs.library.saved = [SavedDesign { id: s.prefs.library.fallback.clone(), design: d }]
+    for h in [140u64, 141, 200, 201] {
+        let b = WidgetBounds { width: 360, height: h }
+        s.designer.preview = .Some(b)
+        s.designer.trial = s.prefs.library.fallback.clone()
+        let scenes = visible_scenes(s, .None)
+        assert scenes.len() == 1
+        let actual = scenes[0].controls
+        assert actual.background && actual.mood == (h > 140)
+        assert actual.palette == (h > 140)
+        assert actual.character == (h > 200) && actual.artwork == (h <= 200)
+        s.designer.trial = ""
+        let normal = visible_scenes(s, .None)
+        if h > 140 {
+            // With no study data, the status card has a fixed waiting face.
+            assert normal[0].controls.character && !normal[0].controls.mood
+        } else { assert normal[0].controls == actual }
+    }
+}
+
+test "circular artwork stays centered and round on short, tall and fractional-density targets" {
+    let resources = WidgetResources {}
+    for (w, h) in [(360u64, 120u64), (360, 224), (127, 283), (140, 70), (185, 185)] {
+        let b = WidgetBounds { width: w, height: h, density: 2625 }
+        let scene = WidgetScene { bounds: b, width: 360, height: 144, radius: 0 }
+        scene.layers.push(PaintLayer { item: streak.core.WidgetLayer { id: "moon", kind: "circle" }, ink: 0xe8b36b, alpha: 255 })
+        let .Some(f) = render_widget(mut resources, scene, |_key: str| -> Vec<u8> { [] }) else { assert false; return }
+        let d = std.num.min(f.width, f.height)
+        let x = (f.width - d) / 2
+        let y = (f.height - d) / 2
+        let middle = ((y + d / 2) * f.width + x + d / 2) * 4 + 3
+        assert f.pixels[middle] == 255
+        assert f.pixels[(y * f.width + x) * 4 + 3] == 0
+        for i in 0..f.width {
+            let at = ((y + d / 2) * f.width + i) * 4 + 3
+            assert (f.pixels[at] > 128) == (i >= x && i < x + d)
+        }
+        for i in 0..f.height {
+            let at = (i * f.width + x + d / 2) * 4 + 3
+            assert (f.pixels[at] > 128) == (i >= y && i < y + d)
+        }
+    }
+}

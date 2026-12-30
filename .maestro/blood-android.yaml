@@ -40,7 +40,9 @@ env:
 - assertVisible: 17 weeks
 - pressKey: Home
 - extendedWaitUntil:
-    visible: "${TODAY} cards? today ${STREAK}-day streak.*"
+    visible:
+      id: "com.ankistreak.blood:id/card"
+      text: "${TODAY} cards?( today)? ${STREAK}-day streak.*"
     timeout: 30000
 - takeScreenshot: blood-launcher
 - launchApp
@@ -119,15 +121,22 @@ env:
 - tapOn: Русский
 - assertVisible: Язык
 - tapOn: Виджет
-- tapOn: Высокий
-- assertVisible: "${STREAK} (день|дня|дней) подряд"
+- tapOn: "[0-9]+ × [0-9]+|Выбрать размер"
+- assertVisible: Другой размер
+- assertVisible: "(На главном экране|[0-9]+ виджет[а-я]*) +· +[0-9]+ × [0-9]+"
+- tapOn: "360 × 220"
+- assertVisible: "${TODAY} (карта|карты|карт) сегодня ${STREAK} (день|дня|дней) подряд пн вт ср чт пт сб вс"
 - takeScreenshot: blood-widget-ru
 - pressKey: Home
 - extendedWaitUntil:
-    visible: "${TODAY} (карта|карты|карт) сегодня ${STREAK} (день|дня|дней) подряд.*"
+    visible:
+      id: "com.ankistreak.blood:id/card"
+      text: "${TODAY} (карта|карты|карт)( сегодня)? ${STREAK} (день|дня|дней) подряд.*"
     timeout: 15000
 - takeScreenshot: blood-launcher-ru
-- tapOn: "${TODAY} (карта|карты|карт) сегодня ${STREAK} (день|дня|дней) подряд.*"
+- tapOn:
+    id: "com.ankistreak.blood:id/card"
+    text: "${TODAY} (карта|карты|карт)( сегодня)? ${STREAK} (день|дня|дней) подряд.*"
 - tapOn: Настройки
 - tapOn: Язык
 - tapOn: English
@@ -157,38 +166,67 @@ env:
 - tapOn: Back
 - launchApp
 - tapOn: Widget
-- tapOn: Tall
+- assertVisible: "On home screen|[0-9]+ widgets"
+- tapOn: "[0-9]+ × [0-9]+|Choose size"
+- assertVisible: "Choose size"
+- assertVisible: "(On home screen|[0-9]+ widgets) +· +[0-9]+ × [0-9]+"
+- assertVisible: "The launcher sets the final size[.] Resize it on your home screen[.]"
+- takeScreenshot: blood-widget-sizes
+- tapOn: "360 × 220"
 - assertVisible: Layout
+- assertVisible: "${TODAY} cards? today ${STREAK}-day streak mon tue wed thu fri sat sun"
 - takeScreenshot: blood-widget-tall
 - tapOn: Flip preview mood
+- assertVisible: "Mood changed in preview only[.]"
 - takeScreenshot: blood-flipped
 - tapOn: Flip preview mood
+- assertNotVisible: "Mood changed in preview only[.]"
 - takeScreenshot: blood-restored
 - tapOn: Add widget
 - assertVisible: "(?i)Cancel"
 - takeScreenshot: blood-pin-request
 - pressKey: Back
-- assertVisible: Home widget preview
-# Drag past both ends of the track on the portrait Pixel test fixture.
+- assertVisible: Add widget
+# The slider is the accessible range beneath the percentage label. Its
+# position changes with the viewport, pin state and accessibility insets.
+- scrollUntilVisible:
+    element:
+      text: Background transparency
+      below: "[0-9]+%"
+    direction: DOWN
 - swipe:
-    start: 50%, 68%
-    end: 95%, 68%
+    from:
+      text: Background transparency
+      below: "[0-9]+%"
+    direction: RIGHT
     duration: 450
 - assertVisible: "100%"
 - launchApp
 - tapOn: Widget
-- assertVisible: "100%"
+- scrollUntilVisible:
+    element: "100%"
+    direction: DOWN
 - takeScreenshot: blood-widget-transparent
 - pressKey: Home
 - extendedWaitUntil:
-    visible: "${TODAY} cards? today ${STREAK}-day streak.*"
+    visible:
+      id: "com.ankistreak.blood:id/card"
+      text: "${TODAY} cards?( today)? ${STREAK}-day streak.*"
     timeout: 15000
 - takeScreenshot: blood-launcher-transparent
-- tapOn: "${TODAY} cards? today ${STREAK}-day streak.*"
-- assertVisible: "100%"
+- tapOn:
+    id: "com.ankistreak.blood:id/card"
+    text: "${TODAY} cards?( today)? ${STREAK}-day streak.*"
+- scrollUntilVisible:
+    element:
+      text: Background transparency
+      below: "100%"
+    direction: DOWN
 - swipe:
-    start: 50%, 68%
-    end: 5%, 68%
+    from:
+      text: Background transparency
+      below: "100%"
+    direction: LEFT
     duration: 450
 - assertVisible: "0%"
 - tapOn: Character
@@ -206,46 +244,56 @@ env:
 - tapOn: Character
 - tapOn: Miku
 - tapOn: Back
+# Select the real pinned dimensions before applying the trial. A preset
+# can be unpinned and must never implicitly replace the launcher layout.
+- tapOn: "[0-9]+ × [0-9]+|Choose size"
+- tapOn: "(On home screen|[0-9]+ widgets) +· +[0-9]+ × [0-9]+"
 - tapOn: Layout
 - scrollUntilVisible:
     element: Daily quests
     direction: DOWN
     centerElement: true
 - tapOn: Daily quests
-- tapOn: Back
-- assertVisible: "daily quests"
+- assertVisible: Try layout
+- assertVisible: "[0-4]/4 daily quests.*"
+- takeScreenshot: blood-widget-quests-trial
+- tapOn: "Apply to [0-9]+ × [0-9]+"
+- assertVisible: Use default layout
+- assertNotVisible: Try layout
 - takeScreenshot: blood-widget-quests
 - pressKey: Home
 - extendedWaitUntil:
-    visible: ".*daily quests.*"
+    visible:
+      id: "com.ankistreak.blood:id/card"
+      text: "[0-4]/4 daily quests.*"
     timeout: 15000
 - takeScreenshot: blood-launcher-quests
 - launchApp
 - tapOn: Widget
-- tapOn: Tall
-- tapOn: Layout
-- tapOn: Daily Progress
-- tapOn: Back
-- tapOn: Compact
+- assertVisible: "[0-4]/4 daily quests.*"
+- tapOn: Use default layout
+- assertVisible: Daily Progress
+- tapOn: "[0-9]+ × [0-9]+|Choose size"
+- tapOn: "360 × 120"
 - tapOn: Layout
 - scrollUntilVisible:
     element: Study Pulse
     direction: DOWN
     centerElement: true
 - tapOn: Study Pulse
-- tapOn: Back
-- assertVisible: "avg. reviews"
+- assertVisible: Try layout
+- assertVisible: "${TODAY} cards? today streak ${STREAK} avg[.] reviews [0-9]+ avg[.] new [0-9]+"
+- tapOn: Apply to 360 × 120
+- assertVisible: Use default layout
 - takeScreenshot: blood-widget-pulse
-- tapOn: Layout
-- scrollUntilVisible:
-    element: Daily Progress
-    direction: UP
-    centerElement: true
-- tapOn: Daily Progress
-- tapOn: Back
+- tapOn: Use default layout
+- assertVisible: Daily Progress
+- assertNotVisible: Use default layout
 - pressKey: Home
 - extendedWaitUntil:
-    visible: "${TODAY} cards? today ${STREAK}-day streak.*"
+    visible:
+      id: "com.ankistreak.blood:id/card"
+      text: "${TODAY} cards?( today)? ${STREAK}-day streak.*"
     timeout: 15000
 - launchApp
 - tapOn: Settings
@@ -259,7 +307,9 @@ env:
 - assertVisible: Excluded
 - takeScreenshot: blood-deck-search
 - pressKey: Home
-- tapOn: "${TODAY} cards? today ${STREAK}-day streak.*"
+- tapOn:
+    id: "com.ankistreak.blood:id/card"
+    text: "${TODAY} cards?( today)? ${STREAK}-day streak.*"
 - assertVisible: Review decks
 - assertVisible: Excluded
 - assertNotVisible: Included

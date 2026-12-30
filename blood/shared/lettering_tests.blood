@@ -1,0 +1,156 @@
+namespace streak
+
+// One 2x2 capital A with a negative left bearing, a transparent corner
+// and two fractional alpha samples. Its position and coverage are exact.
+priv fn tiny_face() -> Vec<u8> {
+    [1,0,144,1, 65,0,0,0, 0,1, 255,255, 2,0, 2,0, 2,0, 255,64,0,128]
+}
+
+priv fn pack_face(raw: [u8]) -> Vec<u8> {
+    let data: Vec<u8> = [65,83,70,84,1]
+    data.append_copy(std.compress.deflate.deflate_zlib(raw))
+    move data
+}
+
+test "reject raw fonts and malformed, duplicate or unbounded masks" {
+    let raw = tiny_face()
+    let valid = pack_face(raw)
+    assert decode_face(valid).is_some()
+    for i in 0..valid.len() { assert decode_face(valid[0..i]).is_none() }
+    valid.push(0)
+    assert decode_face(valid).is_none()
+    for (i, byte) in [(0u64, 0u8), (1, 3), (3, 5), (4, 15), (6, 32), (7, 1),
+        (9, 0), (11, 3), (13, 1), (14, 0), (14, 225), (16, 3), (17, 1)] {
+        let bad = raw.clone()
+        bad[i] = byte
+        assert decode_face(pack_face(bad)).is_none()
+    }
+    for i in 0..raw.len() { assert decode_face(pack_face(raw[0..i])).is_none() }
+    let duplicate = raw.clone()
+    duplicate[0] = 2
+    duplicate.push_bytes(raw[4..raw.len()])
+    assert decode_face(pack_face(duplicate)).is_none()
+    for i in 18..raw.len() { raw[i] = 0 }
+    assert decode_face(pack_face(raw)).is_none()
+    assert decode_face(pack_face(Vec.filled<u8>(FACE_BYTES + 1, 0))).is_none()
+    provide { std.sys.SystemFs } {
+        assert decode_face(std.sys.Fs.read("blood/fonts/Roboto-Regular.ttf")?).is_none()
+    }
+}
+
+test "one custom glyph matches exact PNG coverage, alignment, opacity and fallback" {
+    let .Some(face) = decode_face(pack_face(tiny_face())) else { assert false; return }
+    for align in 0..3u8 {
+        let box = LetterBox { x: 1.0, y: 1.0, w: 4.0, h: 4.0, size: 112.0,
+            color: 0x336699, alpha: 128, align, baseline: 4.0 }
+        let frame = image.Image { w: 6, h: 6, pixels: Vec.filled<u8>(144, 0) }
+        assert draw_letters(mut frame.pixels[0..144], 6, 6, face, face, "A", box) == 112.0
+        let png = image.png_encode(frame)?
+        let decoded = image.decode(png, image.Caps.default())?
+        let x = 1 + align.to_u64()
+        let i = (12 + x) * 4
+        let expected = Vec.filled<u8>(144, 0)
+        for (at, alpha) in [(i, 128u8), (i + 4, 32), (i + 28, 64)] {
+            expected[at] = 0x33
+            expected[at + 1] = 0x66
+            expected[at + 2] = 0x99
+            expected[at + 3] = alpha
+        }
+        assert decoded.pixels == expected
+        let fallback = Vec.filled<u8>(144, 0)
+        assert draw_letters(mut fallback[0..144], 6, 6, WidgetFace {}, face, "A", box) == 112.0
+        assert fallback == expected
+    }
+}
+
+test "a custom replacement mask never supplies coverage for a wider fallback glyph" {
+    let raw = tiny_face()
+    raw[4] = 253
+    raw[5] = 255
+    let .Some(face) = decode_face(pack_face(raw)) else { assert false; return }
+    raw[14] = 3
+    raw.push(255)
+    raw.push(255)
+    let .Some(fallback) = decode_face(pack_face(raw)) else { assert false; return }
+    let box = LetterBox { x: 0.0, y: 0.0, w: 20.0, h: 4.0, size: 112.0,
+        color: 0xffffff, weight: 500, baseline: 2.5 }
+    let pixels = Vec.filled<u8>(320, 0)
+    assert draw_letters(mut pixels[0..320], 20, 4, face, fallback, "�Ж�", box) == 112.0
+    assert pixels[(20 + 8) * 4 + 3] == 255
+    for row in 0..4u64 {
+        let start = row * 80
+        assert pixels[start..(start + 12)] == pixels[(start + 40)..(start + 52)]
+    }
+}
+
+test "bundled faces fit English and Russian labels using the actual ink" {
+    provide { std.sys.SystemFs } {
+        for weight in ["Regular", "Bold"] {
+            let data = std.sys.Fs.read("tools/font/Roboto-$weight.asfont")?
+            let .Some(face) = decode_face(data) else { assert false; return }
+            let box = LetterBox { x: 8.0, y: 6.0, w: 200.0, h: 48.0, size: 44.0, color: 0xffffff }
+            for text in ["1", "99+", "Today", "дней подряд", "Ёж", "123 456", "ср. новых"] {
+                for code: u32 in text.chars() { assert face.find(code).is_some() }
+                let ink = measure_letters(face, face, text, box)
+                assert ink.size > 0.0 && ink.size <= box.size + 0.001
+                assert ink.x == box.x && ink.y >= box.y - 0.001
+                assert ink.w <= box.w + 0.001 && ink.y + ink.h <= box.y + box.h + 0.001
+                let rgba = Vec.filled<u8>(216 * 60 * 4, 0)
+                assert draw_letters(mut rgba[0..(216 * 60 * 4)], 216, 60, face, face, text, box) == ink.size
+                let area = 0u64
+                for i in 0..(216 * 60) {
+                    if rgba[i * 4 + 3] == 0 { continue }
+                    let x = i % 216
+                    let y = i / 216
+                    assert x >= 8 && x < 208 && y >= 6 && y < 54
+                    area += 1
+                }
+                assert area > 25
+            }
+        }
+    }
+}
+
+test "each weight changes actual coverage without moving a shared baseline" {
+    provide { std.sys.SystemFs } {
+        let .Some(regular) = decode_face(std.sys.Fs.read("tools/font/Roboto-Regular.asfont")?) else { assert false; return }
+        let .Some(bold) = decode_face(std.sys.Fs.read("tools/font/Roboto-Bold.asfont")?) else { assert false; return }
+        let previous = 0u64
+        for weight in [400u64,500,600,700,800,900] {
+            let face = if weight >= 700 { bold } else { regular }
+            let box = LetterBox { x: 0.0, y: 0.0, w: 160.0, h: 64.0, size: 48.0, color: 0xffffff,
+                baseline: 50.0, weight }
+            let ink = measure_letters(face, regular, "31", box)
+            assert ink.baseline == 50.0 && ink.size == 48.0
+            let pixels = Vec.filled<u8>(160 * 64 * 4, 0)
+            let _ = draw_letters(mut pixels[0..(160 * 64 * 4)], 160, 64, face, regular, "31", box)
+            let area = 0u64
+            for i in 0..(160 * 64) { area += pixels[i * 4 + 3].to_u64() }
+            assert area > previous
+            previous = area
+        }
+    }
+}
+
+test "glyph coverage stays inside the target and preserves straight color for any weight" (seed: u64, mut t: std.Tape) {
+    let .Some(face) = decode_face(pack_face(tiny_face())) else { assert false; return }
+    for _ in 0..12 {
+        let w = t.uint_span(1, 32)
+        let h = t.uint_span(1, 32)
+        let x = t.uint_span(0, 40 - w)
+        let y = t.uint_span(0, 40 - h)
+        let box = LetterBox { x: x.to_f32(), y: y.to_f32(), w: w.to_f32(), h: h.to_f32(),
+            size: t.uint_span(2, 512).to_f32(), weight: 400 + t.uint_span(0, 5) * 100,
+            align: t.uint_span(0, 2).to_u8(), alpha: t.uint_span(1, 255).to_u8(), color: 0x1234ab }
+        let pixels = Vec.filled<u8>(6400, 0)
+        let size = draw_letters(mut pixels[0..6400], 40, 40, face, face, "A", box)
+        assert size > 0.0 && size <= box.size + 0.001
+        for i in 0..1600u64 {
+            let at = i * 4
+            if pixels[at + 3] == 0 { continue }
+            assert i % 40 >= x && i % 40 < x + w && i / 40 >= y && i / 40 < y + h
+            assert pixels[at] == 0x12 && pixels[at + 1] == 0x34 && pixels[at + 2] == 0xab
+            assert pixels[at + 3] <= box.alpha
+        }
+    }
+}

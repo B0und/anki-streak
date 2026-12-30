@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "name": "Daybreak",
+  "width": 360,
+  "height": 140,
+  "radius": 24,
+  "layers": [
+    {"id":"paper","kind":"rect","color":"#113731","background":true},
+
+    {"id":"sun","kind":"circle","color":"#FFD084","x":6250,"y":1100,"w":2550,"h":6500,"maxHeight":180},
+    {"id":"water","kind":"rect","color":"#113731","x":5500,"y":4350,"w":4400,"h":3400,"maxHeight":180},
+    {"id":"horizon","kind":"rect","color":"#FFE9B9","radius":2,"x":5550,"y":4350,"w":3950,"h":190,"maxHeight":180},
+    {"id":"wave","kind":"rect","color":"#F9A46E","radius":2,"x":6600,"y":5150,"w":1900,"h":180,"maxHeight":180},
+    {"id":"ripple","kind":"rect","color":"#F9A46E","radius":2,"x":6990,"y":5910,"w":1120,"h":155,"maxHeight":180},
+    {"id":"count","kind":"text","binding":"today","weight":800,"size":75,"color":"#FFF6D8","x":680,"y":710,"w":4350,"h":4580,"maxHeight":180},
+    {"id":"caption","kind":"text","binding":"cardsLabel","weight":500,"size":19,"color":"#FFF6D8","x":680,"y":5490,"w":4450,"h":1700,"maxHeight":180},
+    {"id":"days","kind":"text","binding":"streakLabel","align":"center","weight":600,"size":18,"color":"#A2E7CA","x":5250,"y":7180,"w":4500,"h":1650,"maxHeight":180},
+    {"id":"goal","kind":"bar","binding":"reviewGoal","color":"#A2E7CA","radius":4,"x":680,"y":8060,"w":3750,"h":470,"maxHeight":180},
+
+    {"id":"dawn","kind":"circle","color":"#FFD084","x":2600,"y":840,"w":4800,"h":4300,"minHeight":181},
+    {"id":"lake","kind":"rect","color":"#113731","x":2000,"y":2990,"w":6000,"h":2250,"minHeight":181},
+    {"id":"shore","kind":"rect","color":"#FFE9B9","radius":3,"x":1200,"y":2990,"w":7600,"h":120,"minHeight":181},
+    {"id":"reflection","kind":"rect","color":"#F9A46E","radius":3,"x":3150,"y":3480,"w":3700,"h":110,"minHeight":181},
+    {"id":"glint","kind":"rect","color":"#F9A46E","radius":3,"x":3900,"y":3940,"w":2200,"h":105,"minHeight":181},
+    {"id":"bigCount","kind":"text","binding":"today","align":"center","weight":800,"size":118,"color":"#FFF6D8","x":1100,"y":4340,"w":7800,"h":2200,"minHeight":181},
+    {"id":"tallCaption","kind":"text","binding":"cardsLabel","align":"center","weight":500,"size":31,"color":"#FFF6D8","x":650,"y":6730,"w":8700,"h":960,"minHeight":181},
+    {"id":"tallDays","kind":"text","binding":"streakLabel","align":"center","size":26,"color":"#A2E7CA","x":650,"y":7870,"w":8700,"h":780,"minHeight":181},
+    {"id":"tallGoal","kind":"bar","binding":"reviewGoal","color":"#A2E7CA","radius":6,"x":1600,"y":9070,"w":6800,"h":235,"minHeight":181}
+  ]
+}

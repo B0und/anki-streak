@@ -60,8 +60,10 @@ priv fn routes(platform: Platform, width: f32, height: f32) needs { std.r#test.A
     }
     // Keep silent losses of alternate entry points visible even if a page
     // remains reachable through a different screen.
-    if platform is .Android { assert states.len() == 47 && edges == 319 }
-    else { assert states.len() == 61 && edges == 524 }
+    let expected = if platform is .Android { (48u64, 330u64) } else { (61u64, 531u64) }
+    if states.len() != expected.0 || edges != expected.1 {
+        std.r#test.fail_msg("Found ${states.len()} page and parent pairs and $edges links at width $width")
+    }
 }
 
 test "all pages are reachable through registered controls and back exits after recreation" {

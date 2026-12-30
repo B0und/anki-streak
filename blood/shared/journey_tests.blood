@@ -101,7 +101,9 @@ test "the compact widget preserves the count, caption and localized streak in sc
                 assert streak_label(app, 22) == "22 дня подряд"
             }
         }
-        ui.dispatch(mut scene, mut app, Msg.Set(.Layout(1)))
+        ui.dispatch(mut scene, mut app, Msg.Go(.Layouts))
+        ui.dispatch(mut scene, mut app, Msg.Designer(.Try(1)))
+        ui.dispatch(mut scene, mut app, Msg.Designer(.Apply(true)))
         let _ = scene.step(app, mut window, ui.OutlineText {})
         assert window.core.fb.runs.len() == 2
     }

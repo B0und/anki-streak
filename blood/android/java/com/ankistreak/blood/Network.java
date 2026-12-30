@@ -77,14 +77,17 @@ final class Network {
         if (limit == 0) return new Response(status, new byte[0]);
         if (connection.getContentLengthLong() > limit) throw new IOException();
         InputStream stream = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
-        if (stream == null) return new Response(status, new byte[0]);
+        return new Response(status, stream == null ? new byte[0] : readBounded(stream, limit, live));
+    }
+
+    static byte[] readBounded(InputStream stream, int limit, BooleanSupplier live) throws IOException {
         try (InputStream input = stream; ByteArrayOutputStream result = new ByteArrayOutputStream()) {
             byte[] chunk = new byte[16384];
             for (int n; (n = input.read(chunk)) != -1;) {
-                if (!live.getAsBoolean() || result.size() + n > limit) throw new IOException();
+                if (!live.getAsBoolean() || n > limit - result.size()) throw new IOException();
                 result.write(chunk, 0, n);
             }
-            return new Response(status, result.toByteArray());
+            return result.toByteArray();
         }
     }
 }

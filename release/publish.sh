@@ -16,7 +16,7 @@ export RELEASE_VERSION=${tag#v}
 blood check --frozen
 blood lint --frozen
 blood test blood/shared blood/verification tools/widget --frozen
-blood/android/build.sh --release
+blood/android/build.sh --release --lint
 apk=target/blood/android/Anki-Streak.apk
 [[ $(git rev-parse HEAD) == "$commit" && -z $(git status --porcelain) ]]
 

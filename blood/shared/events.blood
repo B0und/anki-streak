@@ -95,7 +95,13 @@ fn receive(mut s: Model, raw: str) {
             s.background = flag(data, "background", false)
             s.widget_only = flag(data, "widget", s.widget_only)
             s.updates = Updates {}
-            s.prefs = load_prefs(string(data, "legacy"), string(data, "settings"))
+            let legacy = string(data, "legacy")
+            let settings = string(data, "settings")
+            s.prefs = load_prefs(legacy, settings, s.platform)
+            if s.platform is .Linux && s.shell.active && legacy.is_empty() && settings.is_empty() {
+                s.prefs.compactLayout = "omarchyHistory"
+                s.prefs.tallLayout = "omarchyHistory"
+            }
             read_widgets(mut s, data, true)
             sync_portraits(mut s)
             s.image_support = !s.widget_only && flag(data, "images", false)

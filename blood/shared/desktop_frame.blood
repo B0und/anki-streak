@@ -1,0 +1,99 @@
+namespace streak
+
+priv fn strip(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
+    let a = ui.canvas.Pt.new(x, y)
+    let b = ui.canvas.Pt.new(x + w, y)
+    let d = ui.canvas.Pt.new(x, y + h)
+    let e = ui.canvas.Pt.new(x + w, y + h)
+    c.tri_solid(a, b, d, ink, 0)
+    c.tri_solid(d, b, e, ink, 0)
+}
+
+priv fn bevel(mut c: ui.canvas.Ctx, w: f32, h: f32, edge: f32, inset: f32, light: ui.Color, dark: ui.Color) {
+    let x = w - edge - inset
+    let y = h - edge - inset
+    strip(mut c, inset, inset, x - inset, edge, light)
+    strip(mut c, inset, inset + edge, edge, y - inset - edge, light)
+    strip(mut c, inset, y, x - inset, edge, dark)
+    strip(mut c, x, inset, edge, y - inset + edge, dark)
+}
+
+// Hyprland gradients span the projection of all four corners onto the
+// gradient direction. The same color at both ends of a join prevents seams.
+priv fn gradient_frame(mut c: ui.canvas.Ctx, w: f32, h: f32, edge: f32, a: ui.Color, b: ui.Color, degrees: f32) {
+    let angle = degrees * std.f32.TAU / 360.0
+    let dx = w * std.f32.cos(angle)
+    let dy = h * std.f32.sin(angle)
+    let span = std.f32.abs(dx) + std.f32.abs(dy)
+    let x = 0.5 * (1.0 - (dx + dy) / span)
+    let y = 0.5 * (1.0 + (dx - dy) / span)
+    let colors = [a.mix_srgb(b, x), a.mix_srgb(b, y), a.mix_srgb(b, 1.0 - x), a.mix_srgb(b, 1.0 - y)]
+    let outer = [ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(w, 0.0), ui.canvas.Pt.new(w, h), ui.canvas.Pt.new(0.0, h)]
+    let inner = [ui.canvas.Pt.new(edge, edge), ui.canvas.Pt.new(w - edge, edge),
+        ui.canvas.Pt.new(w - edge, h - edge), ui.canvas.Pt.new(edge, h - edge)]
+    for i in 0..4u64 {
+        let j = (i + 1) % 4
+        c.tri(outer[i], outer[j], inner[i], colors[i], colors[j], colors[i], 0)
+        c.tri(inner[i], outer[j], inner[j], colors[i], colors[j], colors[j], 0)
+    }
+}
+
+fn desktop_frame(mut v: ui.View<Msg>, theme: DesktopTheme, w: f32, h: f32, scale: f32) {
+    let edge = theme.width * scale
+    let radius = theme.radius * scale
+    // A rounded two-stop horizontal frame can use native antialiased quads.
+    if theme.border is .Gradient(a, b, angle) && angle == 0.0 && theme.stripes.is_none() {
+        let gradient = v.style(ui.Style { gradient: .Some(ui.Gradient { from: a, to: b }), radius })
+        let bg = v.style(ui.Style { bg: .Some(theme.panel), radius: std.f32.max(0.0, radius - edge) })
+        v.col("gradient", ui.Box { style: gradient, h: .Fill, pad: ui.Insets.all(edge) }) { mut v =>
+            v.rect("panel", ui.Box { style: bg, h: .Fill })
+        }
+        return
+    }
+    let solid: Option<ui.Color> = if theme.border is .Solid(color) { .Some(color) } else { .None }
+    let bg = v.style(ui.Style { bg: if theme.stripes.is_none() { .Some(theme.panel) } else { .None },
+        radius, border: solid, border_w: edge })
+    v.rect("panel", ui.Box { style: bg, h: .Fill })
+    if theme.stripes is .Some((a, b, height)) {
+        let pitch = std.f32.max(1.0, height * scale)
+        let light = v.style(ui.Style { bg: .Some(a.scale_alpha(theme.panel.a)) })
+        let dark = v.style(ui.Style { bg: .Some(b.scale_alpha(theme.panel.a)) })
+        let base = v.style(ui.Style { clip_children: true, radius: std.f32.max(0.0, radius - edge) })
+        v.col("inset", ui.Box { h: .Fill, pad: ui.Insets.all(edge) }) { mut v =>
+            v.col("texture", ui.Box { style: base, h: .Fill }) { mut v =>
+                for i in 0..std.f32.ceil(h / pitch).to_u64() {
+                    let style = if i % 2 == 0 { light } else { dark }
+                    v.row_ix(i, ui.Box { style, h: .Fixed(pitch) }) { mut _v => }
+                }
+            }
+        }
+    }
+    if edge > 0.0 && !(theme.border is .Solid(_)) {
+        v.canvas_static("edge", ui.Size { w, h }) { mut c =>
+            match theme.border {
+                .Gradient(a, b, angle) => gradient_frame(mut c, w, h, edge, a, b, angle)
+                .Bevel(a, b, d, e) => {
+                    let half = edge * 0.5
+                    bevel(mut c, w, h, half, 0.0, a, e)
+                    bevel(mut c, w, h, half, half, b, d)
+                }
+                .Solid(_) => {}
+            }
+        }
+    }
+}
+
+fn desktop_handles(mut v: ui.View<Msg>, w: f32, h: f32, ink: ui.Color) {
+    v.canvas_static("resize", ui.Size { w, h }) { mut c =>
+        for x in [-1.0f32, 1.0f32] {
+            for y in [-1.0f32, 1.0f32] {
+                let left = if x > 0.0 { 5.0f32 } else { w - 5.0 }
+                let top = if y > 0.0 { 5.0f32 } else { h - 5.0 }
+                let corner = ui.canvas.Pt.new(left, top)
+                let pen = ui.canvas.StrokeStyle { width: 2.0, ink }
+                c.line(corner, ui.canvas.Pt.new(left + x * 8.0, top), pen)
+                c.line(corner, ui.canvas.Pt.new(left, top + y * 8.0), pen)
+            }
+        }
+    }
+}

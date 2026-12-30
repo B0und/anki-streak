@@ -1,0 +1,71 @@
+namespace streak.app
+
+test "the aperture stays round and bounded across generated desktop rectangles" {
+    verify.property(name: "iris geometry", seed: 481, trials: 1024) { mut trial =>
+        let w = trial.int_span(140, 4096).to_f32()
+        let h = trial.int_span(70, 4096).to_f32()
+        let lens = streak.aperture(w, h)
+        let (tw, th) = texture_size(w, h)
+        trial.show("width", w)
+        trial.show("height", h)
+        if tw * th > 514_048 || tw > 2048 || th > 2048 || tw == 0 || th == 0 { return false }
+        let aspect = tw.to_f32() * h / (th.to_f32() * w)
+        let right = lens.x + lens.radius
+        let bottom = lens.y + lens.radius
+        lens.radius > 0.0 && lens.x > lens.radius && lens.y > lens.radius
+            && right < w && bottom < h && std.f32.abs(aspect - 1.0) < 0.02
+            && if lens.vertical { h - bottom > h * 0.45 } else { w - right > w * 0.50 }
+    }
+}
+
+test "Iris goes idle, follows the pointer, and cancels animation immediately on reduced motion" {
+    let eye = Eye {}
+    let lens = streak.aperture(380.0, 165.0)
+    let now = 2_000_000_000u64
+    assert eye.advance(now, lens, .Follow, true)
+    assert !eye.advance(now + 12_000_000, lens, .Follow, false)
+    assert eye.advance(now + 4_000_000_000, lens, .Follow, false)
+    assert eye.wakeup is .Idle
+    now += 60_000_000_000
+    assert !eye.advance(now, lens, .Follow, false)
+    eye.look(.Some((377.0, 4.0)))
+    assert eye.advance(now, lens, .Follow, false) && eye.x > 0.0 && eye.y < 0.0
+    assert eye.advance(now + 1, lens, .Still, false) && eye.wakeup is .Idle
+    assert eye.x == 0.0 && eye.y == 0.0 && eye.seconds == 0.0
+    eye.look(.Some((20.0, 100.0)))
+    assert !eye.advance(now + 2, lens, .Still, false)
+    assert eye.advance(now + 3, lens, .Still, true)
+    assert eye.advance(now + 4, lens, .Follow, false) && eye.x < 0.0
+    eye.held = true
+    let gaze = eye.x
+    eye.look(.Some((370.0, 100.0)))
+    assert !eye.advance(now + 50_000_000, lens, .Follow, false) && eye.wakeup is .Idle
+    assert eye.advance(now + 100_000_000, lens, .Follow, true) && eye.x == gaze
+    eye.held = false
+    assert eye.advance(now + 200_000_000, lens, .Follow, false) && eye.x > 0.0
+}
+
+test "Iris keeps its silhouette, changes the projected pupil and reuses the warm frame buffers" {
+    let o = Optics {}
+    for (w, h) in [(140u64, 70u64), (187, 252), (760, 330)] {
+        let lens = streak.aperture(w.to_f32(), h.to_f32())
+        o.render(w, h, lens.x, lens.y, lens.radius, 0.0, -1.0, -1.0, 0.7)
+        assert o.pixels.len() == 4 * w * h && o.pixels[3] == 0
+        let frame = o.pixels.clone()
+        let before = std.perf.heap_allocs()
+        o.render(w, h, lens.x, lens.y, lens.radius, 0.0, 1.0, 1.0, 0.7)
+        let after = std.perf.heap_allocs()
+        assert before == after
+        let changed = 0u64
+        for i in 0..(w * h) {
+            assert frame[i * 4 + 3] == o.pixels[i * 4 + 3]
+            if frame[i * 4 + 1] != o.pixels[i * 4 + 1] { changed += 1 }
+        }
+        assert changed > (lens.radius * lens.radius).to_u64()
+        let still = o.pixels.clone()
+        o.render(w, h, lens.x, lens.y, lens.radius, 0.0, 1.0, 1.0, 0.7)
+        assert still == o.pixels
+        o.render(w, h, lens.x, lens.y, lens.radius, 2.0, 1.0, 1.0, 0.7)
+        assert still != o.pixels
+    }
+}

@@ -1,0 +1,172 @@
+namespace streak
+
+fn ago(a: streak.core.Snapshot, days: u64) -> i64 {
+    let count = a.history.counts.len()
+    if days >= count { return 0 }
+    a.history.counts[count - 1 - days]
+}
+
+priv fn panel_grid(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, w: f32, h: f32) {
+    let today = 112u64 + a.history.today_row.to_u64()
+    let levels = if a.history.counts.len() > today { thresholds(a, today) } else { [0i64, 0, 0] }
+    let pitch = std.f32.min(w / 16.8, h / 6.8)
+    let gap = std.f32.max(0.5, std.f32.round(pitch * 0.21))
+    let side = std.f32.min((w - gap * 16.0) / 17.0, (h - gap * 6.0) / 7.0)
+    if side <= 0.0 { return }
+    let fill = s.shell.panel.with_alpha(1.0)
+    let shades = [fill.mix_srgb(s.shell.ink, 0.135), fill.mix_srgb(s.shell.accent, 0.39),
+        fill.mix_srgb(s.shell.accent, 0.59), fill.mix_srgb(s.shell.accent, 0.79), s.shell.accent]
+    v.col("history", ui.Box { gap, w: .Fixed(17.0 * side + 16.0 * gap) }) { mut v =>
+        for y in 0..7u64 {
+            v.row_ix(y, ui.Box { gap, h: .Fixed(side) }) { mut v =>
+                for x in 0..17u64 {
+                    let day = x * 7 + y
+                    if day > today { break }
+                    let n = ago(a, today - day)
+                    let level = if n > 0 { 1u64 } else { 0u64 }
+                    for value in levels { if n > value { level += 1 } }
+                    let style = v.style(ui.Style {
+                        bg: .Some(shades[level])
+                        border: .Some(s.shell.ink)
+                        border_w: if day == today { std.f32.max(1.0, side * 0.17) } else { 0.0 }
+                    })
+                    v.col_ix(x, ui.Box { style, w: .Fixed(side), h: .Fixed(side) }) { mut _v => }
+                }
+            }
+        }
+    }
+    v.describe_image(tr(s, "Review history, 17 weeks", "История повторений за 17 недель"))
+}
+
+fn panel_history(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, box: PanelSize) {
+    let vertical = box.h > box.w * 0.58
+    let gap = std.f32.min(14.0 * box.k, box.w * 0.04)
+    let wide = box.w > 4.75 * box.h && box.w >= 342.0 * box.k
+    if wide {
+        let grid = std.f32.min(box.h * 2.43, box.w * 0.48)
+        let slot = (box.w - grid - 3.0 * gap) / 3.0
+        let values = [a.today, a.new_today, a.due_reviews]
+        let captions = [tr(s, "today", "сегодня"), tr(s, "new", "новых"), tr(s, "due", "к повтору")]
+        let size = std.f32.min(box.h * 0.41, box.k * 34.0)
+        v.row("wide", ui.Box { h: .Fixed(box.h), align: .Center, gap }) { mut v =>
+            for i in 0..3u64 {
+                v.col_ix(i, ui.Box { w: .Fixed(slot) }) { mut v =>
+                    panel_text(mut v, s, "count", "${values[i]}", s.shell.ink, slot, size, true)
+                    panel_text(mut v, s, "caption", captions[i], s.shell.muted, slot, std.f32.min(box.body, box.h * 0.18))
+                }
+            }
+            panel_grid(mut v, s, a, grid, box.h)
+        }
+        return
+    }
+    let w = if vertical { box.w } else { box.w * 0.31 }
+    let grid_h = std.f32.min(box.h * 0.46, box.w * 0.41)
+    let h = if vertical { box.h - gap - grid_h } else { box.h }
+    let size = std.f32.min((if vertical { 56.0f32 } else { 44.0f32 }) * box.k, h * 0.46)
+    let caption = if w < box.k * 89.0 { tr(s, "today", "сегодня") }
+        else { cards_today(s, a.today) }
+    let align = if vertical { ui.TextAlign.Center } else { ui.TextAlign.Left }
+    let body = ui.Box { h: .Fixed(box.h), w: .Fixed(box.w), align: .Center, justify: .SpaceBetween, gap }
+    let group = if vertical { v.open_col("days", body) } else { v.open_row("days", body) }
+    v.col("count", ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .Center }) { mut v =>
+        panel_text(mut v, s, "today", "${a.today}", s.shell.ink, w, size, true, align)
+        panel_text(mut v, s, "caption", caption, s.shell.muted, w, std.f32.min(h * 0.20, box.body), false, align)
+    }
+    if vertical { panel_grid(mut v, s, a, w, grid_h) }
+    else { panel_grid(mut v, s, a, box.w - w - gap, h) }
+    v.end(move group)
+}
+
+priv fn meter(mut v: ui.View<Msg>, value: i64, target: i64, ink: ui.Color, width: f32, height: f32, k: f32) {
+    let fraction = std.f32.clamp(value.to_f32() / target.to_f32(), 0.0, 1.0)
+    let count = std.num.clamp<u64>((width / (13.0 * k)).to_u64(), 8, 40)
+    let gap = std.f32.min(width * 0.01, 2.0 * k)
+    let slot = (width - gap * (count - 1).to_f32()) / count.to_f32()
+    let track = v.style(ui.Style { bg: .Some(ink.scale_alpha(0.16)) })
+    let filled = v.style(ui.Style { bg: .Some(ink) })
+    v.row("meter", ui.Box { w: .Fixed(width), h: .Fixed(height), gap }) { mut v =>
+        for i in 0..count {
+            let part = std.f32.clamp(fraction * count.to_f32() - i.to_f32(), 0.0, 1.0)
+            let style = if part == 1.0 { filled } else { track }
+            v.row_ix(i, ui.Box { style, w: .Fixed(slot), h: .Fill }) { mut v =>
+                if part > 0.0 && part < 1.0 { v.rect("partial", ui.Box { w: .Fixed(part * slot), h: .Fill, style: filled }) }
+            }
+        }
+    }
+    v.describe_range(std.f32.min(value.to_f32(), target.to_f32()), 0.0, target.to_f32())
+}
+
+fn panel_goals(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, box: PanelSize, third_goal: bool) {
+    let gap = std.f32.min(box.k * 6.0, box.h * 0.055)
+    let h = std.f32.min(box.h * 0.125, box.k * 12.0)
+    let roomy = box.h > 195.0 * box.k
+    let size = std.f32.min(box.body + box.k, box.h * 0.158)
+    let small = box.w < 220.0 * box.k
+    v.col("goals", ui.Box { h: .Fixed(box.h), justify: .SpaceBetween }) { mut v =>
+        let count = if third_goal { 3u64 } else { 2u64 }
+        for i in 0..count {
+            let title = if i == 0 { tr(s, "Reviews", "Повторения") }
+                else if i == 2 { tr(s, "Day streak", "Дней подряд") }
+                else if small { tr(s, "New", "Новые") } else { tr(s, "New cards", "Новые карты") }
+            let ink = if i == 0 { s.shell.accent } else if i == 1 { s.shell.learned } else { s.shell.ink }
+            let done = if i == 0 { a.today } else if i == 1 { a.new_today } else { a.streak }
+            let goal = if i == 0 { s.prefs.reviewTarget } else if i == 1 { s.prefs.newTarget } else { s.prefs.streakTarget }
+            let value = if small { "$done/$goal" } else { "$done / $goal" }
+            let w = box.w * 0.5
+            v.col_ix(i, ui.Box { gap }) { mut v =>
+                if roomy {
+                    panel_text(mut v, s, "title", title, s.shell.muted, box.w, size)
+                    panel_text(mut v, s, "value", value, ink, box.w, std.f32.min(box.h * 0.085, box.k * 26.0), true)
+                } else {
+                    v.row("values", ui.Box { align: .Center }) { mut v =>
+                        panel_text(mut v, s, "title", title, s.shell.ink, w, size)
+                        panel_text(mut v, s, "value", value, ink, w, size, true, .Right)
+                    }
+                }
+                meter(mut v, done, goal, ink, box.w, h, box.k)
+            }
+        }
+    }
+}
+
+// A 140px panel has just 16px per bar. Abbreviate only if the exact count
+// would clip even at the renderer's minimum font size.
+fn chart_number(mut v: ui.View<Msg>, s: Model, count: i64, width: f32, bold: bool) -> str {
+    let raw = "$count"
+    if count < 1000 || v.measure_text(raw, panel_font(s, raw, 6.0, bold, .Center, .Shell)) <= width { return raw }
+    let n = count
+    for suffix in ["k", "M", "B", "T", "Q"] {
+        n = n.saturating_add(500) / 1000
+        if n < 1000 { return "$n$suffix" }
+    }
+    "999+"
+}
+
+fn panel_week(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, box: PanelSize) {
+    let top = 1i64
+    for i in 0..7u64 { top = std.num.max<i64>(top, ago(a, i)) }
+    let gap = std.f32.min(box.w / 80.0, box.k * 4.0)
+    let width = (box.w - 6.0 * gap) / 7.0
+    let size = std.f32.min(box.h * 0.14, box.body - box.k)
+    let space = std.f32.min(box.k * 4.0, box.h * 0.045)
+    let bar_h = box.h - size * 3.0 - 2.0 * space
+    let day = a.history.today_row.to_u64()
+    v.row("week", ui.Box { h: .Fixed(box.h), w: .Fixed(box.w), gap }) { mut v =>
+        for i in 0..7u64 {
+            let count = ago(a, 6 - i)
+            let n = (day + i + 1) % 7
+            let today = i == 6
+            let ink = if today { s.shell.accent } else { s.shell.muted }
+            let fill = if today { s.shell.accent } else { s.shell.panel.mix_srgb(s.shell.ink, 0.67) }
+            let style = v.style(ui.Style { bg: .Some(if count > 0 { fill } else { s.shell.ink.scale_alpha(0.18) }) })
+            let height = std.f32.max(2.0 * box.k, bar_h * count.to_f32() / top.to_f32())
+            v.col_ix(i, ui.Box { w: .Fixed(width), h: .Fill, gap: space, justify: .End }) { mut v =>
+                let display = chart_number(mut v, s, count, width, today)
+                panel_text(mut v, s, "value", display, if today { ink } else { s.shell.ink }, width, size, today, .Center)
+                if display != "$count" { v.describe_label(review_label(s, count)) }
+                v.rect("bar", ui.Box { h: .Fixed(height), style })
+                panel_text(mut v, s, "day", weekday(s, n, width < 28.0 * box.k), ink, width, size, today, .Center)
+            }
+        }
+    }
+}

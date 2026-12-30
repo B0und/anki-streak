@@ -29,7 +29,7 @@ struct WidgetInput {
 
 fn WidgetInput.release(mut b: WidgetInput, d: Drag, area: Placement, prefs: streak.Prefs) {
     if !d.active { b.action = .Open }
-    else if !prefs.positionLocked { b.place = .Some(d.location(area, prefs.tall)) }
+    else if !prefs.positionLocked { b.place = .Some(d.preview(area, prefs)) }
 }
 
 // Sway keeps an implicit pointer grab in the coordinate space at button
@@ -72,6 +72,7 @@ fn Widget.close(mut w: Widget) needs { ui.WindowHost, WidgetLayer } {
     w.resize_after = 0
     w.fixed_plane = false
     w.hover = false
+    w.surface.eye = Eye {}
     w.surface.window.close()
     w.placement = Placement {}
 }
@@ -112,7 +113,7 @@ fn Widget.sync(mut w: Widget, prefs: streak.Prefs, art: str) -> bool
         return false
     }
     w.fixed_plane = WidgetLayer.area(w.viewport.w.to_u32(), w.viewport.h.to_u32()) != 0
-    w.surface.load_art(art)
+    w.surface.load_art(art, !streak.portrait_free(prefs))
     w.surface.scene = ui.Scene.open_in<streak.Msg>(2, 128, 1.0, 1.0)
     true
 }
@@ -127,6 +128,20 @@ fn fit(prefs: streak.Prefs, bounds: Placement) -> Placement {
         y: std.num.min<i64>(prefs.top, bounds.h - h - 20)
         w, h
     }
+}
+
+// A negative left margin means the user has left placement to the app.
+// Several Omarchy themes reserve the right edge for desktop icons or a list.
+fn pin_placement(model: streak.Model, bounds: Placement, current: Placement) -> Placement {
+    let p = fit(model.prefs, bounds)
+    if model.prefs.left < 0 && streak.desktop_panel(model) {
+        if model.prefs.positionLocked && current.w > 0 {
+            p.x = std.num.min<i64>(p.x, current.x)
+        } else if model.shell.icons_on_right {
+            p.x = 20
+        }
+    }
+    p
 }
 
 struct Drag {
@@ -211,10 +226,21 @@ fn axis(pos: i64, length: i64, delta: i64, side: i64, limit: i64, minimum: i64) 
     }
 }
 
-fn Drag.location(d: Drag, bounds: Placement, tall: bool) -> Placement {
+@derive(Copy)
+enum ResizeLimit { Portrait, Panel }
+
+// A release in the same event batch as the last motion must save the
+// exact bounds shown while dragging, including the smaller panel minima.
+priv fn Drag.preview(d: Drag, area: Placement, prefs: streak.Prefs) -> Placement {
+    d.location(area, prefs.tall, if streak.portrait_free(prefs) { .Panel } else { .Portrait })
+}
+
+fn Drag.location(d: Drag, bounds: Placement, tall: bool, limit: ResizeLimit = .Portrait) -> Placement {
     let p = d.origin
-    let (x, w) = axis(p.x, p.w, d.dx, d.side_x, bounds.w, 304)
-    let (y, h) = axis(p.y, p.h, d.dy, d.side_y, bounds.h, if tall { 180 } else { 132 })
+    let desktop = limit is .Panel
+    let (x, w) = axis(p.x, p.w, d.dx, d.side_x, bounds.w, if desktop { 140 } else { 304 })
+    let minimum = if desktop { if tall { 150 } else { 70 } } else if tall { 180 } else { 132 }
+    let (y, h) = axis(p.y, p.h, d.dy, d.side_y, bounds.h, minimum)
     Placement { x, y, w, h }
 }
 
@@ -227,10 +253,12 @@ priv fn Widget.resize(mut w: Widget, mut model: streak.Model) needs { ui.WindowH
     w.surface.scene.invalidate()
 }
 
-fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str) needs { std.sys.Fs, ui.WindowHost, WidgetLayer } {
-    let p = fit(model.prefs, w.viewport)
+fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str, art: str)
+    needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost, WidgetLayer }
+{
+    let p = pin_placement(model, w.viewport, w.placement)
     if w.drag is .Some(d) && d.active && !model.prefs.positionLocked {
-        p = d.location(w.viewport, model.prefs.tall)
+        p = d.preview(w.viewport, model.prefs)
     }
     // Resizing reallocates the swapchain. Coalesce motion while previewing,
     // but always apply the final placement on release.
@@ -260,7 +288,12 @@ fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str) needs { std.
         if !resized { WidgetLayer.mark() }
     }
     model.widget_handles = (w.hover || w.dragging()) && !model.prefs.positionLocked
-    w.surface.bind(mut model, config)
+    if w.surface.images.is_empty() && !streak.desktop_panel(model) {
+        w.surface.load_portraits(art)
+        w.surface.scene.invalidate()
+    }
+    w.surface.eye.held = w.dragging() && !model.prefs.positionLocked
+    w.surface.bind(mut model, config, true)
     w.surface.frame(model)
     if w.fixed_plane && WidgetLayer.finish(if w.surface.submitted { 1 } else { 0 }) == 0 {
         w.surface.scene.invalidate()
@@ -275,6 +308,16 @@ fn Widget.draw(mut w: Widget, mut model: streak.Model, config: str) needs { std.
         } else { w.surface.scene.invalidate() }
     }
     model.widget_handles = false
+}
+
+// Project the retained screen point into the latest widget bounds on release,
+// even if no motion arrived after a resize or a change in layer origin.
+fn Placement.gaze(p: Placement, pointer: (i64, i64)) -> Option<(f32, f32)> {
+    let (px, py) = pointer
+    let x = px - p.x
+    let y = py - p.y
+    if x < 0 || y < 0 || x >= p.w || y >= p.h { return .None }
+    .Some((x.to_f32(), y.to_f32()))
 }
 
 // The last motion of an outward resize can be outside the old frame,
@@ -301,6 +344,7 @@ fn Widget.poll(mut w: Widget, wait: u64, mut events: [ui.engine.HostEvent], mut 
         if event.kind == ui.engine.EV_BLUR {
             w.drag = .None
             w.last_pointer = .None
+            w.surface.eye.look(.None)
         }
         if event.kind == ui.engine.EV_RESIZE || event.kind == ui.engine.EV_TICK {
             if w.fixed_plane && event.kind == ui.engine.EV_RESIZE &&
@@ -315,6 +359,7 @@ fn Widget.poll(mut w: Widget, wait: u64, mut events: [ui.engine.HostEvent], mut 
                 w.placement = Placement {}
                 w.drag = .None
                 w.last_pointer = .None
+                w.surface.eye.look(.None)
                 continue
             }
             let _ = w.surface.window.route_event(event, mut w.surface.scene, mut model)
@@ -349,7 +394,11 @@ fn Widget.poll(mut w: Widget, wait: u64, mut events: [ui.engine.HostEvent], mut 
             w.surface.scene.invalidate()
         }
         if event.kind == ui.engine.EV_MOVE || up {
-            let (inside, corner) = pointer_feedback(batch.place ?? w.placement, w.last_pointer, w.drag)
+            let target = batch.place ?? w.placement
+            let (inside, corner) = pointer_feedback(target, w.last_pointer, w.drag)
+            if !w.surface.eye.image.is_none() {
+                w.surface.eye.look(if w.last_pointer is .Some(point) { target.gaze(point) } else { .None })
+            }
             if inside != w.hover {
                 w.hover = inside
                 w.surface.scene.invalidate()

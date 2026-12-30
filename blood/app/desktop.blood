@@ -100,10 +100,17 @@ fn custom_texture(mut window: ui.Window, config: str, name: str, previous: ui.Im
     upload(mut window, std.path.join(dir, "${key.after}.rgba"), previous, streak.PORTRAIT_EDGE)
 }
 
-fn Surface.load_art(mut surface: Surface, dir: str) needs { std.sys.Fs, ui.WindowHost, std.sys.Stdio } {
+fn Surface.load_art(mut surface: Surface, dir: str, portraits: bool = true) needs { std.sys.Fs, ui.WindowHost, std.sys.Stdio } {
+    surface.shell_font = ""
+    surface.eye = Eye {}
     register_face(mut surface.window, dir, "Roboto-Regular.ttf", ui.FACE_USER, 0)
     register_face(mut surface.window, dir, "Roboto-Bold.ttf", ui.FACE_USER + 1u8, 3)
     surface.images.clear()
+    if !portraits { return }
+    surface.load_portraits(dir)
+}
+
+fn Surface.load_portraits(mut surface: Surface, dir: str) needs { std.sys.Fs, ui.WindowHost, std.sys.Stdio } {
     for i in 0..streak.ART_COUNT {
         let name = streak.asset(i)
         let file = std.path.join(dir, "${name}.rgba")
@@ -115,7 +122,24 @@ fn Surface.load_art(mut surface: Surface, dir: str) needs { std.sys.Fs, ui.Windo
 
 // Logical indexes may outnumber native texture slots. Each window keeps its own
 // handles and recycles only the textures the shared picker no longer needs.
-fn Surface.bind(mut surface: Surface, mut model: streak.Model, config: str) needs { std.sys.Fs, ui.WindowHost } {
+fn Surface.bind(mut surface: Surface, mut model: streak.Model, config: str, pinned: bool = false) needs { std.sys.Fs, ui.WindowHost } {
+    if streak.desktop_preview(model) && surface.shell_font != model.shell.font {
+        surface.shell_font = model.shell.font.clone()
+        for weight in 0..2u8 {
+            let face = streak.SHELL_FACE + weight
+            if !surface.window.font(face, surface.shell_font, weight * 3u8) {
+                let _ = surface.window.font(face, "monospace", weight * 3u8)
+            }
+        }
+        surface.scene.invalidate()
+    }
+    surface.bind_eye(mut model, pinned)
+    if model.widget_only && streak.desktop_panel(model) {
+        // A pinned panel never needs a second copy of the dashboard's art.
+        for texture in surface.images { surface.window.release_image(texture.image) }
+        surface.images.clear()
+        return
+    }
     let count = streak.art_count(model)
     let spare: Vec<ui.ImageId> = []
     let changed = surface.images.len() != count

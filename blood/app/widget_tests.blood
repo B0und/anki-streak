@@ -7,6 +7,30 @@ priv fn drag_path(width: i64, height: i64, x: i64, y: i64, dx: i64, dy: i64, tal
     moved.location(Placement { w: 1280, h: 800 }, tall)
 }
 
+test "automatic placement clears the themed desktop icons and respects saved or locked positions" {
+    let model = streak.create(.Linux)
+    let bounds = Placement { w: 1280, h: 800 }
+    let empty = Placement {}
+    let right = fit(model.prefs, bounds)
+    model.shell.icons_on_right = true
+    assert pin_placement(model, bounds, empty) == right
+    for layout in ["omarchyHistory", "omarchyGoals", "omarchyWeek", "iris"] {
+        model.prefs.compactLayout = layout.clone()
+        let left = pin_placement(model, bounds, empty)
+        assert left.x == 20 && left.w == right.w && left.y == right.y
+        model.prefs.positionLocked = true
+        assert pin_placement(model, bounds, right) == right
+        model.shell.icons_on_right = false
+        assert pin_placement(model, bounds, left) == left
+        model.prefs.positionLocked = false
+        assert pin_placement(model, bounds, left) == right
+        model.shell.icons_on_right = true
+        model.prefs.left = 575
+        assert pin_placement(model, bounds, empty).x == 575
+        model.prefs.left = -1
+    }
+}
+
 test "moving keeps compact, tall and imported small widget dimensions" {
     for (width, height, tall) in [(380i64, 165i64, false), (497, 436, true), (140, 70, false), (240, 150, true)] {
         let p = drag_path(width, height, width / 2, height / 2, -120, 45, tall)
@@ -104,7 +128,7 @@ test "generated drag previews keep their bounds and opposite corner after saving
         let y = if moving { h / 2 } else if t.bool() { 8 } else { h - 8 }
         let down = press(x, y, origin)
         let drag = down.motion(origin, origin, 1, 2, t.int_span(-7680, 7680), t.int_span(-4320, 4320))
-        let p = drag.location(bounds, tall)
+        let p = drag.location(bounds, tall, if t.bool() { .Panel } else { .Portrait })
         t.show("width", p.w)
         t.show("height", p.h)
         if p.x < 20 || p.y < 20 || p.x + p.w > bounds.w - 20 || p.y + p.h > bounds.h - 20 { return false }
@@ -119,6 +143,38 @@ test "generated drag previews keep their bounds and opposite corner after saving
         let cmds = ui.Cmds.new<streak.Msg>()
         ui.App.on(mut model, .Place(p.x, p.y, p.w, p.h), mut cmds)
         fit(model.prefs, bounds) == p
+    }
+}
+
+test "native panels shrink to the imported bounds without changing portrait minimums" {
+    let p = Placement { x: 100, y: 120, w: 380, h: 225 }
+    let bounds = Placement { w: 1024, h: 720 }
+    let down = press(12, 12, p)
+    let drag = Drag { dx: 900, dy: 900, ..down }
+    assert drag.location(bounds, false, .Panel) == Placement { x: 340, y: 275, w: 140, h: 70 }
+    assert drag.location(bounds, true, .Panel) == Placement { x: 340, y: 195, w: 140, h: 150 }
+    assert drag.location(bounds, false) == Placement { x: 176, y: 213, w: 304, h: 132 }
+}
+
+test "Iris follows the contact on a moved plane and releases at panel size" {
+    let p = Placement { x: 440, y: 342, w: 380, h: 225 }
+    let area = Placement { w: 1440, h: 900 }
+    let initial = press(110, 82, p)
+    let drag = initial.motion(p, p, 1, 2, 510, 182, .Hyprland)
+    let moved = drag.location(area, false, .Panel)
+    assert moved.gaze(drag.pointer()) == .Some((110.0f32, 82.0f32))
+    assert p.gaze(drag.pointer()) is .None
+    assert moved.gaze((-1, -1)) is .None
+    assert moved.gaze((moved.x + moved.w, moved.y)) is .None
+    for tall in [false, true] {
+        let prefs = streak.Prefs { tall, compactLayout: "iris", tallLayout: "omarchyWeek" }
+        let resize = press(8, 8, p).motion(p, p, 1, 2, 248, if tall { 83 } else { 163 }, .Hyprland)
+        let batch = WidgetInput {}
+        batch.release(resize, area, prefs)
+        let .Some(saved) = batch.place else { assert false; return }
+        assert saved == resize.location(area, tall, .Panel)
+        assert saved.w == 140 && saved.h == if tall { 150 } else { 70 }
+        assert saved.gaze(resize.pointer()) == .Some((8.0f32, 8.0f32))
     }
 }
 

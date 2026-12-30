@@ -1,0 +1,225 @@
+namespace streak
+
+// Distances start at the shell's 12px type scale. Keep thin rules and
+// window chrome at the desktop scale, grow the contents on larger layers.
+@derive(Copy)
+struct PanelSize {
+    w: f32
+    h: f32
+    k: f32
+    body: f32
+}
+
+@derive(Copy)
+enum PanelFace { Shell, Iris }
+
+fn panel_font(s: Model, text: str, size: f32, bold: bool, align: ui.TextAlign, family: PanelFace) -> ui.Font {
+    let face = SHELL_FACE
+    // Several vintage bitmap faces contain only Latin characters. Keep their
+    // numerals and use the bundled Cyrillic face for translated strings.
+    if s.shell.font.starts_with("/") && russian(s) {
+        for b in 0..text.len() { if text.byte(b) >= 128 { face = ui.FACE_USER; break } }
+    }
+    if bold { face += 1u8 }
+    if family is .Iris { face = ui.FACE_MONO }
+    ui.Font { size_pt: size, face, explicit_face: true, align }
+}
+
+fn panel_text(mut v: ui.View<Msg>, s: Model, key: str, text: str, ink: ui.Color,
+    width: f32, size: f32, bold: bool = false, align: ui.TextAlign = .Left, family: PanelFace = .Shell) {
+    let font = panel_font(s, text, size, bold, align, family)
+    let advance = v.measure_text(text, font)
+    let available = std.f32.max(1.0, width - 1.0)
+    if advance > available {
+        font.size_pt = std.f32.max(6.0, size * available / advance)
+    }
+    let style = v.style(ui.Style { color: .Some(ink), font })
+    v.text_box(key, text, .Fixed(width), .Hug, style)
+}
+
+fn panel_icon(mut v: ui.View<Msg>, key: str, glyph: Icon, ink: ui.Color, side: f32) {
+    let value = (ui.linear_to_srgb_u8(ink.r).to_u32() << 16) | (ui.linear_to_srgb_u8(ink.g).to_u32() << 8)
+        | ui.linear_to_srgb_u8(ink.b).to_u32()
+    icon(mut v, key, glyph, value, side)
+}
+
+// A missing collection still needs distinguishable choices in the layout
+// gallery. This sample never enters the model, settings, or pinned window.
+fn panel_example(s: Model) -> streak.core.Snapshot {
+    let counts: Vec<i64> = []
+    for i in 0..118i64 {
+        let n = (i * 13 + i * i * 7) % 53
+        counts.push(if i == 100 || (i < 100 && i % 8 == 3) { 0 } else { n + 4 })
+    }
+    counts.push(16)
+    streak.core.Snapshot {
+        kind: "ready", today: 16, new_today: 3, due_reviews: 8, streak: 18
+        clock: s.clock.study(), history: streak.core.History { counts, today_row: 4 }
+        active_exclusions: [], configured_exclusions: [], older_days: .None
+        reward_day: "", expires_at: 1, queue_cleared: false
+        daily_reviewed: 32, daily_learned: 5, celebrate: false
+    }
+}
+
+fn panel_status(mut v: ui.View<Msg>, s: Model, box: PanelSize, iris: bool) {
+    let family: PanelFace = if iris { .Iris } else { .Shell }
+    let ink = if iris { rgb(0xe4fff6) } else { s.shell.ink }
+    let accent = if iris { rgb(0x54fbd6) } else { s.shell.accent }
+    let cached = s.status is .Offline && s.fallback.is_some()
+    let message = if cached { last_streak_title(s) } else { status_label(s) }
+    let (first, last) = status_parts(s)
+    let split = !cached && !last.is_empty() && box.w < 114.0 * box.k
+    let title = if s.fallback is .Some(n) { day_count(s, n) } else { "Anki" }
+    let size = std.f32.min(box.body * 1.65, box.h * 0.30)
+    v.col("status", ui.Box { h: .Fill, justify: .Center, gap: box.k * 4.0 }) { mut v =>
+        panel_text(mut v, s, "title", title, accent, box.w, size, true, .Center, family)
+        if split {
+            let line = std.f32.min(box.body, box.h * 0.145)
+            v.col("source", ui.Box {}) { mut v =>
+                panel_text(mut v, s, "start", first, ink, box.w, line, false, .Center, family)
+                panel_text(mut v, s, "end", last, ink, box.w, line, false, .Center, family)
+            }
+        } else {
+            panel_text(mut v, s, "source", message, ink, box.w, std.f32.min(box.body, box.h * 0.21), false, .Center, family)
+        }
+    }
+    v.describe_live_polite()
+}
+
+fn saved_activity(s: Model) -> bool { s.status is .Offline && s.activity.is_some() }
+
+priv fn panel_heading(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, box: PanelSize, layout: str, third_goal: bool) {
+    let k = box.k
+    let compact = box.w < 278.0 * k
+    let icon = if layout == "omarchyHistory" { Icon.Layers } else if layout == "omarchyGoals" { Icon.Goal } else { Icon.Board }
+    let title = if layout == "omarchyHistory" { "Anki" }
+        else if layout == "omarchyGoals" {
+            if compact { tr(s, "Goals", "Цели") } else { tr(s, "Daily goals", "Цели на день") }
+        } else if compact { tr(s, "7 days", "7 дней") }
+        else { tr(s, "Last 7 days", "За 7 дней") }
+    let streak = if saved_activity(s) { tr(s, "Saved", "Сохранено") }
+        else if third_goal { tr(s, "${a.due_reviews} due", "К повтору ${a.due_reviews}") }
+        else if compact { day_count(s, a.streak) } else { streak_label(s, a.streak) }
+    let line = 23.0 * k
+    let gap = 7.0 * k
+    let lhs = box.w * 0.48 - gap - line
+    let rhs = box.w - lhs - 2.0 * gap - line
+    v.row("heading", ui.Box { h: .Fixed(box.h), align: .Center, gap }) { mut v =>
+        panel_icon(mut v, "mark", icon, s.shell.accent, line)
+        panel_text(mut v, s, "title", title, s.shell.ink, lhs, box.body + k * 2.0, true)
+        if compact && !third_goal && !saved_activity(s) {
+            let font = panel_font(s, streak, box.body, true, .Right, .Shell)
+            let width = std.f32.min(rhs - 20.0 * k, v.measure_text(streak, font) + 1.0)
+            v.row("streak", ui.Box { align: .Center, justify: .End, w: .Fixed(rhs), gap: 4.0 * k }) { mut v =>
+                panel_icon(mut v, "flame", .Fire, s.shell.accent, 16.0 * k)
+                panel_text(mut v, s, "days", streak, s.shell.accent, width, box.body, true, .Right)
+                v.describe_label(streak_label(s, a.streak))
+            }
+        } else {
+            panel_text(mut v, s, "streak", streak, s.shell.accent, rhs, box.body, true, .Right)
+        }
+    }
+}
+
+priv fn panel_detail(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, box: PanelSize, weekly: bool) {
+    let line = v.style(ui.Style { bg: .Some(s.shell.ink.scale_alpha(0.18)) })
+    v.rect("divider", ui.Box { h: .Fixed(box.k), style: line })
+    let label_a = tr(s, "New  ${a.new_today}", "Новых  ${a.new_today}")
+    let label_b = tr(s, "Due  ${a.due_reviews}", "К повтору  ${a.due_reviews}")
+    if weekly {
+        let total = 0i64
+        for i in 0..7u64 { total = total.saturating_add(ago(a, i)) }
+        let average = std.f64.round(total.to_f64() / 7.0).to_i64()
+        label_a = tr(s, "Total  $total", "Всего  $total")
+        label_b = tr(s, "Avg  $average", "В день  $average")
+    }
+    let w = box.w * 0.5
+    v.row("detail", ui.Box { align: .Center, h: .Fixed(box.h) }) { mut v =>
+        panel_text(mut v, s, "left", label_a, s.shell.muted, w, box.body)
+        panel_text(mut v, s, "right", label_b, s.shell.muted, w, box.body, false, .Right)
+    }
+}
+
+priv fn study_panel(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, layout: str, box: PanelSize) {
+    let k = box.k
+    let head = if box.h >= 102.0 * k && box.w >= 170.0 * k { 25.0 * k } else { 0.0f32 }
+    let third_goal = layout == "omarchyGoals" && box.h >= 170.0 * k
+    let foot = if !third_goal && box.h >= 174.0 * k && box.w >= 180.0 * k { 21.0 * k } else { 0.0f32 }
+    let notice = if head == 0.0 && saved_activity(s) { std.f32.min(16.0 * k, box.h * 0.22) } else { 0.0f32 }
+    let gap = if notice > 0.0 { 2.0 * k } else { 14.0 * k }
+    let height = box.h - (if head + notice > 0.0 { head + notice + gap } else { 0.0f32 })
+        - (if foot > 0.0 { foot + gap * 2.0 + k } else { 0.0f32 })
+    v.col("stats", ui.Box { h: .Fixed(box.h), w: .Fixed(box.w), gap }) { mut v =>
+        if head > 0.0 { panel_heading(mut v, s, a, PanelSize { h: head, ..box }, layout, third_goal) }
+        if notice > 0.0 {
+            v.row("source", ui.Box { align: .Center, h: .Fixed(notice) }) { mut v =>
+                panel_text(mut v, s, "saved", tr(s, "Saved", "Сохранено"), s.shell.accent,
+                    box.w, std.f32.min(box.body, notice * 0.63), true, .Right)
+            }
+        }
+        let area = PanelSize { h: height, ..box }
+        if layout == "omarchyHistory" {
+            panel_history(mut v, s, a, area)
+        } else if layout == "omarchyGoals" {
+            panel_goals(mut v, s, a, area, third_goal)
+        } else {
+            panel_week(mut v, s, a, area)
+        }
+        if foot > 0.0 { panel_detail(mut v, s, a, PanelSize { h: foot, ..box }, layout == "omarchyWeek") }
+    }
+}
+
+fn desktop_widget(mut v: ui.View<Msg>, s: Model, layout: str, w: f32, h: f32, scale: f32) {
+    let iris = layout == "iris"
+    let radius = if iris { 0.0f32 } else { s.shell.radius * scale }
+    let frame = v.style(ui.Style { radius, clip_children: true })
+    let regular = std.f32.min(w / 380.0, h / 165.0)
+    let wide = std.f32.min(w / 500.0, h / 118.0)
+    let tall = std.f32.min(w / 218.0, h / 270.0)
+    let k = std.f32.clamp(std.f32.max(regular, std.f32.max(wide, tall)), scale * 0.78, scale * 5.0)
+    let inset = std.f32.min(std.f32.min(w * 0.064, h * 0.10), s.shell.padding * k + s.shell.width * scale)
+    let pad = ui.Insets.all(inset)
+    let body = s.shell.base * k
+    if iris {
+        let lens = aperture(w, h)
+        let margin = std.f32.min(18.0 * k, std.f32.min(w, h) * 0.11)
+        pad = ui.Insets.all(margin)
+        if lens.vertical {
+            pad.top = lens.y + lens.radius + margin * 0.6
+            pad.bottom = std.f32.max(margin, h - pad.top - k * 235.0)
+        } else {
+            pad.left = lens.x + lens.radius + margin * 0.8
+            pad.right = std.f32.max(margin, w - pad.left - k * 370.0)
+        }
+        body = 12.0 * k
+    }
+    let area = PanelSize {
+        w: std.f32.min(w - pad.left - pad.right, 800.0 * k)
+        h: std.f32.min(h - pad.top - pad.bottom, 420.0 * k)
+        k, body
+    }
+    v.stack("widget", ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame }) { mut v =>
+        if iris {
+            if s.eye.is_none() {
+                let bg = surface(mut v, 0x020a0e)
+                v.rect("plate", ui.Box { style: bg, h: .Fill })
+            } else {
+                v.image("optics", ui.Size { w, h }, s.eye)
+                v.decorative()
+            }
+        } else { desktop_frame(mut v, s.shell, w, h, scale) }
+        v.col("inset", ui.Box { h: .Fill, pad, align: .Center, justify: .Center }) { mut v =>
+            if s.activity is .Some(a) {
+                if iris { iris_data(mut v, s, a, area) }
+                else { study_panel(mut v, s, a, layout, area) }
+            } else if !s.widget_only && s.page is .Layouts {
+                let sample = panel_example(s)
+                if iris { iris_data(mut v, s, sample, area) }
+                else { study_panel(mut v, s, sample, layout, area) }
+            } else { panel_status(mut v, s, area, iris) }
+        }
+        if s.widget_handles && !s.prefs.positionLocked {
+            desktop_handles(mut v, w, h, if iris { rgb(0xa6ffdb) } else { s.shell.ink })
+        }
+    }
+}

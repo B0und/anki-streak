@@ -8,6 +8,8 @@ struct Surface {
     scene: ui.Scene<streak.Msg>
     images: Vec<Texture> = []
     active: bool = false
+    shell_font: str = ""
+    eye: Eye = Eye {}
     submitted: bool = false
 }
 
@@ -105,7 +107,7 @@ fn Desktop.show(mut d: Desktop) -> bool needs { std.sys.Fs, std.sys.Stdio, ui.Wi
     if !d.main.window.is_open() { return false }
     let _ = d.main.window.set_title("Anki Streak")
     d.blurred = false
-    d.main.load_art(d.art)
+    d.main.load_art(d.art, !(d.model.widget_only && streak.desktop_panel(d.model)))
     d.main.bind(mut d.model, d.config)
     d.main.scene.input(mut d.model, .Resize { width, height })
     d.main.scene.invalidate()
@@ -252,6 +254,8 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
     start.settings = std.sys.Fs.read_text(std.path.join(dir, "desktop-blood.json")) ?? ""
     start.legacy = std.sys.Fs.read_text(std.path.join(dir, "desktop.json")) ?? ""
     if !start.legacy.is_empty() { start.settings = streak.import_linux(start.legacy, dir, start.settings) }
+    let omarchy = theme_watch()
+    let _ = omarchy.refresh(mut d.model)
     d.send(move start)
     // Rendering a card is a view choice, never a request to change startup preferences.
     d.model.widget_only = widget_only || (!headless && action != "show")
@@ -264,6 +268,7 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
     let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 64]
     let now = std.sys.Clock.now()
     let check = now
+    let redraw = false
     let next_tick = now + 15_000_000_000
     let next_theme = now + 60_000_000_000
     loop {
@@ -300,7 +305,12 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
         }
         if !d.main.window.is_open() && !d.widget.surface.window.is_open() { break }
         let both = d.widget.surface.window.is_open() && d.main.window.is_open()
-        let wait = if d.widget.dragging() || d.widget.presented == 0 { 8u64 } else if d.pending > 0 || both { 32u64 } else { 200u64 }
+        let wait = if redraw { 0u64 } else if d.widget.dragging() || d.widget.presented == 0 { 8u64 }
+            else if d.pending > 0 || both { 32u64 } else { 200u64 }
+        redraw = false
+        if !headless && d.widget.surface.window.is_open() {
+            wait = d.widget.surface.eye.wakeup.wait_ms(ui.WindowHost.now_ns(), wait)
+        }
         if d.main.scene.next_deadline_ns() is .Some(deadline_ns) && !headless {
             wait = ui.Wakeup.wait_ms(.At { deadline_ns }, ui.WindowHost.now_ns(), wait)
         }
@@ -336,13 +346,23 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
                 }
                 .Close => return 1
             }
-            d.widget.draw(mut d.model, d.config)
+            d.widget.draw(mut d.model, d.config, d.art)
             d.model.widget_only = !d.main.window.is_open()
+            d.model.eye = d.main.eye.image
             set_images(mut d.model, d.main.images)
         }
         now = std.sys.Clock.now()
         if now >= check && !headless {
             check = now + 250_000_000
+            if omarchy.refresh(mut d.model) {
+                // Present before the next idle poll. A replacement theme can
+                // reuse the path of a different vintage font.
+                d.main.shell_font = ""
+                d.widget.surface.shell_font = ""
+                d.main.scene.invalidate()
+                d.widget.surface.scene.invalidate()
+                redraw = true
+            }
             if std.sys.Fs.exists(command_path) ?? false {
                 let next = std.sys.Fs.read_text(command_path) ?? ""
                 std.sys.Fs.remove(command_path) ?? ()

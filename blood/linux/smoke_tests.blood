@@ -381,6 +381,39 @@ priv fn exercise()
     if issue is .Some(e) { fail e }
 }
 
+// The GPU host must paint the published popup tokens, honor locale and keep
+// Iris independent of the desktop. No test reaches the developer's desktop.
+priv fn omarchy_panels(d: Desktop)
+    needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
+    let active = "${d.dir}/.local/state/omarchy/current/theme"
+    std.sys.Fs.make_dir_all(active)?
+    defer std.sys.Fs.remove_tree(active) ?? ()
+    let colors = "background = \"#010203\"\nforeground = \"#c0d0e0\"\naccent = \"#70a060\"\n"
+    let shell = "[popups]\nbackground = \"#0055aa\"\ntext = \"#ffffff\"\nborder = \"#ffffff\"\n"
+    std.sys.write_text("$active/colors.toml", colors)?
+    std.sys.write_text("$active/shell.toml", shell)?
+    study(d.dir, 99999)?
+    for locale in ["en", "ru"] {
+        for layout in ["omarchyHistory", "omarchyGoals", "omarchyWeek", "iris"] {
+            let prefs = "{\"language\":\"$locale\",\"compactLayout\":\"$layout\",\"compactWidth\":140,\"compactHeight\":70}"
+            std.sys.write_text(d.prefs, prefs)?
+            let frame = render(d, "small-$layout-$locale", 140, 70, 99999, "--widget")?
+            if layout == "iris" { continue }
+            let pixel = 4u64 * (frame.w.to_u64() * 7 + 7)
+            verify(frame.pixels[pixel] == 0 && frame.pixels[pixel + 1] == 85 && frame.pixels[pixel + 2] == 170,
+                "Active Omarchy popup missing on $layout")?
+        }
+    }
+    study(d.dir, 37)?
+    let prefs = r#"{"language":"ru","tall":true,"tallLayout":"iris","tallWidth":240,"tallHeight":420}"#
+    std.sys.write_text(d.prefs, prefs)?
+    let dark = render(d, "iris-dark", 240, 420, 37, "--widget")?
+    std.sys.write_text("$active/shell.toml", "[popups]\nbackground = \"#ffffff\"\ntext = \"#000000\"\n")?
+    let light = render(d, "iris-light", 240, 420, 37, "--widget")?
+    verify(dark.pixels == light.pixels, "Iris should keep its own light and dark palette")?
+}
+
 priv fn journey(d: Desktop, wayland: bool)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, image.Error, Failure } {
@@ -398,6 +431,7 @@ priv fn journey(d: Desktop, wayland: bool)
     notification_delivery(d)?
     offline_caption(d)?
     narrow_layouts(d)?
+    omarchy_panels(d)?
     daily_captions(d)?
     compact_caption(d)?
     if wayland {

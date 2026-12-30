@@ -1,0 +1,224 @@
+namespace streak.app
+
+// The shell publishes the completed theme directory in one rename. Read its
+// generated TOML, never run a theme, an Omarchy command or the user's hooks.
+priv fn paint(value: str) -> Option<ui.Color> {
+    let code = value.trim()
+    if code.starts_with("rgba(") && code.ends_with(")") { code = "#${code[5..code.len() - 1]}" }
+    else if code.starts_with("rgb(") && code.ends_with(")") { code = "#${code[4..code.len() - 1]}" }
+    let .Some(bits) = color.parse_hex(code) else { return .None }
+    .Some(ui.Color.from_rgb(bits >> 8, (bits & 255u32).to_f32() / 255.0))
+}
+
+priv fn number(doc: toml.Value, key: str, fallback: f32, low: f32, high: f32) -> f32 {
+    let n = if doc.get_int(key) is .Some(i) { i.to_f64() } else { doc.get_float(key) ?? fallback.to_f64() }
+    if !std.f64.is_finite(n) { return fallback }
+    std.num.clamp<f64>(n, low.to_f64(), high.to_f64()).to_f32()
+}
+
+priv fn as_rgb(c: ui.Color) -> color.Rgb { color.Rgb.new(c.r, c.g, c.b) }
+
+fn contrast(a: ui.Color, b: ui.Color) -> f64 {
+    color.contrast_ratio(as_rgb(a), as_rgb(b))
+}
+
+// Test the actual popup fill, not its light/dark flag. Some light themes
+// deliberately use a saturated dark panel. Preserve the accent hue as long
+// as it reads, moving only as far toward the foreground as required.
+priv fn readable(on: ui.Color, desired: ui.Color, fallback: ui.Color) -> ui.Color {
+    for step in 0..21u64 {
+        let c = desired.mix_srgb(fallback, step.to_f32() / 20.0).with_alpha(1.0)
+        if contrast(on, c) >= 4.5 { return c }
+    }
+    fallback
+}
+
+priv fn panel_border(value: str, alpha: f32, fallback: ui.Color) -> streak.PanelBorder {
+    let bevel = value.starts_with("bevel(") && value.ends_with(")")
+    let spec = if bevel { value[6..value.len() - 1].clone() } else { value.clone() }
+    let colors: Vec<ui.Color> = []
+    let angle = 0.0f32
+    for part in spec.split(" ") {
+        if part.is_empty() { continue }
+        if part.ends_with("deg") {
+            let n = std.num.parse_f32(part[0..part.len() - 3]) ?? 0.0
+            if std.f32.is_finite(n) { angle = std.num.clamp<f32>(n, -360.0, 360.0) }
+        } else if paint(part) is .Some(ink) {
+            colors.push(ink.scale_alpha(alpha))
+        }
+    }
+    if colors.is_empty() { return .Solid(fallback.scale_alpha(alpha)) }
+    if bevel && colors.len() == 4 { return .Bevel(colors[0], colors[1], colors[2], colors[3]) }
+    if bevel && colors.len() == 2 { return .Bevel(colors[0], colors[0], colors[1], colors[1]) }
+    if colors.len() > 1 { return .Gradient(colors[0], colors[colors.len() - 1], angle) }
+    .Solid(colors[0])
+}
+
+priv fn texture(value: str) -> Option<(ui.Color, ui.Color, f32)> {
+    if !value.starts_with("stripes(") || !value.ends_with(")") { return .None }
+    let parts = value[8..value.len() - 1].clone().split(" ")
+    if parts.len() != 2 && parts.len() != 3 { return .None }
+    let .Some(a) = paint(parts[0]) else { return .None }
+    let .Some(b) = paint(parts[1]) else { return .None }
+    let size = if parts.len() == 3 { std.num.parse_u64(parts[2]) ?? 0 } else { 1u64 }
+    if size == 0 || size > 99 { return .None }
+    .Some((a, b, size.to_f32()))
+}
+
+priv fn theme_font(folder: str, font: toml.Value) -> str needs { std.sys.Fs } {
+    let file = font.get_str("file") ?? ""
+    if !file.contains("/") && (file.ends_with(".ttf") || file.ends_with(".ttc") || file.ends_with(".otf")) {
+        let path = "$folder/fonts/$file"
+        if (try std.sys.Fs.lstat(path)) is .Ok(info) && info.kind is .File && info.len <= 16_777_216 {
+            return path
+        }
+    }
+    let family = font.get_str("family") ?? "monospace"
+    if family.contains("/") || family.is_empty() || family.len() > 128 { "monospace" } else { family }
+}
+
+priv fn theme_name(raw: str) -> str {
+    let title = std.bytes.Bytes.new()
+    let start = true
+    let name = raw.trim()
+    if name.len() > 96 { return "Omarchy" }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b < 32 || b == 127 { return "Omarchy" }
+        if b == '-' {
+            title.push_byte(' ')
+            start = true
+        } else {
+            title.push_byte(if start { std.text.ascii_upper(b) } else { b })
+            start = false
+        }
+    }
+    if name.is_empty() { return "Omarchy" }
+    (title.to_str() ?? "Omarchy").replace(" Os ", " OS ")
+}
+
+struct ThemeFiles {
+    name: str
+    palette: str
+    shell: str
+    radius: f32 = 0.0
+    icons_on_right: bool = false
+}
+
+fn resolve_theme(folder: str, files: ThemeFiles) -> Option<streak.DesktopTheme> needs { std.sys.Fs } {
+    let .Ok(colors) = try toml.parse(files.palette) else { return .None }
+    let .Ok(style) = try toml.parse(files.shell) else { return .None }
+    let popup = style.get_table("popups") ?? .Table([])
+    let hypr = style.get_table("hyprland") ?? .Table([])
+    let font = style.get_table("font") ?? .Table([])
+    let spaces = style.get_table("spacing") ?? .Table([])
+    let .Some(bg) = paint(colors.get_str("background") ?? "") else { return .None }
+    let .Some(fg) = paint(colors.get_str("foreground") ?? "") else { return .None }
+    let base = number(font, "base-size", 12.0, 9.0, 28.0)
+    let scale = number(spaces, "scale", 1.0, 0.5, 2.0) * if spaces.get_bool("scale-with-font") ?? true { base / 12.0 } else { 1.0f32 }
+    let panel = paint(popup.get_str("background") ?? "") ?? bg
+    let foreground = paint(popup.get_str("text") ?? "") ?? fg
+    let black = ui.Color.from_rgb(0, 1.0)
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let ink = readable(panel, foreground, if contrast(panel, white) > contrast(panel, black) { white } else { black })
+    let raw = paint(colors.get_str("accent") ?? colors.get_str("color4") ?? "") ?? fg
+    let accent = readable(panel, raw, ink)
+    let border = popup.get_str("border") ?? "hyprland.active-border"
+    if border == "hyprland.active-border" || border == "hyprland.active-border-foreground" {
+        border = hypr.get_str(border[9..border.len()]) ?? colors.get_str("hyprland_active_border") ?? ""
+    }
+    let opacity = number(popup, "background-alpha", 1.0, 0.0, 1.0)
+    .Some(streak.DesktopTheme {
+        active: true, name: theme_name(files.name), font: theme_font(folder, font)
+        icons_on_right: files.icons_on_right
+        base, padding: number(spaces, "popup-padding", std.f32.round(14.0 * scale), 3.0, 48.0)
+        width: number(popup, "border-width", std.f32.round(2.0 * scale), 0.0, 12.0), radius: files.radius
+        panel: panel.scale_alpha(opacity), ink, accent
+        muted: readable(panel, panel.mix_srgb(ink, 0.73), ink)
+        learned: readable(panel, paint(colors.get_str("green") ?? "") ?? raw, ink)
+        border: panel_border(border, number(popup, "border-alpha", 1.0, 0.0, 1.0), raw)
+        stripes: texture(popup.get_str("background-texture") ?? "")
+    })
+}
+
+priv fn theme_file(path: str) -> str needs { std.sys.Fs } {
+    let .Ok(info) = try std.sys.Fs.stat(path) else { return "" }
+    if !(info.kind is .File) || info.len > 128 * 1024 { return "" }
+    std.sys.Fs.read_text(path) ?? ""
+}
+
+priv fn shell_geometry(folder: str) -> (f32, bool) needs { std.sys.Fs } {
+    let source = theme_file("$folder/theme.toml")
+    let right = false
+    if !source.is_empty() && (try toml.parse(source)) is .Ok(doc) {
+        if doc.get_table("desktop") is .Some(desktop) { right = desktop.get_str("side") == .Some("right") }
+        if doc.get_table("hyprland") is .Some(hypr) { return (number(hypr, "rounding", 0.0, 0.0, 32.0), right) }
+    }
+    // Older themes such as Solitude only publish this scalar in hyprland.lua.
+    // Accept a literal assignment, without loading or evaluating Lua.
+    for line in theme_file("$folder/hyprland.lua").lines() {
+        if (try line.trim().strip_prefix("rounding = ")) is .Ok(number) {
+            let radius = std.num.parse_u64(number.replace(",", "").trim()) ?? 0
+            return (std.num.min<u64>(radius, 32).to_f32(), right)
+        }
+    }
+    (0.0, right)
+}
+
+struct ThemeWatch {
+    home: str
+    software: str = ""
+    revision: str = ""
+    reduced: bool = false
+}
+
+fn theme_watch() -> ThemeWatch needs { std.sys.Env } {
+    let runtime = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    let session = std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") ?? ""
+    let marker = if runtime.starts_with("/") && !session.is_empty() && !session.contains("/") {
+        "$runtime/hypr/$session/omarchy-software-rendering"
+    } else { "" }
+    ThemeWatch { home: std.sys.Env.var("HOME") ?? "", software: marker }
+}
+
+priv fn theme_revision(folder: str) -> str needs { std.sys.Fs } {
+    let stamp = fingerprint("$folder/colors.toml")
+    if stamp.is_empty() { return "" }
+    for path in ["$folder/shell.toml", "$folder.name", "$folder/theme.toml", "$folder/hyprland.lua"] {
+        stamp.push("|")
+        stamp.push(fingerprint(path))
+    }
+    stamp
+}
+
+// Piggyback on the desktop's existing command/collection wakeup. Watch paths
+// rather than open files, which would stay on the old directory after a swap.
+fn ThemeWatch.refresh(mut watch: ThemeWatch, mut model: streak.Model) -> bool needs { std.sys.Fs } {
+    if watch.home.is_empty() { return false }
+    let root = "${watch.home}/.local/state/omarchy"
+    let cpu = !watch.software.is_empty() && (std.sys.Fs.exists(watch.software) ?? false)
+    let off = (std.sys.Fs.exists("$root/toggles/hypr/no-animations.lua") ?? false)
+        || (cpu && !(std.sys.Fs.exists("$root/toggles/animations-without-gpu") ?? false))
+    let changed = off != watch.reduced
+    watch.reduced = off
+    model.reduced_motion = off
+    let folder = "$root/current/theme"
+    let stamp = theme_revision(folder)
+    if stamp.is_empty() {
+        folder = "${watch.home}/.config/omarchy/current/theme"
+        stamp = theme_revision(folder)
+    }
+    if stamp.is_empty() || stamp == watch.revision { return changed }
+    let (radius, icons_on_right) = shell_geometry(folder)
+    let result = resolve_theme(folder, ThemeFiles {
+        palette: theme_file("$folder/colors.toml"), shell: theme_file("$folder/shell.toml")
+        name: theme_file("$folder.name"), radius, icons_on_right
+    })
+    if stamp != theme_revision(folder) { return changed }
+    watch.revision = stamp
+    if result is .Some(theme) {
+        model.shell = theme
+        return true
+    }
+    changed
+}

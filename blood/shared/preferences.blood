@@ -55,7 +55,7 @@ fn apply_preference(mut s: Model, pref: Preference) {
             s.prefs.tall = tall
         }
         .Layout(i) => {
-            if i >= 5 || !valid_layout(LAYOUTS[i], s.prefs.tall) { return }
+            if i >= LAYOUTS.len() || !valid_layout(LAYOUTS[i], s.prefs.tall, s.platform) { return }
             if s.prefs.tall { s.prefs.tallLayout = LAYOUTS[i].clone() }
             else { s.prefs.compactLayout = LAYOUTS[i].clone() }
         }
@@ -64,6 +64,7 @@ fn apply_preference(mut s: Model, pref: Preference) {
             s.prefs.transparency = std.num.clamp<i64>(n, 0, 100)
         }
         .Lock => s.prefs.positionLocked = !s.prefs.positionLocked
+        .EyeMotion => if s.platform is .Linux { s.prefs.eyeMotion = !s.prefs.eyeMotion }
         .ResetPosition => {
             if s.prefs.positionLocked { return }
             s.prefs.left = -1

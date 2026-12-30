@@ -1,0 +1,46 @@
+namespace streak
+
+// Keep all type in the native scene. The optics are one cached texture under
+// the readout, so its resolution cap never affects glyphs or accessibility.
+fn iris_data(mut v: ui.View<Msg>, s: Model, a: streak.core.Snapshot, box: PanelSize) {
+    let bright = rgb(0xe6fff7)
+    let signal = rgb(0x5cfada)
+    let muted = rgb(0x9acfc6)
+    let k = box.k
+    let tiny = box.w < 115.0 * k || box.h < 88.0 * k
+    let caption = if saved_activity(s) { tr(s, "SAVED", "СОХРАНЕНО") }
+        else if tiny { tr(s, "TODAY", "СЕГОДНЯ") }
+        else { tr(s, if a.today == 1 { "CARD TODAY" } else { "CARDS TODAY" }, "СЕГОДНЯ") }
+    let count = std.f32.min(box.h * 0.39, k * 54.0)
+    let size = std.f32.min(box.h * 0.145, k * 12.0)
+    let space = std.f32.min(box.h * 0.04, k * 5.0)
+    v.col("readout", ui.Box { w: .Fixed(box.w), h: .Fixed(box.h), justify: .Center, gap: space }) { mut v =>
+        panel_text(mut v, s, "caption", caption, signal, box.w, size, true, .Left, .Iris)
+        if tiny {
+            panel_text(mut v, s, "today", "${a.today}", bright, box.w, count, true, .Left, .Iris)
+            panel_text(mut v, s, "streak", day_count(s, a.streak), muted, box.w, size, true, .Left, .Iris)
+            v.describe_label(streak_label(s, a.streak))
+        } else {
+            let goal = s.prefs.reviewTarget
+            let progress = std.f32.min(1.0, a.today.to_f32() / goal.to_f32())
+            v.row("count", ui.Box { align: .Center }) { mut v =>
+                panel_text(mut v, s, "today", "${a.today}", bright, box.w * 0.59, count, true, .Left, .Iris)
+                panel_text(mut v, s, "goal", "/ $goal", muted, box.w * 0.41, size * 1.4, false, .Right, .Iris)
+            }
+            let rule = v.style(ui.Style { bg: .Some(signal.scale_alpha(0.25)) })
+            let done = v.style(ui.Style { bg: .Some(signal) })
+            v.row("rule", ui.Box { style: rule, h: .Fixed(k) }) { mut v =>
+                if progress > 0.0 { v.rect("done", ui.Box { style: done, w: .Fixed(box.w * progress), h: .Fill }) }
+            }
+            let half = box.w * 0.5
+            v.row("values", ui.Box { align: .Center }) { mut v =>
+                panel_icon(mut v, "flame", .Fire, rgb(0xffbf57), size * 1.2)
+                v.spacer("gap", .Fixed(size * 0.4), .Fixed(1.0))
+                panel_text(mut v, s, "streak", day_count(s, a.streak), bright, half - size * 1.6, size, false, .Left, .Iris)
+                v.describe_label(streak_label(s, a.streak))
+                let due = tr(s, "${a.due_reviews} due", "К повтору ${a.due_reviews}")
+                panel_text(mut v, s, "due", due, muted, half, size, false, .Right, .Iris)
+            }
+        }
+    }
+}

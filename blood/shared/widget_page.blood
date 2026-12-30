@@ -65,6 +65,10 @@ fn layout_name(s: Model, index: u64) -> str {
         2 => tr(s, "Streak First", "Серия на первом месте")
         3 => tr(s, "Daily quests", "Ежедневные задания")
         4 => tr(s, "Study Pulse", "Пульс занятий")
+        5 => tr(s, "Omarchy · History", "Omarchy · История")
+        6 => tr(s, "Omarchy · Goals", "Omarchy · Цели")
+        7 => tr(s, "Omarchy · Week", "Omarchy · Неделя")
+        8 => tr(s, "Iris", "Ирис")
         _ => tr(s, "Daily Progress", "Прогресс за день")
     }
 }
@@ -111,9 +115,13 @@ fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
         }
     }
     v.row("preview-options", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-        size_tabs(mut v, s, p, width - 50.0)
-        let face = if live != s.flip { Icon.Smile } else { Icon.Frown }
-        icon_button(mut v, p, "flip", tr(s, "Flip preview mood", "Сменить настроение"), face, .Flip, true)
+        if desktop_panel(s) {
+            size_tabs(mut v, s, p, width)
+        } else {
+            size_tabs(mut v, s, p, width - 50.0)
+            let face = if live != s.flip { Icon.Smile } else { Icon.Frown }
+            icon_button(mut v, p, "flip", tr(s, "Flip preview mood", "Сменить настроение"), face, .Flip, true)
+        }
     }
     if choices.len() > 1 {
         for size in choices {
@@ -121,9 +129,41 @@ fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
             option(mut v, p, "bounds-${size.id}", name, bounds.id == size.id, .ChooseWidget(size.id))
         }
     }
-    let bg = surface(mut v, if transparency(s) > 40 { 0x343b42 } else { p.background }, 12.0)
+    let bg = surface(mut v, if !desktop_panel(s) && transparency(s) > 40 { 0x343b42 } else { p.background }, 12.0)
     v.col("sample", ui.Box { style: bg, align: .Center, h: .Fixed(168.0), justify: .Center }) { mut v =>
         draw_widget(mut v, s, bounds.width, bounds.height, scale)
+    }
+}
+
+fn widget_style_row(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    if !desktop_panel(s) { return character_row(mut v, s, p) }
+    let card = panel(mut v, p, 16.0, 4.0)
+    if desktop_layout(s.prefs) == "iris" {
+        v.col("optics", card) { mut v =>
+            toggle(mut v, p, "motion", tr(s, "Animate Iris", "Анимация ириса"), s.prefs.eyeMotion, .Set(.EyeMotion))
+            let hint = if s.reduced_motion { tr(s, "Paused by Omarchy", "Анимация отключена в Omarchy") }
+                else { tr(s, "The ring shows your review goal.", "Кольцо показывает прогресс повторений.") }
+            label(mut v, "hint", hint, p.muted, 13.0)
+        }
+        return
+    }
+    let tile = v.style(ui.Style { bg: .Some(s.shell.panel), border: .Some(s.shell.accent), border_w: 2.0 })
+    v.row("omarchy", ui.Box { style: card.style, pad: card.pad, align: .Center, gap: 12.0 }) { mut v =>
+        v.row("swatch", ui.Box { style: tile, w: .Fixed(44.0), h: .Fixed(44.0), align: .End,
+            gap: 3.0, pad: ui.Insets.all(9.0) }) { mut v =>
+            let swatches = [s.shell.accent, s.shell.ink, s.shell.learned]
+            for i in 0..3u64 {
+                let style = v.style(ui.Style { bg: .Some(swatches[i]) })
+                v.rect("ink-$i", ui.Box { style, w: .Fill, h: .Fixed([13.0f32, 24.0f32, 18.0f32][i]) })
+            }
+        }
+        v.decorative()
+        v.col("labels", ui.Box { gap: 3.0 }) { mut v =>
+            let title = if s.shell.active { tr(s, "Follows Omarchy", "Тема Omarchy") }
+                else { tr(s, "Default theme", "Тема по умолчанию") }
+            label(mut v, "source", title, p.muted, 14.0)
+            label(mut v, "name", s.shell.name, p.text, 18.0, true)
+        }
     }
 }
 
@@ -192,7 +232,21 @@ fn alpha_control(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
 }
 
 fn widget_options(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let title = tr(s, "Layout", "Макет")
+    let selected = desktop_layout(s.prefs)
+    let value = ""
+    for i in 0..LAYOUTS.len() { if LAYOUTS[i] == selected { value = layout_name(s, i) } }
+    v.row("layout", ui.Box { gap: 10.0, align: .Center, min_h: 40.0 }) { mut v =>
+        label(mut v, "title", title, p.text, 16.0, true)
+        label(mut v, "value", value, p.muted, 14.0, false, .Right, .Hug)
+        icon(mut v, "chevron", .Next, p.muted, 20.0)
+    }
+    v.on_click(.Go(.Layouts))
+    v.describe_click_label(title)
+    v.describe(0, title)
     if s.platform is .Linux {
+        let line = surface(mut v, p.line)
+        v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
         toggle(mut v, p, "show", tr(s, "Show on desktop", "На рабочем столе"), s.prefs.pinned, .Pin)
         toggle(mut v, p, "lock", tr(s, "Lock position", "Закрепить положение"), s.prefs.positionLocked, .Set(.Lock))
         v.row("reset", ui.Box { gap: 10.0 }) { mut v =>
@@ -208,22 +262,8 @@ fn widget_options(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
                 }
             }
         }
-        let line = surface(mut v, p.line)
-        v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
     }
-    let title = tr(s, "Layout", "Макет")
-    let selected = if s.prefs.tall { s.prefs.tallLayout } else { s.prefs.compactLayout }
-    let value = ""
-    for i in 0..5u64 { if LAYOUTS[i] == selected { value = layout_name(s, i) } }
-    v.row("layout", ui.Box { gap: 10.0, align: .Center, min_h: 36.0 }) { mut v =>
-        label(mut v, "title", title, p.text, 16.0, true)
-        label(mut v, "value", value, p.muted, 14.0, false, .Right, .Hug)
-        icon(mut v, "chevron", .Next, p.muted, 20.0)
-    }
-    v.on_click(.Go(.Layouts))
-    v.describe_click_label(title)
-    v.describe(0, title)
-    alpha_control(mut v, s, p, width)
+    if !desktop_panel(s) { alpha_control(mut v, s, p, width) }
 }
 
 fn picker_box(mut v: ui.View<Msg>, p: Colors, selected: bool) -> ui.StyleId {
@@ -284,14 +324,19 @@ fn layout_picker(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     let bounds = selected_bounds(s, choices)
     let columns = if width >= 630.0 { 2u64 } else { 1u64 }
     let inner = (width + 12.0) / columns.to_f32() - 44.0
-    let count = if s.prefs.tall { 4u64 } else { 5u64 }
+    let native_count = if s.platform is .Linux { LAYOUTS.len() - DESKTOP_START } else { 0u64 }
+    let count = native_count + DESKTOP_START - if s.prefs.tall { 1u64 } else { 0u64 }
     let scale = std.num.min<f32>(inner / bounds.width, 236.0 / bounds.height)
     size_tabs(mut v, s, p, width)
+    if native_count > 0 && s.activity.is_none() {
+        label(mut v, "example", tr(s, "Sample data", "Пример данных"), p.muted, 14.0)
+    }
     for row in 0..((count + columns - 1) / columns) {
         v.row_ix(row, ui.Box { gap: 12.0 }) { mut v =>
             for col in 0..columns {
-                let i = row * columns + col
-                if i < count {
+                let slot = row * columns + col
+                if slot < count {
+                    let i = if slot < native_count { DESKTOP_START + slot } else { slot - native_count }
                     let name = layout_name(s, i)
                     let selected = if s.prefs.tall { s.prefs.tallLayout } else { s.prefs.compactLayout }
                     let active = LAYOUTS[i] == selected
@@ -320,12 +365,12 @@ fn widget_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
         v.row("columns", ui.Box { gap: 14.0 }) { mut v =>
             v.col("left", box) { mut v => widget_sample(mut v, s, p, inner) }
             v.col("right", ui.Box { gap: 14.0 }) { mut v =>
-                character_row(mut v, s, p)
+                widget_style_row(mut v, s, p)
                 v.col("options", box) { mut v => widget_options(mut v, s, p, inner) }
             }
         }
     } else {
-        character_row(mut v, s, p)
+        widget_style_row(mut v, s, p)
         v.col("settings", box) { mut v =>
             widget_sample(mut v, s, p, width - 34.0)
             widget_options(mut v, s, p, width - 34.0)

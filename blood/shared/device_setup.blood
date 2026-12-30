@@ -1,0 +1,103 @@
+/// The complete cross-device allowlist. New local preferences never become
+/// transferable implicitly, even on a later version of the sending app.
+namespace streak
+
+pub const DEVICE_MANIFEST_BYTES: u64 = 32 * 1024
+pub const DEVICE_PACKET_BYTES: u64 = 16 * 1024 * 1024 - 1 // Reserve the frame type.
+pub const DEVICE_CHARACTERS: u64 = 32
+
+@derive(std.Json, Eq)
+pub struct DeviceSetup {
+    pub version: u64 = 1
+    pub appearance: str
+    pub compactLayout: str
+    pub tallLayout: str
+    pub character: str
+    pub transparency: i64
+    pub reviewTarget: i64
+    pub newTarget: i64
+    pub streakTarget: i64
+    pub milestone: str
+    pub animate: str
+    pub custom: Vec<CustomCharacter>
+}
+
+pub fn device_setup(p: Prefs) -> DeviceSetup {
+    DeviceSetup {
+        appearance: p.appearance.clone(), compactLayout: p.compactLayout.clone(), tallLayout: p.tallLayout.clone()
+        character: p.character.clone(), transparency: p.transparency, reviewTarget: p.reviewTarget
+        newTarget: p.newTarget, streakTarget: p.streakTarget, milestone: p.milestone.clone()
+        animate: p.animate.clone(), custom: p.custom.clone()
+    }
+}
+
+// Only called after valid_size bounds each dimension to 1..384.
+fn pose_bytes(w: i64, h: i64) -> u64 { (8 + 4 * w * h).to_u64() }
+
+fn device_bytes(setup: DeviceSetup, manifest_bytes: u64) -> u64 {
+    let total = 4 + manifest_bytes
+    for item in setup.custom {
+        total += pose_bytes(item.waitingWidth, item.waitingHeight) + pose_bytes(item.happyWidth, item.happyHeight)
+    }
+    total
+}
+
+priv fn valid_setup(s: DeviceSetup, manifest_bytes: u64, packet: bool = true) -> bool {
+    if s.version != 1 || manifest_bytes > DEVICE_MANIFEST_BYTES || s.custom.len() > DEVICE_CHARACTERS
+        || one_of(s.appearance, APPEARANCES, "").is_empty() || one_of(s.milestone, MILESTONES, "").is_empty()
+        || !valid_layout(s.compactLayout, false) || !valid_layout(s.tallLayout, true)
+        || s.transparency < 0 || s.transparency > 100 || (s.animate != "on" && s.animate != "off") { return false }
+    for goal in [s.reviewTarget, s.newTarget, s.streakTarget] {
+        if goal < 1 || goal > streak.core.MAX_GOAL { return false }
+    }
+    let selected = builtin(s.character)
+    let ids: Vec<str> = []
+    for item in s.custom {
+        if !custom_id(item.id) || ids.contains(item.id) || !builtin(item.palette)
+            || item.name.len() > 800 || !custom_name(item.name)
+            || !valid_size(item.waitingWidth, item.waitingHeight)
+            || !valid_size(item.happyWidth, item.happyHeight) { return false }
+        ids.push(item.id.clone())
+        if item.id == s.character { selected = true }
+    }
+    selected && (!packet || device_bytes(s, manifest_bytes) <= DEVICE_PACKET_BYTES)
+}
+
+pub fn parse_device_setup(text: str) -> Option<DeviceSetup> {
+    if text.len() > DEVICE_MANIFEST_BYTES || !text.starts_with("{") { return .None }
+    // The only containers are the setup, its custom list and each list item.
+    if !(try std.json.check_depth_at(text, 0, std.json.MAX_DEPTH - 3)).is_ok() { return .None }
+    let .Ok(s) = try std.json.decode<DeviceSetup>(text) else { return .None }
+    // Reject extensions, duplicate or omitted fields and alternate spellings.
+    // The text the user approved is also the exact header on the image packet.
+    if !valid_setup(s, text.len()) || std.json.encode(s) != text { return .None }
+    .Some(move s)
+}
+
+/// Keep local IDs and texture indices stable. An ID is immutable on both
+/// devices. The file layer also checks each byte of a matching pair.
+pub fn merge_device_setup(mut p: Prefs, incoming: DeviceSetup) -> bool {
+    if p.custom.len() > DEVICE_CHARACTERS || !valid_setup(incoming, std.json.encode(incoming).len()) { return false }
+    let next = incoming.clone()
+    next.custom = p.custom.clone()
+    for item in incoming.custom {
+        if p.custom.contains(item) { continue }
+        if known_character(p, item.id) { return false }
+        next.custom.push(item.clone())
+    }
+    // The local library need not fit a single transfer. Keep the bounded
+    // metadata and count checks even when adding one selected pair at a time.
+    if !valid_setup(next, std.json.encode(next).len(), false) { return false }
+    p.appearance = move next.appearance
+    p.compactLayout = move next.compactLayout
+    p.tallLayout = move next.tallLayout
+    p.character = move next.character
+    p.transparency = next.transparency
+    p.reviewTarget = next.reviewTarget
+    p.newTarget = next.newTarget
+    p.streakTarget = next.streakTarget
+    p.milestone = move next.milestone
+    p.animate = move next.animate
+    p.custom = move next.custom
+    true
+}

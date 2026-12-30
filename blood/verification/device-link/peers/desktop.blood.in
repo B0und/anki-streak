@@ -1,0 +1,96 @@
+namespace streak.app
+
+// Capture the actual connected app. Never include invitations or check codes.
+fn capture_peer(mut d: Desktop, name: str) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    d.main.bind(mut d.model, d.config)
+    d.main.scene.invalidate()
+    d.main.frame(d.model)
+    d.main.window.screenshot("${d.config}/linux-$name.png")
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, Link, std.sys.Host } {
+        let root = config_dir()
+        let d = Desktop { config: root.clone(), art: art_dir(), dark: false, ru: false }
+        defer d.device.close()
+        defer d.main.window.close()
+        let initial = std.sys.Fs.read_text("$root/setup.json") ?? ""
+        d.send(Event { event: "start", settings: initial, social: false })
+        d.model.prefs.pinned = true
+        d.model.prefs.left = 523
+        d.model.prefs.profile = "desktop-only"
+        d.main.window = ui.Window.open(WIDTH, HEIGHT, "anki-streak-blood-test", .Light, .Headless {})
+        let expected = d.model.prefs.custom.len()
+        if !d.main.window.is_open() || expected == 0 { return 2 }
+        d.main.scene.prefer(.Instant)
+        d.main.load_art(d.art)
+        streak.agent_edit(mut d.model)
+        d.dispatch(.Go(.Settings))
+        d.dispatch(.Go(.Devices))
+        let started = false
+        let deadline = std.sys.Clock.now() + 30_000_000_000
+        let sent = 0u64
+        let confirmed = false
+        let changed = false
+        let reviewed = 0u64
+        let committed = false
+        let captured = false
+        let url = ""
+        while std.sys.Clock.now() < deadline {
+            for r in streak.take_requests(mut d.model) {
+                if streak.device_request(r.op) { d.device_request(r) }
+                else if r.op == "saveDevice" {
+                    if reviewed != 2 || d.model.prefs.transparency != 17 { return 3 }
+                    let ok = d.device.commit(root, r.body)
+                    d.reply(ResultBody { id: r.id, status: if ok { 200 } else { 500 } })
+                    committed = ok
+                } else if r.op == "save" {
+                    if !write("$root/desktop-blood.json", r.body, true) { return 4 }
+                    if r.id != 0 { d.reply(ResultBody { id: r.id, status: 200 }) }
+                }
+            }
+            if !started {
+                if d.model.prefs.transparency != 30 || !capture_peer(mut d, "start") { return 10 }
+                d.dispatch(.Device(.Start))
+                started = true
+                continue
+            }
+            let state = streak.phase_check(d.model)
+            if state == "invite" && url.is_empty() {
+                url = streak.device_qr(d.model)
+                if !url.starts_with("ankistreak://pair/v1/127.0.0.1/") || !write("$root/invite", url) { return 5 }
+            } else if !confirmed && state == "check" {
+                if !write("$root/check", streak.pair_code(d.model)) { return 6 }
+                let msg = streak.approve(d.model)
+                d.dispatch(msg)
+                confirmed = true
+            } else if (state == "ready" && sent == 0) || (state == "retry" && sent == 1) {
+                if !capture_peer(mut d, state) { return 11 }
+                d.dispatch(.Device(.Send))
+                sent += 1
+            } else if state == "review" {
+                reviewed += 1
+                if reviewed > 2 || sent != 2 || (reviewed == 2 && d.model.prefs.transparency != 17) { return 7 }
+                if !capture_peer(mut d, "review-$reviewed") { return 12 }
+                let msg = streak.approve(d.model)
+                d.dispatch(msg)
+                if !changed {
+                    // Simulate a user edit while Android is sending the approved images.
+                    d.dispatch(.Set(.Transparency(17)))
+                    changed = true
+                }
+            } else if state == "received" && !captured {
+                if !capture_peer(mut d, "received") { return 13 }
+                captured = true
+            } else if state == "off" {
+                let p = d.model.prefs
+                if !committed || !captured || !p.pinned || p.left != 523 || p.profile != "desktop-only" ||
+                   p.transparency != 43 || p.character != "miku" || p.custom.len() != expected { return 8 }
+                return 0
+            }
+            if d.device.handle != 0 { d.device_poll() }
+            std.sys.Clock.sleep(std.time.millis(2))
+        }
+        9
+    }
+}

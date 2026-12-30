@@ -121,7 +121,9 @@ fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
             option(mut v, p, "bounds-${size.id}", name, bounds.id == size.id, .ChooseWidget(size.id))
         }
     }
-    let bg = surface(mut v, if transparency(s) > 40 { 0x343b42 } else { p.background }, 12.0)
+    // Keep light captions legible behind a translucent card. The backing
+    // belongs to the preview and never changes the saved widget opacity.
+    let bg = surface(mut v, if transparency(s) > 0 { 0x343b42 } else { p.background }, 12.0)
     v.col("sample", ui.Box { style: bg, align: .Center, h: .Fixed(168.0), justify: .Center }) { mut v =>
         draw_widget(mut v, s, bounds.width, bounds.height, scale)
     }

@@ -1,0 +1,356 @@
+/// One directly connected peer, with no background reconnect or saved trust.
+/// Only deviceSend and deviceFiles can write to the socket. saveDevice stays
+/// local and joins an approved manifest with the receiver's own preferences.
+namespace streak
+
+@derive(Copy, Eq)
+pub enum DeviceMsg { Start, Scan, Paste, Join, Copy, Confirm(u64), Send, OtherThemes, KeepGoals, Apply(u64), Decline(u64), Stop }
+
+@derive(Copy, Eq)
+enum DevicePhase { Off, Opening, Invite, Check, Waiting, Ready, Offered, Review, Receiving, Sending, Saving }
+
+@derive(Copy, Eq)
+enum DeviceNote { None, Ended, NoLan, BadLink, Camera, Permission, Lost, Expired, Busy, Unsupported, Conflict,
+    Library, Changed, Declined, Kept, SaveFailed, RemoteSaveFailed, Sent, Received, TooLarge, MediaFailed }
+
+struct Device {
+    id: u64 = 0
+    phase: DevicePhase = .Off
+    note: DeviceNote = .None
+    url: str = ""
+    qr: ui.ImageId = ui.ImageId.none()
+    qr_side: f32 = 0.0
+    copied: bool = false
+    code: str = ""
+    confirmed: bool = false
+    activity: i64 = 0
+    last: str = ""
+    local: str = ""
+    manifest: str = ""
+    keep_goals: bool = false
+    other_themes: bool = true
+    transfer: u64 = 0
+    review: u64 = 0
+    save_id: u64 = 0
+    dirty: bool = false
+}
+
+@derive(std.Json)
+struct Control {
+    kind: str
+    transfer: u64 = 0
+    manifest: str = ""
+}
+
+@derive(std.Json)
+pub struct DeviceCommit {
+    pub id: u64
+    pub manifest: str
+    pub settings: str
+}
+
+pub const DEVICE_CONTROL_BYTES: u64 = 2 * DEVICE_MANIFEST_BYTES + 128
+
+pub fn device_request(op: str) -> bool {
+    op == "deviceOpen" || op == "deviceSend" || op == "deviceFiles" || op == "deviceDrop" || op == "deviceStop"
+}
+
+pub fn device_qr(s: Model) -> str {
+    if s.device.phase is .Invite { s.device.url.clone() } else { "" }
+}
+
+pub fn set_device_qr(mut s: Model, image: ui.ImageId, side: f32) {
+    s.device.qr = image
+    s.device.qr_side = side
+}
+
+fn device_command(mut s: Model, op: str, body: str = "") {
+    if s.device.id == 0 { return }
+    s.requests.push(Request { op: op.clone(), id: s.device.id, body: body.clone() })
+}
+
+fn tell_device(mut s: Model, kind: str, manifest: str = "") {
+    let packet = Control { kind: kind.clone(), transfer: s.device.transfer, manifest: manifest.clone() }
+    device_command(mut s, "deviceSend", std.json.encode(packet))
+}
+
+fn disconnect_device(mut s: Model, note: DeviceNote) {
+    device_command(mut s, "deviceStop")
+    // Once a local durable write starts its reply must settle, even if the
+    // connection disappears. Never acknowledge it on a later connection.
+    if s.device.phase is .Saving {
+        s.device.id = 0
+        s.device.note = note
+        return
+    }
+    s.device = Device { note }
+}
+
+fn device_ready(mut s: Model, note: DeviceNote) {
+    s.device = Device {
+        id: s.device.id, phase: .Ready, note, activity: s.clock.at, last: s.device.last.clone()
+        other_themes: s.device.other_themes
+    }
+}
+
+fn device_tick(mut s: Model) {
+    if s.device.id == 0 || s.device.phase is .Saving { return }
+    let limit = match s.device.phase {
+        .Opening | .Invite | .Check | .Waiting => 5 * 60_000i64
+        .Sending | .Receiving => 90_000i64
+        _ => 15 * 60_000i64
+    }
+    if s.clock.at < s.device.activity || s.clock.at - s.device.activity >= limit {
+        disconnect_device(mut s, .Expired)
+    }
+}
+
+// Scanning or opening an intent only prepares a confirmation screen. The
+// native client validates the exact endpoint and pin before this event.
+fn device_link(mut s: Model, url: str) {
+    if !(s.platform is .Android) || !(s.device.phase is .Off) { return }
+    if url == "scanner" { s.device.note = .Camera; return }
+    if !url.starts_with("ankistreak://pair/v1/") || url.len() > 160 {
+        s.device = Device { note: .BadLink }
+    } else {
+        s.device = Device { url: url.clone() }
+    }
+    navigate(mut s, .Devices)
+}
+
+fn device_open(mut s: Model, url: str) {
+    let id = request(mut s, "deviceOpen", url)
+    s.device = Device { id, phase: .Opening, activity: s.clock.at, url: url.clone() }
+}
+
+fn device_action(mut s: Model, action: DeviceMsg) {
+    if action is .Stop { return disconnect_device(mut s, .Ended) }
+    if s.background || s.platform is .Web || !(s.page is .Devices) { return }
+    device_tick(mut s)
+    let phase = s.device.phase
+    let phone = s.platform is .Android
+    match action {
+        .Start => if phase is .Off && !phone { device_open(mut s, "") }
+        .Scan => if phase is .Off && phone { emit(mut s, "scanDevice") }
+        .Paste => if phase is .Off && phone { emit(mut s, "pasteDevice") }
+        .Join => if phase is .Off && phone && !s.device.url.is_empty() {
+            let url = s.device.url.clone()
+            device_open(mut s, url)
+        }
+        .Copy => if phase is .Invite {
+            let url = s.device.url.clone()
+            emit(mut s, "copy", url)
+        }
+        .Confirm(id) => if phase is .Check && s.device.id == id {
+            tell_device(mut s, "confirm")
+            if s.device.confirmed { device_ready(mut s, .None) }
+            else { s.device.phase = .Waiting }
+        }
+        .Send => if phase is .Ready { offer_setup(mut s) }
+        .OtherThemes => if phase is .Ready {
+            s.device.other_themes = !s.device.other_themes
+            s.device.note = .None
+        }
+        .KeepGoals => if phase is .Review { s.device.keep_goals = !s.device.keep_goals }
+        .Apply(review) => if phase is .Review && review == s.device.review { accept_setup(mut s) }
+        .Decline(review) => if phase is .Review && review == s.device.review {
+            tell_device(mut s, "decline")
+            device_ready(mut s, .Kept)
+        }
+        .Stop => {}
+    }
+}
+
+fn device_event(mut s: Model, op: str, body: str) {
+    device_tick(mut s)
+    if s.device.id == 0 || s.background { return }
+    let phase = s.device.phase
+    match op {
+        "invite" => if phase is .Opening && s.platform is .Linux {
+            s.device.url = body.clone()
+            s.device.phase = .Invite
+        }
+        "copied" => if phase is .Invite { s.device.copied = true }
+        "check" => if (phase is .Opening || phase is .Invite) && body.len() == 6 && deck_id(body) {
+            s.device.code = body.clone()
+            s.device.url = ""
+            s.device.phase = .Check
+            s.device.activity = s.clock.at
+        }
+        "frame" => device_control(mut s, body)
+        "data" => if phase is .Receiving { install_setup(mut s) }
+            else { disconnect_device(mut s, .Unsupported) }
+        "permission" => if phase is .Opening {
+            let url = s.device.url.clone()
+            disconnect_device(mut s, .Permission)
+            s.device.url = move url
+        }
+        "noLan" => disconnect_device(mut s, .NoLan)
+        "media" => disconnect_device(mut s, .MediaFailed)
+        _ => disconnect_device(mut s, .Lost)
+    }
+}
+
+fn agent_is_writing(s: Model) -> bool {
+    s.agent.write.is_some() || s.agent.transfer is .Create || s.agent.transfer is .Saving
+}
+
+fn setup_text(s: Model) -> str { std.json.encode(device_setup(s.prefs)) }
+
+fn outgoing_setup(s: Model) -> DeviceSetup {
+    let setup = device_setup(s.prefs)
+    if !s.device.other_themes {
+        setup.custom.clear()
+        for item in s.prefs.custom {
+            if item.id == setup.character { setup.custom.push(item.clone()) }
+        }
+    }
+    move setup
+}
+
+fn offer_setup(mut s: Model) {
+    if agent_is_writing(s) { s.device.note = .Busy; return }
+    let manifest = std.json.encode(outgoing_setup(s))
+    if parse_device_setup(manifest).is_none() {
+        s.device.note = .TooLarge
+        return
+    }
+    s.serial += 1
+    s.device.transfer = s.serial
+    s.device.activity = s.clock.at
+    s.device.phase = .Offered
+    s.device.note = .None
+    s.device.local = setup_text(s)
+    tell_device(mut s, "offer", manifest)
+    s.device.manifest = move manifest
+}
+
+fn review_setup(mut s: Model, packet: Control) {
+    if s.device.phase is .Offered {
+        // Both directions offered a snapshot before seeing the other one.
+        // Consume both offers. Neither side has authorized an image yet.
+        return device_ready(mut s, .Conflict)
+    }
+    if !(s.device.phase is .Ready) || packet.transfer == 0 { return disconnect_device(mut s, .Unsupported) }
+    s.device.transfer = packet.transfer
+    let .Some(setup) = parse_device_setup(packet.manifest) else {
+        tell_device(mut s, "unsupported")
+        return device_ready(mut s, .Unsupported)
+    }
+    let next = s.prefs.clone()
+    if !merge_device_setup(mut next, setup) {
+        tell_device(mut s, "library")
+        return device_ready(mut s, .Library)
+    }
+    s.serial += 1
+    s.device.review = s.serial
+    s.device.manifest = packet.manifest.clone()
+    s.device.local = setup_text(s)
+    s.device.note = if !s.device.last.is_empty() && s.device.local != s.device.last { .Changed } else { .None }
+    s.device.phase = .Review
+    s.device.activity = s.clock.at
+}
+
+fn accept_setup(mut s: Model) {
+    if agent_is_writing(s) { s.device.note = .Busy; return }
+    let now = setup_text(s)
+    if s.device.local != now {
+        s.serial += 1
+        s.device.review = s.serial
+        s.device.local = move now
+        s.device.note = .Changed
+        return
+    }
+    s.device.phase = .Receiving
+    s.device.activity = s.clock.at
+    tell_device(mut s, "accept")
+}
+
+fn device_control(mut s: Model, raw: str) {
+    if raw.len() > DEVICE_CONTROL_BYTES || !raw.starts_with("{")
+        || !(try std.json.check_depth_at(raw, 0, std.json.MAX_DEPTH - 1)).is_ok() { return disconnect_device(mut s, .Unsupported) }
+    let .Ok(packet) = try std.json.decode<Control>(raw) else { return disconnect_device(mut s, .Unsupported) }
+    if std.json.encode(packet) != raw || (packet.kind != "offer" && !packet.manifest.is_empty()) {
+        return disconnect_device(mut s, .Unsupported)
+    }
+    let phase = s.device.phase
+    if packet.kind == "confirm" && packet.transfer == 0 {
+        if phase is .Check { s.device.confirmed = true; return }
+        if phase is .Waiting { return device_ready(mut s, .None) }
+        return disconnect_device(mut s, .Unsupported)
+    }
+    if packet.kind == "offer" { return review_setup(mut s, packet) }
+    if packet.transfer == 0 || packet.transfer != s.device.transfer { return disconnect_device(mut s, .Unsupported) }
+    if phase is .Offered {
+        if packet.kind == "decline" { return device_ready(mut s, .Declined) }
+        if packet.kind == "unsupported" { return device_ready(mut s, .Unsupported) }
+        if packet.kind == "library" { return device_ready(mut s, .Library) }
+        if packet.kind == "accept" {
+            if s.device.local != setup_text(s) || agent_is_writing(s) {
+                tell_device(mut s, "changed")
+                return device_ready(mut s, .Changed)
+            }
+            s.device.phase = .Sending
+            s.device.activity = s.clock.at
+            let manifest = s.device.manifest.clone()
+            return device_command(mut s, "deviceFiles", manifest)
+        }
+    }
+    if phase is .Sending && packet.kind == "applied" {
+        s.device.last = s.device.local.clone()
+        return device_ready(mut s, .Sent)
+    }
+    if phase is .Sending && packet.kind == "reject" { return device_ready(mut s, .RemoteSaveFailed) }
+    if (phase is .Receiving || phase is .Sending) && packet.kind == "changed" { return device_ready(mut s, .Changed) }
+    disconnect_device(mut s, .Unsupported)
+}
+
+fn received_prefs(s: Model) -> Option<Prefs> {
+    let .Some(setup) = parse_device_setup(s.device.manifest) else { return .None }
+    if s.device.keep_goals {
+        setup.reviewTarget = s.prefs.reviewTarget
+        setup.newTarget = s.prefs.newTarget
+        setup.streakTarget = s.prefs.streakTarget
+        setup.milestone = s.prefs.milestone.clone()
+        setup.animate = s.prefs.animate.clone()
+    }
+    let next = s.prefs.clone()
+    if !merge_device_setup(mut next, setup) { return .None }
+    .Some(move next)
+}
+
+fn install_setup(mut s: Model) {
+    if s.device.local != setup_text(s) || agent_is_writing(s) || s.page is .Goals || s.page is .Interval {
+        device_command(mut s, "deviceDrop")
+        tell_device(mut s, "changed")
+        return device_ready(mut s, .Changed)
+    }
+    let .Some(next) = received_prefs(s) else { return disconnect_device(mut s, .Library) }
+    let commit = DeviceCommit { id: s.device.id, manifest: s.device.manifest.clone(), settings: std.json.encode(next) }
+    s.device.phase = .Saving
+    let ticket = request(mut s, "saveDevice", std.json.encode(commit))
+    s.device.save_id = ticket
+}
+
+fn device_saved(mut s: Model, ok: bool) {
+    let dirty = s.device.dirty
+    let applied = false
+    if ok && received_prefs(s) is .Some(next) {
+        s.prefs = move next
+        sync_portraits(mut s)
+        s.portrait_page = 0
+        s.flip = false
+        s.drag_alpha = .None
+        dismiss(mut s)
+        recalculate(mut s)
+        s.device.last = setup_text(s)
+        applied = true
+    }
+    if s.device.id == 0 {
+        s.device = Device { note: if applied { .Received } else { .SaveFailed } }
+    } else {
+        tell_device(mut s, if applied { "applied" } else { "reject" })
+        device_ready(mut s, if applied { .Received } else { .SaveFailed })
+    }
+    if dirty { save(mut s) }
+}

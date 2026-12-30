@@ -1,0 +1,135 @@
+namespace streak
+
+priv const DESKTOP_THEME: str = "custom-00112233445566778899aabbccddeeff"
+priv const PHONE_THEME: str = "custom-11112222333344445555666677778888"
+
+priv fn sync_theme(id: str) -> CustomCharacter {
+    CustomCharacter { id: id.clone(), name: "Кот и звёзды", palette: "roxy",
+        waitingWidth: 1, waitingHeight: 2, happyWidth: 3, happyHeight: 1 }
+}
+
+test "device sync transmits only widget and goal settings and merges the complete character library" {
+    let source = Prefs {
+        appearance: "dark", compactLayout: "studyPulse", tallLayout: "dailyQuests", transparency: 39
+        character: DESKTOP_THEME.clone(), reviewTarget: 1, newTarget: 111, streakTarget: 9999
+        milestone: "streakTarget", animate: "off", custom: [sync_theme(DESKTOP_THEME), sync_theme(PHONE_THEME)]
+        language: "ru", autoDownload: "off", pinned: true, profile: "private-profile", snapshot: "private-history", connect: true
+        sharedProfile: "private-account", awards: ["monthStreak"], access: "permission", excluded: ["42"]
+    }
+    let text = std.json.encode(device_setup(source))
+    let portable = device_setup(Prefs {
+        appearance: "dark", compactLayout: "studyPulse", tallLayout: "dailyQuests", transparency: 39
+        character: DESKTOP_THEME.clone(), reviewTarget: 1, newTarget: 111, streakTarget: 9999
+        milestone: "streakTarget", animate: "off", custom: [sync_theme(DESKTOP_THEME), sync_theme(PHONE_THEME)]
+    })
+    assert std.json.encode(portable) == text
+    assert !text.contains("private") && !text.contains("language") && !text.contains("profile") && !text.contains("autoDownload")
+    let .Some(setup) = parse_device_setup(text) else { return std.r#test.fail_msg("valid setup rejected") }
+    assert setup == portable
+    let dest = Prefs {
+        language: "en", automatic: false, tall: true, positionLocked: true, pinned: true, left: 123, top: 98
+        compactWidth: 340, compactHeight: 201, tallWidth: 399, tallHeight: 344, notifications: "on"
+        lastCelebrationDay: "yesterday", lastNotificationDay: "today", pendingCelebration: "pending"
+        excluded: ["123"], awards: ["weekStreak"], profile: "test", revision: "r", snapshot: "local", lastCheck: 7
+        sharedProfile: "me", access: "denied", connect: true, custom: [sync_theme(PHONE_THEME)]
+    }
+    let expected = Prefs {
+        appearance: "dark", compactLayout: "studyPulse", tallLayout: "dailyQuests", transparency: 39
+        character: DESKTOP_THEME.clone(), reviewTarget: 1, newTarget: 111, streakTarget: 9999
+        milestone: "streakTarget", animate: "off", custom: [sync_theme(PHONE_THEME), sync_theme(DESKTOP_THEME)]
+        ..dest.clone()
+    }
+    for _ in 0..2 {
+        assert merge_device_setup(mut dest, setup)
+        assert std.json.encode(dest) == std.json.encode(expected)
+        assert std.json.encode(load_prefs("", std.json.encode(dest))) == std.json.encode(expected)
+    }
+}
+
+test "device sync rejects malformed, unrecognized, deep and noncanonical manifests" {
+    let text = std.json.encode(device_setup(Prefs { custom: [sync_theme(DESKTOP_THEME)] }))
+    assert parse_device_setup(text).is_some()
+    let huge = ""
+    for _ in 0..=DEVICE_MANIFEST_BYTES { huge.push("[") }
+    for bad in [
+        "", "{}", text.replace("\"version\":1,", ""), text.replace("\"version\":1", "\"version\":2")
+        text.replace("\"version\":1", "\"version\":1,\"version\":1")
+        text.replace("\"name\":", "\"path\":\"/tmp\",\"name\":")
+        text.replace("\"version\":1", "\"profile\":\"test\",\"version\":1")
+        text.replace("\"version\":1", "\"extra\":[[[1]]],\"version\":1")
+        text.replace("\"version\":1", "\"version\":-1"), text.replace("\"version\":1", "\"version\":1.0")
+        "$text ", "$text$huge"
+    ] {
+        assert parse_device_setup(bad).is_none()
+    }
+    let malformed = "{\"extra\":"
+    for _ in 0..16000 { malformed.push("[") }
+    assert parse_device_setup(malformed).is_none()
+}
+
+test "device sync rejects unknown themes, duplicate IDs, unsafe metadata, invalid ranges and oversized packets" {
+    let original = device_setup(Prefs { custom: [sync_theme(DESKTOP_THEME)] })
+    let huge = ""
+    for _ in 0..801 { huge.push("g") }
+    for bad in [
+        DeviceSetup { appearance: "night", ..original.clone() }, DeviceSetup { compactLayout: "free", ..original.clone() }
+        DeviceSetup { tallLayout: "studyPulse", ..original.clone() }, DeviceSetup { character: PHONE_THEME.clone(), ..original.clone() }
+        DeviceSetup { milestone: "new", ..original.clone() }, DeviceSetup { animate: "true", ..original.clone() }
+        DeviceSetup { transparency: -1, ..original.clone() }, DeviceSetup { transparency: 101, ..original.clone() }
+        DeviceSetup { reviewTarget: 0, ..original.clone() }, DeviceSetup { streakTarget: -1, ..original.clone() }
+        DeviceSetup { newTarget: 10_000, ..original.clone() }
+        DeviceSetup { custom: [sync_theme(DESKTOP_THEME), sync_theme(DESKTOP_THEME)], ..original.clone() }
+    ] { assert parse_device_setup(std.json.encode(bad)).is_none() }
+    let item = sync_theme(DESKTOP_THEME)
+    for bad in [
+        CustomCharacter { id: "../stolen", ..item.clone() }, CustomCharacter { name: "", ..item.clone() }
+        CustomCharacter { name: "x\n", ..item.clone() }, CustomCharacter { name: "x\u{202e}y", ..item.clone() }
+        CustomCharacter { name: huge, ..item.clone() }, CustomCharacter { palette: "invalid", ..item.clone() }
+        CustomCharacter { waitingWidth: 0, ..item.clone() }, CustomCharacter { waitingHeight: -1, ..item.clone() }
+        CustomCharacter { happyHeight: 385, ..item.clone() }, CustomCharacter { happyWidth: 33, ..item.clone() }
+        CustomCharacter { happyWidth: std.i64.MAX, ..item.clone() }
+    ] {
+        let setup = DeviceSetup { custom: [bad.clone()], ..original.clone() }
+        assert parse_device_setup(std.json.encode(setup)).is_none()
+    }
+    for full in [false, true] {
+        let size = if full { 384i64 } else { 1i64 }
+        let limit = if full { 14u64 } else { DEVICE_CHARACTERS }
+        let s = device_setup(Prefs {})
+        for i in 0..=limit {
+            let id = "custom-${std.enc.hex_str(Vec.filled<u8>(16, i.to_u8()).view_of())}"
+            s.custom.push(CustomCharacter { id, waitingWidth: size, waitingHeight: size,
+                happyWidth: size, happyHeight: size, ..item.clone() })
+            assert parse_device_setup(std.json.encode(s)).is_some() == (i < limit)
+        }
+    }
+}
+
+test "a character ID collision keeps the entire older device setup intact" {
+    let dest = Prefs { character: PHONE_THEME.clone(), custom: [sync_theme(PHONE_THEME)] }
+    let saved = std.json.encode(dest)
+    let other = sync_theme(PHONE_THEME)
+    other.palette = "2b"
+    let setup = device_setup(Prefs { transparency: 90, custom: [sync_theme(DESKTOP_THEME), other] })
+    assert !merge_device_setup(mut dest, setup)
+    assert std.json.encode(dest) == saved
+}
+
+test "the local library can grow past one packet by syncing only the selected theme" {
+    let source = create(.Linux)
+    let target = Prefs {}
+    for i in 0..15u64 {
+        let id = "custom-${std.enc.hex_str(Vec.filled<u8>(16, i.to_u8()).view_of())}"
+        source.prefs.custom.push(CustomCharacter { id: id.clone(), name: "Theme $i", palette: "miku",
+            waitingWidth: 384, waitingHeight: 384, happyWidth: 384, happyHeight: 384 })
+        source.prefs.character = move id
+        source.device.other_themes = false
+        let single = outgoing_setup(source)
+        assert single.custom.len() == 1 && merge_device_setup(mut target, single)
+    }
+    assert target.custom == source.prefs.custom && target.custom.len() == 15
+    source.device.other_themes = true
+    assert parse_device_setup(std.json.encode(outgoing_setup(source))).is_none()
+    source.device.other_themes = false
+    assert parse_device_setup(std.json.encode(outgoing_setup(source))).is_some()
+}

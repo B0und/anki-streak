@@ -109,6 +109,10 @@ fn perform(host: u64, req: streak.Request) -> str needs { Worker, Android } {
     if op.is_empty() { return std.json.encode(Response { clock: now(host), id, status: 400 }) }
     let raw = Worker.execute(host, id, std.bytes.of_str(op).view_of(), std.bytes.of_str(req.body).view_of())
     let body = java_text(raw)
+    if streak.device_request(req.op) {
+        if raw == 0 { return std.json.encode(Response { clock: now(host), id, event: "device", op: "lost" }) }
+        return ""
+    }
     if req.op == "save" && raw == 0 && id == 0 { return "{\"event\":\"storageError\"}" }
     if id == 0 { return "" }
     let reply = Response { clock: now(host), id }
@@ -117,7 +121,7 @@ fn perform(host: u64, req: streak.Request) -> str needs { Worker, Android } {
     } else {
         match req.op {
             "api" | "credential" | "media" | "updateCheck" | "updatePrepare" | "updateInstall" => return ""
-            "save" | "clear" => reply.status = 200
+            "save" | "saveDevice" | "clear" => reply.status = 200
             "decks" | "cards" => {
                 if body.starts_with("[") { reply.body = move body } else { reply.error = move body }
             }

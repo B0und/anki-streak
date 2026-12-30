@@ -79,9 +79,10 @@ fn receive(mut s: Model, raw: str) {
         return
     }
     let id = field(data, "id").as_u64() ?? 0
+    if event == "device" && (id == 0 || id != s.device.id) { return }
     if event == "reply" && (id == 0 || (id != s.read.id && id != s.friends.id
         && id != s.friends.report_id && id != s.agent.id && id != s.notification_id
-        && id != s.updates.id)) { return }
+        && id != s.updates.id && id != s.device.save_id)) { return }
     if clock_from(data) is .Some(now) {
         s.clock = now
         expire_activity(mut s)
@@ -112,8 +113,12 @@ fn receive(mut s: Model, raw: str) {
             update_start(mut s)
         }
         "invite" => open_invitation(mut s, string(data, "trigger"))
+        "deviceLink" => device_link(mut s, string(data, "trigger"))
+        "deviceGranted" => if s.device.note is .Permission { device_action(mut s, .Join) }
+        "device" => device_event(mut s, string(data, "op"), string(data, "body"))
         "pause" => {
             s.background = true
+            if s.device.id != 0 { disconnect_device(mut s, .Ended) }
             end_agent(mut s)
         }
         "resume" => {
@@ -135,12 +140,14 @@ fn receive(mut s: Model, raw: str) {
         "changed" => s.changed_at = .Some(s.clock.at)
         "tick" => {
             agent_tick(mut s)
+            device_tick(mut s)
             tick(mut s)
             update_tick(mut s)
         }
         "updateProgress" => update_progress(mut s, string(data, "trigger"))
         "installAllowed" => update_permission(mut s, string(data, "trigger") == "true")
         "reply" => {
+            if id == s.device.save_id { return device_saved(mut s, integer(data, "status", 0) == 200 && string(data, "error").is_empty()) }
             if id == s.notification_id { return notification_reply(mut s, data) }
             if id == s.updates.id { return update_reply(mut s, data) }
             if id == s.friends.id { return social_reply(mut s, data) }

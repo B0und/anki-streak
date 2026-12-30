@@ -12,12 +12,18 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
 
+import androidx.core.content.FileProvider;
+
 import org.bloodlang.ui.BloodView;
+
+import java.io.File;
+import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
     private Platform host;
     private BloodView surface;
     private boolean inAnki;
+    private boolean awaitingInstallPermission;
     private final Runnable afterReview = () -> host.event("reviewed");
     private final Runnable tick = new Runnable() {
         public void run() {
@@ -33,6 +39,13 @@ public final class MainActivity extends Activity {
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
             View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         host = new Platform(this);
+        Updates updates = new Updates(getApplicationContext());
+        updates.schedule();
+        Updates.tasks.execute(() -> {
+            try {
+                updates.cleanCache();
+            } catch (RuntimeException ignored) {}
+        });
         surface = new BloodView(this, BloodView.Blending.SRGB);
         surface.setId(R.id.blood);
         surface.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
@@ -58,6 +71,10 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (surface.isAttachedToWindow()) host.event("resume");
+        if (awaitingInstallPermission) {
+            awaitingInstallPermission = false;
+            host.event("installAllowed", getPackageManager().canRequestPackageInstalls() ? "true" : "false");
+        }
         if (inAnki) {
             inAnki = false;
             surface.postDelayed(afterReview, 500);
@@ -83,6 +100,39 @@ public final class MainActivity extends Activity {
     void post(byte[] request, boolean read) { host.post(request, read); }
     byte[] asset(byte[] name) throws java.io.IOException { return Snapshot.read(this, name); }
     void icons(boolean dark) { runOnUiThread(() -> surface.setDarkStatusBarIcons(dark)); }
+
+    void requestInstallPermission() {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            try {
+                awaitingInstallPermission = true;
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName())));
+            } catch (RuntimeException failure) {
+                awaitingInstallPermission = false;
+            }
+        });
+    }
+
+    void launchInstaller(File apk, Consumer<Boolean> done) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) {
+                done.accept(false);
+                return;
+            }
+            boolean ok = false;
+            try {
+                Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".apk-update", apk);
+                startActivity(new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                ok = true;
+            } catch (RuntimeException failure) {
+                ok = false;
+            }
+            done.accept(ok);
+        });
+    }
 
     void open(String op, String body, Bundle options) {
         runOnUiThread(() -> {

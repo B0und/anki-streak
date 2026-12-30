@@ -83,6 +83,7 @@ fn page_icon(page: Page) -> Icon {
         .Leaders => .Board
         .Friends => .Friends
         .Agent => .Sparkles
+        .Updates => .Download
         _ => .Settings
     }
 }
@@ -494,6 +495,7 @@ fn page_content(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
         .Characters => character_picker(mut v, s, p, width)
         .Layouts => layout_picker(mut v, s, p, width)
         .Settings => settings_page(mut v, s, p, width)
+        .Updates => updates_page(mut v, s, p, width)
         .Appearance | .Language | .Celebrations | .Sync | .Decks | .Interval => settings_detail(mut v, s, p, width)
         .Agent => agent_page(mut v, s, p, width)
         _ => social_page(mut v, s, p, width)
@@ -602,6 +604,8 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
                     }
                 }
             }
+            let panel_width = available - f.rail - gutter + lead - if f.phone_rail { PHONE_RAIL } else { 0.0f32 }
+            update_bar(mut v, s, p, panel_width)
             if f.tabs { bottom_tabs(mut v, s, p, available) }
         }
     }

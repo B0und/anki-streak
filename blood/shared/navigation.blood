@@ -1,7 +1,7 @@
 namespace streak
 
-const PAGES: [Page; 20] = [.Home, .Progress, .Widget, .Friends, .Settings, .Goals, .Decks, .Agent, .Profile, .Invite,
-    .Leaders, .Appearance, .Language, .Sync, .Celebrations, .Layouts, .Characters, .Award, .Interval, .Inspect]
+const PAGES: [Page; 21] = [.Home, .Progress, .Widget, .Friends, .Settings, .Goals, .Decks, .Agent, .Profile, .Invite,
+    .Leaders, .Appearance, .Language, .Sync, .Celebrations, .Layouts, .Characters, .Award, .Interval, .Updates, .Inspect]
 
 fn page_id(page: Page) -> u64 {
     for i in 0..PAGES.len() {
@@ -32,6 +32,7 @@ fn page_title(s: Model, page: Page) -> str {
         .Characters => tr(s, "Character", "Персонаж")
         .Award => tr(s, "Achievement", "Достижение")
         .Interval => tr(s, "Streak interval", "Интервал серии")
+        .Updates => tr(s, "App updates", "Обновления")
         .Profile => tr(s, "My profile", "Мой профиль")
         .Invite => tr(s, "Invite a friend", "Пригласить друга")
     }
@@ -128,10 +129,12 @@ fn navigate(mut s: Model, to: Page) {
 }
 
 pub fn can_back(s: Model) -> bool {
-    !(s.page is .Home) || s.selected_day.is_some() || !s.notice.is_empty() || s.celebrated || !s.award.is_empty()
+    update_prompt_open(s) || !(s.page is .Home) || s.selected_day.is_some() || !s.notice.is_empty()
+        || s.celebrated || !s.award.is_empty()
 }
 
 fn back(mut s: Model) {
+    if update_prompt_open(s) { s.updates.prompt = false; return }
     if !(s.friends.confirm is .None) { s.friends.confirm = .None }
     else if !(s.friends.tools is .None) { s.friends.tools = .None }
     else if s.discard.is_some() { s.discard = .None; s.friends.pending = "" }

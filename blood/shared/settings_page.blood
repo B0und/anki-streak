@@ -110,7 +110,10 @@ fn settings_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
                     else { tr(s, "Profile and invites", "Профиль и приглашения") }
                 setting_link(mut v, s, p, .Friends, .Friends, p.info, access, true)
                 let agent = if s.agent.phase is .Off || s.agent.phase is .Ended { tr(s, "Off", "Выключен") } else { agent_status(s) }
-                setting_link(mut v, s, p, .Agent, .Sparkles, p.info, agent, false)
+                setting_link(mut v, s, p, .Agent, .Sparkles, p.info, agent, s.platform is .Android)
+                if s.platform is .Android {
+                    setting_link(mut v, s, p, .Updates, .Download, p.accent, update_summary(s), false)
+                }
             }
         }
     }

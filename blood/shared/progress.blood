@@ -153,17 +153,19 @@ fn progress_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
             }
             award_row(mut v, s, p, i)
         }
-    }
-    button(mut v, p, "goals", tr(s, "Edit goals", "Изменить цели"), .Go(.Goals))
-    if s.score is .Some(score) {
-        let n = score.longest
-        let text = tr(s, "Recent best · ${day_count(s, n)}", "Недавний рекорд · ${day_count(s, n)}")
-        v.col("streak", ui.Box { gap: 9.0, pad: ui.Insets.all(15.0), ..group }) { mut v =>
-            label(mut v, "longest", text, p.text, 16.0, true)
-            bar(mut v, "target", score.interval - score.remaining, score.interval, p.accent, width - 30.0, 6.0)
-            label(mut v, "milestone", milestone(s), p.muted, 14.0)
+        if s.score is .Some(score) {
+            v.rect("best-line", ui.Box { style: divider, h: .Fixed(1.0) })
+            v.row("best-streak", ui.Box { align: .Center, gap: 10.0, min_h: 60.0, pad: ui.Insets.xy(15.0, 7.0) }) { mut v =>
+                icon(mut v, "seal", .Medal, p.accent, 21.0)
+                v.col("info", ui.Box { gap: 2.0 }) { mut v =>
+                    label(mut v, "title", tr(s, "Best streak", "Рекорд"), p.text, 15.0, true)
+                    label(mut v, "description", tr(s, "Longest run of study days.", "Самая длинная серия занятий."), p.muted, 14.0)
+                }
+                label(mut v, "value", day_count(s, score.longest), p.accent, 15.0, true, .Right, .Hug)
+            }
         }
     }
+    button(mut v, p, "goals", tr(s, "Edit goals", "Изменить цели"), .Go(.Goals))
 }
 
 fn goal_input(mut v: ui.View<Msg>, s: Model, p: Colors, id: u64) {

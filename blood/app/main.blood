@@ -8,13 +8,15 @@ struct Surface {
     scene: ui.Scene<streak.Msg>
     images: Vec<Texture> = []
     active: bool = false
+    submitted: bool = false
 }
 
 fn Surface.frame(mut surface: Surface, model: streak.Model) needs { ui.WindowHost } {
     let kind = surface.scene.step_host(model, mut surface.window)
     let active = surface.scene.wants_frame_now()
+    surface.submitted = false
     if !(kind is .Idle) || surface.window.has_pending_submit() || surface.active != active {
-        let _ = surface.window.present(mut surface.scene, kind, active)
+        surface.submitted = surface.window.present(mut surface.scene, kind, active) != 0
     }
     surface.active = active
 }
@@ -239,6 +241,7 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
     let widget_only = headless && action == "widget"
     let command_path = std.path.join(dir, ".blood-command")
     let d = Desktop { config: dir.clone(), art: art_dir(), dark: false, ru: russian() }
+    d.widget.grab = grab_origin()
     defer d.main.window.close()
     defer d.widget.close()
     defer {
@@ -321,14 +324,15 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
         if d.widget.surface.window.is_open() {
             let delay = if d.main.window.is_open() { 0u64 } else { wait }
             d.model.widget_only = true
-            match d.widget.poll(delay, mut events[0..64], mut d.model) {
+            let batch = d.widget.poll(delay, mut events[0..64], mut d.model)
+            if batch.place is .Some(p) { d.dispatch(.Place(p.x, p.y, p.w, p.h)) }
+            match batch.action {
                 .None => {}
                 .Open => {
                     d.model.widget_only = false
                     let _ = launch(mut d, "show")
                     d.model.widget_only = true
                 }
-                .Place(p) => d.dispatch(.Place(p.x, p.y, p.w, p.h))
                 .Remap => {
                     d.widget.close()
                     d.model.widget_only = !d.main.window.is_open()
@@ -403,7 +407,7 @@ pub fn main() -> u8 {
         let poll_epoch = std.sync.Atomic.new(0u64)
         let fixture = (std.sys.Env.var("ANKI_STREAK_DESKTOP_FIXTURE") ?? "") == "1"
         let port = std.num.parse_u16(std.sys.Env.var("FRIENDS_E2E_PORT") ?? "8787") ?? 8787
-        let origin = if fixture { "http://127.0.0.1:$port" } else { "https://192.145.45.73" }
+        let origin = if fixture { "http://127.0.0.1:$port" } else { release_origin() }
         let memory_only = fixture || has_flag("--headless-render")
         let ready = std.sync.Channel.new<bool>(1)
         defer std.sync.Channel.release(move ready)
@@ -412,7 +416,10 @@ pub fn main() -> u8 {
             let api = fork { social_worker(memory_only, origin, ready, social, polls, results, epoch, poll_epoch) }
             let poll = fork { poll_worker(polls, results, poll_epoch) }
             let images = fork { media_worker(media, results, origin, dir) }
-            let start = Event { event: "start", account: ready.recv() ?? false, origin: origin.clone() }
+            let start = Event {
+                event: "start", social: fixture || !origin.is_empty(),
+                account: ready.recv() ?? false, origin: origin.clone()
+            }
             let code = run(dir, action, move start, jobs, results, social, epoch, media)
             media.cancel()
             media.jobs.close()

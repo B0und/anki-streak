@@ -13,7 +13,7 @@ Run from the workspace root with Bash and Blood 0.0.26. No account, emulator or 
 blood test --frozen blood/shared/{access,award_store,award_ui,navigation,refresh_state,widget_selection}_tests.blood blood/verification/{achievement,policy,streak,widget}_tests.blood blood/server/lifecycle_tests.blood
 ```
 
-Expect 73 tests with zero failures, refusals or skips. Add `-k` with a test name fragment to isolate a failure. Use `BLOOD_NO_VERDICT_CACHE=1` for a fresh run.
+Expect 74 tests with zero failures, refusals or skips. Add `-k` with a test name fragment to isolate a failure. Use `BLOOD_NO_VERDICT_CACHE=1` for a fresh run.
 
 ## Coverage under `blood/`
 
@@ -22,9 +22,9 @@ Expect 73 tests with zero failures, refusals or skips. Add `-k` with a test name
 | `verification/streak_tests.blood` | `core/lib.blood` refresh, snapshot encoding, restore and progress refine an initially empty seven-day model. Only a proof passes. Review, refresh and rollover cover 91 abstract states, 244 edges, 254 persisted binary histories and 634 concrete edges. |
 | `verification/achievement_tests.blood` | Check all 32 rules in `core/achievements.blood`, every gap in a 30-day run, six offsets at 04:00, calendar months, exclusions and 384 generated histories against independent window counts and dates. |
 | `shared/award_store_tests.blood` | Drive the provider responses through `refresh.blood` and `award_store.blood`. Cover unverified imports, same-hour replacement, profile changes, corrected counts, silent backfill, rechecks and the edge of the 119-day window. |
-| `shared/award_ui_tests.blood` | Render both platforms headlessly. Verify the localized catalog, labels and dates, selected Medal number, actual tap targets, accessibility activation, Android reader projection, replay, reduced motion and empty profiles. See [the recording guide](../../../blood/verification/achievements/README.md) for native clips. |
+| `shared/award_ui_tests.blood` | Render both platforms headlessly. Verify the localized catalog, labels and dates, selected Medal number, actual tap targets, accessibility activation, Android reader projection, replay, reduced motion and empty profiles. Check that a historical run appears once beside the best streak and that Back leaves the proof and award before dismissing a pending Android update. See [the recording guide](../../../blood/verification/achievements/README.md) for native clips. |
 | `verification/widget_tests.blood` | The existing finite model checks freshness at handoff to `Widgets.update` across 623,635 states. Follow [verify-widget-refresh](../verify-widget-refresh/SKILL.md) for launcher parity. |
-| `shared/navigation_tests.blood` | Walk registered Go and Medal actions from `shell.blood` and its pages with a signed-in profile, one award and the streak milestone. All 19 pages must survive `navigation.blood` session restoration and reach Home within four Back actions. A restored Friends draft keeps the user’s sharing choice and the original Anki profile. |
+| `shared/navigation_tests.blood` | Walk registered Go and Medal actions from `shell.blood` and its pages with a signed-in profile, one award and the streak milestone. All 20 Android pages and 19 Linux pages must survive `navigation.blood` session restoration and reach Home within four Back actions. A restored Friends draft keeps the user’s sharing choice and the original Anki profile. |
 | `verification/policy_tests.blood` | Check `core/lib.blood` refresh and restore for six offsets, eight clock changes and 480 milestone cases. |
 | `shared/refresh_state_tests.blood` | Drive `events.blood` receive and notification replies through `refresh.blood` retry and snapshot installation. Cover 192 stale-reply orders, clock rollback, expiry during in-flight reads, revoked Android access and delivery acknowledgments on Android and Linux. |
 | `shared/access_tests.blood` | Exercise overlapping board reads, invitations, sharing edits and account expiry in `friends.blood` with `agent.blood` closure at six stages. |

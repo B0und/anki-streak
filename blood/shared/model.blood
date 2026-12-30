@@ -56,6 +56,7 @@ pub struct Prefs {
     pub pendingCelebration: str = ""
     pub sharedProfile: str = ""
     pub access: str = "ready"
+    pub autoDownload: str = "on"
 }
 
 pub const MAX_WIDGET_SIDE: i64 = 4096
@@ -66,7 +67,7 @@ pub fn widget_size(p: Prefs) -> (i64, i64) {
 
 @derive(Copy, Eq)
 pub enum Page { Home, Progress, Widget, Friends, Settings, Goals, Decks, Agent, Profile, Invite,
-    Leaders, Appearance, Language, Sync, Celebrations, Layouts, Characters, Award, Interval }
+    Leaders, Appearance, Language, Sync, Celebrations, Layouts, Characters, Award, Interval, Updates }
 
 @derive(Copy, Eq)
 pub enum Preference {
@@ -84,6 +85,7 @@ pub enum Preference {
     Animate
     Notifications
     Disconnect
+    AutoDownload
 }
 
 pub enum Msg {
@@ -123,6 +125,7 @@ pub enum Msg {
     Undo
     Dismiss
     Expire(u64)
+    Update(UpdateMsg)
 }
 
 pub struct Model {
@@ -133,6 +136,8 @@ pub struct Model {
     pub widget_only: bool = false
     pub widget_handles: bool = false
     pub reduced_motion: bool = false
+    pub app_version: str = ""
+    updates: Updates = Updates {}
     clock: Clock = Clock {}
     dark: bool = false
     ru: bool = false
@@ -335,6 +340,7 @@ impl ui.App<Msg> for Model {
             }
             .Dismiss => dismiss(mut s)
             .Expire(id) => if s.notice_id == id { dismiss(mut s) }
+            .Update(action) => update_action(mut s, action)
         }
         if s.page != page || s.discard.is_some() { cmds.focus(ui.Id.none()) }
         if !had_reward && (s.celebrated || !s.award.is_empty()) { timeout(mut s, mut cmds) }

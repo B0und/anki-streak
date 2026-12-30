@@ -107,6 +107,38 @@ test "switch and interrupted replay restart the actual drawing and reduced motio
     }
 }
 
+test "a past run appears once beside the best streak and an update waits for the evidence screen to close" {
+    let s = phone()
+    let old = std.json.encode(r#"{"awards":["monthStreak","monthStreak"],"milestone":"streakTarget","streakTarget":30}"#)
+    app_step(mut s, .Host("{\"event\":\"start\",\"version\":\"1.14.5\",\"clock\":{\"at\":$AWARD_AT},\"settings\":$old}"))
+    assert s.read.id != s.updates.id && s.updates.id != 0 && !can_replay(s, 3)
+    host_response(mut s, s.read.id, "[]")
+    host_response(mut s, s.read.id, "[1,0,0,1]")
+    history_response(mut s, 3, 31)
+    assert s.score is .Some(score) && score.longest == 31 && score.remaining == 29
+    assert can_replay(s, 3) && !unverified(s, "monthStreak") && s.award != "monthStreak"
+    app_step(mut s, .Dismiss)
+    app_step(mut s, .Go(.Progress))
+    let scene = ui.Scene.open<Msg>(512, 390.0, 1400.0)
+    let window = ui.Window.headless(.Dark)
+    let _ = draw_pose(mut scene, mut s, mut window, 0)
+    let catalog = spoken(scene)
+    assert std.text.count(catalog, "Thirty Strong") == 1 && std.text.count(catalog, "Best streak") == 1
+    assert catalog.contains("31 days") && !catalog.contains(milestone(s)) && !catalog.contains("Recent best")
+    hit_award(mut scene, mut s, "Thirty Strong")
+    ui.dispatch(mut scene, mut s, .EvidencePage(0))
+    let _ = test_offer_id(mut s, false)
+    let _ = draw_pose(mut scene, mut s, mut window, 1)
+    assert s.proof_page == .Some(0) && s.updates.prompt && !update_prompt_open(s)
+    ui.dispatch(mut scene, mut s, .Back)
+    assert s.page is .Award && s.proof_page.is_none() && s.updates.prompt
+    ui.dispatch(mut scene, mut s, .Back)
+    let _ = draw_pose(mut scene, mut s, mut window, 2)
+    assert s.page is .Progress && spoken(scene).contains("Update available")
+    ui.dispatch(mut scene, mut s, .Back)
+    assert s.page is .Progress && !s.updates.prompt && s.updates.phase is .Available && can_replay(s, 3)
+}
+
 test "the screen reader exposes earned dates, the selected style, and every daily card count in both languages" {
     for lang in ["en", "ru"] {
         let app = earned_run(30)

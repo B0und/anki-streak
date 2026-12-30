@@ -29,9 +29,11 @@ public final class WidgetPictures extends Instrumentation {
             JSONObject state = new JSONObject().put("clock", clock).put("dark", false).put("ru", false);
             capture(app, "widget-saved", state.put("settings", prefs.toString()), 380, 165, "Saved");
 
-            prefs.put("compactLayout", "studyPulse").put("character", "emilia").put("transparency", 35);
+            prefs.put("character", "emilia").put("transparency", 35);
             state.put("ru", true).put("settings", prefs.toString());
-            capture(app, "widget-pulse-small-ru", state, 140, 70, "Сохранено");
+            capture(app, "widget-saved-small-ru", state, 140, 70, "23 дня подряд");
+            prefs.put("compactLayout", "studyPulse");
+            capture(app, "widget-pulse-small-ru", state.put("settings", prefs.toString()), 140, 70, "Сохранено");
 
             clock.put("at", clock.getLong("at") - 1);
             prefs.put("tall", true).put("transparency", 0);

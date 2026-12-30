@@ -71,9 +71,11 @@ pub fn main() fails { std.sys.IoError, std.Malformed } {
         let widget = streak.WidgetState { settings: std.json.encode(prefs), clock, dark: false, ru: false }
         picture(dir, "widget-saved", streak.restore_widget(.Linux, widget), 380.0, 165.0)?
         prefs.character = "emilia"
-        prefs.compactLayout = "studyPulse"
         prefs.transparency = 35
         widget.ru = true
+        widget.settings = std.json.encode(prefs)
+        picture(dir, "widget-saved-small-ru", streak.restore_widget(.Linux, widget), 140.0, 70.0)?
+        prefs.compactLayout = "studyPulse"
         widget.settings = std.json.encode(prefs)
         picture(dir, "widget-pulse-small-ru", streak.restore_widget(.Linux, widget), 140.0, 70.0)?
         widget.clock.at -= 1

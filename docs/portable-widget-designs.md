@@ -24,6 +24,8 @@ Open **Widget → Share widget → Design exchange**. Check every active layout,
 
 **Check the full artwork.** Each linked picture travels in full, even outside the crop. A character layer or built-in fallback may need both the waiting and happy poses. The review lists those pairs and explains their purpose. When the drawing uses its own art at every size, the selected character can contribute a palette without any extra portraits. The file always excludes unneeded themes, even if you included them during device sync. Anyone who receives the file can keep the artwork, literal text and glyph masks.
 
+If an early preview file gives an **Invalid or unsupported design** message, ask the sender to export it again with the current build. Early v2 files could include portraits that no layout used. The importer refuses those files before saving any artwork.
+
 For a picture use **Pictures**. It starts with sample statistics. Real numbers require a separate choice. This produces a PNG or a poster, which cannot be imported as a design. The short remix code is available only for v1 built-ins.
 
 ## What the reviews show

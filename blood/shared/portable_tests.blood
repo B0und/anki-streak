@@ -370,6 +370,30 @@ test "a custom palette without a pose layer or automatic size transfers no chara
     assert !send_gallery(s) && outgoing_setup(s).custom.is_empty()
 }
 
+test "a palette-only file cannot install surplus portraits even with a valid checksum" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        portable_store("/source")?
+        std.sys.Fs.make_dir_all("/receiver")?
+        let art = palette_layout([streak.core.WidgetLayer { id: "pose", kind: "image", image: LAYER_POSE.clone() }])
+        let plain = palette_layout([streak.core.WidgetLayer { id: "fill", kind: "rect", color: "card" }])
+        let .Some(file) = export_document(art, "/source", linux_kind) else { fail NotFound {} }
+        let .Some(colors) = export_document(plain, "/source", linux_kind) else { fail NotFound {} }
+        let start = 14 + std.bytes.load_u32_le(file.view_of(), 10).to_u64()
+        let end = 14 + std.bytes.load_u32_le(colors.view_of(), 10).to_u64()
+        let header = std.json.decode<StyleHeader>(std.text.from_utf8_slice(file[14..start])?)?
+        let palette = std.json.decode<StyleHeader>(std.text.from_utf8_slice(colors[14..end])?)?
+        assert header.custom.len() == 1 && palette.custom.is_empty()
+        assert valid_document(file.view_of()) && valid_document(colors.view_of())
+
+        // Early v2 exports retained the selected character even when no layout drew it.
+        header.library = palette.library.clone()
+        let surplus = replace_header(file.view_of(), start, std.json.encode(header))
+        assert !valid_document(surplus.view_of())
+        assert install_document("/receiver", document_digest(surplus.view_of()), surplus.view_of(), linux_kind).is_none()
+        assert std.sys.Fs.list("/receiver")?.is_empty()
+    }
+}
+
 test "responsive coverage includes even a one-cell automatic fallback and accounts for exact overrides" {
     let p = palette_layout([
         streak.core.WidgetLayer { id: "left", kind: "rect", maxWidth: 431 }

@@ -93,6 +93,7 @@ fn restore_activity(mut s: Model) {
         .Some(a) => streak.core.current_snapshot_ok(a, s.clock.study(), .Some(s.prefs.excluded.clone())),
         .None => false,
     }
+    s.stale = s.activity.is_some() && !current
     if s.platform is .Android && s.prefs.access == "unavailable" && (s.access == "ready" || s.access == "unavailable") {
         s.status = .Offline
         return
@@ -246,6 +247,8 @@ fn next_history(mut s: Model) {
 fn install_snapshot(mut s: Model, snapshot: streak.core.Snapshot, reward: Option<streak.core.RewardDecision>) {
     s.activity = .Some(snapshot.clone())
     s.fallback = .None
+    s.stale = false
+    s.last_attempt = s.clock.at
     s.prefs.snapshot = streak.core.encode_snapshot(snapshot)
     s.prefs.profile = s.read.profile.clone()
     s.prefs.access = "ready"

@@ -345,7 +345,7 @@ test "widget expiry keeps the complete cached snapshot instead of a fallback car
             state.ru = ru
             let stale = restore_widget(platform, state)
             assert stale.activity is .Some(a) && a.today == 2 && a.streak == 1
-            assert stale.score.is_some() && stale.fallback.is_none() && stale.status is .Offline
+            assert stale.score.is_some() && stale.fallback.is_none() && stale.status is .Offline && stale.stale
             let scene = ui.Scene.open<Msg>(256, 140.0, 70.0)
             let window = ui.Window.headless(.Dark)
             let _ = scene.step(stale, mut window, ui.OutlineText {})
@@ -356,10 +356,11 @@ test "widget expiry keeps the complete cached snapshot instead of a fallback car
                 let start = run.byte_off.to_u64()
                 lines.push(std.text.from_utf8_slice(bytes[start..(start + run.byte_len.to_u64())]) ?? "")
             }
-            assert lines.len() == 3
+            assert lines.len() == 4
             assert lines[0] == "2"
             assert lines[1] == if ru { "карты" } else { "cards" }
             assert lines[2] == if ru { "1 день подряд" } else { "1-day streak" }
+            assert lines[3] == if ru { "Сохранено" } else { "Saved" }
             for line in lines { assert line != if ru { "Последняя серия" } else { "Last known streak" } }
         }
     }
@@ -525,6 +526,76 @@ test "stale snapshot expiry preserves actionable access status" {
         app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":$MORNING}}"))
         assert s.status == status && s.activity is .Some(a) && a.today == 2
     }
+}
+
+test "Android saved-state envelope preserves high u64 ids and primes the cache" {
+    let app = create(.Android)
+    app.clock.at = MORNING
+    app_step(mut app, .Refresh)
+    finish_read(mut app)
+    let settings = std.json.encode(app.prefs)
+    let start = "{\"event\":\"start\",\"clock\":{\"at\":$MORNING,\"offset\":0,\"zone\":\"Local\",\"changes\":0},\"settings\":${std.json.encode(settings)},\"access\":\"ready\"}"
+    let envelope = "{\"session\":\"main\",\"field\":${std.u64.MAX},\"initial\":${std.json.encode(start)}}"
+    let .Ok(saved) = try std.json.decode<AndroidSavedState>(envelope) else { return std.r#test.fail_msg("invalid Android envelope") }
+    assert saved.session == "main" && saved.field == std.u64.MAX
+    let partial = "{\"initial\":\"\"}"
+    let .Ok(defaults) = try std.json.decode<AndroidSavedState>(partial) else { return std.r#test.fail_msg("missing envelope defaults") }
+    assert defaults.session.is_empty() && defaults.field == 0
+    let encoded = std.json.encode(AndroidSavedState { session: "s", field: std.u64.MAX })
+    assert encoded.contains("${std.u64.MAX}") && !encoded.contains("initial")
+    let primed = streak.android_primed_model(envelope)
+    assert primed.activity is .Some(a) && a.today == 2 && a.streak == 1
+    assert primed.score.is_some() && primed.fallback.is_none() && primed.status is .Ready
+}
+
+test "rollover urgency is consumed once and success clears retry urgency" {
+    for platform in [Platform.Android, .Linux] {
+        let s = create(platform)
+        s.clock.at = MORNING - 1
+        app_step(mut s, .Refresh)
+        finish_read(mut s)
+        let _ = take_requests(mut s)
+        app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":$MORNING}}"))
+        assert s.activity is .Some(_) && s.read.phase is .Decks && s.last_attempt == MORNING
+        let id = s.read.id
+        app_step(mut s, .Host("{\"event\":\"reply\",\"id\":$id,\"error\":\"unavailable\"}"))
+        assert s.read.phase is .Idle && s.last_attempt == MORNING && s.activity is .Some(_)
+        let _ = take_requests(mut s)
+        app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":${MORNING + 15_000}}}"))
+        assert s.read.phase is .Idle && s.requests.is_empty()
+        app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":${MORNING + 900_000}}}"))
+        assert s.read.phase is .Decks
+        finish_read(mut s)
+        assert s.last_attempt == MORNING + 900_000 && s.activity is .Some(a) && a.today == 2
+        let _ = take_requests(mut s)
+        app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":${MORNING + 915_000}}}"))
+        assert s.read.phase is .Idle && s.requests.is_empty()
+    }
+}
+
+test "addressed stale progress shows saved-data status" {
+    let s = create(.Android)
+    s.clock.at = MORNING - 1
+    app_step(mut s, .Refresh)
+    finish_read(mut s)
+    s.prefs.automatic = false
+    app_step(mut s, .Host("{\"event\":\"tick\",\"clock\":{\"at\":$MORNING}}"))
+    assert s.stale && s.activity is .Some(_)
+    app_step(mut s, .Go(.Progress))
+    let scene = ui.Scene.open<Msg>(1024, 360.0, 760.0)
+    scene.prefer(.Instant)
+    let window = ui.Window.headless(.Dark)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let fb = window.core.fb
+    let bytes: [u8] = if fb.text.len() > 0 { fb.text.view_of() } else { scene.slab.v.decl.bytes.view_of() }
+    let saved = false
+    for run in fb.runs {
+        let start = run.byte_off.to_u64()
+        if (std.text.from_utf8_slice(bytes[start..(start + run.byte_len.to_u64())]) ?? "") == "Showing saved progress" {
+            saved = true
+        }
+    }
+    assert saved
 }
 
 test "home and sync recovery keep cached data visible when access is lost" {

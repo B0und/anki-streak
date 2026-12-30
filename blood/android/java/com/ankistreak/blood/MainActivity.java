@@ -10,7 +10,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Parcelable;
 import android.provider.Settings;
-import android.util.Log;
 import android.util.SparseArray;
 import android.view.View;
 
@@ -20,14 +19,12 @@ import org.bloodlang.ui.BloodView;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
     private Platform host;
     private BloodView surface;
-    private byte[] initialEvent;
     private boolean inAnki;
     private boolean awaitingInstallPermission;
     private final Runnable afterReview = () -> host.event("reviewed");
@@ -53,9 +50,8 @@ public final class MainActivity extends Activity {
             } catch (RuntimeException ignored) {}
         });
         surface = new BloodView(this, BloodView.Blending.SRGB);
-        initialEvent = host.primeEvent();
         surface.setId(R.id.blood);
-        primeSnapshot(restoredSnapshot(state));
+        primeSnapshot(restoredSnapshot(state), false);
         surface.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             public void onViewAttachedToWindow(View view) { host.attach(); deliverLink(getIntent()); }
             public void onViewDetachedFromWindow(View view) { host.detach(); }
@@ -99,7 +95,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onRestoreInstanceState(Bundle state) {
         super.onRestoreInstanceState(state);
-        primeSnapshot(restoredSnapshot(state));
+        primeSnapshot(restoredSnapshot(state), true);
     }
 
     private byte[] restoredSnapshot(Bundle state) {
@@ -112,29 +108,50 @@ public final class MainActivity extends Activity {
         return view instanceof Bundle saved ? saved.getByteArray("snapshot") : null;
     }
 
-    /** Merge the persisted start event into Blood's restored view snapshot so
-     * the very first frame already contains the complete cached study data. */
-    private void primeSnapshot(byte[] existing) {
-        if (initialEvent == null || initialEvent.length == 0) return;
+    /** Merge the current persisted start event into Blood's restore slot so
+     * the first frame already contains the complete cached study data. */
+    private void primeSnapshot(byte[] existing, boolean refresh) {
+        byte[] event = host.primeEvent(refresh);
+        if (event == null || event.length == 0) return;
         try {
-            String raw = existing == null ? "{}" : new String(existing, StandardCharsets.UTF_8).trim();
-            if (!raw.startsWith("{") || !raw.endsWith("}")) raw = "{}";
-            byte[] primed;
-            // Preserve raw field digits exactly (u64 ids can exceed Java long).
-            if (raw.contains("\"initial\":")) {
-                primed = raw.getBytes(StandardCharsets.UTF_8);
-            } else {
-                String body = raw.substring(0, raw.length() - 1);
-                String separator = body.trim().equals("{") ? "" : ",";
-                String initial = JSONObject.quote(new String(initialEvent, StandardCharsets.UTF_8));
-                primed = (body + separator + "\"initial\":" + initial + "}").getBytes(StandardCharsets.UTF_8);
-            }
-            Field restored = BloodView.class.getDeclaredField("restored");
-            restored.setAccessible(true);
-            restored.set(surface, primed);
-        } catch (Exception failure) {
-            Log.w("AnkiStreak", "Initial snapshot unavailable", failure);
+            String raw = existing == null ? "" : new String(existing, StandardCharsets.UTF_8).trim();
+            if (!raw.startsWith("{") || !raw.endsWith("}")) raw = "{\"session\":\"\",\"field\":0}";
+            String quoted = JSONObject.quote(new String(event, StandardCharsets.UTF_8));
+            String primed = setInitial(raw, quoted);
+            Bundle viewState = new Bundle();
+            viewState.putParcelable("view", new View.BaseSavedState((Parcelable) null));
+            viewState.putByteArray("snapshot", primed.getBytes(StandardCharsets.UTF_8));
+            SparseArray<Parcelable> container = new SparseArray<>();
+            container.put(R.id.blood, viewState);
+            surface.restoreHierarchyState(container);
+        } catch (RuntimeException failure) {
+            // The async start event still remains the authoritative fallback.
         }
+    }
+
+    /** Replace or append the initial start event without parsing numeric fields,
+     * preserving raw u64 overlay ids above Java long range. */
+    private static String setInitial(String raw, String quoted) {
+        String key = "\"initial\":";
+        int at = raw.indexOf(key);
+        if (at >= 0) {
+            int i = at + key.length();
+            while (i < raw.length() && Character.isWhitespace(raw.charAt(i))) i++;
+            if (i < raw.length() && raw.charAt(i) == '"') {
+                int end = i + 1;
+                boolean escaped = false;
+                while (end < raw.length()) {
+                    char c = raw.charAt(end++);
+                    if (escaped) escaped = false;
+                    else if (c == '\\') escaped = true;
+                    else if (c == '"') break;
+                }
+                if (end <= raw.length()) return raw.substring(0, i) + quoted + raw.substring(end);
+            }
+        }
+        String body = raw.substring(0, raw.length() - 1);
+        String separator = body.trim().equals("{") || body.trim().endsWith(",") ? "" : ",";
+        return body + separator + key + quoted + "}";
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {

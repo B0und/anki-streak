@@ -16,13 +16,6 @@ pub fn load(vm: u64, _reserved: u64) -> i32 needs { Android } {
     Android.register(vm)
 }
 
-@derive(std.Json)
-struct Saved {
-    session: str
-    field: u64
-    @std.Json(omit_empty: true) initial: str = ""
-}
-
 @derive(Copy)
 struct Texture {
     raw: u32 = 0
@@ -36,7 +29,7 @@ struct Activity {
     dark_icons: Option<bool> = .None
     model: streak.Model
     surface: ui.android.Surface<streak.Msg>
-    saved: Option<Saved> = .None
+    saved: Option<streak.AndroidSavedState> = .None
     focus: ui.Id = ui.Id.none()
     edges: Option<ui.android.Edges> = .None
     reader: streak.AndroidReader = streak.AndroidReader {}
@@ -47,15 +40,15 @@ struct Activity {
 pub fn open(snapshot: [u8]) -> u64 {
     let activity = provide { Android } { Android.attach() }
     if activity == 0 { return 0 }
-    let saved: Option<Saved> = match try std.json.decode_bytes<Saved>(snapshot) {
+    let saved: Option<streak.AndroidSavedState> = match try std.json.decode_bytes<streak.AndroidSavedState>(snapshot) {
         .Ok(value) => .Some(move value)
         .Err(_) => .None
     }
     let model = streak.create(.Android)
-    let restored: Option<Saved> = match saved {
+    let restored: Option<streak.AndroidSavedState> = match saved {
         .Some(s) => {
             if !s.initial.is_empty() { streak.prime_model(mut model, s.initial.clone()) }
-            .Some(Saved { session: s.session, field: s.field })
+            .Some(streak.AndroidSavedState { session: s.session, field: s.field })
         }
         .None => .None
     }
@@ -89,7 +82,7 @@ pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
     if s.saved is .Some(saved) {
         return write_bytes(std.bytes.of_str(std.json.encode(saved)).view_of(), mut out)
     }
-    let state = Saved { session: streak.session(s.model), field: s.overlay.bits }
+    let state = streak.AndroidSavedState { session: streak.session(s.model), field: s.overlay.bits }
     write_bytes(std.bytes.of_str(std.json.encode(state)).view_of(), mut out)
 }
 

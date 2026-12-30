@@ -1,0 +1,19 @@
+namespace streak
+
+/// Snapshot envelope handed from Android's BloodView restore slot into
+/// `blood_android_open`. Missing fields default for older saved states.
+@derive(std.Json)
+pub struct AndroidSavedState {
+    pub session: str = ""
+    pub field: u64 = 0
+    @std.Json(omit_empty: true) pub initial: str = ""
+}
+
+/// Build the model used for Android's first frame from the restored view
+/// snapshot. The full start event later remains authoritative for I/O.
+pub fn android_primed_model(raw: str) -> Model {
+    let m = create(.Android)
+    let saved = std.json.decode<AndroidSavedState>(raw) catch { std.json.Bad { .. } => return move m }
+    if !saved.initial.is_empty() { prime_model(mut m, saved.initial) }
+    move m
+}

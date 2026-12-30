@@ -45,6 +45,8 @@ final class Platform {
     // Set under delivery before the start event is queued so refresh events
     // cannot overtake it and pre-start model requests can be discarded.
     private volatile boolean started;
+    private final Object primeLock = new Object();
+    private byte[] primePayload;
     private final Context app;
     private final MainActivity activity;
     private final Account account;
@@ -75,12 +77,44 @@ final class Platform {
             .put("changes", store.getLong("zoneChanges", 0));
     }
 
-    byte[] primeEvent() {
-        try {
-            return signal(bytes("start"), null);
-        } catch (RuntimeException failure) {
-            Log.w("AnkiStreak", "Initial state unavailable", failure);
-            return null;
+    private byte[] startForDelivery() {
+        synchronized (primeLock) {
+            if (primePayload != null) {
+                try {
+                    JSONObject data = new JSONObject(new String(primePayload, StandardCharsets.UTF_8));
+                    data.put("event", "start").put("trigger", "").put("background", false);
+                    try {
+                        data.put("widgets", Widgets.sizes(app));
+                    } catch (RuntimeException failure) {
+                        Log.w("AnkiStreak", "Widget dimensions unavailable", failure);
+                        data.put("widgets", new JSONArray());
+                    }
+                    return bytes(data.toString());
+                } catch (JSONException failure) {
+                    Log.w("AnkiStreak", "Start event unavailable", failure);
+                }
+            }
+        }
+        return message("start");
+    }
+
+    byte[] primeEvent(boolean refresh) {
+        synchronized (primeLock) {
+            if (!refresh && primePayload != null) return primePayload;
+            // Without persisted state there is nothing to prime, and legacy
+            // preference/portrait migration must stay on the serial worker.
+            if (!store.contains("state")) {
+                primePayload = null;
+                return null;
+            }
+            try {
+                primePayload = signal(bytes("start"), bytes("prime"));
+                return primePayload;
+            } catch (RuntimeException failure) {
+                Log.w("AnkiStreak", "Initial state unavailable", failure);
+                primePayload = null;
+                return null;
+            }
         }
     }
 
@@ -153,7 +187,7 @@ final class Platform {
 
     private void deliverStart(int attempt) {
         if (active != this) return;
-        byte[] start = message("start");
+        byte[] start = startForDelivery();
         boolean delivered = false;
         synchronized (delivery) {
             if (start != null && start.length > 0) {

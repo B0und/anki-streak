@@ -329,6 +329,14 @@ fn widget_layout(mut v: ui.View<Msg>, s: Model, logical_w: f32, logical_h: f32, 
         } else {
             unavailable_card(mut v, s, c, width, alpha, k)
         }
+        if s.stale {
+            let badge = v.style(ui.Style { bg: .Some(rgb(0x0f1418, 0.72)), radius: 5.0 * k })
+            v.col("saved-overlay", ui.Box { h: .Fill, align: .End, justify: .Start, pad: ui.Insets.xy(7.0 * k, 6.0 * k) }) { mut v =>
+                v.row("saved-badge", ui.Box { style: badge, pad: ui.Insets.xy(5.0 * k, 2.0 * k) }) { mut v =>
+                    label(mut v, "saved", tr(s, "Saved", "Сохранено"), IVORY, 9.0 * k, true)
+                }
+            }
+        }
         if s.widget_handles && !s.prefs.positionLocked {
             let handle = v.style(ui.Style { bg: .Some(rgb(0xffffff)), border: .Some(rgb(0x0f6954)), radius: 6.0, border_w: 2.0 })
             v.col("handles", ui.Box { h: .Fill, justify: .SpaceBetween }) { mut v =>

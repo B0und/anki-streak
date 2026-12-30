@@ -44,15 +44,22 @@ fn notification_reply(mut s: Model, data: std.json.Value) {
 }
 
 fn expire_activity(mut s: Model) {
-    let .Some(_) = s.activity else { return }
-    if !activity_stale(s) { return }
-    // Keep the complete cached snapshot on screen. Only stale state and the
-    // urgency marker change so the next tick refreshes immediately.
+    let .Some(_) = s.activity else {
+        s.stale = false
+        return
+    }
+    let stale = activity_stale(s)
+    if !stale {
+        s.stale = false
+        return
+    }
+    if s.stale { return }
+    // Keep the complete cached snapshot on screen. Mark the fresh-to-stale
+    // transition once so repeated clock events do not defeat retry backoff.
+    s.stale = true
     if s.read.phase is .Idle && (s.status is .Ready || s.status is .Offline) {
         s.status = .Offline
     }
-    // Expiry can arrive on a non-study reply or mid-read. Keep the next tick
-    // due even if the in-flight read subsequently fails.
     s.last_attempt = -1
 }
 

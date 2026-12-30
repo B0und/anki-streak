@@ -1,0 +1,170 @@
+namespace streak
+
+// Keep a profile's history local and intact when another profile is open.
+// An undated ID is a migration note only. It never grants access to a replay.
+@derive(std.Json, Eq)
+pub struct AwardBook {
+    pub profile: str
+    pub through: i64 = -1
+    pub proofs: Vec<streak.core.Evidence> = []
+    pub unverified: Vec<str> = []
+}
+
+fn book_index(p: Prefs, profile: str) -> Option<u64> {
+    for i in 0..p.awardBooks.len() {
+        if p.awardBooks[i].profile == profile { return .Some(i) }
+    }
+    .None
+}
+
+fn proof_index(b: AwardBook, id: str) -> Option<u64> {
+    for i in 0..b.proofs.len() { if b.proofs[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn remember_unverified(mut b: AwardBook, id: str) {
+    if streak.core.award_index(id).is_some() && proof_index(b, id).is_none() && !b.unverified.contains(id) {
+        b.unverified.push(id.clone())
+    }
+}
+
+fn read_awards(mut p: Prefs, v: std.json.Value, legacy: bool) {
+    if !legacy && field(v, "awardBooks") is .List { items } {
+        p.awardBooks.clear()
+        for i in 0..items.len() {
+            let raw = items[i]
+            let profile = string(raw, "profile")
+            if book_index(p, profile).is_some() { continue }
+            let book = AwardBook { profile: profile.clone(), through: integer(raw, "through", -1) }
+            if book.through > 100_000_000 || book.through < -1 { book.through = -1 }
+            if field(raw, "proofs") is .List { items: proofs } {
+                for j in 0..proofs.len() {
+                    let .Ok(e) = try std.json.decode<streak.core.Evidence>(std.json.encode(proofs[j])) else { continue }
+                    if !profile.is_empty() && streak.core.valid_evidence(e, book.through) && proof_index(book, e.id).is_none() {
+                        book.proofs.push(move e)
+                    }
+                }
+                // Preserve a known ID even when its dates cannot be restored.
+                // A later intact copy wins regardless of serialization order.
+                for j in 0..proofs.len() { remember_unverified(mut book, string(proofs[j], "id")) }
+            }
+            if field(raw, "unverified") is .List { items: ids } {
+                for j in 0..ids.len() { if ids[j].as_str() is .Some(id) { remember_unverified(mut book, id) } }
+            }
+            p.awardBooks.push(move book)
+        }
+        return
+    }
+    // Both the old comma-separated setting and early Blood's array lack
+    // dates. New settings supersede legacy settings, even if explicitly empty.
+    let book = AwardBook { profile: p.profile.clone() }
+    if field(v, "awards") is .List { items } {
+        for i in 0..items.len() { if items[i].as_str() is .Some(id) { remember_unverified(mut book, id) } }
+    } else if field(v, "earned-achievements").as_str() is .Some(text) {
+        for id in text.split(",") { remember_unverified(mut book, std.text.trim(id)) }
+    } else { return }
+    p.awardBooks.clear()
+    if !book.unverified.is_empty() { p.awardBooks.push(move book) }
+}
+
+// Unlike the desktop API, Android exposes one named provider and no profile
+// selector. An old blank profile can identify undated imports only here.
+fn bind_android_awards(mut p: Prefs) {
+    if book_index(p, "") is .Some(i) && book_index(p, "AnkiDroid").is_none() {
+        p.awardBooks[i].profile = "AnkiDroid"
+    }
+}
+
+fn proof_location(s: Model, id: str) -> Option<(u64, u64)> {
+    if s.prefs.profile.is_empty() { return .None }
+    let .Some(b) = book_index(s.prefs, s.prefs.profile) else { return .None }
+    let .Some(i) = proof_index(s.prefs.awardBooks[b], id) else { return .None }
+    if s.prefs.awardBooks[b].proofs[i].day > streak.core.study_day(s.clock.study()) { return .None }
+    .Some((b, i))
+}
+
+fn evidence(s: Model, id: str) -> Option<streak.core.Evidence> {
+    let .Some((b, i)) = proof_location(s, id) else { return .None }
+    .Some(s.prefs.awardBooks[b].proofs[i].clone())
+}
+
+fn unverified(s: Model, id: str) -> bool {
+    let name = if s.platform is .Android && s.prefs.profile.is_empty() { "AnkiDroid" } else { s.prefs.profile.clone() }
+    let .Some(i) = book_index(s.prefs, name) else { return false }
+    s.prefs.awardBooks[i].unverified.contains(id)
+}
+
+fn can_replay(s: Model, index: u64) -> bool {
+    index < streak.core.CATALOG.len() && proof_location(s, streak.core.CATALOG[index].id).is_some()
+}
+
+fn recheck_award(mut s: Model, i: u64) {
+    if !(s.page is .Progress) || i >= streak.core.CATALOG.len() || can_replay(s, i) { return }
+    dismiss(mut s)
+    connect(mut s)
+    if !(s.read.phase is .Idle) { s.read.recheck = .Some(i) }
+    else if s.access != "permission" { s.notice = status_label(s) }
+}
+
+fn expire_award(mut s: Model) {
+    if s.page is .Award && !can_replay(s, s.medal) { close_award(mut s) }
+    if !s.award.is_empty() && (!(evidence(s, s.award) is .Some(e)) || e.day != streak.core.study_day(s.clock.study())) {
+        s.award = ""
+    }
+}
+
+fn close_award(mut s: Model) {
+    s.award = ""
+    if s.page is .Award { enter(mut s, .Progress) }
+}
+
+// Same-hour caches can predate an import or sync. Do not join 29 cached
+// days to one new review without checking those days with the provider.
+fn needs_live_history(s: Model, score: streak.core.Achievements, day: i64) -> bool {
+    let .Some(i) = book_index(s.prefs, s.read.profile) else { return true }
+    let prior = s.prefs.awardBooks[i]
+    if prior.through != day { return true }
+    for mark in score.marks {
+        if mark.proof is .Some(e) && (e.day != day || e.counts.len() > 1) {
+            let .Some(at) = proof_index(prior, e.id) else { return true }
+            if prior.proofs[at].day > e.day { return true }
+        }
+    }
+    false
+}
+
+priv fn record_awards(mut s: Model, snapshot: streak.core.Snapshot, score: streak.core.Achievements, live: bool, announce: bool) {
+    let profile = s.prefs.profile.clone()
+    if profile.is_empty() { return }
+    let day = streak.core.study_day(snapshot.clock)
+    let days: Vec<i64> = if live { streak.core.review_days(snapshot) } else { [snapshot.today] }
+    let next = AwardBook { profile: profile.clone(), through: day }
+    let slot = book_index(s.prefs, profile)
+    let old = if slot is .Some(i) { s.prefs.awardBooks[i].clone() } else { AwardBook { profile: profile.clone() } }
+    let priority = 0i64
+    for i in 0..score.marks.len() {
+        let rule = streak.core.CATALOG[i]
+        let prior = proof_index(old, rule.id)
+        let saved: Option<streak.core.Evidence> = if prior is .Some(j) {
+            streak.core.recheck(old.proofs[j], days, day, .Some(snapshot.new_today))
+        } else { .None }
+        let candidate = score.marks[i].proof
+        if saved is .Some(e) && (!(candidate is .Some(current)) || e.day <= current.day) {
+            next.proofs.push(e.clone())
+        } else if candidate is .Some(current) {
+            next.proofs.push(current.clone())
+            // Historical discoveries and reverified imports never masquerade
+            // as a new reward. Prefer an actual streak over a smaller daily win.
+            if announce && current.day == day && prior.is_none() && !old.unverified.contains(rule.id)
+                && !s.background && !s.widget_only && !(s.page is .Award) {
+                let rank = if rule.metric is .Run { 1000 + rule.target } else { rule.target }
+                if rank > priority { s.award = rule.id.clone(); priority = rank }
+            }
+        } else if prior.is_some() || old.unverified.contains(rule.id) {
+            next.unverified.push(rule.id.clone())
+        }
+    }
+    if slot is .Some(i) { s.prefs.awardBooks[i] = move next }
+    else { s.prefs.awardBooks.push(move next) }
+    expire_award(mut s)
+}

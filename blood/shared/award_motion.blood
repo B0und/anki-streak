@@ -1,0 +1,108 @@
+/// One finite timeline per replay. The native spring clock schedules redraws,
+/// pauses with the app, and jumps to the final pose for reduced motion.
+namespace streak
+
+const AWARD_MOTION: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 1.8, bounce: 0.0 }
+    exit: motion.Spring { duration: 0.1, bounce: 0.0 }
+}
+const AWARD_DURATION: f32 = 2.4
+const TURN: f32 = 6.2831853
+
+// The zero-bounce track is monotone. Recover seconds so that parabolic
+// flights, the orbit and staggered petals keep their pace at any frame rate.
+fn award_seconds(phase: f32) -> f32 {
+    if phase <= 0.0 { return 0.0 }
+    if phase >= 1.0 { return AWARD_DURATION }
+    let segment = motion.segment(AWARD_MOTION.enter, 0.0, 0.0, 1.0)
+    let lo = 0.0f32
+    let hi = AWARD_DURATION
+    for _ in 0..14 {
+        let mid = (lo + hi) * 0.5
+        if motion.pose(segment, mid).x < phase { lo = mid } else { hi = mid }
+    }
+    (lo + hi) * 0.5
+}
+
+fn ramp(t: f32, start: f32, end: f32) -> f32 { std.num.clamp<f32>((t - start) / (end - start), 0.0, 1.0) }
+
+fn ease(t: f32, start: f32, end: f32) -> f32 {
+    let a = ramp(t, start, end)
+    a * a * (3.0 - 2.0 * a)
+}
+
+fn arrive(t: f32, start: f32, end: f32) -> f32 {
+    let r = 1.0 - ramp(t, start, end)
+    1.0 - r * r * r
+}
+
+fn pulse(t: f32, start: f32, peak: f32, end: f32) -> f32 {
+    ease(t, start, peak) * (1.0 - ease(t, peak, end))
+}
+
+@derive(Copy)
+struct Pose {
+    center: ui.canvas.Pt
+    size: f32
+    tilt: f32 = 0.0
+    aspect: f32 = 1.0
+}
+
+fn Pose.at(m: Pose, x: f32, y: f32) -> ui.canvas.Pt {
+    m.center.translate(x * m.size * m.aspect, y * m.size).rotate(m.center, m.tilt)
+}
+
+fn Pose.polar(m: Pose, angle: f32, radius: f32) -> ui.canvas.Pt {
+    m.at(std.f32.cos(angle) * radius, std.f32.sin(angle) * radius)
+}
+
+fn stroke(k: f32, ink: ui.Color) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width: k, ink, caps: ui.CAP_ROUND }
+}
+
+fn dot(mut c: ui.canvas.Ctx, at: ui.canvas.Pt, r: f32, ink: ui.Color) {
+    if r > 0.0 { c.arc(at, r * 0.5, 0.0, TURN, stroke(r, ink)) }
+}
+
+fn halo(mut c: ui.canvas.Ctx, m: Pose, radius: f32, center: ui.Color, edge: ui.Color, n: u64 = 32) {
+    let a = m.at(radius, 0.0)
+    for i in 1..n + 1 {
+        let b = m.polar(TURN * i.to_f32() / n.to_f32(), radius)
+        c.tri(m.center, a, b, center, edge, edge, 0)
+        a = b
+    }
+}
+
+// Layer three falloffs. A single linear fade reads as a hard-edged disc on
+// the dark scenes, especially around the comet as it passes behind the ring.
+fn glow(mut c: ui.canvas.Ctx, m: Pose, r: f32, hue: u32, strength: f32, n: u64 = 24) {
+    let clear = rgb(hue, 0.0)
+    halo(mut c, m, r, rgb(hue, 0.066 * strength), clear, n)
+    halo(mut c, m, r * 0.78, rgb(hue, 0.19 * strength), clear, n)
+    halo(mut c, m, r * 0.53, rgb(hue, 0.65 * strength), clear, n - 4)
+}
+
+// Four tapered points, each with a slight concave shoulder.
+fn glint(mut c: ui.canvas.Ctx, m: Pose, ink: ui.Color) {
+    if m.size <= 0.02 { return }
+    for i in 0..4u64 {
+        let p = Pose { tilt: m.tilt + i.to_f32() * TURN * 0.25, aspect: 1.0, ..m }
+        let length = if i % 2 == 0 { 1.0f32 } else { m.aspect }
+        let left = p.at(-0.2, -0.2)
+        let right = p.at(0.2, -0.2)
+        c.tri_solid(left, right, p.at(0.0, -length), ink, 0)
+        c.tri_solid(left, right, p.center, ink, 0)
+    }
+}
+
+fn award_art(mut v: ui.View<Msg>, style: u64, number: i64, width: f32, height: f32, t: f32) {
+    let size = ui.Size { w: width, h: height }
+    let o = ui.canvas.Pt.new(width * 0.5, height * 0.5)
+    let k = std.num.min<f32>(width / 340.0, height / 316.0)
+    v.stack("illustration", ui.Box.fixed(width, height)) { mut v =>
+        if style == 1 { orbit_scene(mut v, size, o, k, t) }
+        else if style == 2 { bloom_scene(mut v, size, o, k, t) }
+        else { medal_scene(mut v, size, o, k, t, number) }
+    }
+    v.decorative()
+}

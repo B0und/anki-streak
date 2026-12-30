@@ -1,0 +1,250 @@
+namespace streak
+
+priv const AWARD_AT: i64 = 1_709_265_600_000
+
+priv fn phone() -> Model {
+    let s = create(.Android)
+    s.clock.at = AWARD_AT
+    move s
+}
+
+priv fn start_counts(mut s: Model, today: i64, force: bool) needs { std.r#test.Asserts } {
+    refresh(mut s, force)
+    host_response(mut s, s.read.id, "[]")
+    assert s.read.phase is .Counts
+    host_response(mut s, s.read.id, "[$today,0,0,2]")
+}
+
+priv fn history_response(mut s: Model, start: u64, length: u64, count: i64 = 12) needs { std.r#test.Asserts } {
+    for _ in 0..16 {
+        if s.read.phase is .Idle { break }
+        assert s.read.phase is .History
+        let batch: Vec<i64> = []
+        for i in 0..s.read.queries.len() {
+            let ago = s.read.days.len() + i + 1
+            batch.push(if ago >= start && ago < start + length { count } else { 0 })
+        }
+        host_response(mut s, s.read.id, std.json.encode(batch))
+    }
+    assert s.status is .Ready && s.read.phase is .Idle
+}
+
+fn earned_run(length: u64, today: i64 = 12) -> Model needs { std.r#test.Asserts } {
+    let s = phone()
+    start_counts(mut s, today, true)
+    history_response(mut s, 1, length - 1)
+    app_step(mut s, .Dismiss)
+    app_step(mut s, .Go(.Progress))
+    move s
+}
+
+test "a cached run of 29 cannot acquire a live thirtieth day across a replaced collection" {
+    let s = phone()
+    start_counts(mut s, 0, true)
+    history_response(mut s, 1, 29)
+    assert can_replay(s, 2) && !can_replay(s, 3) && s.award.is_empty()
+    start_counts(mut s, 1, false)
+    assert s.read.phase is .History && !can_replay(s, 3)
+    history_response(mut s, 1, 0)
+    assert !can_replay(s, 3) && !can_replay(s, 2) && !s.prefs.snapshot.is_empty()
+    assert s.score is .Some(score) && score.longest == 1
+    assert s.award != "monthStreak"
+    // A routine refresh with no new history-based award still uses the cache.
+    start_counts(mut s, 2, false)
+    assert s.read.phase is .Idle && s.status is .Ready && !can_replay(s, 3)
+}
+
+test "undated IDs remain inspectable but never count, replay or announce on upgrade" {
+    for raw in [r#"{"earned-achievements":"monthStreak,monthStreak, firstReview ,bogus"}"#,
+        r#"{"profile":"AnkiDroid","awards":["monthStreak","firstReview","monthStreak","unknown",12]}"#] {
+        let s = phone()
+        provide { std.sys.MemFs } {
+            let migrated = import_android(raw, |_path: str| -> std.sys.FileKind { .Other })
+            s.prefs = load_prefs("", migrated)
+        }
+        assert s.prefs.awardBooks.len() == 1 && s.prefs.awardBooks[0].proofs.is_empty()
+        assert s.prefs.awardBooks[0].unverified == ["monthStreak", "firstReview"]
+        app_step(mut s, .Go(.Progress))
+        app_step(mut s, .Medal(3))
+        assert s.page is .Progress
+        start_counts(mut s, 1, false)
+        history_response(mut s, 1, 0)
+        assert can_replay(s, 0) && !can_replay(s, 3) && unverified(s, "monthStreak") && s.award.is_empty()
+        s.prefs = load_prefs(raw, std.json.encode(s.prefs))
+        assert can_replay(s, 0) && !can_replay(s, 3) && unverified(s, "monthStreak")
+        start_counts(mut s, 1, true)
+        history_response(mut s, 1, 29)
+        assert can_replay(s, 3) && !unverified(s, "monthStreak") && s.award != "monthStreak"
+    }
+}
+
+test "a historical run stays dated through reload and leaves no replay or notice after a correction" {
+    let s = phone()
+    start_counts(mut s, 1, true)
+    history_response(mut s, 50, 36)
+    let .Some(e) = evidence(s, "monthStreak") else { return std.r#test.fail_msg("missing history") }
+    assert e.day == streak.core.study_day(s.clock.study()) - 56 && e.counts.len() == 30
+    assert s.award != "monthStreak" && s.activity is .Some(a) && a.streak == 1
+    s.prefs = load_prefs("", std.json.encode(s.prefs))
+    assert evidence(s, "monthStreak") == .Some(e.clone())
+    app_step(mut s, .Go(.Progress))
+    app_step(mut s, .Medal(3))
+    let saved = session(s)
+    assert s.page is .Award
+    start_counts(mut s, 2, true)
+    history_response(mut s, 50, 29)
+    assert s.page is .Progress && !can_replay(s, 3) && unverified(s, "monthStreak")
+    restore_session(mut s, saved)
+    assert s.page is .Progress
+}
+
+test "the first real day 30 gets one notice and a live recheck failure cannot publish it" {
+    for failed in [false, true] {
+        let s = phone()
+        start_counts(mut s, 0, true)
+        history_response(mut s, 1, 29)
+        start_counts(mut s, 2, false)
+        assert s.read.phase is .History
+        if failed {
+            app_step(mut s, .Host("{\"event\":\"reply\",\"id\":${s.read.id},\"error\":\"unavailable\"}"))
+            assert s.status is .Offline && !can_replay(s, 3) && s.award.is_empty()
+        } else {
+            history_response(mut s, 1, 29)
+            assert s.award == "monthStreak" && can_replay(s, 3)
+            app_step(mut s, .Dismiss)
+            start_counts(mut s, 5, false)
+            assert s.read.phase is .Idle && s.award.is_empty() && can_replay(s, 3)
+        }
+    }
+}
+
+test "a profile switch retires old controls and isolates proof even across failed reads" {
+    let s = phone()
+    start_counts(mut s, 1, true)
+    history_response(mut s, 1, 29)
+    s.platform = .Linux
+    s.prefs.profile = "Main"
+    s.prefs.awardBooks[0].profile = "Main"
+    app_step(mut s, .Medal(3))
+    assert s.page is .Award
+    let old = session(s)
+    s.award = "monthStreak"
+    app_step(mut s, .Refresh)
+    host_response(mut s, s.read.id, r#"{"error":null,"result":[{"error":null,"result":"Other"},{"error":null,"result":{"Study":7}}]}"#)
+    assert s.page is .Progress && s.award.is_empty() && !can_replay(s, 3)
+    app_step(mut s, .Host("{\"event\":\"reply\",\"id\":${s.read.id},\"error\":\"unavailable\"}"))
+    fail_read(mut s, "profile")
+    restore_session(mut s, old)
+    assert s.page is .Progress && !can_replay(s, 3)
+    s.prefs = load_prefs("", std.json.encode(s.prefs))
+    s.prefs.profile = "Other"
+    assert !can_replay(s, 3)
+    s.prefs.profile = "Main"
+    assert can_replay(s, 3)
+}
+
+test "corrupted or future evidence never enables replay or inflates earned counts" {
+    let s = phone()
+    start_counts(mut s, 1, true)
+    history_response(mut s, 1, 29)
+    let .Some(e) = evidence(s, "monthStreak") else { return std.r#test.fail_msg("missing run") }
+    let hole = e.clone()
+    hole.counts[10] = 0
+    let future = e.clone()
+    future.day += 1
+    let first = streak.core.Evidence { day: e.day, id: "firstReview", counts: [1] }
+    s.prefs.awardBooks[0].proofs = [hole, future, first.clone(), first]
+    s.prefs = load_prefs("", std.json.encode(s.prefs))
+    assert !can_replay(s, 3) && can_replay(s, 0) && s.prefs.awardBooks[0].proofs.len() == 1
+    assert unverified(s, "monthStreak") && !unverified(s, "firstReview")
+    s.clock.at -= 86_400_000
+    assert !can_replay(s, 0)
+}
+
+test "the first Android start binds unscoped undated imports but never treats them as a new win" {
+    let s = phone()
+    let old = std.json.encode(r#"{"awards":["monthStreak","bogus","monthStreak"],"awardStyle":91}"#)
+    app_step(mut s, .Host("{\"event\":\"start\",\"clock\":{\"at\":$AWARD_AT},\"settings\":$old}"))
+    assert s.prefs.awardStyle == 0 && !can_replay(s, 3) && unverified(s, "monthStreak")
+    assert s.prefs.awardBooks.len() == 1 && s.prefs.awardBooks[0].profile == "AnkiDroid"
+    host_response(mut s, s.read.id, "[]")
+    host_response(mut s, s.read.id, "[1,0,0,1]")
+    history_response(mut s, 1, 29)
+    assert can_replay(s, 3) && !unverified(s, "monthStreak") && s.award != "monthStreak"
+}
+
+test "background and scheduled reads can save verified runs without posting a surprise award" {
+    for mode in 0..4u64 {
+        let s = phone()
+        s.background = mode == 0
+        s.widget_only = mode == 1
+        let cause = if mode == 2 { RefreshCause.Reconnect } else if mode == 3 { RefreshCause.Widget } else { RefreshCause.App }
+        refresh(mut s, true, cause)
+        host_response(mut s, s.read.id, "[]")
+        host_response(mut s, s.read.id, "[1,0,0,1]")
+        history_response(mut s, 1, 29)
+        assert s.award.is_empty() && can_replay(s, 3)
+        s.widget_only = false
+        s.background = false
+        start_counts(mut s, 2, false)
+        assert s.read.phase is .Idle && s.award.is_empty()
+    }
+}
+
+test "saved runs survive leaving the read window and evidence on the boundary can still be corrected" {
+    let initial = earned_run(30)
+    let .Some(e) = evidence(initial, "monthStreak") else { return std.r#test.fail_msg("month") }
+    for elapsed in [118i64, 119i64, 365i64] {
+        let s = initial.clone()
+        s.clock.at += elapsed * 86_400_000
+        start_counts(mut s, 0, true)
+        history_response(mut s, 1, 0)
+        s.prefs = load_prefs("", std.json.encode(s.prefs))
+        assert s.score is .Some(score) && score.current == 0 && score.longest == 0
+        if elapsed == 118 {
+            assert !can_replay(s, 3) && unverified(s, "monthStreak")
+        } else {
+            assert evidence(s, "monthStreak") == .Some(e.clone()) && s.award.is_empty()
+        }
+    }
+}
+
+test "undoing introductions on the same day invalidates mixed awards without erasing a cleared queue" {
+    let s = phone()
+    refresh(mut s, true)
+    host_response(mut s, s.read.id, "[]")
+    host_response(mut s, s.read.id, "[20,5,0,0]")
+    history_response(mut s, 1, 0)
+    assert can_replay(s, 1) && can_replay(s, 4) && can_replay(s, 20) && can_replay(s, 21)
+    assert evidence(s, "finish") is .Some(e) && e.cleared && e.newCards == 5
+    start_counts(mut s, 20, false)
+    assert s.status is .Ready && can_replay(s, 1)
+    assert !can_replay(s, 4) && !can_replay(s, 20) && !can_replay(s, 21)
+    assert evidence(s, "clearQueue") is .Some(e) && e.cleared && e.newCards == 0
+}
+
+test "rechecking a legacy row reports failure, missing evidence and verification without a new-award notice" {
+    let s = phone()
+    s.prefs.profile = "AnkiDroid"
+    s.prefs.awardBooks = [AwardBook { profile: "AnkiDroid", unverified: ["monthStreak"] }]
+    app_step(mut s, .Go(.Progress))
+    app_step(mut s, .Recheck(3))
+    assert s.read.recheck == .Some(3) && s.read.force
+    app_step(mut s, .Host("{\"event\":\"reply\",\"id\":${s.read.id},\"error\":\"unavailable\"}"))
+    assert s.read.recheck.is_none() && s.notice.contains("Couldn’t check") && !can_replay(s, 3)
+    for length in [28u64, 29u64] {
+        app_step(mut s, .Recheck(3))
+        assert s.read.recheck == .Some(3) && s.notice.is_empty() && s.read.force
+        host_response(mut s, s.read.id, "[]")
+        host_response(mut s, s.read.id, "[1,0,0,1]")
+        history_response(mut s, 1, length)
+        assert s.award.is_empty() && !s.celebrated && s.read.recheck.is_none()
+        assert s.prefs.lastCelebrationDay.is_empty() && s.prefs.pendingCelebration.is_empty()
+        assert s.notice.contains("Thirty Strong")
+        if length == 28 {
+            assert s.notice.contains("No matching dates") && !can_replay(s, 3)
+        } else {
+            assert s.notice.contains("Verified") && can_replay(s, 3)
+        }
+    }
+}

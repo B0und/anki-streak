@@ -95,6 +95,18 @@ env:
       - assertVisible: Review your first card.
       - waitForAnimationToEnd
       - takeScreenshot: blood-first-steps
+      - tapOn: Orbit
+      - tapOn: Bloom
+      - tapOn: Medal
+      - runFlow:
+          when:
+            visible: Replay
+          commands:
+            - tapOn: Replay
+      - tapOn: View activity
+      - assertVisible: Study day
+      - pressKey: Back
+      - assertVisible: Review your first card.
       - tapOn: Continue
       - assertVisible: Achievements
 - tapOn: Settings
@@ -113,6 +125,7 @@ env:
 - assertVisible: "Streak milestone · 7"
 - tapOn: First review
 - tapOn: Back
+- runFlow: blood-achievement-preview.yaml
 - launchApp
 - tapOn: Settings
 - tapOn: Language

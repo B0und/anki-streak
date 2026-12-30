@@ -1,0 +1,409 @@
+namespace streak
+
+priv fn spoken(scene: ui.Scene<Msg>) -> str {
+    let output: Vec<str> = []
+    // Access.speak is ASCII-only. Read the UTF-8 bytes sent to the native
+    // accessibility host, including the selected radio and localised value.
+    let bytes = scene.a11y.curr.name_bytes()
+    for id in scene.slab.v.decl.id {
+        let .Some(node) = scene.a11y.node(id) else { continue }
+        let a = node.label_at.to_u64()
+        let b = node.value_at.to_u64()
+        let label = std.text.from_utf8_slice(bytes[a..a + node.label_len.to_u64()]) ?? ""
+        let value = std.text.from_utf8_slice(bytes[b..b + node.value_len.to_u64()]) ?? ""
+        let state = if (node.flags & ui.CHECKED) != 0 { "checked" } else { "" }
+        output.push("$label $state $value")
+    }
+    std.text.join(output, "\n")
+}
+
+priv fn draw_pose(mut scene: ui.Scene<Msg>, mut model: Model, mut window: ui.Window, ms: u64) -> Vec<f32>
+    needs { std.r#test.Asserts } {
+    scene.input(mut model, .Tick { now_ns: 1_000_000_000 + ms * 1_000_000 })
+    let _ = scene.step(model, mut window, ui.OutlineText {})
+    for record in scene.slab.v.decl.canvases { assert record.dropped == 0 }
+    let points: Vec<f32> = []
+    for tri in window.core.fb.tris {
+        let a = std.simd.f32x2.to_array(tri.a)
+        points.push(a[0])
+        points.push(a[1])
+    }
+    for line in window.core.fb.strokes {
+        let ctrl = std.simd.f32x4.to_array(line.ctrl)
+        points.push(ctrl[0])
+        points.push(ctrl[1])
+    }
+    move points
+}
+
+test "the medal face and accessible title match the selected proof across one to four digits" {
+    let app = earned_run(365, 1000)
+    let w = ui.Scene.open<Msg>(512, 390.0, 860.0)
+    w.prefer(.Instant)
+    let window = ui.Window.headless(.Dark)
+    let previous: Vec<f32> = []
+    for (id, number) in [("firstReview", 1i64), ("weekStreak", 7), ("fortnight", 14), ("monthStreak", 30),
+        ("sixtyDays", 60), ("hundredDays", 100), ("wholeYear", 365), ("monthlyTotal", 1000), ("fullMonth", 0)] {
+        let .Some(index) = streak.core.award_index(id) else { return std.r#test.fail_msg(id) }
+        assert medal_number(streak.core.CATALOG[index]) == number
+        let .Some(e) = evidence(app, id) else { return std.r#test.fail_msg("unavailable $id") }
+        assert streak.core.valid_evidence(e, streak.core.study_day(app.clock.study()))
+        ui.dispatch(mut w, mut app, .Medal(index))
+        assert app.page is .Award && app.medal == index
+        let points = draw_pose(mut w, mut app, mut window, index)
+        assert !points.is_empty()
+        let speech = spoken(w)
+        let title = award_name(app, id)
+        if !speech.contains(title) || !speech.contains(award_date(app, e.day)) {
+            return std.r#test.fail_msg("$id expected title and date in $speech")
+        }
+        assert points != previous
+        previous = points.clone()
+        ui.dispatch(mut w, mut app, .Back)
+        assert app.page is .Progress
+    }
+}
+
+test "switch and interrupted replay restart the actual drawing and reduced motion settles immediately" {
+    for platform in [Platform.Android, .Linux] {
+        let app = earned_run(30)
+        app.platform = platform
+        let w = ui.Scene.open<Msg>(512, if platform is .Android { 360.0 } else { 830.0 }, 710.0)
+        let window = ui.Window.headless(.Dark)
+        let previous: Vec<f32> = []
+        for style in 0..3u64 {
+            let time = style * 6000
+            let _ = draw_pose(mut w, mut app, mut window, time)
+            if style == 0 { ui.dispatch(mut w, mut app, .Medal(3)) }
+            else { ui.dispatch(mut w, mut app, .AwardStyle(style)) }
+            let first = draw_pose(mut w, mut app, mut window, time)
+            let middle = draw_pose(mut w, mut app, mut window, time + 470)
+            assert first != middle && !first.is_empty() && w.wants_frame_now()
+            ui.dispatch(mut w, mut app, .Replay)
+            // Both the first tap and the replay are sampled at the tap,
+            // before advancing the scene clock another frame.
+            let again = draw_pose(mut w, mut app, mut window, time + 470)
+            assert again == first
+            let last = draw_pose(mut w, mut app, mut window, time + 4600)
+            assert last != first && last != previous && !last.is_empty()
+            previous = last.clone()
+            let restored = load_prefs("", std.json.encode(app.prefs))
+            assert restored.awardStyle == style && restored.awardBooks == app.prefs.awardBooks
+            let reduced = earned_run(30)
+            reduced.platform = platform
+            reduced.prefs.awardStyle = style
+            if platform is .Android { reduced.reduced_motion = true } else { reduced.prefs.animate = "off" }
+            let still = ui.Scene.open<Msg>(512, if platform is .Android { 360.0 } else { 830.0 }, 710.0)
+            let static_window = ui.Window.headless(.Dark)
+            let _ = draw_pose(mut still, mut reduced, mut static_window, 0)
+            ui.dispatch(mut still, mut reduced, .Medal(3))
+            let pose = draw_pose(mut still, mut reduced, mut static_window, 1)
+            assert pose == last && !still.wants_frame_now()
+            assert !spoken(still).contains("Replay")
+            let generation = reduced.replay_id
+            ui.dispatch(mut still, mut reduced, .Replay)
+            assert generation == reduced.replay_id
+        }
+    }
+}
+
+test "a past run appears once beside the best streak and an update waits for the evidence screen to close" {
+    let s = phone()
+    let old = std.json.encode(r#"{"awards":["monthStreak","monthStreak"],"milestone":"streakTarget","streakTarget":30}"#)
+    app_step(mut s, .Host("{\"event\":\"start\",\"version\":\"1.14.5\",\"clock\":{\"at\":$AWARD_AT},\"settings\":$old}"))
+    assert s.read.id != s.updates.id && s.updates.id != 0 && !can_replay(s, 3)
+    host_response(mut s, s.read.id, "[]")
+    host_response(mut s, s.read.id, "[1,0,0,1]")
+    history_response(mut s, 3, 31)
+    assert s.score is .Some(score) && score.longest == 31 && score.remaining == 29
+    assert can_replay(s, 3) && !unverified(s, "monthStreak") && s.award != "monthStreak"
+    app_step(mut s, .Dismiss)
+    app_step(mut s, .Go(.Progress))
+    let scene = ui.Scene.open<Msg>(512, 390.0, 1400.0)
+    let window = ui.Window.headless(.Dark)
+    let _ = draw_pose(mut scene, mut s, mut window, 0)
+    let catalog = spoken(scene)
+    assert std.text.count(catalog, "Thirty Strong") == 1 && std.text.count(catalog, "Best streak") == 1
+    assert catalog.contains("31 days") && !catalog.contains(milestone(s)) && !catalog.contains("Recent best")
+    hit_award(mut scene, mut s, "Thirty Strong")
+    ui.dispatch(mut scene, mut s, .EvidencePage(0))
+    let _ = test_offer_id(mut s, false)
+    let _ = draw_pose(mut scene, mut s, mut window, 1)
+    assert s.proof_page == .Some(0) && s.updates.prompt && !update_prompt_open(s)
+    ui.dispatch(mut scene, mut s, .Back)
+    assert s.page is .Award && s.proof_page.is_none() && s.updates.prompt
+    ui.dispatch(mut scene, mut s, .Back)
+    let _ = draw_pose(mut scene, mut s, mut window, 2)
+    assert s.page is .Progress && spoken(scene).contains("Update available")
+    ui.dispatch(mut scene, mut s, .Back)
+    assert s.page is .Progress && !s.updates.prompt && s.updates.phase is .Available && can_replay(s, 3)
+}
+
+test "the screen reader exposes earned dates, the selected style, and every daily card count in both languages" {
+    for lang in ["en", "ru"] {
+        let app = earned_run(30)
+        app.prefs.language = lang.clone()
+        let w = ui.Scene.open<Msg>(512, 390.0, 970.0)
+        w.prefer(.Instant)
+        let window = ui.Window.headless(.Dark)
+        let _ = draw_pose(mut w, mut app, mut window, 0)
+        let catalog = spoken(w)
+        if !catalog.contains(award_name(app, "monthStreak")) || !catalog.contains(award_description(app, 3)) {
+            return std.r#test.fail_msg("missing criterion in $catalog")
+        }
+        ui.dispatch(mut w, mut app, .Medal(3))
+        ui.dispatch(mut w, mut app, .AwardStyle(1))
+        let _ = draw_pose(mut w, mut app, mut window, 1)
+        let lines = spoken(w)
+        let .Some(e) = evidence(app, "monthStreak") else { return std.r#test.fail_msg("award missing") }
+        for phrase in [award_name(app, e.id), award_date(app, e.day), style_name(app, 1), "checked",
+            tr(app, "View activity", "По дням"), tr(app, "Current streak · 30 days", "Текущая серия · 30 дней")] {
+            if !lines.contains(phrase) { return std.r#test.fail_msg("missing $phrase in $lines") }
+        }
+        for page in 0..3u64 {
+            ui.dispatch(mut w, mut app, .EvidencePage(page))
+            let _ = draw_pose(mut w, mut app, mut window, 2 + page)
+            assert app.proof_page == .Some(page)
+            let report = spoken(w)
+            let first = page * PROOF_PAGE_SIZE
+            for i in first..std.num.min(e.counts.len(), first + PROOF_PAGE_SIZE) {
+                let date = award_date(app, e.start() + i.to_i64())
+                let expected = tr(app, "$date, 12 cards", "$date, 12 карт")
+                if !report.contains(expected) { return std.r#test.fail_msg("missing $expected in $report") }
+            }
+        }
+        ui.dispatch(mut w, mut app, .EvidencePage(3))
+        let saved = session(app)
+        app_step(mut app, .Back)
+        assert app.page is .Award && app.proof_page.is_none()
+        restore_session(mut app, saved)
+        assert app.proof_page == .Some(2) && app.page is .Award
+        app_step(mut app, .Back)
+        app_step(mut app, .Back)
+        assert app.page is .Progress
+    }
+}
+
+test "empty and disconnected profiles expose no reward controls even through forged navigation" {
+    for platform in [Platform.Android, .Linux, .Web] {
+        let app = create(platform)
+        app.clock.at = 1_709_265_600_000
+        app_step(mut app, .Go(.Progress))
+        for i in 0..streak.core.CATALOG.len() + 1 {
+            app_step(mut app, .Medal(i))
+            assert app.page is .Progress
+        }
+        app_step(mut app, .Go(.Award))
+        assert app.page is .Progress
+        let w = ui.Scene.open<Msg>(512, 360.0, 760.0)
+        let window = ui.Window.headless(.Dark)
+        let _ = draw_pose(mut w, mut app, mut window, 1)
+        assert spoken(w).contains("0 of 32 earned")
+        let view = ui.View.new<Msg>(512, 360.0, 760.0)
+        view.begin()
+        ui.App.draw(app, mut view)
+        view.finish_build()
+        for slot in view.decl.msg {
+            if slot is .Some(i) { assert !(view.msgs[i.to_u64()] is .Medal(_)) }
+        }
+    }
+}
+
+test "the settings preview changes style on an empty profile without issuing a proof or a notification" {
+    for platform in [Platform.Android, .Linux] {
+        let s = create(platform)
+        app_step(mut s, .Go(.Settings))
+        app_step(mut s, .Go(.Celebrations))
+        let scene = ui.Scene.open<Msg>(512, 360.0, 1100.0)
+        let window = ui.Window.headless(.Dark)
+        let _ = draw_pose(mut scene, mut s, mut window, 0)
+        for i in [1u64, 2u64, 0u64] {
+            ui.dispatch(mut scene, mut s, .AwardStyle(i))
+            let _ = draw_pose(mut scene, mut s, mut window, 500 + i)
+            let labels = spoken(scene)
+            assert labels.contains("Achievement preview") && labels.contains("${style_name(s, i)} checked")
+            assert !labels.contains("Earned") && !labels.contains("View activity")
+            assert s.prefs.awardStyle == i && s.prefs.awardBooks.is_empty() && s.award.is_empty()
+            let requests = take_requests(mut s)
+            assert requests.len() == 1 && requests[0].op == "save"
+            assert load_prefs("", requests[0].body).awardStyle == i
+        }
+        app_step(mut s, .Back)
+        assert s.page is .Settings && !can_replay(s, 3)
+    }
+}
+
+priv fn accessible_target(scene: ui.Scene<Msg>, name: str) -> Option<ui.Id> {
+    let bytes = scene.a11y.curr.name_bytes()
+    for id in scene.slab.v.decl.id {
+        let .Some(node) = scene.a11y.node(id) else { continue }
+        let start = node.label_at.to_u64()
+        let label = std.text.from_utf8_slice(bytes[start..start + node.label_len.to_u64()]) ?? ""
+        if label == name { return .Some(id) }
+    }
+    .None
+}
+
+// Use the same coordinates a tap at the centre of a visible control would hit.
+// Voice activation follows the native semantic identity, without coordinates.
+priv fn hit_award(mut scene: ui.Scene<Msg>, mut s: Model, name: str, voice: bool = false) needs { std.r#test.Asserts } {
+    let .Some(id) = accessible_target(scene, name) else { return std.r#test.fail_msg("missing $name") }
+    if voice {
+        scene.input(mut s, .Activate { id })
+    } else {
+        let .Some(r) = scene.rect_of(id) else { return std.r#test.fail_msg("unpresented $name") }
+        if r.w < 40.0 || r.h < 40.0 { return std.r#test.fail_msg("small $name ${r.w} × ${r.h}") }
+        let x = r.x + r.w * 0.5
+        let y = r.y + r.h * 0.5
+        scene.input(mut s, .Move { x, y })
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Up { x, y })
+    }
+}
+
+test "presented controls route a real tap and accessibility activation from Progress through replay and proof pages" {
+    for platform in [Platform.Android, .Linux] {
+        let s = earned_run(30)
+        s.platform = platform
+        s.prefs.language = if platform is .Android { "ru" } else { "en" }
+        let scene = ui.Scene.open<Msg>(512, if platform is .Android { 360.0 } else { 920.0 }, 760.0)
+        let window = ui.Window.headless(.Dark)
+        let _ = draw_pose(mut scene, mut s, mut window, 0)
+        let name = award_name(s, "monthStreak")
+        hit_award(mut scene, mut s, name)
+        assert s.page is .Award && s.medal == 3
+        let _ = draw_pose(mut scene, mut s, mut window, 100)
+        let orbit = style_name(s, 1)
+        hit_award(mut scene, mut s, orbit)
+        assert s.prefs.awardStyle == 1
+        let _ = draw_pose(mut scene, mut s, mut window, 350)
+        let replay = tr(s, "Replay", "Повторить")
+        let generation = s.replay_id
+        hit_award(mut scene, mut s, replay)
+        assert s.replay_id == generation + 1
+        let _ = draw_pose(mut scene, mut s, mut window, 370)
+        hit_award(mut scene, mut s, replay, true)
+        assert s.replay_id == generation + 2
+        let _ = draw_pose(mut scene, mut s, mut window, 400)
+        let activity = tr(s, "View activity", "По дням")
+        hit_award(mut scene, mut s, activity)
+        assert s.proof_page == .Some(0)
+        let _ = draw_pose(mut scene, mut s, mut window, 500)
+        let next = tr(s, "Next", "Позже")
+        hit_award(mut scene, mut s, next)
+        assert s.proof_page == .Some(1)
+        let _ = draw_pose(mut scene, mut s, mut window, 600)
+        let back = tr(s, "Back", "Назад")
+        hit_award(mut scene, mut s, back, true)
+        assert s.page is .Award && s.proof_page.is_none()
+        let _ = draw_pose(mut scene, mut s, mut window, 700)
+        let done = tr(s, "Continue", "Продолжить")
+        hit_award(mut scene, mut s, done)
+        assert s.page is .Progress
+    }
+}
+
+test "the same legacy row is a recheck at day 29 and a replay at day 30" {
+    let s = earned_run(29)
+    s.prefs.awardBooks[0].unverified.push("monthStreak")
+    let scene = ui.Scene.open<Msg>(512, 360.0, 900.0)
+    let window = ui.Window.headless(.Dark)
+    let _ = draw_pose(mut scene, mut s, mut window, 0)
+    let name = award_name(s, "monthStreak")
+    let old = spoken(scene)
+    assert old.contains("Unverified. Best 29 / 30") && !can_replay(s, 3)
+    hit_award(mut scene, mut s, name)
+    assert s.read.recheck == .Some(3) && s.page is .Progress
+    let _ = draw_pose(mut scene, mut s, mut window, 40)
+    assert spoken(scene).contains("Checking with Anki…")
+    let request_id = s.read.id
+    hit_award(mut scene, mut s, name, true)
+    assert s.read.id == request_id
+    host_response(mut s, s.read.id, "[]")
+    host_response(mut s, s.read.id, "[12,0,0,1]")
+    history_response(mut s, 1, 29)
+    // The test provider above updates the model outside the scene's event loop.
+    scene.invalidate()
+    let _ = draw_pose(mut scene, mut s, mut window, 100)
+    let result = spoken(scene)
+    if !result.contains("Verified · $name") || result.contains("Unverified") {
+        return std.r#test.fail_msg("verification ${s.notice} missing in $result")
+    }
+    hit_award(mut scene, mut s, name, true)
+    assert s.page is .Award && s.medal == 3 && s.notice.is_empty()
+}
+
+test "all 32 catalog descriptions and best-progress labels reach each platform in both languages" {
+    let s = earned_run(2)
+    for platform in [Platform.Android, .Linux] {
+        s.platform = platform
+        for language in ["en", "ru"] {
+            s.prefs.language = language.clone()
+            let scene = ui.Scene.open<Msg>(512, if platform is .Android { 320.0 } else { 884.0 }, 1700.0)
+            let window = ui.Window.headless(.Dark)
+            let seen: Vec<str> = []
+            for group in 0..AWARD_GROUPS {
+                ui.dispatch(mut scene, mut s, .AwardGroup(group))
+                let _ = draw_pose(mut scene, mut s, mut window, 100 * group)
+                let labels = spoken(scene)
+                assert labels.contains("${group_name(s, group)} checked")
+                for i in group * AWARDS_PER_GROUP..(group + 1) * AWARDS_PER_GROUP {
+                    let title = award_name(s, streak.core.CATALOG[i].id)
+                    let description = award_description(s, i)
+                    let status = award_status(s, i)
+                    if title.is_empty() || seen.contains(title) || description.is_empty() || status == "—"
+                        || !labels.contains(title) || !labels.contains(description) || !labels.contains(status) {
+                        return std.r#test.fail_msg("missing or repeated row $i in $language")
+                    }
+                    seen.push(title.clone())
+                }
+            }
+            assert seen.len() == streak.core.CATALOG.len()
+        }
+    }
+}
+
+// Android serializes a node's UTF-8 label followed by its stateDescription.
+// Check those fields in the projected wire data, including clipping and
+// disabled rows that an accessibility hierarchy dump can omit.
+priv fn projected_pair(bytes: [u8], label: str, state: str) -> bool {
+    let pair: Vec<u8> = []
+    pair.push_u32_le(label.len().to_u32())
+    pair.push_str(label)
+    pair.push_u32_le(state.len().to_u32())
+    pair.push_str(state)
+    if pair.len() > bytes.len() { return false }
+    for i in 0..bytes.len() - pair.len() + 1 {
+        if bytes[i] != pair[0] { continue }
+        let j = 0u64
+        while j < pair.len() && bytes[i + j] == pair[j] { j += 1 }
+        if j == pair.len() { return true }
+    }
+    false
+}
+
+test "Android projects the earned date and locked 1 of 30 at the 04:00 rollover after 11 cards yesterday" {
+    let s = phone()
+    s.clock = Clock { at: 1_798_506_000_000, offset: 10_800_000, zone: "Europe/Moscow" }
+    start_counts(mut s, 0, true)
+    history_response(mut s, 1, 1, 11)
+    assert s.activity is .Some(a) && a.streak == 1 && a.today == 0
+    assert evidence(s, "firstReview") is .Some(e) && e.counts == [11]
+    app_step(mut s, .Go(.Progress))
+    let surface = ui.android.Surface.new<Msg>(512, .Light)
+    surface.inner.window.prefer(.Instant)
+    let on = ui.engine.HostEvent { kind: ui.android.EV_ACCESS, mods: 0, a: 1, b: 0, t_ns: 1 }
+    assert surface.reader_enabled(on)
+    let window = ui.Window.headless(.Light)
+    surface.inner.window.input(mut s, .Resize { width: 390.0, height: 840.0 })
+    let _ = draw_pose(mut surface.inner.window, mut s, mut window, 0)
+    let bytes = surface.project_reader([])
+    assert projected_pair(bytes.view_of(), "First Steps", "Review your first card. Earned 28 Dec 2026")
+    assert projected_pair(bytes.view_of(), "Thirty Strong", "Review for 30 days in a row. Locked. Best 1 / 30")
+    let .Some(month) = accessible_target(surface.inner.window, "Thirty Strong") else { return std.r#test.fail_msg("month") }
+    assert surface.inner.window.a11y.node(month) is .Some(node) && (node.flags & ui.DISABLED) != 0
+    surface.inner.window.input(mut s, .Activate { id: month })
+    assert s.page is .Progress
+    hit_award(mut surface.inner.window, mut s, "First Steps", true)
+    assert s.page is .Award && s.medal == 0
+}

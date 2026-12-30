@@ -228,6 +228,6 @@ fn colors(s: Model) -> Colors {
 }
 
 pub fn foreground(s: Model) -> u32 {
-    if s.page is .Award { PAPER } else { colors(s).text }
+    if s.page is .Award { award_colors(s.prefs.awardStyle).text } else { colors(s).text }
 }
 pub fn accent(s: Model) -> u32 { colors(s).accent }

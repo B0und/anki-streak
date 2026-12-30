@@ -2,7 +2,6 @@ namespace streak
 
 const LAYOUTS: [str; 5] = ["current", "focus", "first", "dailyQuests", "studyPulse"]
 const MILESTONES: [str; 5] = ["firstReview", "reviewTarget", "newTarget", "finishDue", "streakTarget"]
-const AWARDS: [str; 4] = ["firstReview", "clearQueue", "weekStreak", "monthStreak"]
 
 fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
 
@@ -96,16 +95,10 @@ fn read_prefs(mut p: Prefs, text: str, legacy: bool) {
             }
         }
     }
-    let earned = string(v, "earned-achievements").split(",")
-    if field(v, "awards") is .List { items } {
-        p.awards.clear()
-        earned.clear()
-        for i in 0..items.len() { if items[i].as_str() is .Some(id) { earned.push(id) } }
-    }
-    for id in AWARDS {
-        if earned.contains(id) && !p.awards.contains(id) { p.awards.push(id.clone()) }
-    }
     p.profile = string(v, "profile", p.profile)
+    read_awards(mut p, v, legacy)
+    let style = field(v, "awardStyle").as_u64() ?? 0
+    p.awardStyle = if style < 3 { style } else { 0 }
     p.snapshot = string(v, "snapshot", p.snapshot)
     p.lastCheck = integer(v, "lastCheck", p.lastCheck)
     p.automatic = flag(v, "automatic", p.automatic)

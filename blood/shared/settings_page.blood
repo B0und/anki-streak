@@ -135,7 +135,7 @@ fn appearance_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
     }
 }
 
-fn celebrations(mut v: ui.View<Msg>, s: Model, p: Colors) {
+fn celebrations(mut v: ui.View<Msg>, s: Model, p: Colors, t: f32) {
     let box = panel(mut v, p)
     let group = group_box(mut v, p)
     label(mut v, "when", tr(s, "Choose one milestone per study day.", "Выберите одну цель на учебный день."), p.muted, 14.0)
@@ -164,6 +164,20 @@ fn celebrations(mut v: ui.View<Msg>, s: Model, p: Colors) {
                 "При автообновлении приложение проверяет цель при входе в AnkiDroid и выходе из него.")
         } else { tr(s, "The app checks for milestones each time it refreshes.", "Приложение проверяет цели при обновлении.") }
         label(mut v, "hint", hint, p.muted, 14.0)
+    }
+    // This is a sample of the artwork only. It has neither a real award ID
+    // nor an earned date, even if the collection already has achievements.
+    let theme = award_colors(s.prefs.awardStyle)
+    let bg = surface(mut v, theme.background, 16.0)
+    v.col("preview", ui.Box { style: bg, align: .Center, gap: 12.0, pad: ui.Insets.all(14.0) }) { mut v =>
+        v.row("top", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            heading(mut v, "label", tr(s, "Achievement preview", "Вид награды"), theme, 16.0)
+            if award_motion(s) {
+                icon_button(mut v, theme, "replay", tr(s, "Replay", "Повторить"), .Refresh, .Replay, false, 44.0)
+            }
+        }
+        award_art(mut v, s.prefs.awardStyle, 0, 208.0, 176.0, t)
+        award_picker(mut v, s, theme)
     }
 }
 

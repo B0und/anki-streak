@@ -197,6 +197,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, t_ns: u64, reduc
     let .Some(s) = std.hot.try_box_take<Activity>(handle) else { return 0 }
     defer { std.hot.box_put<Activity>(handle, move s) }
     s.surface.inner.window.prefer(if reduced { .Instant } else { .Full })
+    s.model.reduced_motion = reduced
     route(mut s, ui.engine.HostEvent { kind, mods, a, b, t_ns }, data)
     provide { Android } {
         let requests = streak.take_requests(mut s.model)

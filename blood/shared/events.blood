@@ -44,6 +44,7 @@ fn notification_reply(mut s: Model, data: std.json.Value) {
 }
 
 fn expire_activity(mut s: Model) {
+    expire_award(mut s)
     let .Some(data) = s.activity else { return }
     if streak.core.current_snapshot_ok(data, s.clock.study(), .Some(s.prefs.excluded.clone())) { return }
     s.activity = .None
@@ -96,6 +97,7 @@ fn receive(mut s: Model, raw: str) {
             s.widget_only = flag(data, "widget", s.widget_only)
             s.updates = Updates {}
             s.prefs = load_prefs(string(data, "legacy"), string(data, "settings"))
+            if s.platform is .Android { bind_android_awards(mut s.prefs) }
             read_widgets(mut s, data, true)
             sync_portraits(mut s)
             s.image_support = !s.widget_only && flag(data, "images", false)

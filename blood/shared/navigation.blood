@@ -61,6 +61,7 @@ fn enter(mut s: Model, to: Page) {
     if to is .Characters { s.portrait_page = 0 }
     if !(to is .Friends || to is .Profile) { s.friends.pending = "" }
     s.page = to
+    s.proof_page = .None
     s.discard = .None
     s.selected_day = .None
     s.flip = false
@@ -84,6 +85,7 @@ fn enter(mut s: Model, to: Page) {
 }
 
 fn navigate(mut s: Model, to: Page) {
+    if to is .Award && !can_replay(s, s.medal) { return }
     if to == s.page {
         s.discard = .None
         return
@@ -102,7 +104,8 @@ pub fn can_back(s: Model) -> bool {
 
 fn back(mut s: Model) {
     if update_prompt_open(s) { s.updates.prompt = false; return }
-    if !(s.friends.confirm is .None) { s.friends.confirm = .None }
+    if s.page is .Award && s.proof_page.is_some() { s.proof_page = .None }
+    else if !(s.friends.confirm is .None) { s.friends.confirm = .None }
     else if s.discard.is_some() { s.discard = .None; s.friends.pending = "" }
     else if s.selected_day.is_some() { s.selected_day = .None }
     else if !top_level(s.page) {
@@ -236,6 +239,9 @@ struct Session {
     anchor: u64
     caret: u64
     medal: u64 = 0
+    award_group: u64 = 0
+    award_profile: str = ""
+    proof_page: Option<u64> = .None
     selected: i64
     discard: i64
     profile: Option<ProfileDraft> = .None
@@ -250,6 +256,7 @@ pub fn session(s: Model) -> str {
     std.json.encode(Session {
         page: page_id(s.page), parent: page_id(s.parent), goal: s.editing, draft: s.draft.clone()
         text: s.editor.value.clone(), anchor: s.editor.selection.anchor, caret: s.editor.selection.caret, medal: s.medal, selected, discard, profile
+        award_group: s.award_group, award_profile: if s.page is .Award { s.prefs.profile.clone() } else { "" }, proof_page: s.proof_page
     })
 }
 
@@ -258,6 +265,7 @@ pub fn restore_session(mut s: Model, json: str) {
     if r.page >= PAGES.len() || (r.parent >= 5 && r.parent != 10 && r.parent != page_id(.Celebrations)) || r.goal > 2 { return }
     enter(mut s, PAGES[r.page])
     s.parent = PAGES[r.parent]
+    if r.award_group < AWARD_GROUPS { s.award_group = r.award_group }
     if s.page is .Profile {
         if !s.friends.account { return enter(mut s, .Friends) }
         // A text-only session predates the sharing choice. Reload before allowing a save.
@@ -266,7 +274,11 @@ pub fn restore_session(mut s: Model, json: str) {
         s.friends.sharing = draft.sharing
     }
     if s.page is .Award {
-        if r.medal < 4 && s.prefs.awards.contains(AWARDS[r.medal]) { s.medal = r.medal }
+        if r.award_profile == s.prefs.profile && can_replay(s, r.medal) {
+            s.medal = r.medal
+            if r.proof_page is .Some(page) && evidence(s, streak.core.CATALOG[s.medal].id) is .Some(e)
+                && page <= (e.counts.len() - 1) / PROOF_PAGE_SIZE { s.proof_page = .Some(page) }
+        }
         else { enter(mut s, .Progress) }
     }
     if s.page is .Goals || s.page is .Interval {

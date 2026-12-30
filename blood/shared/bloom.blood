@@ -1,0 +1,163 @@
+/// A folded-paper poppy. The leaves fan out first, then two whorls open
+/// around the same hinge. Their ridges carry light across the folds.
+namespace streak
+
+priv fn leaf(mut c: ui.canvas.Ctx, m: Pose, w: f32, ink: u32, pale: u32) {
+    let a = m.center
+    let b = a
+    let d = a
+    let up = rgb(ink)
+    let down = rgb(ink)
+    let edge = rgb(ink)
+    for i in 1..9u64 {
+        let f = i.to_f32() / 8.0
+        let width = w * std.f32.sin(f * TURN * 0.5)
+        let bend = w * f * f * 0.53
+        let l = m.at(bend - width, -f)
+        let r = m.at(bend + width, -f)
+        let mid = m.at(bend + width * 0.14, -f)
+        let rim = ui.Color.mix_srgb(rgb(ink), rgb(pale), f * f)
+        let bright = ui.Color.mix_srgb(rgb(ink), rgb(pale), 0.41 + 0.59 * f)
+        let dark = ui.Color.mix_srgb(rgb(ink), rgb(pale), f * 0.47)
+        c.tri(a, l, mid, edge, rim, bright, 0)
+        c.tri(a, mid, b, edge, bright, up, 0)
+        c.tri(b, mid, r, down, dark, rim, 0)
+        c.tri(b, r, d, down, rim, edge, 0)
+        a = l
+        b = mid
+        d = r
+        edge = rim
+        up = bright
+        down = dark
+    }
+}
+
+priv fn greenery(mut c: ui.canvas.Ctx, o: ui.canvas.Pt, k: f32, t: f32) {
+    let leaves = [(-2.52f32, 151.0f32, 0.24f32), (1.09, 147.0, 0.27), (-1.32, 141.0, 0.20), (2.56, 141.0, 0.23)]
+    for i in 0..leaves.len() {
+        let item = leaves[i]
+        let a = t - (i * 3 % 4).to_f32() * 0.075
+        let growth = arrive(a, 0.0, 0.79)
+        let bend = pulse(a, 0.19, 0.54, 1.21) * 0.13
+        let tilt = item.0 * (0.32 + 0.68 * growth) + bend
+        let color = if i % 2 == 0 { 0x126052u32 } else { 0x2b795a }
+        let light = if i % 2 == 0 { 0x82c39cu32 } else { 0xb5cd75 }
+        leaf(mut c, Pose { center: o, size: k * item.1 * (0.14 + 0.86 * growth), tilt }, item.2, color, light)
+    }
+}
+
+priv fn petal(mut c: ui.canvas.Ctx, m: Pose, left: u32, right: u32, tip: u32, curl: f32) {
+    let spans = [0.0f32, 0.36, 0.69, 0.93, 1.0, 0.91, 0.67, 0.39, 0.0]
+    let heights = [0.0f32, 0.22, 0.41, 0.61, 0.765, 0.885, 0.975, 1.0, 0.928]
+    let a = m.center
+    let b = a
+    let d = a
+    let previous = rgb(left)
+    let ridge = rgb(left)
+    let shade = rgb(right)
+    for i in 1..spans.len() {
+        let h = heights[i]
+        let span = spans[i]
+        let bend = curl * h * h
+        let l = m.at(bend - span, -h + span * 0.025)
+        let r = m.at(bend + span, -h - span * 0.018)
+        let mid = m.at(bend - span * 0.09, -h)
+        let light = ui.Color.mix_srgb(rgb(left), rgb(tip), h * h * 0.77)
+        let fold = ui.Color.mix_srgb(rgb(right), rgb(tip), h * h * 0.61)
+        let edge = ui.Color.mix_srgb(rgb(left), rgb(tip), h * h)
+        c.tri(a, l, mid, previous, edge, light, 0)
+        c.tri(a, mid, b, previous, light, ridge, 0)
+        c.tri(b, mid, r, shade, fold, edge, 0)
+        c.tri(b, r, d, shade, edge, previous, 0)
+        a = l
+        b = mid
+        d = r
+        previous = edge
+        ridge = light
+        shade = fold
+    }
+}
+
+priv fn unfold(mut c: ui.canvas.Ctx, o: ui.canvas.Pt, k: f32, t: f32, front: bool, start: u64) {
+    let shades = [0xcd2144u32, 0xd63049, 0xda354b, 0xc92249]
+    let tips = [0xffae85u32, 0xff8768, 0xff967a, 0xffc798]
+    for i in start..start + 4 {
+        let a = (i.to_f32() - 3.5) * TURN / 8.0 + if front { 0.46f32 } else { 0.07f32 }
+        let delay = if front { 0.54f32 } else { 0.16f32 }
+        let elapsed = t - delay - (i * 3 % 8).to_f32() * 0.035
+        let spring = pulse(elapsed, 0.3, 0.77, 1.26)
+        let open = ease(elapsed, 0.0, 0.98) + 0.044 * spring
+        let length = (if front { 69.0f32 } else { 105.0f32 }) + (i * 3 % 9).to_f32()
+        let width = if front { 0.376f32 } else { 0.336f32 }
+        let r = (0.39 + 0.61 * arrive(elapsed, 0.0, 0.95) + 0.08 * spring) * length
+        let tilt = a * (0.085 + 0.915 * open) + 0.023 * std.f32.sin(i.to_f32() * 1.9)
+        let curl = -0.37 * (1.0 - open) + 0.05
+        let m = Pose { center: o, size: k * r, tilt, aspect: width * (0.56 + 0.44 * open) }
+        let color = if front { 0xec4342u32 } else { shades[i % 4] }
+        let fold = if front { 0xcd153cu32 } else { 0xad173e }
+        let tip = if front { 0xffc372u32 } else { tips[i % 4] }
+        petal(mut c, m, color, fold, tip, curl)
+    }
+}
+
+priv fn center_florets(mut c: ui.canvas.Ctx, o: ui.canvas.Pt, k: f32, t: f32) {
+    let reveal = arrive(t, 1.01, 1.73) + 0.12 * pulse(t, 1.2, 1.43, 1.83)
+    if reveal <= 0.0 { return }
+    let m = Pose { center: o, size: k * reveal, tilt: reveal * 0.45 }
+    halo(mut c, m, 30.0, rgb(0x69223a), rgb(0xb22d36))
+    for i in 0..18u64 {
+        let a = TURN * i.to_f32() / 18.0
+        let d = if i % 2 == 0 { 35.0f32 } else { 30.0f32 }
+        let growth = arrive(t, 1.04 + i.to_f32() * 0.024, 1.76 + i.to_f32() * 0.024)
+        let end = m.polar(a, d * growth)
+        if growth <= 0.4 { continue }
+        c.line(m.polar(a, 13.0), end, stroke(m.size * 1.75, rgb(0xff9337)))
+        dot(mut c, end, m.size * 3.3, rgb(0xffdb76))
+    }
+    dot(mut c, o, m.size * 17.0, rgb(0xe98b31))
+    dot(mut c, m.at(0.0, -2.0), m.size * 15.0, rgb(0xffcf54))
+    for i in 0..12u64 {
+        let a = 2.399963 * i.to_f32()
+        dot(mut c, m.polar(a, 3.4 * std.f32.sqrt(i.to_f32())), m.size * 1.8, rgb(0xfff0a8))
+    }
+}
+
+priv fn pollen(mut c: ui.canvas.Ctx, o: ui.canvas.Pt, k: f32, t: f32) {
+    for i in 0..23u64 {
+        let a = 2.399963 * i.to_f32()
+        let age = t - (i * 7 % 13).to_f32() * 0.056
+        let growth = arrive(age, 0.47, 1.72)
+        let drift = (1.0 - growth) * 0.2
+        let r = (117.0 + (i * 17 % 36).to_f32()) * growth
+        let at = o.translate(k * r * std.f32.cos(a + drift), k * r * std.f32.sin(a + drift))
+        let ink = if i % 3 == 0 { 0xe87841u32 } else { 0xeab54d }
+        if i % 5 == 0 {
+            glint(mut c, Pose { center: at, aspect: 0.71, size: k * 9.0 * growth }, rgb(ink))
+        } else {
+            dot(mut c, at, k * (1.5 + (i % 3).to_f32() * 0.58) * growth, rgb(ink))
+        }
+    }
+}
+
+fn bloom_scene(mut v: ui.View<Msg>, size: ui.Size, o: ui.canvas.Pt, k: f32, t: f32) {
+    let growth = arrive(t, 0.0, 0.98)
+    let root = o.translate(k * -14.0 * (1.0 - growth), k * (46.0 - 49.0 * growth))
+    v.canvas_static("leaves", size) { mut c => greenery(mut c, root, k, t) }
+    v.canvas_static("pollen", size) { mut c => pollen(mut c, o, k, t) }
+    for i in 0..4u64 {
+        v.canvas_static("layer-$i", size) { mut c => unfold(mut c, root, k, t, i >= 2, i % 2 * 4) }
+    }
+    v.canvas_static("florets", size) { mut c => center_florets(mut c, root, k, t) }
+    v.canvas_static("drift", size) { mut c =>
+        for i in 0..3u64 {
+            let time = ramp(t, 0.57 + i.to_f32() * 0.11, 2.12 + i.to_f32() * 0.11)
+            let sign = if i == 1 { -1.0f32 } else { 1.0f32 }
+            let dx = sign * (128.0 * arrive(time, 0.0, 0.61) + 11.0 * std.f32.sin(time * 9.0))
+            let dy = 187.0 * time * time - 127.0 * std.f32.sin(time * 2.7) - i.to_f32() * 5.0
+            let length = 20.0 * pulse(time, 0.0, 0.28, 1.0)
+            if length <= 0.01 { continue }
+            let m = Pose { center: o.translate(k * dx, k * dy), tilt: 5.3 * time * sign, size: k * length, aspect: 0.39 }
+            petal(mut c, m, 0xc93040, 0xef6b52, 0xffb673, -0.33)
+        }
+    }
+}

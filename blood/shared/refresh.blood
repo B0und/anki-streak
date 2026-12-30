@@ -20,6 +20,7 @@ struct Read {
     started: Option<streak.core.RefreshSnapshot> = .None
     force: bool = false
     retry: bool = false
+    recheck: Option<u64> = .None
     profile: str = ""
     media: str = ""
     revision: str = ""
@@ -106,20 +107,36 @@ fn access_status(error: str) -> Status {
     }
 }
 
+fn detach_profile(mut s: Model) {
+    clear_pending_notification(mut s)
+    dismiss(mut s)
+    close_award(mut s)
+    s.read.recheck = .None
+    s.prefs.profile = ""
+    s.prefs.sharedProfile = ""
+    s.friends.reported = -1
+    s.prefs.lastNotificationDay = ""
+    s.prefs.lastCelebrationDay = ""
+    s.prefs.pendingCelebration = ""
+    s.prefs.snapshot = ""
+    s.prefs.revision = ""
+    s.activity = .None
+    s.fallback = .None
+    s.score = .None
+    s.decks.clear()
+    save(mut s)
+}
+
 fn fail_read(mut s: Model, error: str) {
     let event_only = s.read.cause is .Anki || s.read.cause is .Reconnect
     let changed = error == "profile" || (!s.read.profile.is_empty() && s.read.profile != s.prefs.profile)
+    if s.read.recheck.is_some() && s.page is .Progress && !changed {
+        s.notice = tr(s, "Couldn’t check the dates. Try again when Anki is connected.",
+            "Не удалось сверить даты. Попробуйте снова после подключения Anki.")
+    }
     s.read = Read {}
     if changed {
-        clear_pending_notification(mut s)
-        s.activity = .None
-        s.fallback = .None
-        s.score = .None
-        s.decks.clear()
-        s.prefs.snapshot = ""
-        s.prefs.sharedProfile = ""
-        s.prefs.revision = ""
-        save(mut s)
+        detach_profile(mut s)
     } else {
         if error == "permission" || error == "missing" || error == "unsupported" {
             s.access = error.clone()
@@ -169,7 +186,13 @@ fn refresh(mut s: Model, force: bool, cause: RefreshCause = .App) {
 
 fn retry_read(mut s: Model, reason: str) {
     let cause = s.read.cause
-    if s.read.retry { fail_read(mut s, reason) } else { begin_read(mut s, true, true, cause) }
+    if s.read.retry { return fail_read(mut s, reason) }
+    // The active profile changed during a batch. Clear the old screen now,
+    // even if the retry never receives a response.
+    if reason == "profile" { detach_profile(mut s) }
+    let recheck = s.read.recheck
+    begin_read(mut s, true, true, cause)
+    if !(s.read.phase is .Idle) { s.read.recheck = recheck }
 }
 
 fn get_counts(mut s: Model) {
@@ -186,6 +209,7 @@ fn read_decks(mut s: Model, body: str) -> Result<(), str> {
         let info = payloads(body, 2)?
         r.profile = info[0].as_str() ?? ""
         if r.profile.is_empty() { return .Err("profile") }
+        s.read.profile = r.profile.clone()
         r.decks = connect_decks(info[1])?
     }
     r.decks.sort_by { a, b => if a.name < b.name { .Less } else if a.name > b.name { .Greater } else { .Equal } }
@@ -200,22 +224,7 @@ fn read_decks(mut s: Model, body: str) -> Result<(), str> {
     s.read.decks = r.decks
     if s.read.profile != s.prefs.profile {
         s.read.force = true
-        if !s.prefs.profile.is_empty() {
-            clear_pending_notification(mut s)
-            s.prefs.sharedProfile = ""
-            s.friends.reported = -1
-            s.prefs.lastNotificationDay = ""
-            s.prefs.lastCelebrationDay = ""
-            s.prefs.pendingCelebration = ""
-            s.prefs.snapshot = ""
-            s.prefs.revision = ""
-            s.prefs.awards.clear()
-            s.activity = .None
-            s.fallback = .None
-            s.score = .None
-            s.decks.clear()
-            save(mut s)
-        }
+        if s.prefs.profile.is_empty() { close_award(mut s) } else { detach_profile(mut s) }
     }
     if s.platform is .Linux {
         ask(mut s, .Media, "anki", anki_multi([action("getMediaDirPath")]))
@@ -231,6 +240,12 @@ fn next_history(mut s: Model) {
 }
 
 fn install_snapshot(mut s: Model, snapshot: streak.core.Snapshot, reward: Option<streak.core.RewardDecision>) {
+    let score = streak.core.progress(snapshot, policy(s.prefs))
+    let live = !s.read.days.is_empty()
+    if !live && needs_live_history(s, score, streak.core.study_day(snapshot.clock)) {
+        next_history(mut s)
+        return
+    }
     s.activity = .Some(snapshot.clone())
     s.fallback = .Some(snapshot.streak)
     s.prefs.snapshot = streak.core.encode_snapshot(snapshot)
@@ -239,19 +254,19 @@ fn install_snapshot(mut s: Model, snapshot: streak.core.Snapshot, reward: Option
     s.prefs.lastCheck = s.clock.at
     s.prefs.revision = s.read.revision.clone()
     let cause = s.read.cause
+    let recheck = s.read.recheck
     s.decks = std.mem.replace(mut s.read.decks, [])
     s.read = Read {}
     s.status = .Ready
-    recalculate(mut s)
-    if s.score is .Some(score) {
-        for id in score.awards {
-            if !s.prefs.awards.contains(id) {
-                if !s.background && !s.widget_only { s.award = id.clone() }
-                s.prefs.awards.push(id.clone())
-            }
-        }
+    record_awards(mut s, snapshot, score, live, recheck.is_none() && (cause is .App || cause is .Anki))
+    if recheck is .Some(i) && s.page is .Progress {
+        let name = award_name(s, streak.core.CATALOG[i].id)
+        s.notice = if can_replay(s, i) { tr(s, "Verified · $name", "Подтверждено · $name") }
+            else { tr(s, "No matching dates for “$name” in this history.",
+                "В доступной истории нет подтверждения для награды «$name».") }
     }
-    if (cause is .Anki || cause is .App) && reward is .Some(r) {
+    s.score = .Some(move score)
+    if recheck.is_none() && (cause is .Anki || cause is .App) && reward is .Some(r) {
         if r.animate {
             s.prefs.lastCelebrationDay = r.day.clone()
             s.prefs.pendingCelebration = r.day.clone()
@@ -269,7 +284,7 @@ fn install_snapshot(mut s: Model, snapshot: streak.core.Snapshot, reward: Option
             }
         }
     }
-    if !s.background && !s.widget_only && !s.prefs.pendingCelebration.is_empty() {
+    if recheck.is_none() && !s.background && !s.widget_only && !s.prefs.pendingCelebration.is_empty() {
         s.celebrated = s.prefs.pendingCelebration == snapshot.reward_day
         s.prefs.pendingCelebration = ""
     }

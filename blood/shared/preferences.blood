@@ -107,6 +107,8 @@ fn apply_preference(mut s: Model, pref: Preference) {
         .Disconnect => {
             if !(s.platform is .Web) { return }
             s.prefs.connect = false
+            close_award(mut s)
+            s.prefs.profile = ""
             s.prefs.snapshot = ""
             s.prefs.revision = ""
             s.prefs.sharedProfile = ""

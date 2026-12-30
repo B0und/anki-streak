@@ -1,0 +1,276 @@
+/// A date here is a local study day, never a wall-clock duration. A witness
+/// holds the actual daily card counts from its first through its last day.
+/// This lets a later sync invalidate holes, even across the heatmap's edge.
+namespace streak.core
+
+pub fn study_day(clock: Clock) -> i64 {
+    div_euclid(clock.at + clock.offset - ROLLOVER_HOUR * 3_600_000, 86_400_000)
+}
+
+pub fn calendar_date(day: i64) -> (i64, i64, i64) { civil_from_days(day) }
+
+@derive(Copy, Eq)
+pub enum Metric {
+    Run, Daily, Active, Volume, Rising, Comeback, Weekdays, Weekends, Mondays, MonthStart, Month,
+    NewCards, Clear, Mix, Finish
+}
+
+pub struct Criterion {
+    pub id: str
+    pub metric: Metric
+    pub target: i64
+    pub minimum: i64 = 1
+    pub window: u64 = 1
+}
+
+// Keep the first four positions stable for saved Android navigation. Storage
+// and reconciliation use IDs, so adding a new goal cannot reassign an award.
+pub const CATALOG: [Criterion; 32] = [
+    Criterion { id: "firstReview", metric: .Daily, target: 1 }
+    Criterion { id: "clearQueue", metric: .Clear, target: 1 }
+    Criterion { id: "weekStreak", metric: .Run, target: 7 }
+    Criterion { id: "monthStreak", metric: .Run, target: 30 }
+    Criterion { id: "newFive", metric: .NewCards, target: 5 }
+    Criterion { id: "twentyCards", metric: .Daily, target: 20 }
+    Criterion { id: "weekend", metric: .Weekends, target: 2 }
+    Criterion { id: "backAgain", metric: .Comeback, target: 1 }
+
+    Criterion { id: "threeDays", metric: .Run, target: 3 }
+    Criterion { id: "fortnight", metric: .Run, target: 14 }
+    Criterion { id: "sixtyDays", metric: .Run, target: 60 }
+    Criterion { id: "hundredDays", metric: .Run, target: 100 }
+    Criterion { id: "wholeYear", metric: .Run, target: 365 }
+    Criterion { id: "fiveByFive", metric: .Run, target: 5, minimum: 5 }
+    Criterion { id: "steadyWeek", metric: .Run, target: 7, minimum: 20 }
+    Criterion { id: "rising", metric: .Rising, target: 3 }
+
+    Criterion { id: "fiftyCards", metric: .Daily, target: 50 }
+    Criterion { id: "hundredCards", metric: .Daily, target: 100 }
+    Criterion { id: "twoHundred", metric: .Daily, target: 200 }
+    Criterion { id: "newTwenty", metric: .NewCards, target: 20 }
+    Criterion { id: "mix", metric: .Mix, target: 2 }
+    Criterion { id: "finish", metric: .Finish, target: 3 }
+    Criterion { id: "weeklyTotal", metric: .Volume, target: 100, window: 7 }
+    Criterion { id: "monthlyTotal", metric: .Volume, target: 1000, window: 30 }
+
+    Criterion { id: "workweek", metric: .Weekdays, target: 5 }
+    Criterion { id: "fourMondays", metric: .Mondays, target: 4 }
+    Criterion { id: "threeWeekends", metric: .Weekends, target: 6 }
+    Criterion { id: "monthStarts", metric: .MonthStart, target: 3 }
+    Criterion { id: "fullMonth", metric: .Month, target: 1 }
+    Criterion { id: "tenOfFourteen", metric: .Active, target: 10, window: 14 }
+    Criterion { id: "twentyOfThirty", metric: .Active, target: 20, window: 30 }
+    Criterion { id: "freshStart", metric: .Comeback, target: 3, minimum: 7 }
+]
+
+pub fn award_index(id: str) -> Option<u64> {
+    for i in 0..CATALOG.len() { if CATALOG[i].id == id { return .Some(i) } }
+    .None
+}
+
+@derive(std.Json, Eq)
+pub struct Evidence {
+    pub id: str
+    pub day: i64
+    pub counts: Vec<i64>
+    pub newCards: i64 = 0
+    pub cleared: bool = false
+    pub excluded: i64 = 0
+}
+
+pub fn Evidence.start(e: Evidence) -> i64 { e.day + 1 - e.counts.len().to_i64() }
+
+pub struct AwardProgress {
+    pub value: i64 = 0
+    pub target: i64
+    pub proof: Option<Evidence> = .None
+}
+
+@derive(Copy)
+struct Observations {
+    learned: i64 = 0
+    cleared: bool = false
+    excluded: i64 = 0
+}
+
+// Only the latest day has an introduction count or a queue observation.
+// In particular, zero due without a review in an included deck is not a win.
+fn today_progress(rule: Criterion, today: i64, day: i64, facts: Observations) -> AwardProgress {
+    let result = AwardProgress { target: rule.target }
+    if today <= 0 { return result }
+    let learned = if count(facts.learned) && facts.learned <= today { facts.learned } else { 0 }
+    let cleared = facts.cleared && facts.excluded >= 0
+    match rule.metric {
+        .NewCards => result.value = learned
+        .Clear => if cleared { result.value = 1 }
+        .Mix | .Finish => {
+            if today >= 20 { result.value += 1 }
+            if learned >= 5 { result.value += 1 }
+            if rule.metric is .Finish && cleared { result.value += 1 }
+        }
+        _ => {}
+    }
+    if result.value >= rule.target {
+        let queue = rule.metric is .Clear || rule.metric is .Finish
+        result.proof = .Some(Evidence {
+            id: rule.id.clone(), day, counts: [today]
+            newCards: if rule.metric is .Clear { 0 } else { learned }
+            cleared: queue && cleared, excluded: if queue { facts.excluded } else { 0 }
+        })
+    }
+    move result
+}
+
+fn month_length(day: i64) -> i64 {
+    let (_, _, n) = civil_from_days(day)
+    let (_, _, after) = civil_from_days(day + 32 - n)
+    32 - after
+}
+
+fn contribution(metric: Metric, n: i64) -> i64 {
+    if metric is .Volume { n } else if n > 0 { 1 } else { 0 }
+}
+
+/// Scan oldest first. Stop at the first qualifying day, not the end of a
+/// longer run and not the day on which this device happened to discover it.
+fn measure(rule: Criterion, days: Vec<i64>, through: i64, facts: Observations) -> AwardProgress {
+    let metric = rule.metric
+    let result = AwardProgress { target: rule.target }
+    if days.is_empty() { return result }
+    if metric is .NewCards || metric is .Clear || metric is .Mix || metric is .Finish {
+        return today_progress(rule, days[days.len() - 1], through, facts)
+    }
+    let value = 0i64
+    let start = 0u64
+    let last_active: Option<u64> = .None
+    let first = through + 1 - days.len().to_i64()
+    for i in 0..days.len() {
+        let n = days[i]
+        let day = first + i.to_i64()
+        match metric {
+            .Daily => { value = n; start = i }
+            .Run | .Rising => {
+                if n < rule.minimum { value = 0; continue }
+                if metric is .Rising && i > 0 && n <= days[i - 1] { value = 0 }
+                if value == 0 { start = i }
+                value += 1
+            }
+            .Active | .Volume => {
+                value += contribution(metric, n)
+                if i >= rule.window {
+                    value -= contribution(metric, days[start])
+                    start += 1
+                }
+            }
+            .Comeback => {
+                if n == 0 { value = 0; continue }
+                if last_active is .Some(previous) {
+                    if i - previous > rule.minimum.to_u64() { start = previous; value = 1 }
+                    else if value > 0 { value += 1 }
+                }
+                last_active = .Some(i)
+            }
+            .Weekdays | .Weekends | .Mondays | .MonthStart | .Month => {
+                let weekday = rem_euclid(day + 3, 7) // Monday is zero.
+                if metric is .Weekdays {
+                    if weekday == 0 { value = 0 }
+                    if weekday > 4 || (value == 0 && weekday != 0) { continue }
+                } else if metric is .Weekends {
+                    if weekday < 5 || (value == 0 && weekday != 5) { continue }
+                } else if metric is .Mondays {
+                    if weekday != 0 { continue }
+                } else {
+                    let (_, _, date) = civil_from_days(day)
+                    if metric is .MonthStart && date != 1 { continue }
+                    if metric is .Month {
+                        if i == 0 || date == 1 {
+                            result.target = month_length(day)
+                            result.value = 0
+                            value = 0
+                        }
+                        if date != value + 1 { continue }
+                    }
+                }
+                if n == 0 { value = 0; continue }
+                if value == 0 { start = i }
+                value += 1
+            }
+            _ => {}
+        }
+        result.value = std.num.max(value, result.value)
+        if value >= result.target {
+            result.proof = .Some(Evidence { id: rule.id.clone(), day, counts: days.slice(start, i + 1) })
+            break
+        }
+    }
+    move result
+}
+
+/// Re-run the same rule on the stored witness. The dates must bound a
+/// complete match, not a trailing summary, a partial run or a future claim.
+pub fn valid_evidence(e: Evidence, through: i64) -> bool {
+    let .Some(index) = award_index(e.id) else { return false }
+    if e.day > through || e.day > 100_000_000 || e.day < 0 || e.counts.is_empty()
+        || e.counts.len() > 365 || e.start() < 0 || !counts(e.counts)
+        || !count(e.newCards) || !count(e.excluded) { return false }
+    let facts = Observations { learned: e.newCards, cleared: e.cleared, excluded: e.excluded }
+    measure(CATALOG[index], e.counts, e.day, facts).proof == .Some(e.clone())
+}
+
+/// Recheck the overlap with new provider data. Older evidence outside the
+/// read window survives. A once-cleared queue can acquire more due cards.
+pub fn recheck(e: Evidence, days: Vec<i64>, through: i64, learned: Option<i64> = .None) -> Option<Evidence> {
+    if !valid_evidence(e, through) { return .None }
+    let first = through + 1 - days.len().to_i64()
+    let updated = e.clone()
+    // Same-day undo or sync can lower the introduction count even when the
+    // total number of distinct cards did not change.
+    if e.day == through && e.newCards > 0 && learned is .Some(n) { updated.newCards = n }
+    for i in 0..e.counts.len() {
+        let day = e.start() + i.to_i64()
+        if day >= first { updated.counts[i] = days[(day - first).to_u64()] }
+    }
+    if valid_evidence(updated, through) { .Some(move updated) } else { .None }
+}
+
+/// Older days are stored newest first, unlike the visible calendar. They
+/// extend only a solid run of completed days. Ignore everything past a gap.
+pub fn review_days(snapshot: Snapshot) -> Vec<i64> {
+    let days: Vec<i64> = []
+    let recent = snapshot.history.counts
+    if recent.len() != HISTORY_DAYS || recent[COMPLETED_DAYS] != snapshot.today || !counts(recent) { return days }
+    if snapshot.older_days is .Some(older) && !recent.slice(0, COMPLETED_DAYS).contains(0) {
+        for n in older {
+            if n == 0 || !count(n) { break }
+            days.push(n)
+        }
+        days.reverse()
+    }
+    for n in recent { days.push(n) }
+    move days
+}
+
+fn current_run(days: Vec<i64>) -> i64 {
+    // The current study day stays open until rollover. A day without any
+    // reviews yet still displays the run ending yesterday.
+    let i = days.len()
+    if i > 0 && days[i - 1] == 0 { i -= 1 }
+    let run = 0i64
+    while i > 0 && days[i - 1] > 0 { run += 1; i -= 1 }
+    run
+}
+
+fn evaluate_catalog(mut score: Achievements, snapshot: Snapshot, days: Vec<i64>) {
+    let day = study_day(snapshot.clock)
+    let facts = Observations {
+        learned: snapshot.new_today
+        cleared: snapshot.queue_cleared && snapshot.due_reviews == 0
+        excluded: snapshot.active_exclusions.len().to_i64()
+    }
+    score.longest = best_run(days)
+    for rule in CATALOG {
+        let result = measure(rule, days, day, facts)
+        if result.proof.is_some() { score.awards.push(rule.id.clone()) }
+        score.marks.push(move result)
+    }
+}

@@ -1,0 +1,83 @@
+namespace streak
+
+fn observations(s: Model, e: streak.core.Evidence) -> str {
+    let metric = streak.core.CATALOG[s.medal].metric
+    let notes: Vec<str> = []
+    if metric is .NewCards || metric is .Mix || metric is .Finish {
+        let n = e.newCards
+        notes.push(tr(s, "$n new cards that day.", "Новых карт за день — $n."))
+    }
+    if metric is .Clear || metric is .Finish {
+        let n = e.excluded
+        notes.push(if n == 0 { tr(s, "Nothing due when checked.", "При проверке очередь была пуста.") }
+            else { tr(s, "Nothing due when checked. Decks excluded: $n.", "При проверке очередь была пуста. Исключено колод — $n.") })
+    }
+    if run_summary(s) is .Some(current) { notes.push(current.clone()) }
+    std.text.join(notes, " ")
+}
+
+fn evidence_counts(mut v: ui.View<Msg>, s: Model, p: Colors, e: streak.core.Evidence, page: u64, w: f32) {
+    let start = page * PROOF_PAGE_SIZE
+    let end = std.num.min(start + PROOF_PAGE_SIZE, e.counts.len())
+    let peak = 1i64
+    for n in e.counts { peak = std.num.max(peak, n) }
+    let digits = std.num.max<f32>(42.0, v.measure_text("$peak", typeface(14.0, true)) + 2.0)
+    let date_width = 92.0f32
+    let bar_w = std.num.max<f32>(1.0, w - digits - date_width - 24.0)
+    v.col("days", ui.Box { gap: 1.0 }) { mut v =>
+        v.row("headers", ui.Box { min_h: 28.0 }) { mut v =>
+            label(mut v, "date", tr(s, "Study day", "Учебный день"), p.muted, 14.0, true)
+            label(mut v, "cards", tr(s, "Cards", "Карт"), p.muted, 14.0, true, .Right, .Hug)
+        }
+        for i in start..end {
+            let day = e.start() + i.to_i64()
+            let date = award_date(s, day)
+            let n = e.counts[i]
+            v.row_ix(i, ui.Box { min_h: 26.0, gap: 12.0, align: .Center }) { mut v =>
+                label(mut v, "day", date, p.text, 14.0, false, .Left, .Fixed(date_width))
+                v.decorative()
+                bar(mut v, "cards", n, peak, p.accent, bar_w, 5.0)
+                v.decorative()
+                label(mut v, "count", "$n", p.text, 14.0, true, .Right, .Fixed(digits))
+                v.decorative()
+            }
+            let cards = tr(s, if n == 1 { "1 card" } else { "$n cards" }, "$n ${cards_ru(n)}")
+            v.describe_label("$date, $cards")
+        }
+    }
+}
+
+fn award_details(mut v: ui.View<Msg>, s: Model, p: Colors, e: streak.core.Evidence, selected: u64, w: f32) {
+    let last = (e.counts.len() - 1) / PROOF_PAGE_SIZE
+    let page = std.num.min(last, selected)
+    v.col("details", ui.Box { pad: ui.Insets.xy(0.0, 16.0), gap: 12.0 }) { mut v =>
+        v.row("title", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            icon_button(mut v, p, "back", tr(s, "Back", "Назад"), .Back, .Back, false, 48.0)
+            let title = award_name(s, e.id)
+            let size = fit(mut v, title, w - 60.0, 24.0, true)
+            heading(mut v, "name", title, p, size)
+        }
+        let range = award_range(s, e)
+        let note = observations(s, e)
+        v.col("criteria", ui.Box { gap: 6.0 }) { mut v =>
+            label(mut v, "when", range, p.accent, 20.0, true)
+            label(mut v, "rule", award_description(s, s.medal), p.text, 16.0)
+            if !note.is_empty() { label(mut v, "facts", note, p.muted, 15.0, true) }
+        }
+        evidence_counts(mut v, s, p, e, page, w)
+        if last > 0 {
+            v.row("pages", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                if page > 0 { button(mut v, p, "prev", tr(s, "Previous", "Раньше"), .EvidencePage(page - 1)) }
+                else { v.spacer("first", .Fill, .Fixed(1.0)) }
+                label(mut v, "number", "${page + 1} / ${last + 1}", p.text, 14.0, true, .Center, .Hug)
+                if page < last { button(mut v, p, "next", tr(s, "Next", "Позже"), .EvidencePage(page + 1)) }
+                else { v.spacer("last", .Fill, .Fixed(1.0)) }
+            }
+        }
+        let source = tr(s, "We count each card once per study day across all decks. Dates use the app’s 04:00 day boundary.",
+            "Учитываем каждую карту из всех колод один раз за учебный день. В приложении день начинается в 04:00.")
+        let recorded = tr(s, "The earned date is the earliest match in the history saved for this profile.",
+            "Дата получения — первое совпадение в сохранённой истории этого профиля.")
+        label(mut v, "source", "$source $recorded", p.muted, 14.0)
+    }
+}

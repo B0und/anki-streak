@@ -1,0 +1,111 @@
+namespace streak
+
+const AWARD_GROUPS: u64 = 4
+const AWARDS_PER_GROUP: u64 = 8
+const PROOF_PAGE_SIZE: u64 = 14
+
+fn award_motion(s: Model) -> bool { s.prefs.animate == "on" && !s.reduced_motion }
+
+fn showing_art(s: Model) -> bool { (s.page is .Award && s.proof_page.is_none()) || s.page is .Celebrations }
+
+fn award_date(s: Model, serial: i64, year: bool = true) -> str {
+    let (y, m, d) = streak.core.calendar_date(serial)
+    let en = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let ru = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]
+    let month = tr(s, en[m.to_u64() - 1], ru[m.to_u64() - 1])
+    if year { "$d $month $y" } else { "$d $month" }
+}
+
+fn group_name(s: Model, i: u64) -> str {
+    tr(s, ["Basics", "Streaks", "Cards", "Rhythm"][i], ["Старт", "Серии", "Карты", "Ритм"][i])
+}
+
+fn style_name(s: Model, i: u64) -> str {
+    tr(s, ["Medal", "Orbit", "Bloom"][i], ["Медаль", "Орбита", "Цветок"][i])
+}
+
+fn award_name(s: Model, id: str) -> str {
+    match id {
+        "firstReview" => tr(s, "First Steps", "Первые шаги")
+        "clearQueue" => tr(s, "All Caught Up", "Всё сделано")
+        "weekStreak" => tr(s, "One Full Week", "Целая неделя")
+        "monthStreak" => tr(s, "Thirty Strong", "Тридцать дней")
+        "newFive" => tr(s, "Fresh Faces", "Новая пятёрка")
+        "twentyCards" => tr(s, "Good Start", "Разминка")
+        "weekend" => tr(s, "Weekend Pair", "Оба выходных")
+        "backAgain" => tr(s, "Welcome Back", "С возвращением")
+        "threeDays" => tr(s, "Hat Trick", "Три подряд")
+        "fortnight" => tr(s, "Two Weeks", "Две недели")
+        "sixtyDays" => tr(s, "Sixty in a Row", "Шестьдесят дней")
+        "hundredDays" => tr(s, "Triple Digits", "Сотня дней")
+        "wholeYear" => tr(s, "Around the Sun", "Вокруг Солнца")
+        "fiveByFive" => tr(s, "Five by Five", "Пять на пять")
+        "steadyWeek" => tr(s, "Steady Week", "Ровная неделя")
+        "rising" => tr(s, "On the Rise", "На подъёме")
+        "fiftyCards" => tr(s, "Half a Century", "Полсотни")
+        "hundredCards" => tr(s, "Century", "Сотня карт")
+        "twoHundred" => tr(s, "Double Century", "Две сотни")
+        "newTwenty" => tr(s, "New Ground", "Кругозор")
+        "mix" => tr(s, "A Good Mix", "Баланс")
+        "finish" => tr(s, "Clean Sweep", "Всё успели")
+        "weeklyTotal" => tr(s, "Busy Week", "В ритме недели")
+        "monthlyTotal" => tr(s, "One Thousand", "Тысяча")
+        "workweek" => tr(s, "Nine to Five", "Все будни")
+        "fourMondays" => tr(s, "Monday Club", "Понедельники")
+        "threeWeekends" => tr(s, "Weekend Habit", "Три уикенда")
+        "monthStarts" => tr(s, "Page One", "Первое число")
+        "fullMonth" => tr(s, "Full Calendar", "Целый месяц")
+        "tenOfFourteen" => tr(s, "Ten of Fourteen", "Десять из 14")
+        "twentyOfThirty" => tr(s, "Room to Rest", "В своём темпе")
+        "freshStart" => tr(s, "Second Wind", "Второе дыхание")
+        _ => ""
+    }
+}
+
+fn award_description(s: Model, i: u64) -> str {
+    let rule = streak.core.CATALOG[i]
+    let n = rule.target
+    let w = rule.window
+    let m = rule.minimum
+    match rule.metric {
+        .Daily => if n == 1 { tr(s, "Review your first card.", "Повторить первую карту.") }
+            else { tr(s, "Review $n cards in one day.", "Повторить $n ${cards_ru(n)} за день.") }
+        .Clear => tr(s, "Review a card and clear the included decks.", "Позаниматься и закрыть очередь выбранных колод.")
+        .Run => if m == 1 {
+            tr(s, "Review for $n days in a row.", "Заниматься $n ${days_ru(n)} подряд.")
+        } else {
+            tr(s, "Review $m+ cards a day for $n straight days.", "Повторять от $m карт $n ${days_ru(n)} подряд.")
+        }
+        .NewCards => tr(s, "Start $n new cards in one day.", "Изучить $n новых карт за день.")
+        .Rising => tr(s, "Study 3 days in a row, doing more cards each day.", "Три дня подряд повторять всё больше карт.")
+        .Comeback => if m == 1 {
+            tr(s, "Return after a break of at least one day.", "Вернуться после пропуска хотя бы одного дня.")
+        } else {
+            tr(s, "Study 3 days in a row after a week or more off.", "После перерыва от недели заниматься 3 дня подряд.")
+        }
+        .Mix => tr(s, "Study 20 cards in a day, including 5 new ones.", "За день пройти 20 карт, в том числе 5 новых.")
+        .Finish => tr(s, "Study 20 cards, including 5 new ones, and clear the queue in a day.",
+            "За день пройти 20 карт, в том числе 5 новых, и закрыть очередь.")
+        .Volume => tr(s, "Study $n cards in $w days or less.", "Пройти суммарно $n карт за $w дней или быстрее.")
+        .Active => tr(s, "Study at least $n days out of $w.", "Заниматься хотя бы $n дней из $w.")
+        .Weekdays => tr(s, "Study Monday through Friday in the same week.", "Заниматься с понедельника по пятницу.")
+        .Weekends => if n == 2 { tr(s, "Study on Saturday and Sunday.", "Заниматься и в субботу, и в воскресенье.") }
+            else { tr(s, "Study both days of 3 weekends in a row.", "Заниматься в оба выходных 3 недели подряд.") }
+        .Mondays => tr(s, "Study on 4 consecutive Mondays.", "Заниматься 4 понедельника подряд.")
+        .MonthStart => tr(s, "Study on the first of 3 consecutive months.", "Заниматься первого числа 3 месяца подряд.")
+        .Month => tr(s, "Study every day of a calendar month.", "Заниматься каждый день календарного месяца.")
+    }
+}
+
+fn award_icon(rule: streak.core.Criterion) -> Icon {
+    match rule.metric {
+        .Clear | .Finish => .Check
+        .Run => if rule.target >= 30 { .Progress } else { .Fire }
+        .Weekends | .Weekdays | .Mondays | .Month | .MonthStart => .Medal
+        .NewCards | .Mix => .Layers
+        .Comeback => .Refresh
+        .Rising | .Volume => .Board
+        .Active => .Goal
+        .Daily => if rule.target == 1 { .Sparkles } else { .Decks }
+    }
+}

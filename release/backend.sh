@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ -z ${LEADERBOARD_URL:-} && -f $HOME/.config/anki-streak/release.env ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$HOME/.config/anki-streak/release.env"
+  set +a
+fi
 remote=(ssh -o BatchMode=yes -o ClearAllForwardings=yes -o ConnectTimeout=10 netcup_vps)
 service=anki-streak-leaderboard
-origin=https://192.145.45.73
+origin=${LEADERBOARD_URL:?Set LEADERBOARD_URL to the public server origin}
+origin=${origin%/}
 
 case "${1:-}" in
   revision)
@@ -25,11 +32,12 @@ case "${1:-}" in
       'blood/**/*.blood' 'blood/android/*.c' 'tools/widget/*.blood' \
       server/transport.ts server/native.ts server/agentOAuth.ts |
       "${remote[@]}" "docker build -f release/Dockerfile -t $service:$revision -"
-    "${remote[@]}" bash -s -- "$service" "$revision" "$expected" <<'REMOTE'
+    "${remote[@]}" bash -s -- "$service" "$revision" "$expected" "$origin" <<'REMOTE'
 set -euo pipefail
 name=$1
 revision=$2
 expected=$3
+origin=$4
 cd "$HOME/anki-streak-leaderboard"
 exec 9>deploy.lock
 flock -n 9
@@ -75,7 +83,7 @@ docker rename "$name" "$previous"
 docker run -d --name "$name" --restart unless-stopped --network radicale_radicale-net \
   --read-only --tmpfs /tmp --env-file backend.env -v "$name-data:/data" "$name:$revision"
 for attempt in {1..20}; do
-  if ready "$name" && curl -fsS --max-time 5 https://192.145.45.73/.well-known/oauth-authorization-server >/dev/null; then
+  if ready "$name" && curl -fsS --max-time 5 "$origin/.well-known/oauth-authorization-server" >/dev/null; then
     trap - EXIT
     docker rm "$previous"
     exit 0

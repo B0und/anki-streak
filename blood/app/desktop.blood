@@ -73,6 +73,14 @@ fn capture_page(mut d: Desktop) -> bool needs { std.sys.Env } {
     true
 }
 
+fn release_origin() -> str needs { std.sys.Env, std.sys.Fs } {
+    let configured = std.text.trim(std.sys.Env.var_non_empty("LEADERBOARD_URL") ?? "")
+    let value = if !configured.is_empty() { configured }
+        else { std.text.trim(std.sys.Fs.read_text(std.path.join(art_dir(), "origin")) ?? "") }
+    if !value.is_empty() && value.ends_with("/") { return value[0..(value.len() - 1)].clone() }
+    value
+}
+
 fn art_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     let override = std.sys.Env.var("ANKI_STREAK_ART_DIR") ?? ""
     if !override.is_empty() { return override }

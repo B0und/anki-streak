@@ -74,6 +74,10 @@ fn apply_preference(mut s: Model, pref: Preference) {
             schedule(mut s)
             reread = s.prefs.automatic
         }
+        .AutoDownload => {
+            s.prefs.autoDownload = enabled(s.prefs.autoDownload != "on")
+            update_configure(mut s)
+        }
         .Milestone(i) => {
             if i >= 5 { return }
             s.prefs.milestone = MILESTONES[i].clone()

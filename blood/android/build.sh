@@ -6,6 +6,15 @@ android="$PWD/blood/android"
 out="$PWD/target/blood/android"
 export ANDROID_HOME=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}
 export ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-$ANDROID_HOME/ndk/27.1.12297006}}
+if [[ -z ${LEADERBOARD_URL:-} && -f $HOME/.config/anki-streak/release.env ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$HOME/.config/anki-streak/release.env"
+  set +a
+fi
+if [[ -z ${BLOOD_CC:-} && $(uname -m) != x86_64 && -x $HOME/.local/share/anki-streak-build/aarch64/bin/clang ]]; then
+  export BLOOD_CC="$HOME/.local/share/anki-streak-build/aarch64/bin/clang"
+fi
 tools="$ANDROID_HOME/build-tools/37.0.0"
 offline=()
 tasks=()

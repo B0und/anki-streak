@@ -23,6 +23,18 @@ if (tag != null) {
     if (calculated < 1 || calculated > 2100000000) throw new GradleException('Android versionCode out of range')
     code = calculated as int
 }
+def rawOrigin = providers.environmentVariable('LEADERBOARD_URL').orNull ?: providers.gradleProperty('streakOrigin').orNull
+def serverOrigin = null
+if (rawOrigin != null) {
+    serverOrigin = rawOrigin.trim()
+    while (serverOrigin.endsWith('/')) serverOrigin = serverOrigin.substring(0, serverOrigin.length() - 1)
+    def https = serverOrigin.startsWith('https://')
+    def host = https ? serverOrigin.substring(8) : serverOrigin.startsWith('http://') ? serverOrigin.substring(7) : ''
+    if ((tag != null && !https) || host.isEmpty() || host.any { it in [' ', '"', "'", '\\', '/'] }) {
+        throw new GradleException('LEADERBOARD_URL must be a bare origin without a path')
+    }
+}
+if (tag != null && serverOrigin == null) throw new GradleException('Set LEADERBOARD_URL to the public HTTPS origin for release builds')
 
 android {
     buildFeatures { buildConfig true }
@@ -37,6 +49,7 @@ android {
         targetSdk 37
         versionCode code
         versionName tag ?: '0.1-blood'
+        buildConfigField 'String', 'ORIGIN', '"' + (serverOrigin ?: 'https://example.invalid') + '"'
         ndk { abiFilters 'arm64-v8a' }
     }
     buildTypes {

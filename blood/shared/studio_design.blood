@@ -1,0 +1,149 @@
+namespace streak
+
+// Built-in designs can ride in plain text alongside a post. The short form
+// elides the four zero dimensions. Checks and IDs still use the file codec.
+fn remix_code(p: Print) -> str {
+    if !builtin(p.character) { return "" }
+    let d = Design { palette: p.character.clone(), compact: p.compact.clone(), tall: p.large.clone(), transparency: p.transparency }
+    let .Some(raw) = encode_design(d) else { return "" }
+    let text = std.text.from_utf8(raw) ?? ""
+    if text.len() != 42 { return "" }
+    "AS1-${text[10..18]}-${text[34..42]}"
+}
+
+fn read_remix(code: str) -> Option<Design> {
+    if code.len() != 21 || !code.starts_with("AS1-") || code.byte(12) != '-' { return .None }
+    // Slice bytes, never potentially invalid UTF-8 character boundaries.
+    let bytes = std.bytes.of_str(code)
+    let file = std.bytes.Bytes.with_capacity(42)
+    file.push_str("ANKISTYLE1")
+    file.push_bytes(bytes[4..12])
+    file.push_str("0000000000000000")
+    file.push_bytes(bytes[13..21])
+    decode_design(file.view_of())
+}
+
+fn custom_preview(s: Model) -> bool {
+    if s.page is .Studio && s.studio.incoming is .Some(d) { return !d.waiting.is_empty() }
+    false
+}
+
+fn preview_slot(s: Model, index: u64) -> bool {
+    index >= ART_COUNT + 2 * s.prefs.custom.len() && index < art_count(s)
+}
+
+/// Temporary textures live only for the incoming preview. No imported
+/// identifier or filename ever reaches the filesystem or the art loader.
+pub fn studio_pixels(s: Model, index: u64) -> Vec<u8> {
+    if preview_slot(s, index) && s.studio.incoming is .Some(d) {
+        if index % 2 == 0 { return d.waiting.clone() }
+        return d.happy.clone()
+    }
+    []
+}
+
+fn remix_portrait(s: Model, d: Design, id: str) -> CustomCharacter {
+    let n = s.prefs.custom.len() + 1
+    CustomCharacter {
+        id: id.clone(), name: tr(s, "Remix $n", "Вариант $n"), palette: d.palette.clone()
+        waitingWidth: std.bytes.load_u32_le(d.waiting.view_of(), 0).to_i64()
+        waitingHeight: std.bytes.load_u32_le(d.waiting.view_of(), 4).to_i64()
+        happyWidth: std.bytes.load_u32_le(d.happy.view_of(), 0).to_i64()
+        happyHeight: std.bytes.load_u32_le(d.happy.view_of(), 4).to_i64()
+    }
+}
+
+fn design_frame(s: Model) -> Print {
+    let .Some(d) = s.studio.incoming else { return studio_frame(s) }
+    let p = Print {
+        character: d.palette.clone(), compact: d.compact.clone(), large: d.tall.clone()
+        transparency: d.transparency, ru: russian(s)
+    }
+    if !d.waiting.is_empty() {
+        // Only a slot in the isolated renderer, never a storage key.
+        p.character = "custom-00000000000000000000000000000000"
+        p.portrait = .Some(remix_portrait(s, d, p.character))
+    }
+    move p
+}
+
+fn preview_start(s: Model, p: Print) -> u64 {
+    if custom_preview(s) { art_count(s) - 2 }
+    else if p.portrait.is_some() { selected_character(s).first } else { character_index(p.character) * 2 }
+}
+
+fn studio_art_ready(s: Model, p: Print) -> bool {
+    let first = preview_start(s, p)
+    first + 1 < s.images.len() && !s.images[first].is_none() && !s.images[first + 1].is_none()
+}
+
+fn studio_preview(s: Model, p: Print) -> Model {
+    let m = isolated_print(s.platform, p)
+    let src = preview_start(s, p)
+    let dest = selected_character(m).first
+    for i in 0..2u64 { set_image(mut m, dest + i, s.images[src + i]) }
+    move m
+}
+
+@derive(Eq)
+struct SharedStyle {
+    character: str
+    compact: str
+    large: str
+    transparency: i64
+    tall: bool
+}
+
+fn shared_style(p: Prefs) -> SharedStyle {
+    SharedStyle { character: p.character.clone(), compact: p.compactLayout.clone(), large: p.tallLayout.clone(),
+        transparency: p.transparency, tall: p.tall }
+}
+
+fn confirm_design(mut s: Model) {
+    let .Some(d) = s.studio.incoming else { return }
+    if d.waiting.is_empty() { return apply_design(mut s, "") }
+    let .Some(wire) = encode_design(d) else { return studio_failure(mut s, "invalid") }
+    let style = std.text.from_utf8(wire) ?? ""
+    studio_issue(mut s, StudioRequest { action: "installDesign", style })
+}
+
+fn apply_design(mut s: Model, id: str) {
+    let .Some(d) = std.mem.replace(mut s.studio.incoming, .None) else { return }
+    let previous = shared_style(s.prefs)
+    if !d.waiting.is_empty() {
+        let item = remix_portrait(s, d, id)
+        s.prefs.custom.push(move item)
+        s.prefs.character = id.clone()
+    } else { s.prefs.character = d.palette.clone() }
+    s.prefs.compactLayout = d.compact.clone()
+    s.prefs.tallLayout = d.tall.clone()
+    s.prefs.transparency = d.transparency
+    sync_portraits(mut s)
+    let body = std.json.encode(s.prefs)
+    let ticket = request(mut s, "save", body)
+    s.studio = Studio { id: ticket, operation: "saving", previous: .Some(move previous), reference: .Some(shared_style(s.prefs)) }
+}
+
+fn design_saved(mut s: Model, ok: bool) {
+    let state = std.mem.replace(mut s.studio, Studio {})
+    if !ok {
+        // A later edit can race the Android storage reply. Revert only
+        // values that still belong to this particular operation.
+        if state.previous is .Some(old) && state.reference is .Some(applied) {
+            if custom_id(applied.character) {
+                let keep: Vec<CustomCharacter> = []
+                for item in s.prefs.custom { if item.id != applied.character { keep.push(item.clone()) } }
+                s.prefs.custom = move keep
+            }
+            if s.prefs.character == applied.character { s.prefs.character = old.character.clone() }
+            if s.prefs.compactLayout == applied.compact { s.prefs.compactLayout = old.compact.clone() }
+            if s.prefs.tallLayout == applied.large { s.prefs.tallLayout = old.large.clone() }
+            if s.prefs.transparency == applied.transparency { s.prefs.transparency = old.transparency }
+        }
+        sync_portraits(mut s)
+        s.storage_error = true
+        return
+    }
+    if s.page is .Studio { enter(mut s, .Widget) }
+    s.notice = tr(s, "Design applied", "Оформление применено")
+}

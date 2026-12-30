@@ -44,18 +44,26 @@ fn artwork(host: u64, snapshot: bool, name: str) -> Option<Art> needs { Android,
     let custom = name.starts_with("custom-")
     let raw = if custom { 0u64 } else { Artwork.asset(host, snapshot, std.bytes.of_str("${name}.rgba").view_of()) }
     let data = if custom { read_custom(host, snapshot, name) } else { java_bytes(raw) }
-    if data.len() < 8 { return .None }
     let limit = if custom { streak.PORTRAIT_EDGE } else { 512u64 }
+    let .Some(art) = parse_art(move data, raw, limit) else { return .None }
+    if snapshot && custom { art.array = Android.bytes(art.pixels.view_of()) }
+    .Some(move art)
+}
+
+priv fn parse_art(move data: Vec<u8>, array: u64, limit: u64) -> Option<Art> {
+    if data.len() < 8 { return .None }
     let w = std.bytes.load_u32_le(data.view_of(), 0).to_u64()
     let h = std.bytes.load_u32_le(data.view_of(), 4).to_u64()
     if w == 0 || h == 0 || w > limit || h > limit || data.len() != 8 + w * h * 4 { return .None }
-    let array = if snapshot && custom { Android.bytes(data.view_of()) } else { raw }
     .Some(Art { array, pixels: move data, w, h })
 }
 
-fn texture(activity: u64, handle: u64, slot: u32, name: str) -> u32
+fn texture(activity: u64, handle: u64, slot: u32, name: str, model: streak.Model, index: u64) -> u32
     needs { Android, Artwork, ui.WindowHost, std.sys.Fs }
 {
-    let .Some(art) = artwork(activity, false, name) else { return 0 }
+    let source = if name.starts_with("preview-") {
+        parse_art(streak.studio_pixels(model, index), 0, streak.PORTRAIT_EDGE)
+    } else { artwork(activity, false, name) }
+    let .Some(art) = source else { return 0 }
     ui.WindowHost.image(handle, slot.to_u64(), art.pixels[8..art.pixels.len()], art.w, art.h).to_u32()
 }

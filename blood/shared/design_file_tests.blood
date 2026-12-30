@@ -1,0 +1,246 @@
+namespace streak
+
+priv fn sample_design() -> Design {
+    Design { palette: "roxy", compact: "studyPulse", tall: "dailyQuests", transparency: 37,
+        waiting: [1,0,0,0,1,0,0,0,255,69,0,255], happy: [2,0,0,0,1,0,0,0,1,2,3,128,0,0,0,0] }
+}
+
+// Independently checked with GNU cksum -a crc32b on the ASCII prefix and data.
+priv const BASIC_V1: str = "ANKISTYLE1000000000000000000000000D19F934F"
+priv const CUSTOM_V1: str = "ANKISTYLE1040403250001000100020001FF4500FF01020380000000001AD3F36A"
+
+test "AnkiStyle v1 has deterministic built-in and custom wire examples" {
+    let standard = Design { palette: "miku", compact: "current", tall: "current", transparency: 0 }
+    let sample = sample_design()
+    assert decode_design(BASIC_V1) == .Some(standard.clone())
+    assert decode_design(CUSTOM_V1) == .Some(sample.clone())
+    assert encode_design(standard) == .Some(std.bytes.of_str(BASIC_V1))
+    assert encode_design(sample) == .Some(std.bytes.of_str(CUSTOM_V1))
+}
+
+test "AnkiStyle round trips every built-in combination without including preference data" {
+    provide { std.sys.MemFs } {
+        for character in CHARACTERS {
+            for compact in LAYOUTS {
+                for tall in LAYOUTS {
+                    if !valid_layout(tall, true) { continue }
+                    for transparency in [0i64, 100i64] {
+                        let prefs = Prefs {
+                            character: character.key.clone(), compactLayout: compact.clone(), tallLayout: tall.clone(), transparency
+                            language: "ru", pinned: true, profile: "private", sharedProfile: "sensitive"
+                            snapshot: "private history", awards: ["weekStreak"], reviewTarget: 83, excluded: ["123"]
+                        }
+                        let .Some(d) = load_design(prefs, "", |_path: str| -> std.sys.FileKind { .Other }) else { fail NotFound {} }
+                        let .Some(data) = encode_design(d) else { fail NotFound {} }
+                        assert data.len() == 42
+                        let expected = Design { palette: character.key.clone(), compact: compact.clone(), tall: tall.clone(), transparency }
+                        assert decode_design(data.view_of()) == .Some(move expected)
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "AnkiStyle accepts the exact pixel budget but refuses one extra byte" {
+    let d = sample_design()
+    let pose: Vec<u8> = [128,1,0,0,128,1,0,0]
+    pose.append_copy(Vec.filled<u8>(384 * 384 * 4, 255))
+    d.waiting = pose.clone()
+    d.happy = move pose
+    let .Some(data) = encode_design(d) else { fail NotFound {} }
+    assert data.len() == 2_359_338 && data.len() == DESIGN_LIMIT
+    assert decode_design(data.view_of()) == .Some(move d)
+    data.push(48)
+    assert decode_design(data.view_of()).is_none()
+}
+
+test "AnkiStyle catches every truncation and single-byte substitution in a custom file" {
+    let data = std.bytes.of_str(CUSTOM_V1)
+    for i in 0..data.len() {
+        assert decode_design(data[0..i]).is_none()
+        let saved = data[i]
+        for candidate in 0..256u64 {
+            if candidate.to_u8() == saved { continue }
+            data[i] = candidate.to_u8()
+            assert decode_design(data.view_of()).is_none()
+        }
+        data[i] = saved
+    }
+    for suffix in ["\n", "0", "DEADBEEF", CUSTOM_V1, "PK", "<script>", "https://example.org"] {
+        let extended = data.clone()
+        extended.append_copy(std.bytes.of_str(suffix))
+        assert decode_design(extended.view_of()).is_none()
+    }
+}
+
+// Recompute the checksum to exercise the parser independently of CRC rejection.
+priv fn bad_style(core: str) -> bool {
+    let data = std.bytes.of_str(core)
+    let crc = std.hash.crc32(data.view_of())
+    data.push_hex(crc.to_u64(), 8, .Upper)
+    decode_design(data.view_of()).is_none()
+}
+
+test "AnkiStyle rejects noncanonical envelopes with valid checksums" {
+    let no_art = "0000000000000000"
+    for header in ["ANKISTYLE2", "ankistyle1", "PK03040000", "<script />", "MZ00000000", "#!/bin/sh\n"] {
+        assert bad_style("${header}00000000$no_art")
+    }
+    for ids in ["09000000", "00050000", "00000400", "00000065", "0000000a", "000000-1", "FFFFFFFF", "../a.png"] {
+        assert bad_style("ANKISTYLE1$ids$no_art")
+    }
+    for sizes in ["FFFF000100010001", "FFFFFFFFFFFFFFFF", "0000000100010001", "0001000100000000", "0001000100020001"] {
+        assert bad_style("ANKISTYLE100000000${sizes}FFFFFFFFFFFFFFFF")
+    }
+    for pixels in ["", "FFFFFFFF", "FFFFFFFFFFFFFFFF00", "01020300FFFFFFFF", "FFFFFFFF01020300",
+        "FFFFFFFFdeadbeef", "https://evil.org", "<script>alert(1)", "../../forge.png!", "PK030400MZ000000"] {
+        assert bad_style("ANKISTYLE1000000000001000100010001$pixels")
+    }
+    let single = "FFFFFFFF"
+    let wide = ""
+    for i in 0..(385 * 13) {
+        wide.push(single)
+        if i == 31 { assert !bad_style("ANKISTYLE1000000000020000100010001$wide$single") }
+        if i == 32 { assert bad_style("ANKISTYLE1000000000021000100010001$wide$single") }
+    }
+    // Both dimensions and the true payload length agree. Only the edge limit rejects this.
+    assert bad_style("ANKISTYLE1000000000181000D00010001$wide$single")
+}
+
+test "AnkiStyle normalizes invisible RGB on export and refuses malformed in-memory poses" {
+    let d = sample_design()
+    d.happy[12] = 77
+    d.happy[13] = 88
+    d.happy[14] = 99
+    assert encode_design(d) == .Some(std.bytes.of_str(CUSTOM_V1))
+    assert d.happy[12] == 77
+    d.happy.clear()
+    assert encode_design(d).is_none()
+    d.happy = [0,0,0]
+    assert encode_design(d).is_none()
+    d.happy = [255,255,255,255,255,255,255,255]
+    assert encode_design(d).is_none()
+    d = sample_design()
+    d.waiting.push(42)
+    assert encode_design(d).is_none()
+    d = sample_design()
+    d.tall = "studyPulse"
+    assert encode_design(d).is_none()
+    d.tall = "current"
+    d.transparency = -1
+    assert encode_design(d).is_none()
+    d.transparency = 101
+    assert encode_design(d).is_none()
+    d.transparency = 0
+    d.palette = "custom-12345678901234567890123456789012"
+    assert encode_design(d).is_none()
+}
+
+priv fn design_kind(path: str) -> std.sys.FileKind needs { std.sys.Fs } {
+    let .Ok(info) = try std.sys.Fs.lstat(path) else { return .Other }
+    info.kind
+}
+
+priv fn design_prefs(id: str) -> Prefs {
+    Prefs {
+        character: id.clone(), compactLayout: "studyPulse", tallLayout: "dailyQuests", transparency: 37
+        custom: [CustomCharacter { id: id.clone(), name: "Sensitive", palette: "roxy",
+            waitingWidth: 1, waitingHeight: 1, happyWidth: 2, happyHeight: 1 }]
+    }
+}
+
+priv fn saved_design(p: Prefs, root: str) -> Option<Design> needs { std.sys.Fs } {
+    load_design(p, root, |path: str| -> std.sys.FileKind { design_kind(path) })
+}
+
+priv fn save_design_art(d: Design, root: str) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
+    install_design(d, root, |path: str| -> std.sys.FileKind { design_kind(path) })
+}
+
+test "AnkiStyle installs two private poses and can export them unchanged" {
+    provide { std.sys.SystemFs, std.sys.Random.Fixed } {
+        let scratch = std.r#test.TempDir.new_in("/tmp", "streak-design")?
+        defer std.r#test.TempDir.close(move scratch)?
+        let root = std.r#test.TempDir.path(scratch)
+        let d = sample_design()
+        let .Some(id) = save_design_art(d, root) else { fail NotFound {} }
+        assert custom_id(id)
+        let p = design_prefs(id)
+        let path = "$root/characters/$id"
+        assert std.sys.Fs.list(path)?.len() == 2
+        assert std.sys.Fs.read("$path/waiting.rgba")? == d.waiting
+        assert std.sys.Fs.read("$path/happy.rgba")? == d.happy
+        let .Some(loaded) = saved_design(p, root) else { fail NotFound {} }
+        assert loaded == d && encode_design(loaded) == .Some(std.bytes.of_str(CUSTOM_V1))
+        // The fixed random source repeats the ID. Never overwrite an existing design.
+        d.waiting[8] = 17
+        assert save_design_art(d, root).is_none()
+        assert saved_design(p, root) == .Some(sample_design())
+        assert std.sys.Fs.list("$root/characters")?.len() == 1
+    }
+}
+
+test "AnkiStyle cannot write unvalidated or partially present art" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        std.sys.Fs.make_dir_all("/safe")?
+        let d = sample_design()
+        d.happy[12] = 197
+        assert save_design_art(d, "/safe").is_none()
+        d.happy.clear()
+        assert save_design_art(d, "/safe").is_none()
+        d.waiting.clear()
+        assert save_design_art(d, "/safe").is_none()
+        d = sample_design()
+        d.palette = "../escape"
+        assert save_design_art(d, "/safe").is_none()
+        d = sample_design()
+        d.waiting.push(250)
+        assert save_design_art(d, "/safe").is_none()
+        assert std.sys.Fs.list("/safe")?.is_empty()
+        std.sys.Fs.make_dir_all("/outside")?
+        std.sys.Fs.symlink("/outside", "/safe/characters")?
+        assert save_design_art(sample_design(), "/safe").is_none()
+        assert std.sys.Fs.list("/outside")?.is_empty()
+    }
+}
+
+test "AnkiStyle refuses links, corrupt art, missing metadata and path-like selections" {
+    provide { std.sys.SystemFs, std.sys.Random.Fixed } {
+        let scratch = std.r#test.TempDir.new_in("/tmp", "streak-design")?
+        defer std.r#test.TempDir.close(move scratch)?
+        let root = std.r#test.TempDir.path(scratch)
+        let d = sample_design()
+        let .Some(id) = save_design_art(d, root) else { fail NotFound {} }
+        let p = design_prefs(id)
+        assert saved_design(Prefs { character: id.clone() }, root).is_none()
+        assert saved_design(design_prefs("../$id"), root).is_none()
+        assert saved_design(design_prefs("$id/happy.rgba"), root).is_none()
+        let mismatch = p.clone()
+        mismatch.custom[0].happyWidth = 1
+        mismatch.custom[0].happyHeight = 2
+        assert saved_design(mismatch, root).is_none()
+        let dir = "$root/characters/$id"
+        let file = "$dir/happy.rgba"
+        let outside = "$root/outside"
+        std.sys.Fs.link_os(std.path.OsPath.from_str(file), std.path.OsPath.from_str(outside))?
+        assert saved_design(p, root).is_none()
+        std.sys.Fs.remove(file)?
+        assert saved_design(p, root).is_none()
+        std.sys.Fs.symlink(outside, file)?
+        assert saved_design(p, root).is_none()
+        std.sys.Fs.remove(file)?
+        std.sys.Fs.write(file, d.waiting)?
+        assert saved_design(p, root).is_none()
+        let trailing = d.happy.clone()
+        trailing.push(0)
+        std.sys.Fs.write(file, trailing)?
+        assert saved_design(p, root).is_none()
+        std.sys.Fs.write(file, d.happy)?
+        assert saved_design(p, root) == .Some(d.clone())
+        std.sys.Fs.rename(dir, "$root/other")?
+        std.sys.Fs.symlink("$root/other", dir)?
+        assert saved_design(p, root).is_none()
+        assert std.sys.Fs.read(outside)? == d.happy
+    }
+}

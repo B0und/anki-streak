@@ -1,0 +1,98 @@
+namespace streak
+
+const GET_APP: str = "https://github.com/B0und/anki-streak/releases/latest"
+
+fn week_total(f: Figures) -> i64 {
+    let n = 0i64
+    for value in f.days { n += value }
+    n
+}
+
+fn week_summary(s: Model, f: Figures) -> str {
+    let total = week_total(f)
+    tr(s, if total == 1 { "1 card in 7 days" } else { "$total cards in 7 days" },
+        "$total ${cards_ru(total)} за 7 дней")
+}
+
+fn shared_layout(s: Model, layout: str) -> str {
+    for i in 0..LAYOUTS.len() { if LAYOUTS[i] == layout { return layout_name(s, i) } }
+    ""
+}
+
+fn art_label(s: Model, p: Print) -> str {
+    if p.portrait.is_some() { return tr(s, "Custom artwork", "Свой рисунок") }
+    CHARACTERS[character_index(p.character)].name.clone()
+}
+
+fn caption(s: Model, p: Print) -> str {
+    let days = day_count(s, p.challenge)
+    let streak = streak_label(s, p.figures.streak)
+    let text = match p.picture {
+        .Moods => tr(s, "My Anki Streak widget before and after a study session.",
+            "Мой виджет Anki Streak до и после занятия.")
+        .Sizes => tr(s, "One Anki Streak design, two sizes. Which would you put on your screen?",
+            "Один виджет Anki Streak в двух размерах. Какой оставили бы на экране?")
+        .Week => tr(s, "${week_summary(s, p.figures)}. A week of reviews with Anki Streak.",
+            "${week_summary(s, p.figures)}. Неделя повторений с Anki Streak.")
+        .Streak => tr(s, "$streak with Anki Streak. One card at a time.",
+            "$streak с Anki Streak. Карточка за карточкой.")
+        .Challenge => tr(s, "Join me for $days of Anki. Review at least one card a day and share your widget at the end.",
+            "Занимаемся в Anki $days подряд? Повторяйте хотя бы по одной карте в день и покажите свой виджет в конце.")
+        .Widget => tr(s, "I made this widget in Anki Streak. What’s on your home screen?",
+            "Вот мой виджет в Anki Streak. А что у вас на главном экране?")
+    }
+    if !p.personal && !(p.picture is .Challenge) { text.push(tr(s, " Sample stats.", " Цифры для примера.")) }
+    if s.studio.remix && builtin(p.character) {
+        let code = remix_code(p)
+        text.push(tr(s, "\nRemix this design · $code", "\nКод оформления · $code"))
+    }
+    if s.studio.include_link { text.push("\n$GET_APP") }
+    move text
+}
+
+fn describe_widget(s: Model, p: Print) -> str {
+    let layout = if p.tall { p.large } else { p.compact }
+    let f = p.figures
+    let stats = "${f.today} ${cards_today(s, f.today)}"
+    if layout == "dailyQuests" {
+        stats = tr(s, "${f.quests} of 4 daily quests", "Выполнено ${f.quests} из 4 заданий")
+        if p.tall {
+            let cards = std.num.min<i64>(f.today, f.review_goal)
+            let new_cards = std.num.min<i64>(f.new_cards, f.new_goal)
+            stats.push(tr(s, ". Cards $cards/${f.review_goal}, new $new_cards/${f.new_goal}",
+                ". Карт $cards/${f.review_goal}, новых $new_cards/${f.new_goal}"))
+        }
+    } else if layout != "focus" {
+        stats.push(", ${streak_label(s, f.streak)}")
+        if layout == "studyPulse" && p.width >= 220 {
+            stats.push(tr(s, ". Daily averages of ${f.reviews} reviews and ${f.learned} new cards",
+                ". За день в среднем ${f.reviews} повторений и ${f.learned} новых карт"))
+        }
+    }
+    "${shared_layout(s, layout)}. $stats."
+}
+
+fn alt_text(s: Model, p: Print) -> str {
+    let text = "Anki Streak. ${art_label(s, p)}. "
+    if !p.personal && !(p.picture is .Challenge) { text.push(tr(s, "Sample stats. ", "Пример данных. ")) }
+    let days = day_count(s, p.challenge)
+    let detail = match p.picture {
+        .Moods => tr(s, "Two poses of the widget, waiting at 0 cards and happy at 37.",
+            "Два настроения виджета. Ждёт при 0 карт, радуется после 37.")
+        .Sizes => tr(s, "Compact and tall widgets, both showing the same day. ", "Компактный и высокий виджеты за один день. ")
+        .Week => "${week_summary(s, p.figures)}."
+        .Streak => "${streak_label(s, p.figures.streak)}."
+        .Challenge => tr(s, "An invitation to do at least one Anki review a day for $days.",
+            "Приглашение повторять хотя бы по одной карте в Anki каждый день. Срок — $days.")
+        .Widget => describe_widget(s, p)
+    }
+    text.push(detail)
+    if p.picture is .Sizes { text.push("${shared_layout(s, p.compact)} / ${shared_layout(s, p.large)}.") }
+    if p.picture is .Week {
+        for i in 0..7u64 {
+            let label = weekday(s, (p.figures.row + 1 + i) % 7, false)
+            text.push(" $label ${p.figures.days[i]}.")
+        }
+    }
+    move text
+}

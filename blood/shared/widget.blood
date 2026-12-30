@@ -12,6 +12,7 @@ struct WidgetStats {
     streak: i64
     daily_reviewed: i64
     daily_learned: i64
+    completed: i64 = 0
     row: u64 = 0
     week: [bool; 7] = [false; 7]
 }
@@ -25,6 +26,7 @@ fn widget_stats(s: Model) -> Option<WidgetStats> {
     let summary = WidgetStats {
         today: a.today, new_today: a.new_today, streak: a.streak
         daily_reviewed: a.daily_reviewed, daily_learned: a.daily_learned, row
+        completed: if s.score is .Some(score) { score.completed } else { 0 }
     }
     for i in 0..(row + 1) {
         summary.week[i] = a.history.counts[a.history.counts.len() - 1 - row + i] > 0
@@ -212,7 +214,7 @@ priv fn study_card(mut v: ui.View<Msg>, s: Model, a: WidgetStats, c: Character,
     let width = if stacked { w - inset * 2.0 } else { w - art_width - inset - end - 5.0 * k }
     let focus = layout == "focus"
     let first = layout == "first"
-    let completed = if s.score is .Some(score) { score.completed } else { 0i64 }
+    let completed = a.completed
     let value = if quests { "$completed/4" } else if first { "${a.streak}" } else { "${a.today}" }
     let caption = if quests { tr(s, "daily quests", "заданий") }
         else if first { tr(s, "day streak", "${days_ru(a.streak)} подряд") }
@@ -317,13 +319,15 @@ priv fn unavailable_card(mut v: ui.View<Msg>, s: Model, c: Character, width: f32
     }
 }
 
-fn widget_layout(mut v: ui.View<Msg>, s: Model, logical_w: f32, logical_h: f32, tall: bool, layout: str, alpha: f32, k: f32) {
+fn widget_layout(mut v: ui.View<Msg>, s: Model, logical_w: f32, logical_h: f32, tall: bool, layout: str, alpha: f32, k: f32,
+    picture: Option<WidgetStats> = .None) {
     let width = logical_w * k
     let height = logical_h * k
     let c = selected_character(s)
     let frame = v.style(ui.Style { radius: if layout == "studyPulse" { 11.0 * k } else { 20.0 * k }, clip_children: true })
     v.stack("widget", ui.Box { w: .Fixed(width), h: .Fixed(height), style: frame }) { mut v =>
-        if widget_stats(s) is .Some(a) {
+        let stats = if picture.is_some() { picture } else { widget_stats(s) }
+        if stats is .Some(a) {
             let happy = s.preview_face ?? ((a.today > 0) != (s.flip && !s.widget_only))
             study_card(mut v, s, a, c, layout, happy, tall, width, height, alpha, k)
         } else {

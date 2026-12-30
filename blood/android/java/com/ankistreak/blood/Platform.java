@@ -258,6 +258,10 @@ final class Platform {
             case "api", "poll", "disconnect" -> account.request(op, new JSONObject(body), callback);
             case "credential" -> account.credential(activity, body, callback);
             case "media" -> account.media.request(data, callback);
+            case "studio" -> {
+                if (activity == null || id == 0) return null;
+                activity.studio.request(body, callback);
+            }
             case "clear" -> account.clear();
             case "save" -> {
                 synchronized (storage) {

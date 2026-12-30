@@ -318,7 +318,10 @@ fn widget_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     if width >= 650.0 {
         let inner = (width - 14.0) * 0.5 - 34.0
         v.row("columns", ui.Box { gap: 14.0 }) { mut v =>
-            v.col("left", box) { mut v => widget_sample(mut v, s, p, inner) }
+            v.col("left", box) { mut v =>
+                widget_sample(mut v, s, p, inner)
+                share_widget_button(mut v, s, p)
+            }
             v.col("right", ui.Box { gap: 14.0 }) { mut v =>
                 character_row(mut v, s, p)
                 v.col("options", box) { mut v => widget_options(mut v, s, p, inner) }
@@ -329,6 +332,13 @@ fn widget_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
         v.col("settings", box) { mut v =>
             widget_sample(mut v, s, p, width - 34.0)
             widget_options(mut v, s, p, width - 34.0)
+            share_widget_button(mut v, s, p)
         }
+    }
+}
+
+fn share_widget_button(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    if !(s.platform is .Web) {
+        button(mut v, p, "share", page_title(s, .Studio), .Go(.Studio), s.platform is .Linux)
     }
 }

@@ -1,0 +1,179 @@
+/// Only a deliberate tap can replace these illustrative numbers. The local
+/// rendering envelope has no deck, profile, account, URL or file-path fields.
+namespace streak
+
+@derive(Copy, Eq, std.Json)
+pub enum Picture { Widget, Moods, Sizes, Week, Streak, Challenge }
+
+@derive(Copy, Eq, std.Json)
+pub enum Format { Wide, Square, Story }
+
+@derive(std.Json)
+struct Figures {
+    today: i64 = 37
+    new_cards: i64 = 6
+    streak: i64 = 14
+    reviews: i64 = 25
+    learned: i64 = 5
+    quests: i64 = 4
+    review_goal: i64 = 30
+    new_goal: i64 = 5
+    row: u64 = 6
+    days: Vec<i64> = [17, 34, 19, 40, 9, 23, 37]
+}
+
+@derive(std.Json)
+struct Print {
+    picture: Picture = .Widget
+    format: Format = .Wide
+    challenge: i64 = 7
+    personal: bool = false
+    figures: Figures = Figures {}
+    width: u64 = 380
+    height: u64 = 165
+    tall: bool = false
+    ru: bool = false
+    character: str = "miku"
+    portrait: Option<CustomCharacter> = .None
+    compact: str = "current"
+    large: str = "current"
+    transparency: i64 = 0
+}
+
+fn personal_picture(kind: Picture) -> bool { kind is .Week || kind is .Streak || kind is .Widget }
+
+fn studio_frame(s: Model) -> Print {
+    let b = selected_bounds(s, candidates(s))
+    let print = Print {
+        picture: s.studio.picture, format: s.studio.format, challenge: s.studio.challenge
+        width: b.width.to_u64(), height: b.height.to_u64(), tall: s.prefs.tall, ru: russian(s)
+        compact: s.prefs.compactLayout.clone(), large: s.prefs.tallLayout.clone()
+        character: s.prefs.character.clone(), transparency: s.prefs.transparency
+    }
+    for item in s.prefs.custom {
+        if item.id == print.character {
+            let pose = item.clone()
+            pose.name = "Artwork"
+            print.portrait = .Some(move pose)
+            break
+        }
+    }
+    if s.studio.figures is .Some(data) && personal_picture(print.picture) {
+        print.personal = true
+        print.figures = data.clone()
+    }
+    move print
+}
+
+// Capture only the figures needed for this particular layout. A refresh
+// cannot silently substitute a different set between preview and export.
+fn personal_figures(s: Model) -> Option<Figures> {
+    let .Some(a) = s.activity else { return .None }
+    let kind = s.studio.picture
+    if !personal_picture(kind) || s.access != "ready" { return .None }
+    let f = Figures {
+        today: 0, streak: 0, reviews: 0, learned: 0, new_cards: 0, quests: 0
+        row: 0, days: Vec.filled<i64>(7, 0)
+    }
+    let n = a.history.counts.len()
+    if n < 7 || a.history.today_row < 0 || a.history.today_row >= 7 { return .None }
+    if kind is .Streak {
+        f.streak = a.streak
+    } else if kind is .Week {
+        f.row = a.history.today_row.to_u64()
+        for i in 0..7u64 { f.days[i] = a.history.counts[n - 7 + i] }
+    } else {
+        let layout = if s.prefs.tall { s.prefs.tallLayout } else { s.prefs.compactLayout }
+        f.today = a.today
+        if layout == "studyPulse" {
+            f.reviews = a.daily_reviewed
+            f.learned = a.daily_learned
+        }
+        if layout != "focus" && layout != "dailyQuests" { f.streak = a.streak }
+        if layout == "dailyQuests" {
+            if s.score is .Some(score) { f.quests = score.completed }
+            if s.prefs.tall {
+                f.new_cards = a.new_today
+                f.review_goal = s.prefs.reviewTarget
+                f.new_goal = s.prefs.newTarget
+            }
+        }
+        if layout == "current" && s.prefs.tall {
+            f.row = a.history.today_row.to_u64()
+            for i in 0..(f.row + 1) {
+                f.days[i] = if a.history.counts[n - 1 - f.row + i] > 0 { 1 } else { 0 }
+            }
+        }
+    }
+    .Some(move f)
+}
+
+fn print_stats(f: Figures, waiting: bool = false) -> WidgetStats {
+    let data = WidgetStats {
+        today: if waiting { 0 } else { f.today }, new_today: if waiting { 0 } else { f.new_cards }
+        streak: if waiting { f.streak - 1 } else { f.streak }
+        daily_reviewed: f.reviews, daily_learned: f.learned, row: f.row
+        completed: if waiting { 0 } else { f.quests }
+    }
+    for i in 0..7u64 { data.week[i] = f.days[i] > 0 && (!waiting || i != f.row) }
+    data
+}
+
+fn print_logical(p: Print) -> (u64, u64) {
+    if p.picture is .Widget { return (p.width, p.height) }
+    match p.format {
+        .Wide => (600, 315)
+        .Square => (540, 540)
+        .Story => (540, 960)
+    }
+}
+
+fn print_size(p: Print) -> (u64, u64) {
+    let (w, h) = print_logical(p)
+    let factor = std.num.max<f32>(1.0, std.num.max<f32>(w.to_f32(), h.to_f32()) / 1000.0)
+    (std.num.max<u64>(1, std.f32.round(w.to_f32() / factor).to_u64()),
+        std.num.max<u64>(1, std.f32.round(h.to_f32() / factor).to_u64()))
+}
+
+fn print_style(p: Print) -> Prefs {
+    let style = Prefs {
+        tall: p.tall, character: p.character.clone(), compactLayout: p.compact.clone(), tallLayout: p.large.clone()
+        transparency: p.transparency
+    }
+    if p.portrait is .Some(item) { style.custom.push(item.clone()) }
+    move style
+}
+
+fn isolated_print(platform: Platform, p: Print) -> Model {
+    let m = create(platform)
+    m.widget_only = true
+    m.ru = p.ru
+    m.prefs = print_style(p)
+    m.prefs.reviewTarget = p.figures.review_goal
+    m.prefs.newTarget = p.figures.new_goal
+    sync_portraits(mut m)
+    m.print = .Some(p.clone())
+    move m
+}
+
+/// Not an interchange format. Only an internal request to the platform's
+/// renderer can construct this model. Never accept this as an import.
+pub fn print_model(platform: Platform, frame: str) -> Option<Model> {
+    if frame.len() > 4096 { return .None }
+    let .Ok(p) = try std.json.decode<Print>(frame) else { return .None }
+    if p.width < 80 || p.height < 50 || p.width > 4096 || p.height > 4096 || p.transparency < 0 || p.transparency > 100
+        || !valid_layout(p.compact, false) || !valid_layout(p.large, true)
+        || (p.challenge != 7 && p.challenge != 14 && p.challenge != 30) { return .None }
+    if p.portrait is .Some(item) {
+        if !custom_id(item.id) || item.id != p.character || !builtin(item.palette)
+            || !valid_size(item.waitingWidth, item.waitingHeight) || !valid_size(item.happyWidth, item.happyHeight) { return .None }
+    } else if !builtin(p.character) { return .None }
+    let f = p.figures
+    if f.row >= 7 || f.days.len() != 7 || f.review_goal < 1 || f.new_goal < 1
+        || f.review_goal > streak.core.MAX_GOAL || f.new_goal > streak.core.MAX_GOAL || f.quests < 0 || f.quests > 4 { return .None }
+    for day in f.days { if day < 0 || day > 9_007_199_254_740_991 { return .None } }
+    for value in [f.today, f.new_cards, f.streak, f.reviews, f.learned] {
+        if value < 0 || value > 9_007_199_254_740_991 { return .None }
+    }
+    .Some(isolated_print(platform, p))
+}

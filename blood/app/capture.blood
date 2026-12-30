@@ -1,0 +1,5 @@
+namespace streak.app.capture
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } {
+    provide { ui.WindowHost, streak.app.SampleFrame } { streak.app.studio_capture() }
+}

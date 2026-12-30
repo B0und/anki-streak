@@ -52,7 +52,7 @@ fn read_characters(mut p: Prefs, raw: std.json.Value) {
     }
 }
 
-pub fn art_count(s: Model) -> u64 { ART_COUNT + 2 * s.prefs.custom.len() }
+pub fn art_count(s: Model) -> u64 { ART_COUNT + 2 * s.prefs.custom.len() + if custom_preview(s) { 2 } else { 0 } }
 
 const CHARACTERS_PER_PAGE: u64 = 12
 
@@ -68,6 +68,7 @@ fn picker_index(s: Model, slot: u64) -> u64 {
 
 pub fn art_active(s: Model, index: u64) -> bool {
     if index < ART_COUNT { return CHARACTERS[index / 2].key == s.prefs.character }
+    if preview_slot(s, index) { return false }
     index < art_count(s) && s.prefs.custom[(index - ART_COUNT) / 2].id == s.prefs.character
 }
 
@@ -75,6 +76,9 @@ pub fn art_active(s: Model, index: u64) -> bool {
 /// on one page, with the most recently created characters first.
 pub fn art_needed(s: Model, index: u64) -> bool {
     if index >= art_count(s) { return false }
+    if !s.widget_only && s.page is .Studio && s.studio.incoming is .Some(d) {
+        if preview_slot(s, index) || (index < ART_COUNT && d.waiting.is_empty() && CHARACTERS[index / 2].key == d.palette) { return true }
+    }
     if art_active(s, index) { return true }
     if s.widget_only || !(s.page is .Characters) || index % 2 == 0 { return false }
     let slot = if index < ART_COUNT { s.prefs.custom.len() + index / 2 }
@@ -85,6 +89,7 @@ pub fn art_needed(s: Model, index: u64) -> bool {
 pub fn art_name(s: Model, index: u64) -> str {
     if index < ART_COUNT { return asset(index) }
     if index >= art_count(s) { return "" }
+    if preview_slot(s, index) { return "preview-${s.studio.preview_id}-$index" }
     let id = s.prefs.custom[(index - ART_COUNT) / 2].id
     if index % 2 == 0 { "${id}/waiting" } else { "${id}/happy" }
 }

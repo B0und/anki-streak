@@ -250,7 +250,7 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
         }
     }
     start.background = !headless && action != "show"
-    start.social = !headless
+    start.social = start.social && !headless
     start.images = !headless && std.sys.which("curl", .BinaryOnly).is_some()
     start.settings = std.sys.Fs.read_text(std.path.join(dir, "desktop-blood.json")) ?? ""
     start.legacy = std.sys.Fs.read_text(std.path.join(dir, "desktop.json")) ?? ""

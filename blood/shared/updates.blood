@@ -307,6 +307,7 @@ fn update_permission(mut s: Model, allowed: bool) {
 
 fn update_prompt_open(s: Model) -> bool {
     if !(s.platform is .Android) || s.background || s.widget_only || s.page is .Award || !s.updates.prompt { return false }
+    if s.page is .Settings || s.page is .Updates { return false }
     if s.updates.version.is_empty() { return false }
     let phase = s.updates.phase
     phase is .Available || phase is .Downloading || phase is .Ready || phase is .Permission
@@ -451,7 +452,7 @@ fn update_bar_action(s: Model) -> str {
 }
 
 fn update_bar(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
-    if !update_prompt_open(s) || s.page is .Settings || s.page is .Updates { return }
+    if !update_prompt_open(s) { return }
     let line = surface(mut v, p.line)
     let bg = surface(mut v, p.surface)
     v.col("update-panel", ui.Box { w: .Fill }) { mut v =>

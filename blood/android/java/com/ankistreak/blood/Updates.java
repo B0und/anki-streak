@@ -39,6 +39,7 @@ final class Updates {
     static final ExecutorService tasks = Executors.newFixedThreadPool(2);
     private static final String CERTIFICATE = "15ccfdb1ab164994b925cbe9667218be7073815cf7892af5c43300fed06e9a13";
     private static final long MAX_APK_BYTES = 128L * 1024 * 1024;
+    private static final int MAX_RELEASE_BYTES = 1024 * 1024;
     private static final Pattern TAG = Pattern.compile("v(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]?)\\.(0|[1-9][0-9]?)");
     private static final Pattern SHA = Pattern.compile("[0-9a-f]{64}");
     private static final int JOB_ID = 717044;
@@ -134,7 +135,8 @@ final class Updates {
             if (connection.getResponseCode() != 200) {
                 throw new IOException("GitHub release check failed with HTTP " + connection.getResponseCode());
             }
-            body = readText(connection.getInputStream());
+            byte[] metadata = Network.readBounded(connection.getInputStream(), MAX_RELEASE_BYTES, () -> true);
+            body = new String(metadata, StandardCharsets.UTF_8);
         } finally {
             connection.disconnect();
         }
@@ -334,12 +336,6 @@ final class Updates {
             }
         }
         throw new IOException("Too many update redirects");
-    }
-
-    private static String readText(InputStream input) throws IOException {
-        try (InputStream stream = input) {
-            return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-        }
     }
 
     private static String sha256(File file) throws Exception {

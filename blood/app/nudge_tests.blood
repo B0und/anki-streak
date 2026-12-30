@@ -1,0 +1,42 @@
+namespace streak.app
+
+// No host process or session bus is used. Even the success path requires an
+// exact command match, including the argument separator and the time budget.
+priv layer NotificationSink(move expected: Vec<str>, move code: u8): std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if cmd.program != "notify-send" || cmd.args != expected || cmd.timeout_ns != 3_000_000_000 {
+            fail std.sys.io(.Invalid, cmd.program)
+        }
+        std.sys.Output { status: .Code(code), stdout: "", stderr: "" }
+    }
+
+    fn self_path() -> str { "" }
+    fn pid() -> u32 { 0 }
+    fn kill(_pid: u64, _sig: i32) {}
+    fn ignore_sigpipe() {}
+    fn exit(_code: u8) {}
+}
+
+test "desktop nudges keep a localized title and pass the name as a literal body" {
+    let name = "--action=Hey <b>Mira</b> & \\074img\\076"
+    let escaped = "--action=Hey &lt;b&gt;Mira&lt;/b&gt; &amp; \\\\074img\\\\076"
+    for ru in [true, false] {
+        let raw = streak.nudge_notification(name, 0, "nudge_2", ru)
+        let title = if ru { "Друзья в Anki Streak" } else { "Anki Streak friends" }
+        let prompt = if ru { "Давай повторим хотя бы одну карточку!" } else { "One card to get started?" }
+        for code in [0u8, 1u8] {
+            let args: Vec<str> = ["--app-name=Anki Streak", "--", title.clone(), "$escaped · $prompt"]
+            provide { NotificationSink(move args, code) } { assert notify(raw) == (code == 0) }
+        }
+    }
+}
+
+test "desktop rejects malformed nudges while preserving milestone notifications" {
+    let args: Vec<str> = ["--app-name=Anki Streak", "--", "Anki", "Review"]
+    provide { NotificationSink(move args, 0) } {
+        assert notify(r#"{"title":"Anki","text":"Review"}"#)
+        assert !notify(r#"{"title":"Anki","text":"Review","nudge":true}"#)
+        assert !notify(r#"{"title":"Anki","text":"Review","nudge":true,"id":"bad id"}"#)
+        assert !notify("{}")
+    }
+}

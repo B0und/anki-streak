@@ -28,6 +28,9 @@ struct Member {
     id: str
     name: str
     report: Option<StreakReport>
+    stats: Option<streak.core.StudyStats> = .None
+    muted: bool = false
+    canNudge: bool = false
 }
 
 @derive(std.Json)
@@ -35,6 +38,9 @@ struct Profile {
     name: str
     sharing: bool
     report: Option<StreakReport>
+    shareCounts: bool = false
+    nudges: bool = false
+    stats: Option<streak.core.StudyStats> = .None
 }
 
 @derive(std.Json)
@@ -42,19 +48,11 @@ struct Board {
     asOf: i64
     me: Option<Profile>
     friends: Vec<Member>
+    edition: i64 = 1
 }
 
 @derive(Copy, Eq)
 enum Section { Current, Stale, Missing }
-
-struct Ranking {
-    section: Section
-    index: u64
-    rank: u64 = 0
-    streak: i64 = 0
-    name: str
-    me: bool = false
-}
 
 fn valid_name(name: str) -> bool { streak.core.display_name(name) }
 
@@ -65,73 +63,28 @@ fn valid_report(value: Option<StreakReport>) -> bool {
 
 fn parse_board(text: str) -> Option<Board> {
     let board = std.json.decode<Board>(text) catch { std.json.Bad { .. } => return .None }
-    if board.asOf < 0 { return .None }
+    if board.asOf < 0 || board.asOf > 8_640_000_000_000_000 { return .None }
     if board.me is .Some(p) {
         if !valid_name(p.name) || !valid_report(p.report) { return .None }
+        if p.stats is .Some(a) && (!p.shareCounts || !streak.core.valid_stats(a)) { return .None }
+        if p.nudges && !p.shareCounts { return .None }
     }
     for member in board.friends {
         if !valid_name(member.name) || !valid_report(member.report) || member.id.len() > 100 || !url_token(member.id) {
             return .None
         }
+        if member.stats is .Some(a) && !streak.core.valid_stats(a) { return .None }
     }
     .Some(move board)
 }
-
-
-fn rank_board(board: Board) -> Vec<Ranking> {
-    let rows: Vec<Ranking> = []
-    let n = board.friends.len()
-    for i in 0..(n + 1) {
-        let me = i == n
-        let name = ""
-        let report: Option<StreakReport> = .None
-        if me {
-            let .Some(profile) = board.me else { continue }
-            if profile.report.is_none() || !profile.sharing { continue }
-            name = profile.name.clone()
-            report = profile.report
-        } else {
-            name = board.friends[i].name.clone()
-            report = board.friends[i].report
-        }
-        let section = Section.Missing
-        let streak = 0i64
-        if report is .Some(r) {
-            section = if board.asOf - r.observedAt >= STALE_SCORE_MS { .Stale } else { .Current }
-            streak = r.streak
-        }
-        rows.push(Ranking { section, index: i, me, name, streak })
-    }
-    // Preserve service order for ties, stale records and missing scores.
-    rows.sort_by(|x: Ranking, y: Ranking| -> std.Ordering {
-        if x.section != y.section {
-            if x.section is .Current || y.section is .Missing { return .Less }
-            return .Greater
-        }
-        if x.section is .Current && x.streak != y.streak {
-            return if x.streak > y.streak { .Less } else { .Greater }
-        }
-        if x.index < y.index { .Less } else if x.index == y.index { .Equal } else { .Greater }
-    })
-    let last = -1i64
-    let place = 0u64
-    for i in 0..rows.len() {
-        if !(rows[i].section is .Current) { break }
-        if rows[i].streak != last { place = i + 1 }
-        last = rows[i].streak
-        rows[i].rank = place
-    }
-    move rows
-}
-
 @derive(Copy, Eq)
 pub enum SocialMsg {
-    SignIn, Reload, Toggle, Save, NewLink, Share, Preview, Accept, Remove(u64),
+    SignIn, Reload, Toggle, Counts, Nudges, Permission, Save, NewLink, Share, Preview, Accept, Remove(u64),
     SignOut, Forget, Delete, Confirm, Cancel
 }
 
 @derive(Copy, Eq)
-enum FriendsOp { Idle, Challenge, Credential, Board, Update, Create, Preview, Accept, Recover, Remove, SignOut, Delete, Clear }
+enum FriendsOp { Idle, Challenge, Credential, Board, Update, Create, Preview, Accept, Recover, Remove, SignOut, Delete, Clear, Nudge, Mute }
 
 @derive(Copy, Eq)
 enum Confirmation { None, Remove(u64), SignOut, Forget, Delete }
@@ -148,7 +101,8 @@ struct Friends {
     sending: i64 = -1
     confirm: Confirmation = .None
     board: Option<Board> = .None
-    rankings: Vec<Ranking> = []
+    options: BoardOptions = BoardOptions {}
+    saved_options: Option<BoardOptions> = .None
     sharing: bool = false
     profile: str = ""
     pending: str = ""
@@ -157,4 +111,23 @@ struct Friends {
     preview: str = ""
     failure: str = ""
     expired: bool = false
+    study: Option<streak.core.StudyStats> = .None
+    sample: bool = false
+    share_counts: bool = false
+    nudges: bool = false
+    extended: bool = false
+    counts_update: str = ""
+    nudges_update: bool = false
+    study_id: u64 = 0
+    study_sent: i64 = -1
+    study_sending: i64 = -1
+    study_failed: bool = false
+    study_unavailable: bool = false
+    received_at: i64 = -1
+    offline: bool = false
+    checked_at: i64 = -1
+    inbox: Inbox = Inbox {}
+    recipient: str = ""
+    nudge_kind: i64 = 0
+    response: str = ""
 }

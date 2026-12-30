@@ -16,7 +16,7 @@ priv fn challenge(s: Fixture) -> str needs { http.Client } fails { Failure } {
     auth.nonce.clone()
 }
 
-priv fn signin(s: Fixture, name: str, status: u16 = 200, nonce: str = "", signed: str = "", audience: str = "")
+fn signin(s: Fixture, name: str, status: u16 = 200, nonce: str = "", signed: str = "", audience: str = "")
     -> str needs { http.Client } fails { Failure }
 {
     let key = if nonce.is_empty() { challenge(s)? } else { nonce.clone() }
@@ -61,7 +61,7 @@ priv struct Friend { id: str, name: str, report: Option<Report> }
 priv struct Board { asOf: i64, me: Option<Profile>, friends: Vec<Friend> }
 
 @derive(std.Json)
-priv struct Invite { code: str }
+struct Invite { code: str }
 
 @derive(std.Json)
 priv struct Preview { name: str }
@@ -82,7 +82,13 @@ priv fn only_friend(s: Fixture, token: str) -> Friend needs { http.Client } fail
     b.friends[0].clone()
 }
 
-priv fn invite(s: Fixture, token: str) -> Invite needs { http.Client } fails { Failure } {
+// Exercise the exact original parser after a friend starts sharing counters.
+fn legacy_streak(s: Fixture, token: str) -> Option<i64> needs { http.Client } fails { Failure } {
+    let friend = only_friend(s, token)?
+    if friend.report is .Some(r) { .Some(r.streak) } else { .None }
+}
+
+fn invite(s: Fixture, token: str) -> Invite needs { http.Client } fails { Failure } {
     let created = read<Invite>(s.call(.Post, "/v1/friends/invite", 200, token)?)?
     let code = created.code
     verify(code.len() == 22 && streak.core.url_token(code), "Invalid invitation code")?

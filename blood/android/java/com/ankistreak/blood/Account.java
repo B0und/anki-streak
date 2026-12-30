@@ -17,9 +17,11 @@ import org.json.JSONObject;
 
 import java.io.IOException;
 import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /** Platform credential prompt, secure storage and fixed-origin transport.
@@ -28,7 +30,7 @@ final class Account {
     private static final String EXCHANGE = "/v1/auth/google";
     private static final ExecutorService network = Executors.newFixedThreadPool(4);
     private static final Object lock = new Object();
-    private static long generation;
+    private static volatile long generation;
 
     interface Reply { void send(int status, String body, String error); }
     final Media media;
@@ -66,6 +68,39 @@ final class Account {
             generation++;
             session.clear();
         }
+    }
+
+    // Login and logout can race the handoff from the job to the serial worker.
+    // Only the payload and generation can cross that boundary, never the token.
+    record Claim(long epoch, byte[] data) {
+        boolean publish(Runnable post) {
+            synchronized (lock) {
+                if (epoch != generation) return false;
+                post.run();
+                return true;
+            }
+        }
+    }
+
+    Claim claim(android.net.Network transport, CancellationSignal stop, BooleanSupplier live) throws Exception {
+        final String token;
+        final long epoch;
+        synchronized (lock) {
+            token = session.read();
+            epoch = generation;
+        }
+        if (token == null || !live.getAsBoolean()) return null;
+        HttpURLConnection connection = (HttpURLConnection)transport.openConnection(
+            new URL(Endpoint.ORIGIN + "/v1/nudges/claim"));
+        Network.Response response;
+        stop.setOnCancelListener(() -> Network.cancel(connection));
+        try { response = Network.claim(connection, token, () -> epoch == generation && live.getAsBoolean()); }
+        finally {
+            stop.setOnCancelListener(null);
+            connection.disconnect();
+        }
+        if (response.status() != 200 || !live.getAsBoolean()) return null;
+        return epoch == generation ? new Claim(epoch, response.data()) : null;
     }
 
     // The serial worker binds each request to the credential in effect when
@@ -158,6 +193,8 @@ final class Account {
                         synchronized (lock) {
                             if (!prompt.compareAndSet(signal, null) || current != generation) return;
                             if (result.status() >= 200 && result.status() < 300) {
+                                // Invalidate any claim started while the login prompt was open.
+                                generation++;
                                 try { session.save(new JSONObject(result.text()).getString("token")); }
                                 catch (Exception failure) { reply.send(0, "", "unavailable"); return; }
                             }

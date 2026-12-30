@@ -369,6 +369,10 @@ pub fn main() -> u8 {
         http.DnsLookup,
         http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
     } {
+        if has_flag("--leaderboard-demo") {
+            if !has_flag("--headless-render") { return 2 }
+            return render_leaderboard()
+        }
         let dir = config_dir()
         std.sys.Fs.make_dir_all(dir) catch { _ => {
             std.sys.Stdio.eprintln("Anki Streak cannot create $dir")

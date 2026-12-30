@@ -23,6 +23,7 @@ struct Signal {
     version: str = ""
     background: bool = false
     account: bool = false
+    nudgeAllowed: bool = false
     social: bool = false
     images: bool = false
 }

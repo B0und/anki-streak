@@ -8,10 +8,12 @@ priv struct FriendLimit {
 struct Friends {
     challenges: FriendLimit = FriendLimit {}
     invitations: FriendLimit = FriendLimit {}
+    nudges: FriendLimit = FriendLimit {}
+    next_cleanup: i64 = 0
 }
 
-// One fixed minute for challenges per remote, another for all invitation
-// operations per authenticated account. Replace the map when the window closes.
+// Independent per-minute limits for remote challenges and authenticated
+// invitation/nudge requests. Accepted nudges also have durable rolling limits.
 priv fn permit_friend_call(mut limit: FriendLimit, key: str, now: i64) -> bool
     needs { std.sys.Random } fails { std.sys.IoError }
 {
@@ -27,7 +29,7 @@ priv fn permit_friend_call(mut limit: FriendLimit, key: str, now: i64) -> bool
     true
 }
 
-priv fn friend_error(r: Request, status: i64, tag: str) -> Answer {
+fn friend_error(r: Request, status: i64, tag: str) -> Answer {
     answer(r, status, "{\"_tag\":\"$tag\"}")
 }
 
@@ -43,10 +45,26 @@ priv fn friend_report(v: std.json.Value) -> Option<FriendReport> {
     .Some(FriendReport { streak, observedAt })
 }
 
+// A duplicate flag has no unambiguous owner intent. Missing v2 flags, including
+// on a legacy profile update, mean no consent.
+priv fn profile_flag(data: std.json.Value, key: str, missing: Option<bool> = .Some(false)) -> Option<bool> {
+    let .Object { keys, values } = data else { return .None }
+    let value: Option<bool> = .None
+    for i in 0..keys.len() {
+        if keys[i] != key { continue }
+        if value.is_some() { return .None }
+        let .Some(flag) = values[i].as_bool() else { return .None }
+        value = .Some(flag)
+    }
+    if value.is_some() { value } else { missing }
+}
+
 priv fn update_profile(r: Request, now: i64) -> Answer needs { sql.Db } fails { sql.Error } {
     let data = as_object(r.body)
     let name = text_field(data, "name")
-    let .Some(sharing) = member(data, "sharing").as_bool() else { return answer(r, 400) }
+    let .Some(sharing) = profile_flag(data, "sharing", .None) else { return answer(r, 400) }
+    let .Some(counts) = profile_flag(data, "shareCounts") else { return answer(r, 400) }
+    let .Some(nudges) = profile_flag(data, "nudges") else { return answer(r, 400) }
     if !streak.core.display_name(name) { return answer(r, 400) }
     let current: Option<FriendReport> = .None
     if (try data.get("report")) is .Ok(raw) {
@@ -54,7 +72,8 @@ priv fn update_profile(r: Request, now: i64) -> Answer needs { sql.Db } fails { 
         // A bad device clock cannot prevent renaming or turning off sharing.
         if sharing && report.observedAt <= now + 300_000 { current = .Some(report) }
     }
-    put_profile(r.account, name, sharing, current)?
+    let consent: StudyConsent = if !counts { .Private } else if nudges { .CountsWithNudges } else { .Counts }
+    put_profile(r.account, name, sharing, current, consent)?
     friends_board(r, now)?
 }
 
@@ -70,6 +89,10 @@ priv enum FriendRoute {
     Board
     Profile
     Report
+    Study
+    Nudge
+    Mute
+    Claim
     Invite
     Preview
     Accept
@@ -83,6 +106,10 @@ priv fn friend_route(r: Request) -> Option<FriendRoute> {
         "GET /v1/leaderboard" => .Some(.Board)
         "PUT /v1/profile" => .Some(.Profile)
         "PUT /v1/streak" => .Some(.Report)
+        "PUT /v1/friends/study" => .Some(.Study)
+        "POST /v1/nudges" => .Some(.Nudge)
+        "PUT /v1/nudges/mute" => .Some(.Mute)
+        "POST /v1/nudges/claim" => .Some(.Claim)
         "POST /v1/friends/invite" => .Some(.Invite)
         "POST /v1/friends/preview" => .Some(.Preview)
         "POST /v1/friends/accept" => .Some(.Accept)
@@ -156,6 +183,12 @@ fn friends(mut state: Friends, r: Request, now: i64, client_id: str) -> Answer
         .Board => friends_board(r, now)?
         .Profile => update_profile(r, now)?
         .Report => update_report(r, now)?
+        .Study => update_study(r, now)?
+        .Nudge | .Claim => {
+            if !permit_friend_call(mut state.nudges, r.account, now)? { return friend_error(r, 429, "RateLimited") }
+            if route is .Nudge { enqueue_nudge(r, now)? } else { claim_nudge(r, now)? }
+        }
+        .Mute => mute_nudges(r, now)?
         .Invite | .Preview | .Accept => friend_invitation(mut state.invitations, r, route, now)?
         .Remove(id) => {
             if !streak.core.fits_field(id, 100) { return answer(r, 400) }

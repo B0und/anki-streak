@@ -1,0 +1,223 @@
+namespace streak
+
+fn demo(platform: Platform = .Linux) -> Model {
+    let s = create(platform)
+    app_step(mut s, .Go(.Leaders))
+    app_step(mut s, .Board(.Demo))
+    move s
+}
+
+priv fn demo_standings(s: Model) -> Standings { standings(s, sample_board(s)) }
+
+test "the five boards compare the same people while practice changes check-ins and goals" {
+    let s = demo()
+    let before = demo_standings(s)
+    assert before.reviewed == 3 && before.waiting == 2 && before.known == 5 && before.total == 88
+    assert before.rows[3].rank == 4 && before.rows[4].rank == 4 && before.rows[4].me
+    assert before.rows[5].section is .Stale && before.rows[6].section is .Missing
+    assert before.rows[3].nudge && !before.rows[4].nudge && !before.rows[5].nudge
+    assert display_order(s, before) == [0u64, 1, 2, 3, 4, 5, 6]
+    app_step(mut s, .Board(.WaitingFirst))
+    assert display_order(s, before) == [3u64, 4, 0, 1, 2, 5, 6]
+    for i in 0..5u64 {
+        app_step(mut s, .Board(.View(i)))
+        let table = demo_standings(s)
+        assert board_view(s) == i && table.me == .Some(4) && table.rows.len() == 7
+        assert table.rows[0].name == "Yuki" && table.rows[0].score == .Some(42)
+    }
+    app_step(mut s, .Board(.View(1)))
+    assert chase(s, before) == .Some(2)
+    app_step(mut s, .Board(.ChaseLeader))
+    assert chase(s, before) == .Some(0)
+    app_step(mut s, .Board(.View(2)))
+    assert summit_target(before, s.friends.options.target) == 100
+    app_step(mut s, .Board(.Target(2)))
+    assert summit_target(before, s.friends.options.target) == 200
+    app_step(mut s, .Board(.View(3)))
+    app_step(mut s, .Board(.Partner("sample-1")))
+    assert demo_standings(s).partner == .Some(1)
+    app_step(mut s, .Board(.View(4)))
+    app_step(mut s, .Board(.Nearby))
+    assert display_order(s, before) == [2u64, 3, 4]
+    for _ in 0..4 { app_step(mut s, .Board(.Practice)) }
+    let after = demo_standings(s)
+    assert after.reviewed == 4 && after.waiting == 1 && after.total == 108 && after.me == .Some(2)
+    assert podium_score(after.rows[2]) && after.rows[2].rank == 3 && after.next == .Some(1)
+    app_step(mut s, .Board(.Period(.Month)))
+    let month = demo_standings(s)
+    assert month.partner == .Some(0) && month.rows[0].name == "Mira" && month.rows[0].score == .Some(932)
+    app_step(mut s, .Board(.Period(.All)))
+    app_step(mut s, .Board(.Metric(.Mature)))
+    let mature = demo_standings(s)
+    assert mature.rows[0].name == "Leo" && mature.rows[0].score == .Some(5514)
+    app_step(mut s, .Board(.Metric(.Streak)))
+    let streaks = demo_standings(s)
+    assert streaks.known == 6 && streaks.rows[0].score == .Some(73) && streaks.rows[3].stats.is_none()
+    app_step(mut s, .Board(.Restart))
+    assert demo_standings(s).reviewed == 3
+    assert s.requests.is_empty()
+}
+
+test "a zero expiring cannot make the team reach a lower summit" {
+    let s = demo()
+    let b = sample_board(s)
+    let first = standings(s, b)
+    b.friends[3].stats = .Some(sample_stats(b.asOf - 7_200_000, 0, 186, 1284, 0))
+    let last = standings(s, b)
+    assert first.known == 5 && last.known == 4 && first.total == 88 && last.total == first.total
+    for level in 0..3u64 { assert summit_target(last, level) == summit_target(first, level) }
+    let target = summit_target(last, 1)
+    assert target == 100 && summit_caption(s, last, target).1 == "12 more to reach the summit."
+    assert share_percent(42, 88) == "48%" && share_percent(28, 88) == "32%" && share_percent(18, 88) == "20%"
+    assert share_percent(1, 1000) == "<1%" && share_percent(999, 1000) == ">99%"
+    assert share_percent(0, 1000) == "0%" && share_percent(1000, 1000) == "100%"
+}
+
+test "the league distinguishes shared podium places, nonparticipation and a real zero" {
+    let s = demo()
+    let b = sample_board(s)
+    assert shared_podium(s, standings(s, b)).is_none()
+    b.friends[3].stats = .Some(sample_stats(b.asOf, 18, 186, 1284, 0))
+    let tie = standings(s, b)
+    assert tie.rows[3].rank == 3 && shared_podium(s, tie) == .Some("2 people share place 3")
+    b.friends.clear()
+    assert league_caption(s, standings(s, b)).0 == "The podium is open"
+    b.me = .None
+    b.friends.push(Member { id: "reader", name: "Reader", report: .None })
+    assert league_caption(s, standings(s, b)).0 == "Waiting for scores"
+    b.friends.push(Member { id: "learner", name: "Learner",
+        report: .Some(StreakReport { observedAt: b.asOf, streak: 12 }) })
+    let streaks = standings(s, b)
+    assert roster_group(streaks, streaks.rows[0]) == 3 && roster_group(streaks, streaks.rows[1]) == 4
+    assert group_title(s, streaks) == "Shared streaks · 1"
+    b.me = .Some(Profile { name: "Me", sharing: true, report: .Some(StreakReport { observedAt: b.asOf, streak: 1 }) })
+    let mine = standings(s, b)
+    assert group_title(s, mine) == "Your streak · 1 day"
+    assert group_invite(s, mine) == "No current review counts for today."
+}
+
+test "generated competition ranks and check-in groups match an independent pairwise count" (seed: u64, mut t: std.Tape) {
+    let now = 1_798_500_000_000i64
+    let size = t.uint_span(1, 18)
+    let s = create(.Linux)
+    let periods = [Period.Today, .Month, .All]
+    let period = periods[t.pick(3)]
+    let mature = t.bool()
+    s.friends.options.period = period
+    s.friends.options.metric = .Some(if mature { .Mature } else { .Cards })
+    let members: Vec<Member> = []
+    let values: Vec<Option<i64>> = []
+    let total = 0i64
+    let count = 0u64
+    let did = 0u64
+    for i in 0..size {
+        let n = t.int_span(0, 4)
+        let young = t.int_span(0, 2)
+        let age = t.pick(4)
+        let current = age < 2
+        let stats = streak.core.StudyStats {
+            observedAt: now - if age == 2 { 7_200_000i64 } else { 60_000i64 }
+            validUntil: now + 30_000, today: n + young, month: 3 * n + young, all: 8 * n + young
+            matureToday: n, matureMonth: 3 * n, matureAll: 8 * n
+        }
+        let score = match period { .Today => n, .Month => 3 * n, .All => 8 * n } + if mature { 0i64 } else { young }
+        if current {
+            total += score
+            count += 1
+            if n + young > 0 { did += 1 }
+        }
+        values.push(if current { .Some(score) } else { .None })
+        members.push(Member { id: "p$i", name: "Reader $i", report: .None, canNudge: true,
+            stats: if age == 3 { .None } else { .Some(stats) } })
+    }
+    let board = Board { edition: 2, asOf: now, friends: members, me: .None }
+    let table = standings(s, board)
+    assert table.total == total && table.known == count && table.reviewed == did && table.waiting == count - did
+    assert table.rows.len() == size
+    for i in 0..size {
+        let row = table.rows[i]
+        assert row.score == values[row.index]
+        if i > 0 && row.score == table.rows[i - 1].score && row.section == table.rows[i - 1].section {
+            assert row.index > table.rows[i - 1].index
+        }
+        if row.score is .Some(mine) {
+            let higher = 0u64
+            for other in values { if other is .Some(n) && n > mine { higher += 1 } }
+            assert row.rank == higher + 1 && i < count
+            assert row.stats is .Some(a) && row.nudge == (a.today == 0)
+        } else {
+            assert i >= count && row.rank == 0 && !row.nudge && row.stats.is_none()
+        }
+    }
+    for reverse in [true, false] {
+        s.friends.options.waiting_first = reverse
+        let order = display_order(s, table)
+        assert order.len() == size
+        for i in 0..size {
+            assert order.contains(i)
+            let group = check_group(table.rows[order[i]])
+            if i >= count { assert group == 2 }
+            else if reverse { assert (group == 1) == (i < table.waiting) }
+            else { assert (group == 0) == (i < table.reviewed) }
+        }
+    }
+}
+
+test "server time and the owner’s local rollover take precedence over the viewer’s clock" {
+    let s = create(.Linux)
+    let b = sample_board(s)
+    let now = b.asOf
+    s.friends.received_at = now - 36_000_000
+    s.clock.at = s.friends.received_at
+    s.clock.offset = 49_500_000
+    let a = sample_stats(now, 0, 42, 99, 0)
+    a.validUntil = now + 500
+    b.friends[3].stats = .Some(a)
+    for elapsed in [-1i64, 0, 499, 500, 60_000, 7_200_000] {
+        s.clock.at = s.friends.received_at + elapsed
+        let table = standings(s, b)
+        let ok = elapsed >= 0 && elapsed < 500
+        assert nudge_recipient(s, b, "sample-3").is_some() == ok
+        if elapsed < 0 || elapsed >= 7_200_000 {
+            assert table.known == 0 && table.waiting == 0 && table.reviewed == 0
+        } else { assert table.waiting == (if ok { 2u64 } else { 1u64 }) }
+    }
+    s.clock.at = s.friends.received_at
+    s.friends.offline = true
+    let offline = standings(s, b)
+    assert offline.offline && offline.known == 0 && offline.waiting == 0 && offline.reviewed == 0
+    for row in offline.rows { assert row.score.is_none() && row.stats.is_none() && !row.nudge && row.streak.is_none() }
+    assert !streak.core.fresh_stats(a, now - 300_001)
+    assert streak.core.fresh_stats(a, now - 300_000)
+    assert !streak.core.fresh_stats(a, a.validUntil)
+}
+
+test "the demo is a separate state machine even with an active account and matching sample friend ID" {
+    for platform in [Platform.Android, .Linux, .Web] {
+        let s = create(platform)
+        s.friends.social = true
+        s.friends.account = true
+        s.prefs.boardView = 4
+        s.friends.board = .Some(sample_board(s))
+        s.page = .Leaders
+        let board = std.json.encode(s.friends.board)
+        let preferences = std.json.encode(s.prefs)
+        app_step(mut s, .Board(.Demo))
+        for mode in 0..5u64 { app_step(mut s, .Board(.View(mode))) }
+        for _ in 0..23 { app_step(mut s, .Board(.Practice)) }
+        assert s.friends.options.practice == 100
+        app_step(mut s, .Board(.Nudge("sample-3")))
+        app_step(mut s, .Board(.Phrase(2)))
+        assert !s.friends.recipient.is_empty()
+        app_step(mut s, .Board(.Send))
+        app_step(mut s, .Board(.Mute("sample-3", true)))
+        app_step(mut s, .Social(.Reload))
+        app_step(mut s, .Social(.Save))
+        friends_tick(mut s)
+        assert s.friends.options.demo_sent && s.friends.recipient.is_empty() && !s.friends.response.is_empty()
+        assert nudge_recipient(s, sample_board(s), "sample-3").is_none()
+        app_step(mut s, .Back)
+        assert !s.friends.sample && board_view(s) == 4 && s.friends.options.practice == 0
+        assert std.json.encode(s.friends.board) == board && std.json.encode(s.prefs) == preferences && s.requests.is_empty()
+    }
+}

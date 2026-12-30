@@ -47,27 +47,49 @@ priv fn open(mut child: std.sys.ReadPipeChild) -> Fixture needs { std.sys.Proces
     Fixture { origin: "http://127.0.0.1:$port" }
 }
 
+@derive(Copy)
+priv enum Journey { Friends, Leaderboard }
+
+priv fn run_fixture(journey: Journey) needs { std.sys.Process, std.sys.Clock, http.Client }
+    fails { std.sys.IoError, Failure }
+{
+    let cmd = std.sys.RawCommand.new([std.text.into_bytes("bun"), std.text.into_bytes("server/e2e/backend.ts")])
+    let child = std.sys.spawn_stdout_raw(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Inherit, stderr: .Null, own_group: true, reset_sigpipe: true
+    })?
+    let fixture = open(mut child) catch { error => {
+        child.abort()
+        fail error
+    } }
+    let now = std.sys.Clock.wall().ns / 1_000_000
+    let result = match journey {
+        .Friends => try friends(fixture, now)
+        .Leaderboard => try leaderboard(fixture, now)
+    }
+    let closed = try fixture.call(.Post, "/__e2e/close", 204)
+    let tail = std.bytes.Bytes.new()
+    if !(closed is .Ok) || (child.read_within(mut tail, 5_000_000_000) ?? 1) != 0 {
+        child.abort()
+        fail Failure { reason: "Loopback fixture did not stop" }
+    }
+    verify(child.close()? is .Code(0), "Loopback fixture failed at shutdown")?
+    if result is .Err(error) { fail error }
+}
+
 test "Friends over HTTP with Better Auth, account isolation and Agent reconnect" {
     provide {
         std.sys.Host, std.tasks.PoolTasks, http.DnsLookup,
         http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
     } {
-        let cmd = std.sys.RawCommand.new([std.text.into_bytes("bun"), std.text.into_bytes("server/e2e/backend.ts")])
-        let child = std.sys.spawn_stdout_raw(cmd, std.sys.SpawnOptions {
-            stdin: .Null, stdout: .Inherit, stderr: .Null, own_group: true, reset_sigpipe: true
-        })?
-        let fixture = open(mut child) catch { error => {
-            child.abort()
-            fail error
-        } }
-        let result = try friends(fixture, std.sys.Clock.wall().ns / 1_000_000)
-        let closed = try fixture.call(.Post, "/__e2e/close", 204)
-        let tail = std.bytes.Bytes.new()
-        if !(closed is .Ok) || (child.read_within(mut tail, 5_000_000_000) ?? 1) != 0 {
-            child.abort()
-            fail Failure { reason: "Loopback fixture did not stop" }
-        }
-        verify(child.close()? is .Code(0), "Loopback fixture failed at shutdown")?
-        if result is .Err(error) { fail error }
+        run_fixture(.Friends)?
+    }
+}
+
+test "leaderboard consent, reporting, mute and two-device claims over authenticated HTTP" {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, http.DnsLookup,
+        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
+    } {
+        run_fixture(.Leaderboard)?
     }
 }

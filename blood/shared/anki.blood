@@ -94,25 +94,46 @@ fn count_included(item: std.json.Value, excluded: Vec<str>) -> Result<i64, str> 
     .Ok(n)
 }
 
-fn read_counts(body: str, android: bool, queries: Vec<Search>, active: Vec<str>) -> Result<Vec<i64>, str> {
-    let result: Vec<i64> = []
-    if android {
-        let doc = std.json.Value.parse(body) catch { _ => return .Err("unavailable") }
-        let .List { items } = doc else { return .Err("unavailable") }
-        if items.len() != queries.len() { return .Err("unavailable") }
-        for i in 0..items.len() {
-            if queries[i].decks {
-                result.push(count_included(items[i], active)?)
-            } else {
-                let .Some(n) = items[i].as_i64() else { return .Err("unavailable") }
-                if n < 0 { return .Err("unavailable") }
-                result.push(n)
+// A lifetime query can return every card ID in a collection. Count IDs in
+// place instead of building and cloning an equally large JSON value tree.
+priv fn connect_counts(body: str, count: u64) -> Result<Vec<i64>, str> {
+    let input = std.json.Cursor.new(body)
+    try {
+        let .Some(reply) = input.next_doc()? else { return .Err("unavailable") }
+        if !input.at_end() { return .Err("unavailable") }
+        reply.field("error")?.as_null()?
+        let batch = reply.field("result")?
+        let counts: Vec<i64> = []
+        for _ in 0..count {
+            let .Some(item) = batch.next_elem()? else { return .Err("unavailable") }
+            item.field("error")?.as_null()?
+            let cards = item.field("result")?
+            let n = 0i64
+            loop {
+                let .Some(card) = cards.next_elem()? else { break }
+                let _ = card.as_i64()?
+                n += 1
             }
+            counts.push(n)
         }
-    } else {
-        for cards in payloads(body, queries.len())? {
-            let .List { items } = cards else { return .Err("unavailable") }
-            result.push(items.len().to_i64())
+        if batch.next_elem()?.is_some() { return .Err("unavailable") }
+        .Ok(move counts)
+    } catch { std.json.Bad { .. } => .Err("unavailable") }
+}
+
+fn read_counts(body: str, android: bool, queries: Vec<Search>, active: Vec<str>) -> Result<Vec<i64>, str> {
+    if !android { return connect_counts(body, queries.len()) }
+    let result: Vec<i64> = []
+    let doc = std.json.Value.parse(body) catch { _ => return .Err("unavailable") }
+    let .List { items } = doc else { return .Err("unavailable") }
+    if items.len() != queries.len() { return .Err("unavailable") }
+    for i in 0..items.len() {
+        if queries[i].decks {
+            result.push(count_included(items[i], active)?)
+        } else {
+            let .Some(n) = items[i].as_i64() else { return .Err("unavailable") }
+            if n < 0 { return .Err("unavailable") }
+            result.push(n)
         }
     }
     .Ok(move result)

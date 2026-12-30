@@ -24,6 +24,26 @@ fn init_friends() needs { sql.Db } fails { sql.Error } {
         CREATE TABLE IF NOT EXISTS google_challenge (
             nonceHash TEXT PRIMARY KEY NOT NULL, expiresAt INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS study_sharing (
+            id TEXT PRIMARY KEY NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
+            nudges INTEGER NOT NULL CHECK (nudges IN (0, 1)),
+            stats TEXT
+        );
+        CREATE TABLE IF NOT EXISTS nudge_mute (
+            recipient TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
+            sender TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
+            PRIMARY KEY (recipient, sender), CHECK (recipient <> sender)
+        );
+        CREATE TABLE IF NOT EXISTS friend_nudge (
+            id TEXT PRIMARY KEY NOT NULL,
+            sender TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
+            recipient TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
+            sentAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL,
+            kind INTEGER CHECK (kind BETWEEN 0 AND 2), CHECK (recipient <> sender)
+        );
+        CREATE INDEX IF NOT EXISTS nudge_inbox ON friend_nudge(recipient, sentAt);
+        CREATE INDEX IF NOT EXISTS nudge_outbox ON friend_nudge(sender, sentAt);
+        CREATE INDEX IF NOT EXISTS nudge_expiry ON friend_nudge(sentAt);
     """)?
 }
 
@@ -38,6 +58,9 @@ struct OwnProfile {
     name: str
     sharing: bool
     report: Option<FriendReport>
+    shareCounts: bool
+    nudges: bool
+    stats: Option<streak.core.StudyStats>
 }
 
 @derive(std.Json)
@@ -45,22 +68,32 @@ struct FriendProfile {
     id: str
     name: str
     report: Option<FriendReport>
+    stats: Option<streak.core.StudyStats>
+    canNudge: bool
+    muted: bool
 }
 
 @derive(std.Json)
 struct FriendsBoard {
     asOf: i64
+    edition: i64 = 2
     me: Option<OwnProfile> = .None
     friends: Vec<FriendProfile> = []
 }
 
 @derive(sql.Row)
-priv struct ProfileRow {
+struct ProfileRow {
     id: str
     name: str
     sharing: bool
     streak: Option<i64>
     observedAt: Option<i64>
+    shareCounts: bool
+    nudges: bool
+    stats: Option<str>
+    muted: bool
+    blocked: bool
+    limited: bool
 }
 
 // Older profiles allowed controls and invisible formatting. Repair only the
@@ -75,48 +108,95 @@ fn profile_label(name: str) -> str {
     if streak.core.display_name(trimmed) { trimmed } else { "?" }
 }
 
+// Both rendering and sending use the same relationship and quota checks.
+// Only an accepted friendship can add another profile to this result.
+fn people(account: str, now: i64, target: str = "") -> sql.Query {
+    let since = now - NUDGE_WINDOW
+    sql"""
+        WITH peers(id) AS (
+            SELECT $account
+            UNION ALL SELECT secondId FROM friendship WHERE firstId = $account
+            UNION ALL SELECT firstId FROM friendship WHERE secondId = $account
+        )
+        SELECT p.id, p.name, p.sharing, p.streak, p.observedAt,
+            s.id IS NOT NULL AS shareCounts, coalesce(s.nudges, 0) AS nudges, s.stats,
+            mine.sender IS NOT NULL AS muted, theirs.sender IS NOT NULL AS blocked,
+            ((SELECT count(*) FROM friend_nudge WHERE sender = $account AND sentAt > $since) >= $MAX_SENT
+                OR (SELECT count(*) FROM friend_nudge WHERE recipient = p.id AND sentAt > $since) >= $MAX_RECEIVED
+                OR EXISTS (SELECT 1 FROM friend_nudge WHERE sender = $account AND recipient = p.id AND sentAt > $since)
+            ) AS limited
+        FROM peers JOIN profile p ON p.id = peers.id
+        LEFT JOIN study_sharing s ON s.id = p.id
+        LEFT JOIN nudge_mute mine ON mine.recipient = $account AND mine.sender = p.id
+        LEFT JOIN nudge_mute theirs ON theirs.recipient = p.id AND theirs.sender = $account
+        WHERE $target = '' OR p.id = $target
+    """
+}
+
+fn shared_stats(raw: Option<str>) -> Option<streak.core.StudyStats> {
+    let .Some(text) = raw else { return .None }
+    let .Ok(stats) = try std.json.decode<streak.core.StudyStats>(text) else { return .None }
+    if streak.core.valid_stats(stats) { .Some(stats) } else { .None }
+}
+
 fn friends_board(r: Request, now: i64) -> Answer needs { sql.Db } fails { sql.Error } {
     let account = r.account
-    let rows = sql"""
-        SELECT id, name, sharing, streak, observedAt FROM profile WHERE id = $account
-        UNION ALL
-        SELECT p.id, p.name, p.sharing, p.streak, p.observedAt
-            FROM friendship f JOIN profile p ON p.id = f.secondId WHERE f.firstId = $account
-        UNION ALL
-        SELECT p.id, p.name, p.sharing, p.streak, p.observedAt
-            FROM friendship f JOIN profile p ON p.id = f.firstId WHERE f.secondId = $account
-    """.query_as<ProfileRow>()?
+    let rows = people(account, now).query_as<ProfileRow>()?
     let board = FriendsBoard { asOf: now }
     for row in rows {
         let report: Option<FriendReport> = .None
         if row.sharing && row.streak is .Some(streak) && row.observedAt is .Some(observedAt) {
             report = .Some(FriendReport { streak, observedAt })
         }
+        let stats = shared_stats(row.stats)
         if row.id == account {
-            board.me = .Some(OwnProfile { name: profile_label(row.name), sharing: row.sharing, report })
+            board.me = .Some(OwnProfile {
+                name: profile_label(row.name), sharing: row.sharing, report,
+                shareCounts: row.shareCounts, nudges: row.nudges, stats
+            })
         } else {
-            board.friends.push(FriendProfile { id: row.id.clone(), name: profile_label(row.name), report })
+            board.friends.push(FriendProfile {
+                id: row.id.clone(), name: profile_label(row.name), report, stats, muted: row.muted,
+                canNudge: accepts_nudge(row, stats, now) && !row.limited
+            })
         }
     }
     answer(r, 200, std.json.encode(board))
 }
 
-fn put_profile(id: str, name: str, sharing: bool, current: Option<FriendReport>) needs { sql.Db } fails { sql.Error } {
+@derive(Copy)
+enum StudyConsent { Private, Counts, CountsWithNudges }
+
+fn put_profile(id: str, name: str, sharing: bool, current: Option<FriendReport>,
+    consent: StudyConsent = .Private) needs { sql.Db } fails { sql.Error } {
     let streak: Option<i64> = .None
     let observed: Option<i64> = .None
     if sharing && current is .Some(report) {
         streak = .Some(report.streak)
         observed = .Some(report.observedAt)
     }
-    let _ = sql"""
-        INSERT INTO profile (id, name, sharing, streak, observedAt)
-        VALUES ($id, $name, $sharing, $streak, $observed)
-        ON CONFLICT (id) DO UPDATE SET name = excluded.name, sharing = excluded.sharing,
-            streak = CASE WHEN excluded.sharing = 0 THEN NULL
-                WHEN excluded.observedAt > COALESCE(profile.observedAt, -1) THEN excluded.streak ELSE profile.streak END,
-            observedAt = CASE WHEN excluded.sharing = 0 THEN NULL
-                WHEN excluded.observedAt > COALESCE(profile.observedAt, -1) THEN excluded.observedAt ELSE profile.observedAt END
-    """.exec()?
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        let _ = tx.exec(sql"""
+            INSERT INTO profile (id, name, sharing, streak, observedAt)
+            VALUES ($id, $name, $sharing, $streak, $observed)
+            ON CONFLICT (id) DO UPDATE SET name = excluded.name, sharing = excluded.sharing,
+                streak = CASE WHEN excluded.sharing = 0 THEN NULL
+                    WHEN excluded.observedAt > COALESCE(profile.observedAt, -1) THEN excluded.streak ELSE profile.streak END,
+                observedAt = CASE WHEN excluded.sharing = 0 THEN NULL
+                    WHEN excluded.observedAt > COALESCE(profile.observedAt, -1) THEN excluded.observedAt ELSE profile.observedAt END
+        """)?
+        // A missing row is private, including every installation upgraded from v1.
+        let nudges = consent is .CountsWithNudges
+        if !(consent is .Private) {
+            let _ = tx.exec(sql"""
+                INSERT INTO study_sharing (id, nudges) VALUES ($id, $nudges)
+                ON CONFLICT (id) DO UPDATE SET nudges = excluded.nudges
+            """)?
+        } else {
+            let _ = tx.exec(sql"DELETE FROM study_sharing WHERE id = $id")?
+        }
+        if !nudges { cancel_inbox(mut tx, id)? }
+    })?
 }
 
 fn put_report(id: str, report: FriendReport) needs { sql.Db } fails { sql.Error } {
@@ -185,5 +265,13 @@ fn accept_invite(id: str, code: str, now: i64) -> i64 needs { sql.Db } fails { s
 }
 
 fn remove_friend(id: str, other: str) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"DELETE FROM friendship WHERE firstId = min($id, $other) AND secondId = max($id, $other)".exec()?
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        let _ = tx.exec(sql"DELETE FROM friendship WHERE firstId = min($id, $other) AND secondId = max($id, $other)")?
+        let _ = tx.exec(sql"""
+            DELETE FROM nudge_mute WHERE (recipient = $id AND sender = $other) OR (recipient = $other AND sender = $id)
+        """)?
+        let _ = tx.exec(sql"""
+            UPDATE friend_nudge SET kind = NULL WHERE (recipient = $id AND sender = $other) OR (recipient = $other AND sender = $id)
+        """)?
+    })?
 }

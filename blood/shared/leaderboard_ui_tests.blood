@@ -1,0 +1,189 @@
+namespace streak
+
+// Traverse the actual clickable nodes. A new picture or an unreachable
+// message variant cannot stand in for a working board.
+priv fn controls(s: Model, width: f32, height: f32) -> Vec<BoardMsg> {
+    let v = ui.View.new<Msg>(512, width, height)
+    v.begin()
+    ui.App.draw(s, mut v)
+    v.finish_build()
+    let actions: Vec<BoardMsg> = []
+    for slot in v.decl.msg {
+        let .Some(id) = slot else { continue }
+        if v.msgs[id.to_u64()] is .Board(action) { actions.push(action.clone()) }
+    }
+    move actions
+}
+
+test "the Android reader has the recipient’s name on the visible bell button" {
+    for language in ["ru", "en"] {
+        let s = demo(.Android)
+        s.prefs.language = language.clone()
+        app_step(mut s, .Board(.Practice))
+        app_step(mut s, .Board(.WaitingFirst))
+        let surface = ui.android.Surface.new<Msg>(512, .Light)
+        surface.inner.window.prefer(.Instant)
+        ui.android.route(mut surface.inner.window, mut s, ui.engine.HostEvent {
+            kind: ui.engine.EV_RESIZE, mods: 0, a: 390 * 16, b: 900 * 16, t_ns: 10
+        })
+        let _ = surface.inner.window.step(s, mut surface.inner.shell, ui.OutlineText {})
+        let scene = surface.inner.window
+        let nodes = scene.slab.v.decl
+        let names = scene.a11y.curr.name_bytes()
+        let found = false
+        for i in 0..nodes.msg.len() {
+            if nodes.msg[i].is_none() { continue }
+            let .Some(button) = scene.a11y.node(nodes.id[i]) else { continue }
+            let at = button.label_at.to_u64()
+            let name = std.text.from_utf8_slice(names[at..(at + button.label_len.to_u64())]) ?? ""
+            if name != (if language == "ru" { "Напомнить · Ника" } else { "Nudge Nika" }) { continue }
+            assert !found && button.role is .Button
+            let bounds = scene.rect_of(nodes.id[i]) ?? ui.Rect.zero()
+            assert bounds.w >= 48.0 && bounds.h >= 48.0 && bounds.y + bounds.h < 900.0
+            found = true
+        }
+        assert found
+    }
+}
+
+test "all five layouts expose working actions at phone, rail and desktop widths in both languages" {
+    for language in ["ru", "en"] {
+        for w in [320.0f32, 390.0, 640.0, 778.0, 830.0, 1440.0] {
+            let platform = if w <= 640.0 { Platform.Android } else { Platform.Linux }
+            let s = demo(platform)
+            let h = if w == 640.0 { 384.0f32 } else { 820.0f32 }
+            s.prefs.language = language.clone()
+            for mode in 0..5u64 {
+                app_step(mut s, .Board(.View(mode)))
+                let views: Vec<u64> = []
+                let metrics: Vec<Metric> = []
+                let periods: Vec<Period> = []
+                let partners: Vec<str> = []
+                let alerts: Vec<str> = []
+                let exit = false
+                let play = false
+                let unique = 0u64
+                for action in controls(s, w, h) {
+                    match action {
+                        .View(i) => views.push(i)
+                        .Metric(m) => metrics.push(m)
+                        .Period(p) => periods.push(p)
+                        .Practice => play = true
+                        .Exit => exit = true
+                        .Target(_) => if mode == 2 { unique += 1 }
+                        .Partner(id) => if mode == 3 { partners.push(id.clone()); unique += 1 }
+                        .ChaseLeader => if mode == 1 { unique += 1 }
+                        .WaitingFirst => if mode == 0 { unique += 1 }
+                        .Nearby => if mode == 4 { unique += 1 }
+                        .Nudge(id) => alerts.push(id.clone())
+                        _ => {}
+                    }
+                }
+                assert views == [0u64, 1, 2, 3, 4]
+                assert metrics == [Metric.Cards, .Mature, .Streak] && periods == [Period.Today, .Month, .All]
+                assert alerts == ["sample-3"] && exit && play
+                assert unique == (if mode == 2 { 3u64 } else if mode == 3 { 4u64 } else { 1u64 })
+                if mode == 3 { assert partners.contains("sample-3") }
+            }
+            app_step(mut s, .Board(.Nudge("sample-3")))
+            let phrases: Vec<i64> = []
+            let send = false
+            let cancel = false
+            for action in controls(s, w, h) {
+                match action {
+                    .Phrase(i) => phrases.push(i)
+                    .Send => send = true
+                    .Cancel => cancel = true
+                    _ => {}
+                }
+            }
+            assert phrases == [0i64, 1, 2] && send && cancel && s.requests.is_empty()
+        }
+    }
+}
+
+test "demo situations are reachable inside the app and do not touch an account" {
+    let s = demo(.Android)
+    app_step(mut s, .Board(.View(4)))
+    app_step(mut s, .Board(.Details))
+    let groups: Vec<DemoGroup> = []
+    for action in controls(s, 320.0, 760.0) {
+        if action is .Group(group) { groups.push(group) }
+    }
+    assert groups == [DemoGroup.Expired, .NoScores, .Tie, .Offline, .Original]
+    for group in groups {
+        app_step(mut s, .Board(.Group(group)))
+        let board = sample_board(s)
+        let table = standings(s, board)
+        assert board_view(s) == 4 && !s.friends.options.details
+        match group {
+            .Expired => assert table.known == 4 && table.total == 88 && summit_target(table, 1) == 100
+            .NoScores => assert table.known == 0 && !table.offline
+            .Tie => assert shared_podium(s, table) == .Some("3 people share place 3")
+            .Offline => assert table.known == 0 && table.offline
+            .Original => assert table.known == 5 && table.total == 88
+        }
+        if !(group is .Original) {
+            for action in controls(s, 390.0, 844.0) { assert !(action is .Nudge(_)) }
+        }
+    }
+    app_step(mut s, .Board(.Exit))
+    app_step(mut s, .Board(.Group(.Tie)))
+    assert !s.friends.sample && s.friends.options.group is .Original && s.requests.is_empty()
+}
+
+test "signed-out exploration needs no account and an offline board cannot offer a nudge" {
+    let s = create(.Android)
+    app_step(mut s, .Go(.Leaders))
+    for supported in [true, false] {
+        s.friends.social = supported
+        let actions = controls(s, 320.0, 660.0)
+        assert actions.len() == 1 && actions[0] is .Demo
+    }
+    s.friends.social = true
+    s.friends.account = true
+    s.friends.board = .Some(sample_board(s))
+    s.friends.offline = true
+    for mode in 0..5u64 {
+        app_step(mut s, .Board(.View(mode)))
+        for action in controls(s, 830.0, 635.0) {
+            assert !(action is .Nudge(_)) && !(action is .Partner(_)) && !(action is .Practice)
+        }
+    }
+    assert load_prefs("", std.json.encode(s.prefs)).boardView == 4
+    assert load_prefs("", r#"{"boardView":5}"#).boardView == 0
+    assert load_prefs("", r#"{"boardView":-1}"#).boardView == 0
+    for req in s.requests { assert req.op == "save" && !req.body.contains("sample-") }
+}
+
+test "large friend groups page without dropping scores and ties span page boundaries" {
+    let s = create(.Android)
+    let board = sample_board(s)
+    board.friends.clear()
+    board.me = .None
+    let name = "ЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖ"
+    for i in 0..61u64 {
+        let stats = sample_stats(board.asOf, 90, 900, 100_000_000, 47)
+        board.friends.push(Member { name: name.clone(), id: "reader-$i", report: .None, stats: .Some(stats) })
+    }
+    s.page = .Leaders
+    s.friends.social = true
+    s.friends.account = true
+    s.friends.board = .Some(board.clone())
+    app_step(mut s, .Board(.Period(.All)))
+    for i in 0..5u64 {
+        app_step(mut s, .Board(.View(i)))
+        let table = standings(s, board)
+        assert table.rows.len() == 61 && table.rows[60].rank == 1 && table.total == 6_100_000_000
+        for from in [0u64, 12, 24, 36, 48, 60] {
+            app_step(mut s, .Board(.Rows(from)))
+            let prev = false
+            let next = false
+            for action in controls(s, 320.0, 760.0) {
+                if action is .Rows(n) && n + ROSTER_SIZE == from { prev = true }
+                if action is .Rows(n) && n == from + ROSTER_SIZE { next = true }
+            }
+            assert prev == (from != 0) && next == (from < 60)
+        }
+    }
+}

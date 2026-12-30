@@ -1,0 +1,180 @@
+namespace streak
+
+// Illustrations use a 360-unit viewbox. Keep the text, totals and interactive
+// parts as native controls outside the canvas for focus, wrapping and narration.
+@derive(Copy)
+struct Landscape { k: f32 }
+
+fn Landscape.at(scene: Landscape, x: f32, y: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(x * scene.k, y * scene.k)
+}
+
+fn sky(mut c: ui.canvas.Ctx, scene: Landscape, height: f32, top: u32, bottom: u32) {
+    let a = scene.at(0.0, 0.0)
+    let b = scene.at(360.0, 0.0)
+    let d = scene.at(0.0, height)
+    let e = scene.at(360.0, height)
+    c.tri(a, b, d, rgb(top), rgb(top), rgb(bottom), 0)
+    c.tri(d, b, e, rgb(bottom), rgb(top), rgb(bottom), 0)
+}
+
+// Unlike a stroked disc, this sits behind the foreground terrain.
+fn sun(mut c: ui.canvas.Ctx, center: ui.canvas.Pt, radius: f32, color: u32) {
+    let start = center.translate(radius, 0.0)
+    let last = start
+    for j in 1..25 {
+        let pt = start.rotate(center, j.to_f32() * 0.2617994)
+        c.tri_solid(center, last, pt, rgb(color), 0)
+        last = pt
+    }
+}
+
+fn scene_box(mut v: ui.View<Msg>, bg: u32) -> ui.Box {
+    let style = v.style(ui.Style { bg: .Some(rgb(bg)), radius: 21.0, clip_children: true })
+    ui.Box { style, align: .Center }
+}
+
+// Never interpolate the score itself or carry a position into an unknown
+// state. Blood jumps to the final position under reduced motion.
+fn board_progress(mut v: ui.View<Msg>, s: Model, ratio: f32) -> f32 {
+    if s.prefs.animate != "on" { return ratio }
+    std.num.clamp<f32>(v.spring("position", ratio, motion.SETTLE), 0.0, 1.0)
+}
+
+fn scene_caption(mut v: ui.View<Msg>, s: Model, p: Colors, title: str, hint: str, width: f32) {
+    v.col("caption", ui.Box { gap: 6.0, pad: ui.Insets { left: 18.0, right: 18.0, top: 10.0, bottom: 18.0 } }) { mut v =>
+        let size = std.num.max<f32>(21.0, fit(mut v, title, width - 38.0, if width > 380.0 { 30.0 } else { 27.0 }, true))
+        label(mut v, "title", title, p.text, size, true, .Center)
+        v.describe_heading()
+        label(mut v, "hint", hint, p.muted, 15.0, false, .Center)
+        v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
+        study_button(mut v, s, p)
+    }
+}
+
+fn group_title(s: Model, table: Standings) -> str {
+    let count = table.reviewed
+    if table.offline { return tr(s, "You’re offline", "Нет связи") }
+    if count > 0 { return tr(s, "$count studied today", "Сегодня занимались · $count") }
+    if table.waiting > 0 { return tr(s, "Who’s first today?", "Кто сегодня первый?") }
+    if table.metric is .Streak && table.known > 0 {
+        if table.me is .Some(i) && table.rows[i].streak is .Some(n) {
+            let days = day_count(s, n)
+            return tr(s, "Your streak · $days", "Ваша серия · $days")
+        }
+        return tr(s, "Shared streaks · ${table.known}", "Открытые серии · ${table.known}")
+    }
+    tr(s, "Today’s activity", "Занятия сегодня")
+}
+
+fn checked(r: Ranking) -> bool { r.stats is .Some(a) && a.today > 0 }
+
+fn group_invite(s: Model, table: Standings) -> str {
+    if table.offline { return tr(s, "Reconnect to see today’s check-ins.", "Подключитесь, чтобы увидеть результаты.") }
+    if table.me is .Some(index) && table.rows[index].stats.is_some() {
+        if checked(table.rows[index]) {
+            if table.waiting == 0 { return tr(s, "You’re in. Keep that rhythm going!", "Вы в деле! Продолжайте в том же духе.") }
+            let n = table.waiting
+            return tr(s, "You’re in. Still to go · $n", "Вы в деле. Ещё не начинали · $n")
+        }
+        if table.reviewed > 0 { return tr(s, "Join them with just one card.", "Всего одна карта, и вы с ними.") }
+        return tr(s, "One card gets you started.", "Начните с одной карты.")
+    }
+    if table.reviewed + table.waiting == 0 {
+        return tr(s, "No current review counts for today.", "Нет свежих данных о повторениях за сегодня.")
+    }
+    tr(s, "Time for a round of Anki?", "Пора заглянуть в Anki?")
+}
+
+fn hill(mut c: ui.canvas.Ctx, scene: Landscape, center: f32, top: f32, curve: f32, color: u32) {
+    let base = scene.at(180.0, 148.0)
+    let last = scene.at(0.0, top + curve * center * center)
+    for i in 1..13 {
+        let x = i.to_f32() * 30.0
+        let point = scene.at(x, top + curve * (x - center) * (x - center))
+        c.tri_solid(base, last, point, rgb(color), 0)
+        last = point
+    }
+    c.tri_solid(scene.at(0.0, top + curve * center * center), base, scene.at(0.0, 148.0), rgb(color), 0)
+    c.tri_solid(last, base, scene.at(360.0, 148.0), rgb(color), 0)
+}
+
+fn meadow(mut c: ui.canvas.Ctx, scene: Landscape, marks: Vec<u64>, waiting: bool) {
+    let k = scene.k
+    sky(mut c, scene, 148.0, 0xffbaa0, 0xffefb5)
+    sun(mut c, scene.at(227.0, 78.0), 54.0 * k, 0xffefaa)
+    let shine = pen(0xfff8d8, 3.0 * k, 0.84)
+    for i in 0..7 {
+        let center = scene.at(227.0, 78.0)
+        let a = i.to_f32() * 0.37 + 3.55
+        c.line(scene.at(287.0, 78.0).rotate(center, a), scene.at(295.0, 78.0).rotate(center, a), shine)
+    }
+    hill(mut c, scene, 44.0, 68.0, 0.0007, 0x85cdb0)
+    hill(mut c, scene, 378.0, 76.0, 0.00041, 0x47af91)
+    hill(mut c, scene, 142.0, 106.0, 0.00062, 0x106456)
+    hill(mut c, scene, 300.0, 125.0, 0.00022, 0x143e37)
+    for i in 0..2 {
+        let x = if i == 0 { 53.0f32 } else { 315.0f32 }
+        let y = if i == 0 { 32.0f32 } else { 54.0f32 }
+        let ink = pen(0xfff5dc, 10.0 * k)
+        c.line(scene.at(x - 19.0, y), scene.at(x + 22.0, y), ink)
+        disc(mut c, scene.at(x, y - 6.0), 11.0 * k, 0xfff5dc)
+        disc(mut c, scene.at(x - 11.0, y - 3.0), 7.0 * k, 0xfff5dc)
+        let wing = pen(0x714034, 2.4 * k)
+        let b = if i == 0 { scene.at(112.0, 47.0) } else { scene.at(134.0, 33.0) }
+        for d in [-1.0f32, 1.0f32] {
+            c.quad_bezier(b, b.translate(3.0 * d * k, -6.0 * k), b.translate(8.0 * d * k, -5.0 * k), wing)
+        }
+    }
+    let count = marks.len()
+    let pitch = if count >= 5 { 53.0f32 } else { 63.0f32 }
+    for i in 0..count {
+        let x = 180.0 + pitch * (i.to_f32() - (count.to_f32() - 1.0) * 0.5)
+        let ground = 106.0 + (x - 142.0) * (x - 142.0) * 0.00062
+        let pos = scene.at(x, ground - 17.0)
+        let studied = marks[i] != 5 || !waiting
+        c.line(scene.at(x - 16.0, ground + 5.0), scene.at(x + 16.0, ground + 5.0), pen(0x0b413a, 6.0 * k, 0.61))
+        if !studied {
+            for j in 0..12 {
+                let t = j.to_f32() * 0.5235988
+                c.arc(pos, 27.0 * k, t, t + 0.22, pen(0xffffff, 2.0 * k))
+            }
+        }
+        companion(mut c, pos, (if count >= 5 { 54.0f32 } else { 62.0f32 }) * k, marks[i], studied)
+    }
+    for i in 0..12u64 {
+        let at = scene.at(10.0 + i.to_f32() * 30.0, 131.0 + ((i * 13) % 9).to_f32())
+        c.line(at, at.translate(-3.0 * k, -4.0 * k), pen(0x51b799, 2.6 * k))
+        c.line(at, at.translate(2.0 * k, -7.0 * k), pen(0x51b799, 2.6 * k))
+        if i % 3 == 0 { disc(mut c, at.translate(3.0 * k, -8.0 * k), 2.9 * k, 0xffcf5a) }
+    }
+    glint(mut c, scene.at(76.0, 61.0), 7.0 * k, 0xfffdf1)
+    glint(mut c, scene.at(296.0, 89.0), 8.0 * k, 0xfffdf1)
+}
+
+fn roll_scene(mut v: ui.View<Msg>, s: Model, p: Colors, table: Standings, width: f32) {
+    let palette = p
+    palette.text = 0xfff9e6
+    palette.muted = 0xc3e6d9
+    palette.accent = 0xffdc79
+    palette.on_accent = 0x243427
+    let marks: Vec<u64> = []
+    for r in table.rows {
+        if checked(r) && !r.me && marks.len() < 4 { marks.push(friend_mark(r.id)) }
+    }
+    let waiting = true
+    if table.me is .Some(i) && table.rows[i].stats.is_some() {
+        waiting = !checked(table.rows[i])
+        marks.push(5)
+    }
+    let scene = Landscape { k: width / 360.0 }
+    let bg = scene_box(mut v, 0x143e37)
+    v.col("meadow", bg) { mut v =>
+        v.canvas_static("morning", ui.Size { w: width, h: 148.0 * scene.k }) { mut c =>
+            c.set_clip(ui.Rect.new(0.0, 0.0, width, 148.0 * scene.k))
+            meadow(mut c, scene, marks, waiting)
+        }
+        v.decorative()
+        scene_caption(mut v, s, palette, group_title(s, table), group_invite(s, table), width)
+    }
+}

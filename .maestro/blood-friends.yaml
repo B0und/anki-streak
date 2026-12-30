@@ -31,6 +31,37 @@ appId: com.ankistreak.blood.e2e
 - assertTrue: ${output.identityOk}
 - tapOn: Ranking
 - assertVisible: Sign in with Google
+# Explore the same fixture-free sample without creating or changing an account.
+- tapOn: "Try all 5 views · Demo"
+- assertVisible: Demo accounts
+- assertVisible: 3 studied today
+- tapOn: Sprint
+- assertVisible: 18 cards to tie
+- tapOn: Try 5 reviews
+- assertVisible: 13 cards to tie
+- tapOn: Summit
+- assertVisible: 93 / 100 cards
+- tapOn: "200"
+- assertVisible: 93 / 200 cards
+- tapOn: Duo
+- assertVisible: "Both checked in!"
+- tapOn: League
+- assertVisible: Place 4 of 5
+- tapOn: Roll call
+- scrollUntilVisible:
+    element: 1 still to go
+    direction: DOWN
+- tapOn: 1 still to go
+- scrollUntilVisible:
+    element: Nudge Nika
+    direction: DOWN
+- tapOn: Nudge Nika
+- tapOn: "Join me for a round of Anki[?]"
+- assertVisible: "Kit · Join me for a round of Anki[?]"
+- tapOn: Try a demo nudge
+- assertVisible: "Demo only[.] No notification was sent[.]"
+- tapOn: Exit demo
+- assertVisible: Sign in with Google
 - runScript:
     file: friends/fixture.js
     env:
@@ -174,8 +205,18 @@ appId: com.ankistreak.blood.e2e
     visible: Bob
     timeout: 20000
 - tapOn: Ranking
+- assertVisible: "No current review counts for today[.]"
+- scrollUntilVisible:
+    element: Waiting for streaks
+    direction: DOWN
 - assertVisible: Waiting for streaks
+- scrollUntilVisible:
+    element: Bob
+    direction: DOWN
 - assertVisible: Bob
+- scrollUntilVisible:
+    element: Add friends
+    direction: UP
 - tapOn: Add friends
 - assertVisible: Refresh
 - tapOn: Remove
@@ -286,7 +327,7 @@ appId: com.ankistreak.blood.e2e
     element: Delete account
     direction: DOWN
 - tapOn: Delete account
-- assertVisible: "This permanently removes your profile, friends and shared streak[.] Anki data stays on this device[.]"
+- assertVisible: "This permanently removes your profile, friends, scores and nudges[.] Anki data stays on this device[.]"
 - runScript:
     file: friends/fixture.js
     env:

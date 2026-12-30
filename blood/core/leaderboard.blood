@@ -1,0 +1,38 @@
+namespace streak.core
+
+/// Only card counts leave the device. Each period counts distinct cards, and
+/// the mature subset uses the current interval (at least 21 days).
+@derive(Copy, Eq, std.Json)
+pub struct StudyStats {
+    pub observedAt: i64
+    pub validUntil: i64
+    pub today: i64
+    pub month: i64
+    pub all: i64
+    pub matureToday: i64
+    pub matureMonth: i64
+    pub matureAll: i64
+}
+
+/// A reader in another time zone must not decide when the sender's day ends.
+/// A change of offset causes a new read just as it does on the Home screen.
+pub fn study_deadline(clock: Clock) -> i64 {
+    let shifted = clock.at + clock.offset - ROLLOVER_HOUR * 3_600_000
+    clock.at + 86_400_000 - rem_euclid(shifted, 86_400_000)
+}
+
+pub fn valid_stats(a: StudyStats) -> bool {
+    a.observedAt >= 0 && a.observedAt <= 8_640_000_000_000_000
+        && a.validUntil > a.observedAt && a.validUntil - a.observedAt <= 86_400_000
+        && a.today >= 0 && a.today <= a.month && a.month <= a.all && a.all <= 100_000_000
+        && a.matureToday >= 0 && a.matureToday <= a.matureMonth && a.matureMonth <= a.matureAll
+        && a.matureToday <= a.today && a.matureMonth <= a.month && a.matureAll <= a.all
+        && a.today - a.matureToday <= a.month - a.matureMonth
+        && a.month - a.matureMonth <= a.all - a.matureAll
+}
+
+/// Reports expire at the earlier of the owner's rollover and two hours.
+/// A small positive clock error is allowed on both sides of the wire.
+pub fn fresh_stats(a: StudyStats, now: i64) -> bool {
+    valid_stats(a) && now >= a.observedAt - 300_000 && now < a.validUntil && now - a.observedAt < 7_200_000
+}

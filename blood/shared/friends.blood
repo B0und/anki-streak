@@ -8,7 +8,8 @@ fn current_report(s: Model) -> Option<StreakReport> {
 }
 
 fn report_activity(mut s: Model) {
-    if !s.friends.social || !s.friends.account || s.widget_only || s.background
+    report_study(mut s)
+    if !s.friends.social || !s.friends.account || s.widget_only || s.background || s.friends.sample
         || (s.friends.op is .Update && s.friends.sharing_update.is_empty())
         || s.friends.report_id != 0 || s.prefs.sharedProfile != s.prefs.profile { return }
     let .Some(r) = current_report(s) else { return }
@@ -29,7 +30,8 @@ fn start_social(mut s: Model, op: FriendsOp, method: str, path: str, body: str =
 }
 
 fn load_board(mut s: Model) {
-    if s.friends.account && s.friends.social && s.friends.id == 0 && !s.background {
+    if s.friends.account && s.friends.social && s.friends.id == 0 && !s.background && !s.friends.sample {
+        s.friends.checked_at = s.clock.at
         start_social(mut s, .Board, "GET", "/v1/leaderboard")
     }
 }
@@ -38,8 +40,10 @@ fn clear_account(mut s: Model, expired: bool) {
     end_agent_account(mut s)
     let available = s.friends.social
     let id = request(mut s, "clear", "")
-    s.friends = Friends { social: available, expired, op: .Clear, id }
+    let allowed = s.friends.inbox.allowed
+    s.friends = Friends { social: available, expired, op: .Clear, id, inbox: Inbox { allowed } }
     s.prefs.sharedProfile = ""
+    stop_study_sharing(mut s)
     save(mut s)
     if s.page is .Profile || s.page is .Invite { enter(mut s, .Friends) }
 }
@@ -54,23 +58,28 @@ fn report_reply(mut s: Model, data: std.json.Value) {
     if s.prefs.sharedProfile.is_empty() || s.prefs.sharedProfile != s.prefs.profile { return }
     if status >= 200 && status < 300 && string(data, "error").is_empty() {
         s.friends.reported = std.num.max(s.friends.reported, sent)
-        if s.page is .Leaders {
-            if s.friends.op is .Board { s.friends.reload_board = true }
-            else { load_board(mut s) }
-        }
+        reload_after_report(mut s)
         report_activity(mut s)
     }
 }
 
 fn open_social(mut s: Model) {
     s.friends.confirm = .None
+    s.friends.recipient = ""
+    s.friends.response = ""
+    if s.friends.sample { exit_sample(mut s) }
     if s.page is .Profile {
         s.editor.placeholder = tr(s, "Display name", "Имя")
         s.friends.profile = s.prefs.profile.clone()
         s.friends.sharing = false
+        s.friends.extended = supports_counts(s)
+        s.friends.share_counts = false
+        s.friends.nudges = false
         if s.friends.board is .Some(board) && board.me is .Some(me) {
             let name = me.name.clone()
             s.friends.sharing = me.sharing && !s.prefs.profile.is_empty() && s.prefs.sharedProfile == s.prefs.profile
+            s.friends.share_counts = me.shareCounts && !s.prefs.profile.is_empty() && s.prefs.statsProfile == s.prefs.profile
+            s.friends.nudges = s.friends.share_counts && me.nudges && s.prefs.nudgesEnabled
             set_field(mut s, name)
         }
     } else if s.page is .Invite {
@@ -89,8 +98,11 @@ fn save_profile(mut s: Model) {
         return
     }
     let share = s.friends.sharing
-    if share && (s.prefs.profile.is_empty() || s.friends.profile != s.prefs.profile) {
+    let counts = s.friends.extended && s.friends.share_counts
+    if (share || counts) && (s.prefs.profile.is_empty() || s.friends.profile != s.prefs.profile || s.status is .ProfileChanged) {
         s.friends.sharing = false
+        s.friends.share_counts = false
+        s.friends.nudges = false
         s.friends.profile = s.prefs.profile.clone()
         s.friends.failure = tr(s, "Check the connected Anki profile before sharing.", "Перед публикацией проверьте профиль Anki.")
         return
@@ -99,7 +111,12 @@ fn save_profile(mut s: Model) {
     if share && current_report(s) is .Some(r) {
         body.push(",\"report\":${std.json.encode(r)}")
     }
+    let nudges = counts && s.friends.nudges
+    if s.friends.extended {
+        body.push(",\"shareCounts\":$counts,\"nudges\":$nudges")
+    }
     body.push("}")
+    save_consent(mut s, counts)
     s.friends.sharing_update = if share { s.friends.profile.clone() } else { "" }
     start_social(mut s, .Update, "PUT", "/v1/profile", body)
 }
@@ -156,7 +173,7 @@ fn confirm_social(mut s: Model) {
 }
 
 fn social_action(mut s: Model, action: SocialMsg) {
-    if !s.friends.social || s.friends.id != 0 || s.background { return }
+    if !s.friends.social || s.friends.id != 0 || s.background || s.friends.sample { return }
     if !s.friends.account {
         if action is .SignIn {
             s.friends.expired = false
@@ -166,11 +183,21 @@ fn social_action(mut s: Model, action: SocialMsg) {
     }
     match action {
         .SignIn => {}
-        .Reload => load_board(mut s)
+        .Reload => {
+            load_board(mut s)
+            if s.page is .Leaders && !s.prefs.statsProfile.is_empty() && s.read.phase is .Idle { refresh(mut s, false) }
+        }
         .Toggle => if s.page is .Profile {
-            s.friends.profile = s.prefs.profile.clone()
             s.friends.sharing = !s.friends.sharing
         }
+        .Counts => if s.page is .Profile && s.friends.extended {
+            s.friends.share_counts = !s.friends.share_counts
+            if !s.friends.share_counts { s.friends.nudges = false }
+        }
+        .Nudges => if s.page is .Profile && s.friends.extended && s.friends.share_counts {
+            s.friends.nudges = !s.friends.nudges
+        }
+        .Permission => if s.platform is .Android && s.prefs.nudgesEnabled { emit(mut s, "notifyPermission", "nudges") }
         .Save => if s.page is .Profile { save_profile(mut s) }
         .NewLink => start_social(mut s, .Create, "POST", "/v1/friends/invite")
         .Share => if !s.friends.created.is_empty() {
@@ -201,6 +228,15 @@ fn service_error(s: Model, op: FriendsOp, status: i64, error: str) -> str {
     if error == "noProvider" || error == "noAccount" {
         return tr(s, "Google sign-in is unavailable on this device.", "На этом устройстве вход через Google недоступен.")
     }
+    if op is .Nudge {
+        if status == 429 { return tr(s, "Nudge limit reached. Give it a day.", "Лимит напоминаний исчерпан. Подождите сутки.") }
+        if status == 409 { return tr(s, "This friend can’t receive a nudge right now.", "Сейчас этому другу нельзя отправить напоминание.") }
+        return tr(s, "Couldn’t confirm the nudge. Refresh to check.", "Не удалось подтвердить отправку. Обновите список.")
+    }
+    if op is .Update {
+        return tr(s, "Couldn’t confirm your changes. The server may still have the previous settings.",
+            "Не удалось сохранить изменения. На сервере могут остаться прежние настройки.")
+    }
     if status == 429 { return tr(s, "Too many requests. Try again later.", "Слишком много запросов. Повторите позже.") }
     if op is .Clear { return tr(s, "Couldn’t remove the saved sign-in.", "Не удалось удалить данные входа.") }
     if op is .SignOut { return tr(s, "Couldn’t sign out. Retry or forget this device.", "Выход не выполнен. Повторите или удалите данные входа.") }
@@ -229,6 +265,8 @@ fn preview_pending(mut s: Model) {
 }
 
 fn accept_board(mut s: Model, op: FriendsOp, move board: Board) {
+    let previous = study_enabled(s, s.prefs.profile)
+    reconcile_consent(mut s, op, board)
     if op is .Update {
         let profile = std.mem.replace(mut s.friends.sharing_update, "")
         if board.me is .Some(me) && me.sharing && !profile.is_empty() && profile == s.prefs.profile
@@ -246,8 +284,12 @@ fn accept_board(mut s: Model, op: FriendsOp, move board: Board) {
             save(mut s)
         }
     }
-    s.friends.rankings = rank_board(board)
+    s.friends.received_at = s.clock.at
+    s.friends.offline = false
     s.friends.board = .Some(move board)
+    if study_enabled(s, s.prefs.profile) && (!previous || op is .Update) {
+        refresh(mut s, false)
+    }
     if (op is .Update && s.page is .Profile) || (!(op is .Board) && s.page is .Invite) {
         // Already have the current board. No extra GET required on return.
         s.page = .Friends
@@ -269,7 +311,9 @@ fn social_reply(mut s: Model, data: std.json.Value) {
     if status == 401 && s.friends.account { return expire_account(mut s) }
     let reload = op is .Board && std.mem.replace(mut s.friends.reload_board, false)
     defer { if op is .Create { preview_pending(mut s) } }
-    if status < 200 || status >= 300 || !error.is_empty() {
+    if status < 200 || status >= 300 || !error.is_empty() || (op is .Nudge && status != 204) {
+        if op is .Board { s.friends.offline = true }
+        if op is .Nudge { s.friends.recipient = "" }
         if op is .Accept && (status == 0 || status >= 500) {
             let code = s.friends.code.clone()
             return lookup_invite(mut s, code, true)
@@ -282,6 +326,13 @@ fn social_reply(mut s: Model, data: std.json.Value) {
     if reload && s.page is .Leaders && !s.background { return load_board(mut s) }
     match op {
         .Idle | .Clear => return
+        .Nudge => {
+            s.friends.recipient = ""
+            s.friends.response = tr(s, "Nudge queued for their next check. It expires in two hours or sooner.",
+                "Напоминание в очереди до следующей проверки. Оно действует не дольше двух часов.")
+            if s.page is .Leaders { load_board(mut s) }
+            return
+        }
         .Credential => {
             s.friends.account = true
             s.friends.expired = false
@@ -323,9 +374,10 @@ fn social_reply(mut s: Model, data: std.json.Value) {
             }
             if parse_board(body) is .Some(board) { return accept_board(mut s, op, move board) }
         }
-        .Board | .Update | .Remove | .Accept => {
+        .Board | .Update | .Remove | .Accept | .Mute => {
             if parse_board(body) is .Some(board) { return accept_board(mut s, op, move board) }
         }
     }
+    if op is .Board { s.friends.offline = true }
     s.friends.failure = service_error(s, op, 0, "")
 }

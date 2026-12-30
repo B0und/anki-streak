@@ -1,0 +1,88 @@
+namespace streak
+
+struct Inbox {
+    allowed: bool = false
+    blocked: bool = false
+    checked: i64 = -1
+    claim: u64 = 0
+    posting: u64 = 0
+    last: str = ""
+}
+
+@derive(std.Json)
+pub struct Nudge {
+    pub id: str
+    pub name: str
+    pub kind: i64
+}
+
+pub fn nudge_hours(clock: Clock) -> bool {
+    let ms = ((clock.at % 86_400_000 + clock.offset % 86_400_000) % 86_400_000 + 86_400_000) % 86_400_000
+    ms >= 8 * 3_600_000 && ms < 21 * 3_600_000
+}
+
+pub fn saved_review_pending(p: Prefs, time: Clock) -> bool {
+    if p.access != "ready" { return false }
+    let .Some(snap) = streak.core.restore(p.snapshot, time.study(), p.excluded) else { return false }
+    snap.today == 0
+}
+
+fn encouragement(kind: i64, ru: bool) -> str {
+    match kind {
+        0 => if ru { "Давай повторим хотя бы одну карточку!" } else { "One card to get started?" }
+        1 => if ru { "Пора повторять, дружище!" } else { "Do your reviews, friend!" }
+        2 => if ru { "Составишь мне компанию в Anki?" } else { "Join me for a round of Anki?" }
+        _ => ""
+    }
+}
+
+pub fn nudge_notification(name: str, kind: i64, id: str, ru: bool) -> str {
+    let prompt = encouragement(kind, ru)
+    if !valid_name(name) || prompt.is_empty() || id.len() > 100 || !url_token(id) { return "" }
+    let title = if ru { "Друзья в Anki Streak" } else { "Anki Streak friends" }
+    let text = "$name · $prompt"
+    "{\"title\":${std.json.encode(title)},\"text\":${std.json.encode(text)},\"nudge\":true,\"id\":\"$id\"}"
+}
+
+fn nudge_opted_in(s: Model) -> bool {
+    if !s.prefs.nudgesEnabled || s.platform is .Web || !study_enabled(s, s.prefs.profile)
+        || (s.platform is .Android && !s.friends.inbox.allowed) || !nudge_hours(s.clock) { return false }
+    if !(s.status is .Ready) || s.access != "ready" || s.friends.offline || !(s.friends.confirm is .None)
+        || (s.page is .Profile && !s.friends.nudges) { return false }
+    let .Some(a) = s.activity else { return false }
+    if a.today != 0 || !streak.core.current_snapshot_ok(a, s.clock.study(), .Some(s.prefs.excluded.clone())) { return false }
+    let .Some(board) = s.friends.board else { return false }
+    board.edition >= 2 && board.me is .Some(me) && me.nudges && me.shareCounts
+}
+
+// Foreground polling uses an independent ticket, so the Friends editor never
+// waits for the inbox. The server atomically consumes a nudge once per account.
+fn poll_nudges(mut s: Model) {
+    if !nudge_opted_in(s) || s.friends.inbox.claim != 0 || s.friends.inbox.posting != 0
+        || s.friends.id != 0 || !(s.friends.confirm is .None) { return }
+    let prev = s.friends.inbox.checked
+    if prev >= 0 && s.clock.at >= prev && s.clock.at - prev < 60_000 { return }
+    let id = api(mut s, HttpRequest { method: "POST", path: "/v1/nudges/claim", body: "{}" })
+    s.friends.inbox.checked = s.clock.at
+    s.friends.inbox.claim = id
+}
+
+fn nudge_reply(mut s: Model, data: std.json.Value) {
+    s.friends.inbox.claim = 0
+    let status = integer(data, "status", 0)
+    if status == 401 { return expire_account(mut s) }
+    if status != 200 || !string(data, "error").is_empty() || !nudge_opted_in(s)
+        || s.friends.op is .Mute || s.friends.op is .Remove { return }
+    let .Ok(n) = try std.json.decode<Nudge>(string(data, "body")) else { return }
+    if s.friends.inbox.last == n.id { return }
+    let body = nudge_notification(n.name, n.kind, n.id, russian(s))
+    if body.is_empty() { return }
+    s.friends.inbox.last = move n.id
+    let id = request(mut s, "notify", body)
+    s.friends.inbox.posting = id
+}
+
+fn nudge_posted(mut s: Model, data: std.json.Value) {
+    s.friends.inbox.posting = 0
+    s.friends.inbox.blocked = !string(data, "error").is_empty() || string(data, "body") != "posted"
+}

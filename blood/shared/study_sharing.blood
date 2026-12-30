@@ -1,0 +1,117 @@
+namespace streak
+
+fn supports_counts(s: Model) -> bool {
+    s.friends.board is .Some(b) && b.edition >= 2
+}
+
+// An existing streak opt-in never authorizes counts. Check the saved device,
+// the current account's server grant and the collection used by this read.
+fn study_enabled(s: Model, profile: str) -> bool {
+    if !s.friends.social || !s.friends.account || s.widget_only || s.background || s.friends.sample
+        || profile.is_empty() || s.prefs.statsProfile != profile || s.prefs.profile != profile
+        || s.friends.op is .Update || s.friends.op is .SignOut || s.friends.op is .Delete { return false }
+    s.friends.board is .Some(b) && b.edition >= 2 && b.me is .Some(me) && me.shareCounts
+}
+
+fn stop_study_sharing(mut s: Model) {
+    s.prefs.statsProfile = ""
+    s.prefs.nudgesEnabled = false
+    s.friends.study = .None
+    s.friends.study_id = 0
+    s.friends.study_sent = -1
+    s.friends.study_sending = -1
+    s.friends.study_failed = false
+    s.friends.study_unavailable = false
+    s.friends.inbox = Inbox { allowed: s.friends.inbox.allowed }
+}
+
+fn save_consent(mut s: Model, enabled: bool) {
+    let nudges = enabled && s.friends.nudges
+    s.friends.counts_update = if enabled { s.friends.profile.clone() } else { "" }
+    s.friends.nudges_update = nudges
+    // Turning off applies on this device immediately, even if the server reply
+    // is lost. A failed PUT cannot be presented as a successful revocation.
+    if !enabled && !s.prefs.statsProfile.is_empty() {
+        stop_study_sharing(mut s)
+        save(mut s)
+    } else if !nudges && s.prefs.nudgesEnabled {
+        s.prefs.nudgesEnabled = false
+        s.friends.inbox = Inbox { allowed: s.friends.inbox.allowed }
+        save(mut s)
+    }
+}
+
+fn reconcile_consent(mut s: Model, op: FriendsOp, board: Board) {
+    let grants = board.edition >= 2 && board.me is .Some(me) && me.shareCounts
+    let alerts = grants && board.me is .Some(me) && me.nudges
+    if op is .Update {
+        let profile = std.mem.replace(mut s.friends.counts_update, "")
+        let requested = std.mem.replace(mut s.friends.nudges_update, false)
+        if grants && !profile.is_empty() && profile == s.prefs.profile && !(s.status is .ProfileChanged)
+            && (s.read.profile.is_empty() || s.read.profile == profile) {
+            let ask = requested && alerts && !s.prefs.nudgesEnabled
+            s.prefs.statsProfile = profile
+            s.prefs.nudgesEnabled = requested && alerts
+            if ask && s.platform is .Android { emit(mut s, "notifyPermission", "nudges") }
+        } else {
+            stop_study_sharing(mut s)
+            if !profile.is_empty() {
+                s.friends.failure = tr(s, "Counts weren’t enabled on this device. Check your profile.",
+                    "Публикация данных не включена. Проверьте профиль на устройстве.")
+            }
+        }
+        // The profile save below also persists these choices.
+    } else if !grants && !s.prefs.statsProfile.is_empty() {
+        stop_study_sharing(mut s)
+        save(mut s)
+    } else if !alerts && s.prefs.nudgesEnabled {
+        s.prefs.nudgesEnabled = false
+        s.friends.inbox = Inbox { allowed: s.friends.inbox.allowed }
+        save(mut s)
+    }
+}
+
+fn report_study(mut s: Model) {
+    if !study_enabled(s, s.prefs.profile) || s.friends.study_id != 0 || !(s.status is .Ready) { return }
+    let .Some(a) = s.friends.study else { return }
+    if a.observedAt <= s.friends.study_sent || !streak.core.fresh_stats(a, s.clock.at) { return }
+    let .Some(current) = s.activity else { return }
+    if current.clock.at != a.observedAt || current.today != a.today { return }
+    let id = api(mut s, HttpRequest { method: "PUT", path: "/v1/friends/study", body: std.json.encode(a) })
+    s.friends.study_id = id
+    s.friends.study_sending = a.observedAt
+}
+
+fn reload_after_report(mut s: Model) {
+    if !(s.page is .Leaders) || s.friends.sample || !s.friends.recipient.is_empty() { return }
+    if s.friends.op is .Board { s.friends.reload_board = true }
+    else { load_board(mut s) }
+}
+
+fn study_report_reply(mut s: Model, data: std.json.Value) {
+    s.friends.study_id = 0
+    let sent = std.mem.replace(mut s.friends.study_sending, -1)
+    let status = integer(data, "status", 0)
+    if status == 401 { return expire_account(mut s) }
+    if s.prefs.statsProfile.is_empty() || s.prefs.statsProfile != s.prefs.profile { return }
+    if status == 403 || status == 404 {
+        stop_study_sharing(mut s)
+        save(mut s)
+        reload_after_report(mut s)
+        return
+    }
+    s.friends.study_failed = status != 204 || !string(data, "error").is_empty()
+    if s.friends.study_failed { return }
+    s.friends.study_sent = std.num.max(s.friends.study_sent, sent)
+    reload_after_report(mut s)
+    report_study(mut s)
+}
+
+fn friends_tick(mut s: Model) {
+    if s.background || s.widget_only || s.friends.sample || !s.friends.account || !s.friends.social { return }
+    if s.page is .Leaders && s.friends.confirm is .None && s.friends.recipient.is_empty() {
+        let last = s.friends.checked_at
+        if last < 0 || s.clock.at < last || s.clock.at - last >= 60_000 { load_board(mut s) }
+    }
+    poll_nudges(mut s)
+}

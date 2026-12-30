@@ -11,6 +11,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Build;
+import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -24,9 +25,10 @@ import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
-/** System I/O for the Blood request queue. Only the serial executor may change
- * persisted state, start a headless refresh, or publish a RemoteViews snapshot. */
+/** System I/O for the Blood request queue. Activity requests and headless
+ * refreshes share the storage guard, but run on separate workers. */
 final class Platform {
     static { System.loadLibrary("streak"); }
 
@@ -42,6 +44,7 @@ final class Platform {
     // The provider worker checks ownership before and after each slow query.
     // Only the serial worker is allowed to change this reference.
     private static volatile Platform active;
+    private volatile boolean paused;
     // Set under delivery before the start event is queued so refresh events
     // cannot overtake it and pre-start model requests can be discarded.
     private volatile boolean started;
@@ -65,6 +68,8 @@ final class Platform {
     private native byte[] signal(byte[] event, byte[] reason);
     private native byte[] dispatch(byte[] request);
     private native byte[] reply(long id, int status, byte[] body, byte[] error);
+    private native boolean nudgeEnabled(byte[] settings, byte[] clock);
+    private native byte[] nudgeMessage(byte[] settings, byte[] claim, boolean ru);
 
     private static byte[] bytes(String text) { return text.getBytes(StandardCharsets.UTF_8); }
 
@@ -87,6 +92,7 @@ final class Platform {
             access = "unavailable";
         }
         JSONObject data = new JSONObject().put("clock", time()).put("access", access)
+            .put("nudgeAllowed", activity != null && nudgeAllowed())
             .put("ru", "ru".equals(config.getLocales().get(0).getLanguage()))
             .put("version", BuildConfig.VERSION_NAME)
             .put("dark", (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
@@ -150,7 +156,10 @@ final class Platform {
                 if (!delivered) started = false;
             }
         }
-        if (delivered) return;
+        if (delivered) {
+            background.execute(this::scheduleNudges);
+            return;
+        }
         Log.w("AnkiStreak", "Start event was not delivered (attempt " + (attempt + 1) + ", "
             + (start == null ? "null" : start.length + " bytes") + ")");
         if (attempt < 2) new Handler(Looper.getMainLooper()).postDelayed(
@@ -170,12 +179,15 @@ final class Platform {
     void event(String name) { event(name, null); }
 
     void event(String name, String argument) {
-        if (name.equals("pause")) account.media.foreground(false);
-        else if (name.equals("resume")) account.media.foreground(true);
+        if (name.equals("pause") || name.equals("resume")) {
+            paused = name.equals("pause");
+            account.media.foreground(!paused);
+        }
         serial.execute(() -> {
             if (active != this) return;
             if (!started && !name.equals("pause")) return;
             activity.deliver(signal(bytes(name), argument == null ? null : bytes(argument)));
+            if (name.equals("resume")) background.execute(this::scheduleNudges);
             if (name.equals("pause")) account.stopPolling();
         });
     }
@@ -213,19 +225,86 @@ final class Platform {
         });
     }
 
-    private boolean notify(String body) throws JSONException {
+    private byte[] settings() { return bytes(store.getString("state", "")); }
+
+    private boolean nudgeAllowed() {
+        try {
+            if (Build.VERSION.SDK_INT >= 33 &&
+                app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false;
+            NotificationManager manager = app.getSystemService(NotificationManager.class);
+            if (!manager.areNotificationsEnabled()) return false;
+            NotificationChannel channel = manager.getNotificationChannel(NudgeJob.CHANNEL);
+            return channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
+        } catch (RuntimeException unavailable) { return false; }
+    }
+
+    // Both workers enqueue here after successful writes. Read the latest state
+    // on one queue, without blocking foreground start or reviving an old grant.
+    private void scheduleNudges() {
+        try {
+            byte[] saved = settings();
+            boolean on = account.present() && nudgeEnabled(saved, null) && nudgeAllowed();
+            NudgeJob.schedule(app, on);
+            // A successful review or a stale reading retires the posted
+            // reminder without disabling the next day's background checks.
+            if (on && (!Provider.access(app).equals("ready") || !nudgeEnabled(saved, clock())))
+                app.getSystemService(NotificationManager.class).cancel(NudgeJob.ID);
+        } catch (RuntimeException | JSONException unavailable) {
+            Log.w("AnkiStreak", "Could not schedule friend reminders");
+        }
+    }
+
+    // Neither the Activity thread nor the widget executor waits for the server.
+    void claimNudge(android.net.Network network, CancellationSignal stop) throws Exception {
+        BooleanSupplier live = () -> {
+            Platform open = active;
+            return !stop.isCanceled() && (open == null || open.paused);
+        };
+        if (!live.getAsBoolean() || !nudgeAllowed() || !Provider.access(app).equals("ready")
+                || !nudgeEnabled(settings(), clock())) return;
+        Account.Claim claim = account.claim(network, stop, live);
+        if (claim == null || !live.getAsBoolean()) return;
+        // Recheck consent, clock and reviews on the foreground save/clear
+        // worker. Keep the JobService alive until this finishes.
+        serial.submit(() -> {
+            if (!live.getAsBoolean()) return false;
+            boolean ru = "ru".equals(app.getResources().getConfiguration().getLocales().get(0).getLanguage());
+            byte[] message = nudgeMessage(settings(), claim.data(), ru);
+            return message != null && notify(new String(message, StandardCharsets.UTF_8), claim, live);
+        }).get();
+    }
+
+    private PendingIntent study() {
+        Intent open = app.getPackageManager().getLaunchIntentForPackage(Provider.ANKI);
+        if (open == null) return launch(app);
+        return PendingIntent.getActivity(app, NudgeJob.ID, open, PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private boolean notify(String body, Account.Claim claim, BooleanSupplier live) throws JSONException {
         if (Build.VERSION.SDK_INT >= 33 &&
             app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false;
         JSONObject note = new JSONObject(body);
+        boolean nudge = note.optBoolean("nudge");
+        if (claim != null && !nudge) return false;
+        if (nudge && (!account.present() || !Provider.access(app).equals("ready")
+                || !nudgeEnabled(settings(), clock()))) return false;
+        String channel = nudge ? NudgeJob.CHANNEL : "study";
         NotificationManager manager = app.getSystemService(NotificationManager.class);
         if (!manager.areNotificationsEnabled()) return false;
-        manager.createNotificationChannel(new NotificationChannel("study", app.getString(R.string.name),
+        manager.createNotificationChannel(new NotificationChannel(channel, app.getString(nudge ? R.string.friend_nudges : R.string.name),
             NotificationManager.IMPORTANCE_DEFAULT));
-        if (manager.getNotificationChannel("study").getImportance() == NotificationManager.IMPORTANCE_NONE) return false;
-        manager.notify(1, new Notification.Builder(app, "study")
+        NotificationChannel current = manager.getNotificationChannel(channel);
+        if (current == null || current.getImportance() == NotificationManager.IMPORTANCE_NONE) return false;
+        Notification.Builder builder = new Notification.Builder(app, channel)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(note.getString("title")).setContentText(note.getString("text"))
-            .setContentIntent(launch(app)).setAutoCancel(true).build());
+            .setContentIntent(nudge ? study() : launch(app)).setAutoCancel(true);
+        if (nudge) builder.setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setCategory(Notification.CATEGORY_REMINDER).setTimeoutAfter(2 * 60 * 60 * 1000L);
+        Notification notification = builder.build();
+        if (nudge && !live.getAsBoolean()) return false;
+        if (claim != null) return claim.publish(() -> manager.notify(NudgeJob.ID, notification));
+        manager.notify(nudge ? NudgeJob.ID : 1, notification);
         return true;
     }
 
@@ -258,7 +337,10 @@ final class Platform {
             case "api", "poll", "disconnect" -> account.request(op, new JSONObject(body), callback);
             case "credential" -> account.credential(activity, body, callback);
             case "media" -> account.media.request(data, callback);
-            case "clear" -> account.clear();
+            case "clear" -> {
+                account.clear();
+                background.execute(this::scheduleNudges);
+            }
             case "save" -> {
                 synchronized (storage) {
                     // A headless refresh may have started before the Activity
@@ -270,6 +352,7 @@ final class Platform {
                     if (!store.edit().putString("state", body).commit()) return null;
                     if (activity != null) foregroundWrites.incrementAndGet();
                 }
+                background.execute(this::scheduleNudges);
                 if (activity != null) redraw(app, () -> {});
             }
             case "schedule" -> RefreshJob.schedule(app, body.equals("on"));
@@ -324,7 +407,10 @@ final class Platform {
                     }
                 });
             }
-            case "notify" -> { return bytes(notify(body) ? "posted" : "blocked"); }
+            case "notify" -> {
+                boolean posted = notify(body, null, () -> active == this && started && !paused);
+                return bytes(posted ? "posted" : "blocked");
+            }
             case "pin" -> {
                 JSONObject pin = new JSONObject(body);
                 activity.open(op, pin.getString("size"), Widgets.preview(app, pin, message("widget")));

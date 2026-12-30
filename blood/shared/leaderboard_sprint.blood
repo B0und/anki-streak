@@ -1,0 +1,142 @@
+namespace streak
+
+fn chase(s: Model, table: Standings) -> Option<u64> {
+    if table.next.is_some() && s.friends.options.chase_leader { return .Some(0) }
+    table.next
+}
+
+fn next_step(s: Model, table: Standings) -> (str, str) {
+    if table.offline { return (group_title(s, table), group_invite(s, table)) }
+    if table.me is .Some(i) && table.rows[i].score is .Some(mine) {
+        if chase(s, table) is .Some(j) && table.rows[j].score is .Some(other) {
+            let name = table.rows[j].name
+            let gap = amount(s, other - mine, table.metric is .Streak)
+            let title = tr(s, "$gap to tie", "До ничьей · $gap")
+            let rival = tr(s, "Catch $name at ${compact_count(other)}.", "Ориентир — $name · ${compact_count(other)}")
+            return (title, rival)
+        }
+        if table.known < 2 { return (tr(s, "Set the pace", "Задайте темп"), group_invite(s, table)) }
+        if table.rows[1].rank == 1 {
+            return (tr(s, "It’s a tie", "Ничья"), tr(s, "You’re sharing first place.", "Вы делите первое место."))
+        }
+        return (tr(s, "You’re in front!", "Вы впереди!"), tr(s, "Keep going at your own pace.", "Продолжайте в своём темпе."))
+    }
+    (tr(s, "Find your pace", "Найдите свой темп"), tr(s, "Get a target when you share a fresh score.",
+        "Свежий результат поможет выбрать цель."))
+}
+
+priv fn speedway(mut c: ui.canvas.Ctx, scene: Landscape, fraction: f32, mark: u64, progress: bool, rival: bool) {
+    let k = scene.k
+    sky(mut c, scene, 152.0, 0x443887, 0x231e50)
+    for i in 0..6 {
+        let x = i.to_f32() * 88.0 - 42.0
+        c.tri_solid(scene.at(x - 88.0, 152.0), scene.at(x + 76.0, 0.0), scene.at(x + 18.0, 152.0), rgb(0x756bda, 0.23), 0)
+    }
+    for i in 0..19u64 {
+        let y = 10.0 + ((i * 43) % 121).to_f32()
+        let x = ((i * 73) % 215).to_f32()
+        let w = 12.0 + ((i * 31) % 80).to_f32()
+        let color = if i % 4 == 0 { 0xcdfc6du32 } else { 0xa59ef6u32 }
+        c.line(scene.at(x, y), scene.at(x + w, y - 4.0), pen(color, 2.4 * k, 0.48))
+    }
+    let ink = pen(0x9c95fa, 2.0 * k)
+    for i in 0..2 {
+        let y = 69.0 + i.to_f32() * 52.0
+        c.line(scene.at(-6.0, y + 9.0), scene.at(366.0, y - 20.0), ink)
+    }
+    let flag = pen(0xfcfaff, 3.3 * k)
+    c.line(scene.at(307.0, 19.0), scene.at(295.0, 140.0), flag)
+    for i in 0..5u64 {
+        for j in 0..4u64 {
+            let x = 307.0 + i.to_f32() * 9.0 - j.to_f32()
+            let y = 19.0 + j.to_f32() * 9.0 - i.to_f32() * 0.6
+            let color = rgb(if (i + j) % 2 == 0 { 0xf3fffa } else { 0x130e2f })
+            c.tri_solid(scene.at(x, y), scene.at(x + 9.0, y - 0.6), scene.at(x - 1.0, y + 9.0), color, 0)
+            c.tri_solid(scene.at(x - 1.0, y + 9.0), scene.at(x + 9.0, y - 0.6), scene.at(x + 8.0, y + 8.4), color, 0)
+        }
+    }
+    if rival {
+        c.line(scene.at(253.0, 70.0), scene.at(282.0, 67.7), pen(0x141031, 7.0 * k))
+        companion(mut c, scene.at(267.0, 47.0), 57.0 * k, mark, true)
+    }
+    let x = if progress { 66.0 + 202.0 * fraction } else { 164.0f32 }
+    let y = 119.0 - 17.0 * fraction
+    let flash = pen(0xd0ff67, 4.6 * k)
+    if progress {
+        c.line(scene.at(20.0, y + x * 0.08 + 14.0), scene.at(x, y + 14.0), flash)
+        c.arc(scene.at(x, y + 14.0), 7.0 * k, 0.0, 6.2831853, flash)
+    }
+    let center = scene.at(x, y - 24.0)
+    let streak = pen(0xcafd61, 4.0 * k)
+    for i in 0..3 {
+        let row = center.translate(-36.0 * k, (i.to_f32() - 1.0) * 10.0 * k)
+        c.line(row, row.translate(if i == 1 { -28.0 * k } else { -16.0 * k }, 1.0 * k), streak)
+    }
+    c.line(center.translate(-23.0 * k, 29.0 * k), center.translate(23.0 * k, 25.0 * k), pen(0x171132, 8.0 * k))
+    companion(mut c, center, 74.0 * k, 5, fraction > 0.0)
+    let band = pen(0xf77175, 7.0 * k)
+    c.line(center.translate(-25.0 * k, -10.0 * k), center.translate(22.0 * k, -13.0 * k), band)
+    c.line(center.translate(-22.0 * k, -10.0 * k), center.translate(-48.0 * k, -19.0 * k), band)
+    glint(mut c, scene.at(188.0, 33.0), 8.0 * k, 0xdbff70)
+    glint(mut c, scene.at(39.0, 42.0), 5.0 * k, 0xbfb8ff)
+}
+
+fn sprint_scene(mut v: ui.View<Msg>, s: Model, p: Colors, table: Standings, width: f32) {
+    let palette = p
+    palette.text = 0xfffcff
+    palette.muted = 0xd8d3fe
+    palette.accent = 0xcffd70
+    palette.on_accent = 0x18272b
+    let scene = Landscape { k: width / 360.0 }
+    let (title, hint) = next_step(s, table)
+    let mark = 0u64
+    let ratio = 0.0f32
+    let progress = false
+    let rival = false
+    if table.me is .Some(i) && table.rows[i].score is .Some(mine) {
+        progress = true
+        if mine > 0 { ratio = 1.0 }
+        if chase(s, table) is .Some(j) && table.rows[j].score is .Some(other) {
+            rival = true
+            mark = friend_mark(table.rows[j].id)
+            ratio = mine.to_f32() / std.num.max<i64>(1, other).to_f32()
+        }
+    }
+    let bg = scene_box(mut v, 0x231e50)
+    v.col("sprint", bg) { mut v =>
+        let distance = if progress { board_progress(mut v, s, ratio) } else { 0.0f32 }
+        v.canvas_static("race", ui.Size { w: width, h: 152.0 * scene.k }) { mut c =>
+            c.set_clip(ui.Rect.new(0.0, 0.0, width, 152.0 * scene.k))
+            speedway(mut c, scene, distance, mark, progress, rival)
+        }
+        v.decorative()
+        scene_caption(mut v, s, palette, title, hint, width)
+    }
+    if table.next is .Some(j) && j > 0 {
+        let toggle = if s.friends.options.chase_leader { tr(s, "Chase the next place", "Догнать соседа") }
+            else { tr(s, "Chase first place", "Догнать лидера") }
+        button(mut v, p, "chase", toggle, .Board(.ChaseLeader))
+    }
+}
+
+fn lane(mut v: ui.View<Msg>, p: Colors, table: Standings, r: Ranking, width: f32) {
+    let .Some(n) = r.score else { return }
+    let .Some(leader) = table.rows[0].score else { return }
+    let ratio = n.to_f32() / std.num.max<i64>(1, leader).to_f32()
+    let x = 16.0 + (width - 32.0) * ratio
+    let color = if r.me { p.accent } else { p.muted }
+    let mark = friend_mark(r.id)
+    v.canvas_static("lane", ui.Size { w: width, h: 32.0 }) { mut c =>
+        let start = ui.canvas.Pt.new(16.0, 17.0)
+        let end = ui.canvas.Pt.new(width - 16.0, 17.0)
+        let pos = ui.canvas.Pt.new(x, 17.0)
+        c.line(start, end, pen(p.muted, 7.0, 0.15))
+        if ratio > 0.0 { c.line(start, pos, pen(color, 7.0, if r.me { 0.93 } else { 0.49 })) }
+        for j in 1..4 {
+            let pt = start.translate((width - 32.0) * j.to_f32() / 4.0, 0.0)
+            c.line(pt.translate(0.0, -4.0), pt.translate(0.0, 4.0), pen(p.surface, 2.0))
+        }
+        companion(mut c, pos, 33.0, mark, checked(r))
+    }
+    v.describe_range(n.to_f32(), 0.0, std.num.max<i64>(1, leader).to_f32())
+}

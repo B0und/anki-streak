@@ -92,6 +92,10 @@ fn process(mut service: Service, line: [u8]) needs { sql.Db, std.sys.Random, std
     let .Ok(request) = try std.json.decode_bytes<Request>(line) else { fail std.sys.io(.Invalid, "transport frame") }
     let out: Vec<Answer> = []
     let now = std.sys.Clock.wall().ns / 1_000_000
+    if request.kind == "tick" && now >= service.friends.next_cleanup {
+        service.friends.next_cleanup = now + 60_000
+        purge_nudges(now) catch { _ => std.sys.Stdio.eprintln("Reminder cleanup failed") }
+    }
     handle(mut service, request, mut out, now) catch {
         _ => {
             std.sys.Stdio.eprintln("Backend operation failed")

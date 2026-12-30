@@ -14,7 +14,17 @@ priv fn count(query: str, state: std.json.Value) -> u64 fails { Unsupported } {
         let history = field(state, "history")?
         return (history.get("$day") ?? .Null).as_u64() ?? 0
     }
+    if (try query.strip_prefix("rated:")) is .Ok(window) {
+        let parts = window.split(" ")
+        let days = std.num.parse_u64(parts[0]) catch { _ => fail Unsupported { reason: "unknown query: $query" } }
+        let mature = parts.len() == 2 && parts[1] == "prop:ivl>=21"
+        if days == 0 || (parts.len() != 1 && !mature) { fail Unsupported { reason: "unknown query: $query" } }
+        let key = if days <= 31 { if mature { "matureMonth" } else { "month" } }
+            else if mature { "matureAll" } else { "all" }
+        return field(state, key)?.as_u64() ?? fail Unsupported { reason: "missing $key" }
+    }
     let key = if query == "prop:rated=0" { "today" }
+        else if query == "prop:rated=0 prop:ivl>=21" { "matureToday" }
         else if query.starts_with("prop:rated=0 ") { "includedToday" }
         else if query == "introduced:1" { "newToday" }
         else if query == "introduced:31 -introduced:1" { "introduced" }

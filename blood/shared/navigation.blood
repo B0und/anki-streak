@@ -103,6 +103,8 @@ pub fn can_back(s: Model) -> bool {
 fn back(mut s: Model) {
     if update_prompt_open(s) { s.updates.prompt = false; return }
     if !(s.friends.confirm is .None) { s.friends.confirm = .None }
+    else if !s.friends.recipient.is_empty() { s.friends.recipient = "" }
+    else if s.friends.sample { exit_sample(mut s) }
     else if s.discard.is_some() { s.discard = .None; s.friends.pending = "" }
     else if s.selected_day.is_some() { s.selected_day = .None }
     else if !top_level(s.page) {
@@ -222,6 +224,9 @@ fn commit_goals(mut s: Model, mut cmds: ui.Cmds<Msg>) {
 struct ProfileDraft {
     profile: str
     sharing: bool
+    extended: bool = false
+    shareCounts: bool = false
+    nudges: bool = false
 }
 
 /// Keep an Android recreation local to this screen. The durable snapshot
@@ -245,7 +250,10 @@ pub fn session(s: Model) -> str {
     let selected = if s.selected_day is .Some(n) { n.to_i64() } else { -1 }
     let discard = if s.discard is .Some(to) { page_id(to).to_i64() } else { -1 }
     let profile: Option<ProfileDraft> = if s.page is .Profile {
-        .Some(ProfileDraft { profile: s.friends.profile.clone(), sharing: s.friends.sharing })
+        .Some(ProfileDraft {
+            profile: s.friends.profile.clone(), sharing: s.friends.sharing, extended: s.friends.extended
+            shareCounts: s.friends.share_counts, nudges: s.friends.nudges
+        })
     } else { .None }
     std.json.encode(Session {
         page: page_id(s.page), parent: page_id(s.parent), goal: s.editing, draft: s.draft.clone()
@@ -264,6 +272,9 @@ pub fn restore_session(mut s: Model, json: str) {
         let .Some(draft) = r.profile else { return enter(mut s, .Friends) }
         s.friends.profile = draft.profile
         s.friends.sharing = draft.sharing
+        s.friends.extended = draft.extended
+        s.friends.share_counts = draft.shareCounts && draft.extended
+        s.friends.nudges = draft.nudges && s.friends.share_counts
     }
     if s.page is .Award {
         if r.medal < 4 && s.prefs.awards.contains(AWARDS[r.medal]) { s.medal = r.medal }

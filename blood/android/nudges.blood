@@ -1,0 +1,23 @@
+namespace streak.android
+
+// The job is read-only. Never start a second app model that could overwrite
+// the foreground app's preferences or persist a stale account.
+@export("Java_com_ankistreak_blood_Platform_nudgeEnabled")
+pub fn nudge_enabled(_env: u64, _host: u64, settings: u64, clock: u64) -> bool {
+    provide { Android } {
+        let .Ok(p) = try std.json.decode<streak.Prefs>(java_text(settings)) else { return false }
+        if clock == 0 { return streak.android_nudge_enabled(p, .None) }
+        let .Ok(now) = try std.json.decode<streak.Clock>(java_text(clock)) else { return false }
+        streak.android_nudge_enabled(p, .Some(now))
+    }
+}
+
+@export("Java_com_ankistreak_blood_Platform_nudgeMessage")
+pub fn nudge_message(_env: u64, _host: u64, settings: u64, claim: u64, ru: bool) -> u64 {
+    provide { Android } {
+        let .Ok(p) = try std.json.decode<streak.Prefs>(java_text(settings)) else { return 0 }
+        let body = streak.android_nudge_text(p, java_text(claim), ru)
+        if body.is_empty() { return 0 }
+        java_output(body)
+    }
+}

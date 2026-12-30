@@ -80,7 +80,8 @@ fn receive(mut s: Model, raw: str) {
     }
     let id = field(data, "id").as_u64() ?? 0
     if event == "reply" && (id == 0 || (id != s.read.id && id != s.friends.id
-        && id != s.friends.report_id && id != s.agent.id && id != s.notification_id
+        && id != s.friends.report_id && id != s.friends.study_id && id != s.friends.inbox.claim
+        && id != s.friends.inbox.posting && id != s.agent.id && id != s.notification_id
         && id != s.updates.id)) { return }
     if clock_from(data) is .Some(now) {
         s.clock = now
@@ -89,6 +90,7 @@ fn receive(mut s: Model, raw: str) {
     s.dark = flag(data, "dark", s.dark)
     s.ru = flag(data, "ru", s.ru)
     s.access = string(data, "access", s.access)
+    if s.platform is .Android { s.friends.inbox.allowed = flag(data, "nudgeAllowed", s.friends.inbox.allowed) }
     s.app_version = string(data, "version", s.app_version)
     match event {
         "start" => {
@@ -103,7 +105,11 @@ fn receive(mut s: Model, raw: str) {
             s.friends.social = flag(data, "social", false) && !s.widget_only
             s.friends.account = flag(data, "account", false) && s.friends.social
             s.agent.origin = string(data, "origin", s.agent.origin)
-            if s.friends.social && !s.friends.account { s.prefs.sharedProfile = "" }
+            if s.friends.social && !s.friends.account {
+                s.prefs.sharedProfile = ""
+                stop_study_sharing(mut s)
+            }
+            if s.friends.account && !s.prefs.statsProfile.is_empty() { load_board(mut s) }
             schedule(mut s)
             restore_activity(mut s)
             if s.platform is .Android && s.background {
@@ -119,7 +125,8 @@ fn receive(mut s: Model, raw: str) {
         "resume" => {
             s.background = false
             read_widgets(mut s, data, false)
-            if (s.page is .Friends || s.page is .Leaders) && s.friends.confirm is .None { load_board(mut s) }
+            if (s.page is .Friends || s.page is .Leaders || !s.prefs.statsProfile.is_empty())
+                && s.friends.confirm is .None && s.friends.recipient.is_empty() { load_board(mut s) }
             if s.read.phase is .Idle || s.access != "ready" { refresh(mut s, false) }
             update_resume(mut s)
         }
@@ -135,6 +142,7 @@ fn receive(mut s: Model, raw: str) {
         "changed" => s.changed_at = .Some(s.clock.at)
         "tick" => {
             agent_tick(mut s)
+            friends_tick(mut s)
             tick(mut s)
             update_tick(mut s)
         }
@@ -145,6 +153,9 @@ fn receive(mut s: Model, raw: str) {
             if id == s.updates.id { return update_reply(mut s, data) }
             if id == s.friends.id { return social_reply(mut s, data) }
             if id == s.friends.report_id { return report_reply(mut s, data) }
+            if id == s.friends.study_id { return study_report_reply(mut s, data) }
+            if id == s.friends.inbox.claim { return nudge_reply(mut s, data) }
+            if id == s.friends.inbox.posting { return nudge_posted(mut s, data) }
             if id == s.agent.id { return agent_reply(mut s, data) }
             if study_reply(mut s, string(data, "body"), string(data, "error")) is .Err(reason) {
                 fail_read(mut s, reason)

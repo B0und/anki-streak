@@ -1,5 +1,6 @@
 <resources>
     <string name="compact">Anki Streak · Компактный</string>
     <string name="tall">Anki Streak · Высокий</string>
+    <string name="friend_nudges">Напоминания от друзей</string>
     <string name="review_events">Обновлять виджет после выхода из AnkiDroid. Служба замечает только смену приложений и не может читать содержимое экрана или выполнять действия.</string>
 </resources>

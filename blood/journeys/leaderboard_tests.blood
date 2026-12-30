@@ -1,0 +1,145 @@
+namespace streak.journeys
+
+@derive(std.Json)
+priv struct Owner {
+    shareCounts: bool
+    nudges: bool
+    stats: Option<streak.core.StudyStats>
+}
+
+@derive(std.Json)
+priv struct Peer {
+    id: str
+    name: str
+    stats: Option<streak.core.StudyStats>
+    canNudge: bool
+    muted: bool
+}
+
+@derive(std.Json)
+priv struct Scoreboard {
+    edition: i64
+    me: Option<Owner>
+    friends: Vec<Peer>
+}
+
+@derive(std.Json)
+priv struct Nudge { id: str, kind: i64, name: str }
+
+priv fn scores(s: Fixture, token: str) -> Scoreboard needs { http.Client } fails { Failure } {
+    let board = read<Scoreboard>(s.call(.Get, "/v1/leaderboard", 200, token)?)?
+    verify(board.edition == 2, "Missing extended leaderboard support")?
+    move board
+}
+
+priv fn peer(s: Fixture, token: str) -> Peer needs { http.Client } fails { Failure } {
+    let b = scores(s, token)?
+    verify(b.friends.len() == 1, "Expected one friend")?
+    b.friends[0].clone()
+}
+
+priv fn report(at: i64, today: i64) -> streak.core.StudyStats {
+    streak.core.StudyStats {
+        observedAt: at, validUntil: at + 36_000_000, today, month: 171, all: 2901,
+        matureToday: today / 2, matureMonth: 107, matureAll: 1830
+    }
+}
+
+priv const STUDY: str = "/v1/friends/study"
+priv const QUEUE: str = "/v1/nudges"
+priv const CLAIM: str = "/v1/nudges/claim"
+priv const MUTE: str = "/v1/nudges/mute"
+priv const ON: str = r#"{"name":"Bob","sharing":true,"shareCounts":true,"nudges":true}"#
+priv const COUNTS: str = r#"{"name":"Bob","sharing":true,"shareCounts":true,"nudges":false}"#
+priv const LEGACY: str = r#"{"name":"Bob","sharing":true}"#
+
+fn leaderboard(s: Fixture, now: i64) needs { http.Client } fails { Failure } {
+    for (method, path) in [(http.Method.Put, STUDY), (.Post, QUEUE), (.Post, CLAIM), (.Put, MUTE)] {
+        let _ = s.call(method, path, 401, "", "{}")?
+    }
+    let alice = signin(s, "alice")?
+    let bob = signin(s, "bob")?
+    let phone = signin(s, "bob")?
+    let carol = signin(s, "carol")?
+    verify(bob != phone, "Expected two independent sessions")?
+
+    // An existing streak friendship upgrades with counts and nudges off.
+    let _ = s.call(.Put, "/v1/profile", 200, alice, r#"{"name":"Алиса","sharing":false}"#)?
+    let _ = s.call(.Put, "/v1/profile", 200, carol, r#"{"name":"Carol","sharing":false}"#)?
+    let profile = read<Scoreboard>(s.call(.Put, "/v1/profile", 200, bob, LEGACY)?)?
+    verify(profile.me is .Some(me) && !me.shareCounts && !me.nudges && me.stats.is_none(), "Implicit upgrade consent")?
+    let _ = s.call(.Put, "/v1/streak", 204, bob, "{\"streak\":7,\"observedAt\":$now}")?
+    let _ = s.call(.Post, "/v1/friends/accept", 200, bob, std.json.encode(invite(s, alice)?))?
+    let friend = peer(s, alice)?
+    let sender = peer(s, bob)?
+    let ping = "{\"id\":\"${friend.id}\",\"kind\":2}"
+    let mute = "{\"id\":\"${sender.id}\",\"muted\":true}"
+    let zero = report(now, 0)
+    verify(!friend.canNudge && friend.stats.is_none(), "A shared streak authorized study data")?
+    let ambiguous = r#"{"name":"Bob","sharing":true,"shareCounts":true,"shareCounts":false}"#
+    let _ = s.call(.Put, "/v1/profile", 400, bob, ambiguous)?
+    let _ = s.call(.Put, STUDY, 403, bob, std.json.encode(zero))?
+    let _ = s.call(.Post, QUEUE, 409, alice, ping)?
+    let _ = s.call(.Put, "/v1/profile", 200, phone, ON)?
+    let _ = s.call(.Put, STUDY, 400, bob, std.json.encode(report(now, 172)))?
+    let _ = s.call(.Put, STUDY, 400, bob, std.json.encode(report(now + 600_000, 0)))?
+    verify((peer(s, alice)?).stats.is_none(), "A bad report became visible")?
+    let stale = report(now - 7_200_000, 0)
+    let _ = s.call(.Put, STUDY, 204, bob, std.json.encode(stale))?
+    let old = peer(s, alice)?
+    verify(old.stats == .Some(stale) && !old.canNudge, "Expired zero is actionable")?
+    let _ = s.call(.Post, QUEUE, 409, alice, ping)?
+    let _ = s.call(.Put, "/v1/profile", 200, phone, COUNTS)?
+    let _ = s.call(.Put, STUDY, 204, bob, std.json.encode(zero))?
+    let inactive = peer(s, alice)?
+    verify(inactive.stats == .Some(zero) && !inactive.canNudge, "A shared zero authorized reminders")?
+    let _ = s.call(.Post, QUEUE, 409, alice, ping)?
+    let _ = s.call(.Put, "/v1/profile", 200, bob, ON)?
+    verify(legacy_streak(s, alice)? == .Some(7), "Legacy reader lost a shared streak")?
+    verify((peer(s, alice)?).canNudge && (scores(s, carol)?).friends.is_empty(), "Visibility crossed accounts")?
+    let code = std.json.encode(invite(s, bob)?)
+    let preview = s.call(.Post, "/v1/friends/preview", 200, carol, code)?
+    verify((preview.text() ?? "") == r#"{"name":"Bob"}"#, "Unaccepted invite disclosed more than a name")?
+
+    // Carol knows Bob's ID but is not yet a friend. Bob can mute Alice on either device.
+    let _ = s.call(.Post, QUEUE, 409, carol, ping)?
+    let _ = s.call(.Post, QUEUE, 400, alice, ping.replace("}", ",\"message\":\"untrusted\"}"))?
+    let muted = read<Scoreboard>(s.call(.Put, MUTE, 200, phone, mute)?)?
+    verify(muted.friends.len() == 1 && muted.friends[0].muted && !(peer(s, alice)?).canNudge, "Mute not enforced")?
+    let _ = s.call(.Post, QUEUE, 409, alice, ping)?
+    let _ = s.call(.Put, MUTE, 200, bob, mute.replace(":true}", ":false}"))?
+    let _ = s.call(.Post, QUEUE, 204, alice, ping)?
+    let _ = s.call(.Post, QUEUE, 429, alice, ping)?
+    let _ = s.call(.Post, CLAIM, 400, carol, "{\"recipient\":\"${friend.id}\"}")?
+    let _ = s.call(.Post, CLAIM, 204, carol, "{}")?
+    let claimed = s.call(.Post, CLAIM, 200, phone, "{}")?
+    verify(claimed.header("cache-control") == .Some("no-store"), "Nudge can be cached")?
+    let note = read<Nudge>(claimed)?
+    verify(note.name == "Алиса" && note.kind == 2 && streak.core.url_token(note.id), "Incorrect nudge identity or template")?
+    let _ = s.call(.Post, CLAIM, 204, bob, "{}")?
+    let _ = s.call(.Post, QUEUE, 429, alice, ping)?
+
+    // A real report supersedes zero, even if an old device retries out of order.
+    let done = report(now + 1, 23)
+    let _ = s.call(.Put, STUDY, 204, phone, std.json.encode(done))?
+    let _ = s.call(.Put, STUDY, 204, bob, std.json.encode(zero))?
+    let seen = peer(s, alice)?
+    verify(seen.stats == .Some(done) && !seen.canNudge, "A delayed report hid completed reviews")?
+    let _ = s.call(.Put, "/v1/profile", 200, bob, LEGACY)?
+    let _ = s.call(.Put, STUDY, 403, phone, std.json.encode(report(now + 2, 24)))?
+    verify((peer(s, alice)?).stats.is_none() && legacy_streak(s, alice)? == .Some(7), "Legacy save retained counts")?
+    let _ = s.call(.Put, "/v1/profile", 200, bob, ON)?
+    verify((peer(s, alice)?).stats.is_none(), "Reactivating count sharing restored erased data")?
+
+    // A second friendship checks cancellation of a queued reminder on opt-out.
+    let _ = s.call(.Put, STUDY, 204, bob, std.json.encode(report(now + 3, 0)))?
+    let _ = s.call(.Post, "/v1/friends/accept", 200, carol, code)?
+    let _ = s.call(.Post, QUEUE, 204, carol, ping)?
+    let _ = s.call(.Put, "/v1/profile", 200, phone, COUNTS)?
+    let _ = s.call(.Put, "/v1/profile", 200, bob, ON)?
+    let _ = s.call(.Post, CLAIM, 204, phone, "{}")?
+    let _ = s.call(.Post, QUEUE, 429, carol, ping)?
+    let _ = s.call(.Delete, "/v1/account", 204, bob)?
+    let _ = s.call(.Post, CLAIM, 401, phone, "{}")?
+    verify((scores(s, alice)?).friends.is_empty() && (scores(s, carol)?).friends.is_empty(), "Account deletion left a peer")?
+}

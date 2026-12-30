@@ -41,5 +41,11 @@ appId: com.ankistreak.anime
 - tapOn: Settings
 - assertVisible: "Total cards 30 · New cards 15"
 - tapOn: Widget
+# A cold start follows the pinned widget's real size. Study Pulse was saved
+# for Compact even if the launcher allocated a tall slot.
+- tapOn: Compact
+- assertVisible:
+    text: Compact
+    checked: true
 - assertVisible: Emilia
 - assertVisible: "Daily average · [0-9]+ cards? reviewed · [0-9]+ new"

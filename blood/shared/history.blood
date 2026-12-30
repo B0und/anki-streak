@@ -1,0 +1,494 @@
+namespace streak
+
+fn padded(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+fn date_label(s: Model, clock: streak.core.Clock, ago: u64) -> str {
+    let (year, month, day) = streak.core.day_at(clock, ago)
+    tr(s, "${month_name(s, month)} $day, $year", "${padded(day)}.${padded(month)}.$year")
+}
+
+fn review_label(s: Model, n: i64) -> str {
+    tr(s, if n == 1 { "1 card reviewed" } else { "$n cards reviewed" }, "$n ${study_cards_ru(n)}")
+}
+
+priv fn month_name(s: Model, month: i64) -> str {
+    let i = (month - 1).to_u64()
+    tr(s, ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][i],
+        ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"][i])
+}
+
+priv fn count_on(a: streak.core.Snapshot, ago: u64) -> i64 {
+    a.history.counts[a.history.counts.len() - 1 - ago]
+}
+
+priv fn weekday_name(s: Model, day: u64, compact: bool) -> str {
+    let english = if compact { ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] }
+        else { ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] }
+    tr(s, english[day], ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"][day])
+}
+
+/// Monday-first like the calendar. A dash means a future day, while
+/// a hollow stamp belongs to an elapsed day without reviews.
+fn study_week(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let .Some(a) = s.activity else { return }
+    let space = std.num.min<f32>(width, 300.0)
+    let gap = if space >= 232.0 { 8.0f32 } else { 4.0f32 }
+    let side = std.f32.floor((space - 6.0 * gap) / 7.0)
+    let today = a.history.today_row.to_u64()
+    let n = 0i64
+    for day in 0..=today { if count_on(a, day) > 0 { n += 1 } }
+    let summary = tr(s, "Studied ${day_count(s, n)} this week", "На этой неделе — ${day_count(s, n)} занятий")
+    if side < 18.0 * p.scale {
+        copy(mut v, p, "week", summary, .Note, p.text)
+        return
+    }
+    let dot = std.num.min<f32>(24.0, side)
+    v.row("week", ui.Box { gap, w: .Hug }) { mut v =>
+        v.describe_label(summary)
+        for day in 0..7u64 {
+            let done = day <= today && count_on(a, today - day) > 0
+            let now = day == today
+            let ink = if now { p.warm } else { p.accent }
+            let stamp = v.style(ui.Style {
+                radius: dot * 0.5
+                bg: if done { .Some(rgb(ink)) } else { .None }
+                border: if !done && day <= today { .Some(rgb(if now { p.warm } else { p.muted })) } else { .None }
+                border_w: if done || day > today { 0.0 } else if now { 2.0 } else { 1.0 }
+            })
+            v.col_ix(day, ui.Box { w: .Fixed(side), align: .Center, gap: 4.0 }) { mut v =>
+                v.decorative()
+                let name = weekday_name(s, day, true)
+                copy(mut v, p, "day", name, .Caption, p.text, .Center)
+                v.row("stamp", ui.Box { style: stamp, w: .Fixed(dot), h: .Fixed(dot), align: .Center, justify: .Center }) { mut v =>
+                    if done {
+                        icon(mut v, "check", .Check, if now && p.dark { 0x34210a } else { p.on_accent }, dot * 0.76)
+                    } else if day > today {
+                        icon(mut v, "future", .Minus, p.muted, 14.0)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@derive(Copy)
+struct ActivityScale {
+    studied: i64
+    levels: [i64; 3]
+    palette: [u32; 5]
+}
+
+/// Percentiles use only studied days in the visible calendar, up to today.
+priv fn activity_scale(p: Theme, a: streak.core.Snapshot, today: u64) -> ActivityScale {
+    let positive: Vec<i64> = []
+    for ago in 0..=today {
+        let n = count_on(a, ago)
+        if n > 0 { positive.push(n) }
+    }
+    let palette = review_palette(p)
+    if positive.is_empty() { return ActivityScale { studied: 0, levels: [0, 0, 0], palette } }
+    positive.sort()
+    let last = positive.len() - 1
+    let levels = [positive[last * 45 / 100], positive[last * 72 / 100], positive[last * 90 / 100]]
+    ActivityScale { studied: positive.len().to_i64(), levels, palette }
+}
+
+@derive(Copy)
+struct Calendar {
+    id: ui.Id
+    today: u64
+    day_w: f32
+    day_h: f32
+    aisle: f32
+    gap: f32
+}
+
+/// Separate zero from the first positive day before distributing the rest
+/// of the selected character's activity ramp. The legend uses the same inks.
+fn review_palette(p: Theme) -> [u32; 5] {
+    let first = if p.dark { p.heat[2] } else { blend(p.heat[1], p.heat[2], 0.75) }
+    [p.heat[0], first, blend(p.heat[2], p.heat[3], 0.60), blend(p.heat[3], p.heat[4], 0.28), p.heat[4]]
+}
+
+/// The plot owns a single focus stop. Hit test the presented coordinates so
+/// calendar selection follows horizontal resizing, scrolling and text scaling.
+fn Calendar.at(grid: Calendar, event: ui.InputEvent) -> Option<u64> {
+    let left = event.x - grid.aisle
+    let top = event.y - (event.rect.h - 7.0 * grid.day_h)
+    if left < 0.0 || top < 0.0 || event.y >= event.rect.h { return .None }
+    let week = std.f32.floor(left / grid.day_w).to_u64()
+    let row = std.f32.floor(top / grid.day_h).to_u64()
+    if week >= streak.core.HISTORY_WEEKS || row >= 7 { return .None }
+    let index = week * 7 + row
+    if index > grid.today { return .None }
+    .Some(grid.today - index)
+}
+
+/// Arrow keys follow the Monday-first layout. Tab and Shift-Tab leave the
+/// entire plot, even after moving to another date.
+fn Calendar.navigate(grid: Calendar, ago: u64, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
+    if mods.cmd || mods.ctrl || mods.opt || mods.shift { return .Pass }
+    let next = match key {
+        .Home => grid.today
+        .End => 0u64
+        .Left => if ago + 7 <= grid.today { ago + 7 } else { return .Take }
+        .Right => if ago >= 7 { ago - 7 } else { return .Take }
+        .Up => if ago < grid.today { ago + 1 } else { return .Take }
+        .Down => if ago > 0 { ago - 1 } else { return .Take }
+        _ => return .Pass
+    }
+    .Send(.InspectDay(.Some(next), grid.id))
+}
+
+priv fn history_cell(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, grid: Calendar, scale: ActivityScale, ago: u64) {
+    let n = count_on(a, ago)
+    let bucket = if n > 0 { 1u64 } else { 0u64 }
+    for level in scale.levels { if n > level { bucket += 1 } }
+    let chosen = s.selected_day == .Some(ago)
+    let hovered = !p.touch && s.selected_day.is_none() && s.day_hover == .Some(ago)
+    let fill = if hovered { blend(scale.palette[bucket], p.accent, 0.32) } else { scale.palette[bucket] }
+    // Keep the visual gutter inside the square so adjacent hit areas meet.
+    let border = if chosen || hovered { rgb(p.text) } else if ago == 0 { rgb(p.warm) } else { rgb(p.surface) }
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(fill)), radius: std.num.min<f32>(6.0, grid.day_w * 0.26)
+        border: .Some(border), border_w: if chosen || hovered || ago == 0 { 2.0 } else { grid.gap * 0.5 }
+    })
+    let box = ui.Box { style, w: .Fixed(grid.day_w), h: .Fixed(grid.day_h), align: .Center, justify: .Center }
+    if chosen {
+        v.row("day-$ago", box) { mut v =>
+            day_dot(mut v, p, std.num.clamp<f32>(grid.day_w * 0.48, 5.0, 10.0))
+        }
+    } else { v.rect("day-$ago", box) }
+}
+
+/// A light/dark pair keeps the marker visible on every heat level and
+/// distinguishes a selected date from today's hollow outline without hue.
+priv fn day_dot(mut v: ui.View<Msg>, p: Theme, size: f32) {
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(p.text)), border: .Some(rgb(p.surface)), border_w: 1.0, radius: size * 0.5
+    })
+    v.rect("dot", ui.Box { style, w: .Fixed(size), h: .Fixed(size) })
+    v.decorative()
+}
+
+priv fn months(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, grid: Calendar) {
+    let pitch = grid.day_w
+    let span = streak.core.HISTORY_WEEKS.to_f32() * pitch - grid.gap
+    let current = streak.core.day_at(a.clock, 0).1
+    let recent = v.measure_text(month_name(s, current), type_style(p, .Note)) + 4.0
+    v.row("months", ui.Box { pad: ui.Insets { left: grid.aisle + grid.gap * 0.5 } }) { mut v =>
+        let start = 0.0f32
+        let month = streak.core.day_at(a.clock, grid.today).1
+        for i in 1..=streak.core.HISTORY_WEEKS {
+            let last = i == streak.core.HISTORY_WEEKS
+            let next = if last { 0i64 } else { streak.core.day_at(a.clock, grid.today - i * 7).1 }
+            if month == next { continue }
+            // Keep the latest month visible even in a one-column partial week.
+            let end = if last { span } else if next == current { std.num.min(span - recent, i.to_f32() * pitch) }
+                else { i.to_f32() * pitch }
+            let w = std.num.max<f32>(0.0, end - start)
+            let text = month_name(s, month)
+            if v.measure_text(text, type_style(p, .Note)) + 4.0 <= w {
+                copy(mut v, p, "name-$i", text, .Note, p.muted, .Left, .Fixed(w))
+            } else {
+                v.spacer("skip-$i", .Fixed(w), .Fixed(1.0))
+            }
+            month = next
+            start = end
+        }
+    }
+}
+
+priv fn calendar_plot(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, grid: Calendar, scale: ActivityScale) {
+    months(mut v, s, p, a, grid)
+    v.col("grid", ui.Box {}) { mut v =>
+        for y in 0..7u64 {
+            v.row_ix(y, ui.Box { h: .Fixed(grid.day_h), align: .Center }) { mut v =>
+                let day = weekday_name(s, y, false)
+                if y % 2 == 0 {
+                    copy(mut v, p, "day", day, .Note, p.muted, .Left, .Fixed(grid.aisle))
+                } else {
+                    v.spacer("axis", .Fixed(grid.aisle), .Fixed(1.0))
+                }
+                for x in 0..streak.core.HISTORY_WEEKS {
+                    let index = x * 7 + y
+                    if index <= grid.today { history_cell(mut v, s, p, a, grid, scale, grid.today - index) }
+                }
+            }
+        }
+    }
+}
+
+priv fn calendar_grid(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, grid: Calendar,
+    scale: ActivityScale, dense: bool) {
+    let span = "${date_label(s, a.clock, grid.today)} – ${date_label(s, a.clock, 0)}"
+    let total = grid.today + 1
+    let summary = tr(s, "Studied on ${scale.studied} of $total days, $span", "Занятия в ${scale.studied} из $total дней, $span")
+    let current = s.selected_day ?? 0u64
+    let inspecting = s.selected_day.is_some()
+    v.col("overview", ui.Box {}) { mut v =>
+        if inspecting && current <= grid.today {
+            v.describe_image("${date_label(s, a.clock, current)}, ${review_label(s, count_on(a, current))}")
+        } else { v.describe_image(summary) }
+        // Accessible activation has no pointer coordinates. Keep the whole
+        // plot a single control with the same route as Browse days / Done.
+        v.on_click(.Day(current))
+        v.describe_click_label(if inspecting { tr(s, "Done", "Готово") } else { tr(s, "Browse days", "По дням") })
+        v.col("plot", ui.Box { gap: if dense { 4.0 } else { 8.0 } }) { mut v =>
+            v.decorative()
+            calendar_plot(mut v, s, p, a, grid, scale)
+        }
+    }
+    let hover = s.day_hover
+    let touch = p.touch
+    v.on_input_masked(ui.InputMask.pointer().with(.Key)) { move e =>
+        match e.kind {
+            .Key { key, .. } => grid.navigate(current, key, e.mods)
+            .Down { button: .Left, .. } => .Take
+            .Up { button: .Left } => {
+                if grid.at(e) is .Some(ago) {
+                    if touch && inspecting && ago == current { .Take } else { .Send(.Day(ago)) }
+                } else if touch && !inspecting && e.x >= 0.0 && e.y >= 0.0 && e.x < e.rect.w && e.y < e.rect.h {
+                    .Send(.Day(0))
+                } else { .Take }
+            }
+            .Move => if touch { .Pass } else {
+                let day = grid.at(e)
+                if hover == day { .Pass } else { .Send(.HoverDay(day)) }
+            }
+            .Leave | .Cancel => if hover.is_some() { .Send(.HoverDay(.None)) } else { .Pass }
+            _ => .Pass
+        }
+    }
+}
+
+priv fn heat_legend(mut v: ui.View<Msg>, s: Model, p: Theme, palette: [u32; 5], compact: bool) {
+    v.row("legend", ui.Box { align: .Center, gap: 4.0, w: .Hug }) { mut v =>
+        if p.touch { v.decorative() }
+        copy(mut v, p, "less", if compact { "0" } else { tr(s, "Less", "Меньше") }, .Note, p.muted, .Left, .Hug)
+        for i in 0..5u64 {
+            let style = surface(mut v, palette[i], 2.5)
+            v.rect("step-$i", ui.Box { style, w: .Fixed(10.0), h: .Fixed(10.0) })
+            v.decorative()
+        }
+        copy(mut v, p, "more", tr(s, "More", "Больше"), .Note, p.muted, .Left, .Hug)
+    }
+}
+
+priv fn day_key(mut v: ui.View<Msg>, p: Theme, key: str, name: str, ink: u32, chosen: bool = false) {
+    let swatch = v.style(ui.Style { border: .Some(rgb(ink)), border_w: 2.0, radius: 4.0 })
+    v.row(key, ui.Box { align: .Center, gap: 4.0, w: .Hug }) { mut v =>
+        v.row("outline", ui.Box { style: swatch, w: .Fixed(14.0), h: .Fixed(14.0), align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            if chosen { day_dot(mut v, p, 7.0) }
+        }
+        copy(mut v, p, "name", name, .Note, p.text, .Left, .Hug)
+    }
+}
+
+priv fn day_details(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, ago: u64,
+    align: ui.TextAlign = .Left) {
+    let count = count_on(a, ago)
+    v.col("details", ui.Box { gap: 2.0 }) { mut v =>
+        copy(mut v, p, "date", date_label(s, a.clock, ago), .Label, p.text, align)
+        v.describe_heading()
+        v.describe_live_polite()
+        copy(mut v, p, "count", review_label(s, count), .Note, p.muted, align)
+        v.describe_live_polite()
+    }
+}
+
+priv fn step_day(mut v: ui.View<Msg>, s: Model, p: Theme, ago: u64, limit: u64, older: bool) {
+    let title = if older { tr(s, "Previous day", "Предыдущий день") } else { tr(s, "Next day", "Следующий день") }
+    let glyph = if older { Icon.Back } else { Icon.Next }
+    let key = if older { "older" } else { "newer" }
+    if (older && ago < limit) || (!older && ago > 0) {
+        let age = if older { ago + 1 } else { ago - 1 }
+        icon_button(mut v, p, key, title, glyph, .Day(age), true, p.hit)
+    } else {
+        let style = surface(mut v, p.soft, p.control)
+        v.row(key, ui.Box { style, w: .Fixed(p.hit), h: .Fixed(p.hit), align: .Center, justify: .Center }) { mut v =>
+            icon(mut v, "glyph", glyph, p.outline, 20.0)
+            v.decorative()
+        }
+        v.describe_label(title)
+        v.describe(ui.DISABLED, "")
+    }
+}
+
+priv fn inspect_day(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, limit: u64,
+    width: f32, ago: u64, pinned: bool) {
+    let today = tr(s, "Today", "Сегодня")
+    let jump = tr(s, "Today · Jump to today", "Сегодня · Перейти к сегодняшнему дню")
+    let done = tr(s, "Done", "Готово")
+    let actions = (p.hit + 8.0) * (if pinned { 3.0f32 } else { 2.0f32 }) + press_width(mut v, p, today) + 8.0
+    let date = v.measure_text(date_label(s, a.clock, ago), type_style(p, .Label))
+    let reviews = v.measure_text(review_label(s, count_on(a, ago)), type_style(p, .Note))
+    let stacked = width < actions + std.num.max(date, reviews)
+    v.col("inspect", ui.Box { gap: 8.0, min_h: p.hit, align: .Center }) { mut v =>
+        if stacked {
+            v.row("readout", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                day_details(mut v, s, p, a, ago, if pinned { .Left } else { .Center })
+                if pinned { icon_button(mut v, p, "close", done, .Close, .Day(ago)) }
+            }
+        }
+        v.row("step", ui.Box { gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+            step_day(mut v, s, p, ago, limit, true)
+            if !stacked { day_details(mut v, s, p, a, ago, .Center) }
+            if stacked {
+                press(mut v, p, "today", today, .Day(0), .Secondary, .None, .Hug, ago > 0, jump)
+            }
+            step_day(mut v, s, p, ago, limit, false)
+            if !stacked {
+                press(mut v, p, "today", today, .Day(0), .Secondary, .None, .Hug, ago > 0, jump)
+                if pinned { icon_button(mut v, p, "close", done, .Close, .Day(ago)) }
+            }
+        }
+    }
+}
+
+priv fn last_day(a: streak.core.Snapshot) -> u64 {
+    (streak.core.HISTORY_WEEKS - 1) * 7 + a.history.today_row.to_u64()
+}
+
+/// In a short viewport the day readout can scroll out of sight when the
+/// next/previous button is pressed. Reserve a strip outside the scroll only
+/// if enough space remains for at least two other controls.
+priv fn pin_inspector(s: Model, p: Theme, f: Frame) -> bool {
+    if !(s.page is .Home) || s.selected_day.is_none() { return false }
+    if !s.notice.is_empty() || s.storage_error || s.celebrated || !s.award.is_empty() { return false }
+    let toolbar = if f.width < 144.0 * p.scale + p.hit { 48.0 * p.scale } else { 0.0f32 }
+    let agent = if s.agent.phase is .Off || s.agent.phase is .Ended || s.agent.phase is .Ending { 0.0f32 }
+        else { 24.0 + p.hit * p.scale }
+    let available = f.height - f.header - toolbar - agent - tab_height(s, p, f)
+    let rows = std.num.min<f32>(520.0 * p.scale, f.width) < (p.hit + 8.0) * 3.0 + 40.0 + 208.0 * p.scale
+    let need = 56.0 * p.scale + 24.0 + if rows { p.hit + 8.0 } else { 0.0f32 }
+    available < 440.0 * p.scale && available >= need + p.hit * 2.0
+}
+
+fn pinned_day(mut v: ui.View<Msg>, s: Model, p: Theme, f: Frame) {
+    if !pin_inspector(s, p, f) { return }
+    let .Some(a) = s.activity else { return }
+    let .Some(ago) = s.selected_day else { return }
+    let limit = last_day(a)
+    if ago > limit { return }
+    let style = surface(mut v, p.surface)
+    rule(mut v, p, "inspector-rule")
+    v.col("day-inspector", ui.Box { style, pad: ui.Insets.xy(f.pad, 8.0), align: .Center }) { mut v =>
+        let width = std.num.min<f32>(f.width, 520.0 * p.scale)
+        v.col("controls", ui.Box { max_w: width }) { mut v =>
+            inspect_day(mut v, s, p, a, limit, width, ago, true)
+        }
+    }
+}
+
+priv fn chart_footer(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, grid: Calendar,
+    scale: ActivityScale, width: f32, pinned: bool) {
+    let over: Option<u64> = .None
+    if !p.touch && s.selected_day.is_none() && s.day_hover is .Some(ago) && ago <= grid.today {
+        over = .Some(ago)
+    }
+    let inspect = s.selected_day.is_some()
+    let label = if inspect { tr(s, "Done", "Готово") } else { tr(s, "Browse days", "По дням") }
+    let aside = press_width(mut v, p, label)
+    if s.selected_day is .Some(ago) {
+        let today = tr(s, "Today", "Сегодня")
+        let selected = tr(s, "Selected", "Выбрано")
+        let selected_w = if ago > 0 { v.measure_text(selected, type_style(p, .Note)) + 18.0 } else { 0.0f32 }
+        let today_w = v.measure_text(today, type_style(p, .Note)) + 18.0
+        let back = tr(s, "−7d", "−7 д.")
+        let next = tr(s, "+7d", "+7 д.")
+        let week_w = if p.touch {
+            std.num.max(p.hit, press_width(mut v, p, back) - 16.0) + 8.0 +
+                std.num.max(p.hit, press_width(mut v, p, next) - 16.0)
+        } else { 0.0f32 }
+        let actions = week_w + if pinned { 0.0f32 } else if p.touch { aside + 8.0 } else { aside }
+        let side = std.num.max(today_w, selected_w) + 8.0 + actions <= width
+        let keys = today_w + 12.0 + selected_w <= if side { width - 8.0 - actions } else { width }
+        adaptive(mut v, "navigation", side, ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+            adaptive(mut v, "key", keys, ui.Box { gap: if keys { 12.0 } else { 4.0 }, align: if keys { .Center } else { .Start }, w: .Hug }) { mut v =>
+                day_key(mut v, p, "today", today, if ago > 0 { p.warm } else { p.text }, ago == 0)
+                if ago > 0 { day_key(mut v, p, "selected", selected, p.text, true) }
+            }
+            if p.touch || !pinned {
+                adaptive(mut v, "actions", width >= actions, ui.Box { gap: 8.0, align: .Center, w: .Hug }) { mut v =>
+                    if p.touch {
+                        v.row("weeks", ui.Box { gap: 8.0, w: .Hug }) { mut v =>
+                            press(mut v, p, "before", back, .Day(ago + 7), .Secondary, .None, .Hug, ago + 7 <= grid.today,
+                                tr(s, "Previous week", "На неделю назад"), 8.0)
+                            press(mut v, p, "after", next, .Day(if ago >= 7 { ago - 7 } else { 0 }), .Secondary, .None, .Hug, ago >= 7,
+                                tr(s, "Next week", "На неделю вперёд"), 8.0)
+                        }
+                    }
+                    if !pinned { press(mut v, p, "explore", label, .Day(ago), .Secondary) }
+                }
+            }
+        }
+        return
+    }
+    let today = tr(s, "Today", "Сегодня")
+    let empty = tr(s, "No reviews yet", "Повторений пока нет")
+    let note = type_style(p, .Note)
+    let key = v.measure_text(today, note) + 18.0
+    // Five 10-point swatches with six 4-point gaps. Keep the two keys
+    // beside the action on phones, splitting the keys over two lines first.
+    let steps = 74.0 + v.measure_text(tr(s, "More", "Больше"), note)
+    let narrow = if scale.studied == 0 { v.measure_text(empty, note) } else { steps + v.measure_text("0", note) }
+    let full = if scale.studied == 0 { narrow } else { steps + v.measure_text(tr(s, "Less", "Меньше"), note) }
+    let spread = width >= std.num.max<f32>(narrow, key) + 12.0 + aside
+    let available = if spread { width - 12.0 - aside } else { width }
+    let horizontal = available >= full + 12.0 + key
+    adaptive(mut v, "legend-row", spread, ui.Box { align: .Center, gap: 12.0, min_h: p.hit }) { mut v =>
+        if over is .Some(day) {
+            day_details(mut v, s, p, a, day)
+        } else {
+            adaptive(mut v, "keys", horizontal, ui.Box { gap: if horizontal { 12.0 } else { 4.0 },
+                align: if horizontal || !spread { .Center } else { .Start }, justify: if spread { .Start } else { .Center } }) { mut v =>
+                if scale.studied == 0 {
+                    copy(mut v, p, "empty", empty, .Note, p.muted, .Left, .Hug)
+                } else { heat_legend(mut v, s, p, scale.palette, available < full) }
+                day_key(mut v, p, "today", today, p.warm)
+            }
+        }
+        press(mut v, p, "explore", label, if p.touch { .Day(0) } else { .InspectDay(.Some(0), grid.id) }, .Secondary)
+    }
+}
+
+fn history(mut v: ui.View<Msg>, s: Model, p: Theme, a: streak.core.Snapshot, width: f32, layout: StudyLayout) {
+    let beside = !(layout is .Stacked)
+    let dense = layout is .Compact
+    let inner = width - p.inset * 2.0
+    let today = last_day(a)
+    let gap = if inner >= 400.0 { 4.0f32 } else { 3.0f32 }
+    let aisle = std.f32.ceil(v.measure_text("Wed", type_style(p, .Note))) + 4.0
+    let step = (inner - aisle) / streak.core.HISTORY_WEEKS.to_f32()
+    let day_w = std.num.max<f32>(2.0, std.f32.floor(step * 64.0) / 64.0)
+    let short = if beside { 23.0f32 } else { 17.0f32 }
+    let day_h = std.num.max(std.num.clamp<f32>(day_w, short, 30.0), type_size(p, .Note) * 1.24)
+    let panel_box = panel(mut v, p, p.inset, if dense { 4.0 } else { 8.0 })
+    let pad = if dense || (p.touch && !beside) { ui.Insets.xy(p.inset, 8.0) } else { panel_box.pad }
+    let box = ui.Box { pad, ..panel_box }
+    let pinned = pin_inspector(s, p, frame_for(s, v.width(), v.height()))
+    let below = !pinned && v.height() - s.insets.bottom - s.insets.top < 520.0 * p.scale
+    v.col("history", box) { mut v =>
+        let grid = Calendar { id: v.scope_id().child("overview"), today, day_w, day_h, gap, aisle }
+        let scale = activity_scale(p, a, today)
+        let title = tr(s, "Review history", "История занятий")
+        let weeks = tr(s, "17 weeks", "17 недель")
+        let right = v.measure_text(weeks, type_style(p, .Note))
+        let spread = inner >= v.measure_text(title, type_style(p, .Title)) + 8.0 + right
+        if !pinned && !below && s.selected_day is .Some(ago) && ago <= grid.today {
+            inspect_day(mut v, s, p, a, today, inner, ago, false)
+        } else {
+            adaptive(mut v, "head", spread, ui.Box { min_h: p.hit, gap: 8.0, align: if spread { .Center } else { .Start } }) { mut v =>
+                heading(mut v, "title", title, p)
+                copy(mut v, p, "weeks", weeks, .Note, p.muted, .Right, .Hug)
+            }
+        }
+        calendar_grid(mut v, s, p, a, grid, scale, dense)
+        chart_footer(mut v, s, p, a, grid, scale, inner, pinned)
+        if below && s.selected_day is .Some(ago) && ago <= grid.today {
+            inspect_day(mut v, s, p, a, today, inner, ago, false)
+        }
+    }
+}

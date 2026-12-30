@@ -22,10 +22,10 @@ appId: com.ankistreak.anime
 - tapOn:
     id: "com.ankistreak.anime:id/card"
 - extendedWaitUntil:
-    visible: Cards today
+    visible: Total cards
     timeout: 30000
 - tapOn: Settings
-- assertVisible: "30 reviews · 15 new"
+- assertVisible: "Total cards 30 · New cards 15"
 - tapOn: Appearance
 - assertVisible:
     containsChild: Dark
@@ -35,11 +35,11 @@ appId: com.ankistreak.anime
 - tapOn: Widget
 - tapOn: Compact
 - assertVisible: Emilia
-- assertVisible: "avg. reviews"
+- assertVisible: "Daily average · [0-9]+ cards? reviewed · [0-9]+ new"
 - takeScreenshot: blood-upgrade-after
 - launchApp
 - tapOn: Settings
-- assertVisible: "30 reviews · 15 new"
+- assertVisible: "Total cards 30 · New cards 15"
 - tapOn: Widget
 # A cold start follows the pinned widget's real size. Study Pulse was saved
 # for Compact even if the launcher allocated a tall slot.
@@ -48,4 +48,4 @@ appId: com.ankistreak.anime
     text: Compact
     checked: true
 - assertVisible: Emilia
-- assertVisible: "avg. reviews"
+- assertVisible: "Daily average · [0-9]+ cards? reviewed · [0-9]+ new"

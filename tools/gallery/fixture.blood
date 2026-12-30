@@ -1,0 +1,295 @@
+/// Test host for the gallery. Compiled into an isolated copy of the workspace
+/// only. Drive the real refresh, social, navigation and editor state machines.
+namespace streak
+
+priv const GALLERY_TIME: i64 = 1_786_103_820_000
+
+pub fn gallery_title(s: Model) -> str { page_title(s, s.page) }
+pub fn gallery_status(s: Model) -> str { status_label(s) }
+
+priv fn gallery_reply(mut scene: ui.Scene<Msg>, mut s: Model, id: u64, body: str, status: u16 = 200, error: str = "") {
+    let encoded = std.json.encode(body)
+    ui.dispatch(mut scene, mut s, .Host("{\"event\":\"reply\",\"id\":$id,\"status\":$status,\"body\":$encoded,\"error\":\"$error\"}"))
+}
+
+priv fn gallery_multi(values: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    for value in values { parts.push("{\"error\":null,\"result\":$value}") }
+    "{\"error\":null,\"result\":[${std.text.join(parts, ",")}]}"
+}
+
+priv fn gallery_counts(counts: Vec<i64>, android: bool) -> str {
+    if android { return std.json.encode(counts) }
+    let parts: Vec<str> = []
+    for count in counts {
+        let ids: Vec<u64> = []
+        for i in 0..count.to_u64() { ids.push(1000 + i) }
+        parts.push(std.json.encode(ids))
+    }
+    gallery_multi(parts)
+}
+
+priv fn gallery_study(mut scene: ui.Scene<Msg>, mut s: Model, name: str) -> bool {
+    let android = s.platform is .Android
+    let empty = name == "empty" || name == "progress-empty"
+    let before = name == "morning" || empty
+    let done = name == "complete"
+    for _ in 0..16 {
+        let body = match s.read.phase {
+            .Idle => break
+            .Decks => if android {
+                r#"[{"id":"7","name":"Biology"},{"id":"8","name":"English::Vocabulary"},{"id":"9","name":"日本語"},{"id":"10","name":"История::История архитектуры XIX века"},{"id":"11","name":"French::Verbs"}]"#
+            } else {
+                gallery_multi([r#""Main""#, r#"{"Biology":7,"English::Vocabulary":8,"日本語":9,"История::История архитектуры XIX века":10,"French::Verbs":11}"#])
+            }
+            .Media => gallery_multi([r#""/gallery/media""#])
+            .Revision | .VerifyRevision => "v1"
+            .Counts => gallery_counts(if empty { [0, 0, 0, 0] } else if before { [0, 0, 156, 37] }
+                else if done { [63, 15, 156, 0] } else { [36, 8, 156, 17] }, android)
+            .History => {
+                let counts: Vec<i64> = []
+                for i in 0..s.read.queries.len() {
+                    let day = (s.read.days.len() + i + 1).to_i64()
+                    let gap = day == 12 || day == 29 || day == 37 || day == 63 || day == 67 || day == 77 || day == 93 || day == 101 || day >= 112
+                    counts.push(if empty || gap { 0 } else { 6 + (day * 37 + day * day) % 69 })
+                }
+                gallery_counts(counts, android)
+            }
+            .Confirm => gallery_multi([r#""Main""#])
+        }
+        let id = s.read.id
+        gallery_reply(mut scene, mut s, id, body)
+    }
+    if !(s.status is .Ready) || s.activity.is_none() { return false }
+    if s.friends.report_id != 0 {
+        let ticket = s.friends.report_id
+        gallery_reply(mut scene, mut s, ticket, "", 204)
+    }
+    if name != "award-notice" && name != "agent-approval-notice" { ui.dispatch(mut scene, mut s, .Dismiss) }
+    true
+}
+
+priv fn gallery_board(name: str) -> str {
+    if name.ends_with("-long") {
+        return r#"{"asOf":1786103820000,"me":{"name":"Alexandria García Rodríguez Del Castillo","sharing":false,"report":null},"friends":[
+            {"id":"p1","name":"Анастасия Константинопольская Вишневская","report":{"streak":42,"observedAt":1786103020000}},
+            {"id":"p2","name":"Alexandria García Rodríguez Del Castillo","report":{"streak":18,"observedAt":1786099220000}},
+            {"id":"p3","name":"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCD","report":{"streak":7,"observedAt":1786103010000}}]}"#
+    }
+    if name == "new-profile" { return "{\"asOf\":$GALLERY_TIME,\"me\":null,\"friends\":[]}" }
+    if name == "friends-empty" || name == "leaders-empty" {
+        return "{\"asOf\":$GALLERY_TIME,\"me\":{\"name\":\"Mira\",\"sharing\":false,\"report\":null},\"friends\":[]}"
+    }
+    let members = r#"[
+        {"id":"p1","name":"Alex Chen","report":{"streak":42,"observedAt":1786103020000}},
+        {"id":"p2","name":"Анастасия Константинопольская","report":{"streak":18,"observedAt":1786099220000}},
+        {"id":"p3","name":"Sol","report":{"streak":12,"observedAt":1786103010000}},
+        {"id":"p4","name":"Maya","report":{"streak":8,"observedAt":1786103020000}},
+        {"id":"p5","name":"Theo","report":{"streak":5,"observedAt":1785455782000}},
+        {"id":"p6","name":"Лиза","report":null}]"#
+    "{\"asOf\":$GALLERY_TIME,\"me\":{\"name\":\"Mira\",\"sharing\":true,\"report\":{\"streak\":12,\"observedAt\":$GALLERY_TIME}},\"friends\":$members}"
+}
+
+priv fn gallery_social(mut scene: ui.Scene<Msg>, mut s: Model, name: str) -> bool {
+    if name == "invite-out" {
+        ui.dispatch(mut scene, mut s, .Host("{\"event\":\"invite\",\"trigger\":\"${streak.core.INVITE_PREFIX}abcdefghijklmnopqrstuv\"}"))
+        return s.page is .Friends && !s.friends.pending.is_empty() && !s.friends.account
+    }
+    ui.dispatch(mut scene, mut s, .Go(if name.starts_with("leaders") { .Leaders } else { .Friends }))
+    if name.starts_with("auth-") || name == "new-profile" {
+        ui.dispatch(mut scene, mut s, .Social(.SignIn))
+        if !(s.friends.op is .Challenge) { return false }
+        if name == "auth-loading" { return true }
+        let id = s.friends.id
+        if name == "auth-error" {
+            gallery_reply(mut scene, mut s, id, "", 503)
+            return !s.friends.failure.is_empty()
+        }
+        gallery_reply(mut scene, mut s, id, r#"{"nonce":"abcdefghijklmnopqrstuvabcdefghijklmnopqrstu","webClientId":"gallery"}"#)
+        if !(s.friends.op is .Credential) { return false }
+        let credential = s.friends.id
+        if name == "auth-provider" {
+            gallery_reply(mut scene, mut s, credential, "", 0, "noProvider")
+            return !s.friends.failure.is_empty()
+        }
+        gallery_reply(mut scene, mut s, credential, "", 204)
+        if !s.friends.account { return false }
+    }
+    if !s.friends.account { return s.friends.id == 0 }
+    let id = s.friends.id
+    if !(s.friends.op is .Board) || id == 0 { return false }
+    if name == "friends-loading" { return true }
+    if name == "friends-expired" {
+        gallery_reply(mut scene, mut s, id, "", 401)
+        let clear = s.friends.id
+        gallery_reply(mut scene, mut s, clear, "", 204)
+        return s.friends.expired && !s.friends.account
+    }
+    if name == "friends-error" {
+        gallery_reply(mut scene, mut s, id, "", 503)
+        return !s.friends.failure.is_empty()
+    }
+    gallery_reply(mut scene, mut s, id, gallery_board(name))
+    if s.friends.board.is_none() { return false }
+    if name == "friends-refresh" {
+        ui.dispatch(mut scene, mut s, .Social(.Reload))
+        return s.friends.op is .Board && s.friends.board.is_some()
+    }
+    if name == "friends-clearing" {
+        ui.dispatch(mut scene, mut s, .Social(.SignOut))
+        ui.dispatch(mut scene, mut s, .Social(.Confirm))
+        let out = s.friends.id
+        gallery_reply(mut scene, mut s, out, "", 204)
+        return s.friends.op is .Clear && !s.friends.account
+    }
+    if name.starts_with("profile") {
+        ui.dispatch(mut scene, mut s, .Go(.Profile))
+        if name == "profile-error" {
+            ui.dispatch(mut scene, mut s, .Text(""))
+            ui.dispatch(mut scene, mut s, .Submit)
+            return !s.friends.failure.is_empty()
+        }
+    }
+    if name == "friends-signout" { ui.dispatch(mut scene, mut s, .Social(.SignOut)) }
+    if name == "remove" { ui.dispatch(mut scene, mut s, .Social(.Remove(1))) }
+    if name == "delete" { ui.dispatch(mut scene, mut s, .Social(.Delete)) }
+    if name.starts_with("invite") {
+        ui.dispatch(mut scene, mut s, .Go(.Invite))
+        if name == "invite-link" {
+            ui.dispatch(mut scene, mut s, .Social(.NewLink))
+            let ticket = s.friends.id
+            gallery_reply(mut scene, mut s, ticket, r#"{"code":"abcdefghijklmnopqrstuv"}"#)
+            return !s.friends.created.is_empty()
+        }
+        if name == "invite-preview" || name == "invite-error" {
+            ui.dispatch(mut scene, mut s, .Text("abcdefghijklmnopqrstuv"))
+            ui.dispatch(mut scene, mut s, .Submit)
+            let ticket = s.friends.id
+            if name == "invite-error" {
+                gallery_reply(mut scene, mut s, ticket, "", 404)
+                return !s.friends.failure.is_empty()
+            }
+            gallery_reply(mut scene, mut s, ticket, r#"{"name":"Luca"}"#)
+            return !s.friends.preview.is_empty()
+        }
+    }
+    true
+}
+
+priv fn gallery_agent(mut scene: ui.Scene<Msg>, mut s: Model, name: str) -> bool {
+    ui.dispatch(mut scene, mut s, .Go(.Agent))
+    if name == "agent" || !s.friends.account { return true }
+    ui.dispatch(mut scene, mut s, .Agent(.Connect))
+    let connect = s.agent.id
+    if name == "agent-connecting" { return s.agent.phase is .Connecting }
+    if name == "agent-error" {
+        gallery_reply(mut scene, mut s, connect, "", 409)
+        return s.agent.phase is .Ended
+    }
+    if name == "agent-expired" {
+        gallery_reply(mut scene, mut s, connect, r#"{"sessionId":"gallery","code":"E8TZK5","serverTime":1786103820000,"pairingExpiresAt":1786103820000}"#)
+        return s.agent.phase is .Waiting && s.agent.code.is_empty()
+    }
+    gallery_reply(mut scene, mut s, connect, r#"{"sessionId":"gallery","code":"E8TZK5"}"#)
+    if name == "agent-code" { return s.agent.phase is .Waiting }
+    let poll = s.agent.id
+    gallery_reply(mut scene, mut s, poll, "{\"requestId\":\"gallery\",\"kind\":\"approve\",\"client\":\"Desktop\",\"deadline\":${GALLERY_TIME + 30000}}")
+    if name == "agent-approval" || name == "agent-approval-notice" { return s.agent.phase is .Approval }
+    ui.dispatch(mut scene, mut s, .Agent(.Decide(poll, name != "agent-denied")))
+    let approve = s.agent.id
+    gallery_reply(mut scene, mut s, approve, "", 204)
+    if name == "agent-denied" { return s.agent.phase is .Ended && s.agent.recent is .Denied }
+    if name == "agent-banner" { ui.dispatch(mut scene, mut s, .Go(.Home)) }
+    s.agent.phase is .Active
+}
+
+pub fn gallery_fixture(mut scene: ui.Scene<Msg>, mut s: Model, name: str, start: str) -> bool {
+    ui.dispatch(mut scene, mut s, .Host(start.clone()))
+    if name == "loading" { return s.status is .Reading }
+    if name == "sync-permission" || name == "sync-missing" {
+        ui.dispatch(mut scene, mut s, .Go(.Settings))
+        ui.dispatch(mut scene, mut s, .Go(.Sync))
+        return if name == "sync-missing" { s.status is .Missing } else { s.status is .Permission }
+    }
+    if name == "setup" || name == "missing" || name == "unsupported" {
+        if s.platform is .Android { return !(s.status is .Reading) }
+        let id = s.read.id
+        gallery_reply(mut scene, mut s, id, "", 0, "offline")
+        return s.status is .Offline
+    }
+    if !gallery_study(mut scene, mut s, name) { return false }
+    if name == "offline" || name == "refreshing" || name == "launch-error" || name == "sync-offline" {
+        ui.dispatch(mut scene, mut s, .Refresh)
+        if name == "refreshing" { return s.status is .Reading }
+        let id = s.read.id
+        gallery_reply(mut scene, mut s, id, "", 0, "offline")
+        if name == "launch-error" {
+            ui.dispatch(mut scene, mut s, .Study)
+            ui.dispatch(mut scene, mut s, .Host(r#"{"event":"actionError","op":"open"}"#))
+            return s.status is .Offline && !s.notice.is_empty()
+        }
+        if name == "sync-offline" { ui.dispatch(mut scene, mut s, .Go(.Sync)) }
+        return s.status is .Offline
+    }
+    if name == "day" { ui.dispatch(mut scene, mut s, .Day(4)); return s.selected_day.is_some() }
+    if name == "progress" || name == "progress-empty" || name == "medal" {
+        ui.dispatch(mut scene, mut s, .Go(.Progress))
+        if name == "medal" { ui.dispatch(mut scene, mut s, .Medal(2)); return s.page is .Award }
+        return true
+    }
+    if name.starts_with("widget") || name == "layouts" || name == "characters" || name == "pin-error" {
+        ui.dispatch(mut scene, mut s, .Go(.Widget))
+        if name == "widget-tall" || name == "widget-inspect-tall" { ui.dispatch(mut scene, mut s, .Set(.Tall(true))) }
+        if name == "pin-error" {
+            ui.dispatch(mut scene, mut s, .Pin)
+            ui.dispatch(mut scene, mut s, .Host(r#"{"event":"actionError","op":"pin"}"#))
+            return s.platform is .Android && s.page is .Widget
+        }
+        if name == "widget-lock" {
+            ui.dispatch(mut scene, mut s, .Pin)
+            ui.dispatch(mut scene, mut s, .Set(.Lock))
+            return s.prefs.pinned && s.prefs.positionLocked
+        }
+        if name == "widget-alpha" {
+            ui.dispatch(mut scene, mut s, .Set(.Transparency(65)))
+            return s.prefs.transparency == 65
+        }
+        if name == "layouts" { ui.dispatch(mut scene, mut s, .Go(.Layouts)) }
+        if name == "characters" { ui.dispatch(mut scene, mut s, .Go(.Characters)) }
+        return true
+    }
+    if name == "home" || name == "empty" || name == "morning" || name == "complete" || name == "award-notice" { return true }
+    if s.platform is .Android && (name.starts_with("agent") || name == "friends-settings") {
+        ui.dispatch(mut scene, mut s, .Go(.Settings))
+    }
+    if name.starts_with("agent") { return gallery_agent(mut scene, mut s, name) }
+    if name.starts_with("friends") || name.starts_with("leaders") || name.starts_with("auth") || name.starts_with("invite")
+        || name.starts_with("profile") || name == "new-profile" || name == "remove" || name == "delete" {
+        return gallery_social(mut scene, mut s, name)
+    }
+    ui.dispatch(mut scene, mut s, .Go(.Settings))
+    match name {
+        "settings" => {}
+        "language" => ui.dispatch(mut scene, mut s, .Go(.Language))
+        "appearance" => ui.dispatch(mut scene, mut s, .Go(.Appearance))
+        "sync" => ui.dispatch(mut scene, mut s, .Go(.Sync))
+        "celebrations" | "interval" => {
+            ui.dispatch(mut scene, mut s, .Go(.Celebrations))
+            if name == "interval" { ui.dispatch(mut scene, mut s, .Go(.Interval)) }
+        }
+        "goals" | "invalid" | "discard" | "saved" | "dirty" => {
+            ui.dispatch(mut scene, mut s, .Go(.Goals))
+            if name == "invalid" { ui.dispatch(mut scene, mut s, .GoalText(0, "0")) }
+            if name == "discard" || name == "saved" || name == "dirty" {
+                ui.dispatch(mut scene, mut s, .GoalText(0, "45"))
+                if name != "dirty" { ui.dispatch(mut scene, mut s, if name == "discard" { .Back } else { .Submit }) }
+            }
+        }
+        "decks" | "decks-empty" => {
+            ui.dispatch(mut scene, mut s, .Go(.Decks))
+            if name == "decks-empty" { ui.dispatch(mut scene, mut s, .Text("Algebra")) }
+        }
+        _ => return false
+    }
+    true
+}

@@ -1,0 +1,12 @@
+/// The comparison revision predates Surface.route. Its unmodified keyboard
+/// path uses Blood's normal window event routing.
+namespace streak.app
+
+fn Surface.route(mut surface: Surface, mut s: streak.Model, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+    surface.window.route_event(ev, mut surface.scene, mut s)
+}
+
+// The old app has no inspector, signed-out invitation form or study action on Progress.
+fn Surface.journey(mut surface: Surface, mut s: streak.Model, name: str) -> str {
+    "No $name input journey on the comparison app"
+}

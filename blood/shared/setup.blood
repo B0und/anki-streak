@@ -1,0 +1,198 @@
+namespace streak
+
+priv fn setup_title(s: Model) -> str {
+    match s.status {
+        .Missing => tr(s, "Install AnkiDroid", "Установите AnkiDroid")
+        .Unsupported => tr(s, "Update AnkiDroid", "Обновите AnkiDroid")
+        .ProfileChanged => status_label(s)
+        .Permission => tr(s, "See your study streak", "Узнайте свою серию")
+        .Reading => tr(s, "Reading your collection", "Загружаем коллекцию")
+        _ => if s.platform is .Android {
+            tr(s, "Couldn’t load reviews", "Нет связи")
+        } else if s.prefs.profile.is_empty() {
+            tr(s, "Connect to Anki", "Подключите Anki")
+        } else { tr(s, "Couldn’t reach Anki", "Нет связи с Anki") }
+    }
+}
+
+fn setup_detail(s: Model) -> str {
+    match s.status {
+        .Missing => tr(s, "Install AnkiDroid and open your collection. Then return here to connect it.",
+            "Установите AnkiDroid и откройте коллекцию. Затем вернитесь сюда и подключите её.")
+        .Unsupported => tr(s, "This version of AnkiDroid can’t share review counts. Update it, then return here.",
+            "Эта версия AnkiDroid не поддерживает передачу статистики. Обновите её и вернитесь сюда.")
+        .Permission => tr(s, "Allow access to AnkiDroid to see your daily goals, streak and review history.",
+            "Разрешите доступ к AnkiDroid, чтобы видеть цели на день, серию и историю занятий.")
+        .ProfileChanged => tr(s, "Open the Anki profile you want to track, then refresh to load its reviews.",
+            "Откройте нужный профиль Anki и обновите данные, чтобы увидеть его статистику.")
+        .Offline => if s.platform is .Android {
+            tr(s, "Open your collection in AnkiDroid, then refresh here.",
+                "Откройте коллекцию в AnkiDroid и обновите данные здесь.")
+        } else if s.platform is .Linux && !s.prefs.profile.is_empty() {
+            tr(s, "Open your profile in Anki, check that AnkiConnect is enabled, then refresh here.",
+                "Откройте профиль в Anki. Проверьте, что AnkiConnect включён, и обновите данные здесь.")
+        } else { guide(s) }
+        .Reading => match s.read.phase {
+            .History => {
+                let n = s.read.days.len().to_i64()
+                if n > 0 { tr(s, "Read ${day_count(s, n)} of history…", "Загружена история за $n ${days_ru(n)}…") }
+                else { tr(s, "Loading review history…", "Загружаем историю занятий…") }
+            }
+            .Counts => tr(s, "Counting today’s reviews…", "Считаем повторения за сегодня…")
+            .Confirm | .VerifyRevision => tr(s, "Verifying the collection…", "Проверяем коллекцию…")
+            _ => tr(s, "Checking decks…", "Проверяем колоды…")
+        }
+        _ => guide(s)
+    }
+}
+
+fn refresh_mark(mut v: ui.View<Msg>, s: Model, p: Theme) {
+    if s.prefs.animate == "on" {
+        ui.kit.spinner(mut v, "working", 18.0, rgb(p.accent))
+    } else {
+        icon(mut v, "working", .Refresh, p.accent, 18.0)
+        v.decorative()
+    }
+}
+
+fn setup_buttons(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    if s.status is .Reading { return }
+    let retry = tr(s, "Try again", "Проверить снова")
+    if s.platform is .Android && (s.status is .Missing || s.status is .Unsupported) {
+        let open = if s.status is .Missing { tr(s, "Get AnkiDroid", "Скачать AnkiDroid") }
+            else { tr(s, "Update", "Обновить") }
+        let total = press_width(mut v, p, open, .Some(.External)) + 8.0 + press_width(mut v, p, retry, .Some(.Refresh))
+        adaptive(mut v, "install", width >= total, ui.Box { gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+            press(mut v, p, "open", open, .Install, .Primary, .Some(.External))
+            press(mut v, p, "retry", retry, .Refresh, .Secondary, .Some(.Refresh))
+        }
+        return
+    }
+    let label = study_label(s)
+    if s.status is .Permission || s.platform is .Web {
+        press(mut v, p, "connect", label, .Study, .Primary, .Some(.Layers))
+        return
+    }
+    let refresh = tr(s, "Refresh", "Обновить")
+    let both = press_width(mut v, p, label, .Some(.External)) + 8.0 + press_width(mut v, p, refresh, .Some(.Refresh))
+    adaptive(mut v, "actions", width >= both, ui.Box { gap: 8.0, align: if width >= 440.0 { .Start } else { .Center } }) { mut v =>
+        press(mut v, p, "open", label, .Study, .Primary, .Some(.External))
+        press(mut v, p, "refresh", refresh, .Refresh, .Secondary, .Some(.Refresh))
+    }
+}
+
+priv fn setup_text(mut v: ui.View<Msg>, s: Model, p: Theme, space: f32, wide: bool, short: bool) {
+    let width = std.num.min<f32>(space, std.num.max<f32>(448.0, 360.0 * p.scale))
+    v.col("body", ui.Box { gap: if short { 12.0 } else { 16.0 }, max_w: width, align: if wide { .Start } else { .Center } }) { mut v =>
+        let align = if wide { ui.TextAlign.Left } else { ui.TextAlign.Center }
+        let role: TypeRole = if short { .Headline } else if wide { .Number } else { .Page }
+        copy(mut v, p, "title", setup_title(s), role, p.text, align)
+        v.describe_heading()
+        if short { setup_buttons(mut v, s, p, width) }
+        if s.status is .Reading {
+            v.row("loading", ui.Box { gap: 12.0, align: .Center, w: .Hug }) { mut v =>
+                refresh_mark(mut v, s, p)
+                copy(mut v, p, "detail", setup_detail(s), .Body, p.muted, .Left, .Hug)
+                v.describe_live_polite()
+            }
+        } else {
+            copy(mut v, p, "detail", setup_detail(s), .Body, p.muted, align)
+            v.describe_live_polite()
+        }
+        if s.fallback is .Some(last) {
+            let streak = "${last_streak_title(s)} · ${day_count(s, last)}"
+            let stamp = saved_check(s)
+            v.col("saved", ui.Box { gap: 4.0 }) { mut v =>
+                copy(mut v, p, "last", streak, .Label, p.warm, align)
+                if !stamp.is_empty() { copy(mut v, p, "checked", stamp, .Note, p.muted, align) }
+            }
+        }
+        if !short { setup_buttons(mut v, s, p, width) }
+    }
+}
+
+fn anki_connect_help(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let box = panel(mut v, p)
+    let inner = width - p.inset * 2.0
+    let code = ANKICONNECT_CODE
+    let action = tr(s, "Copy code", "Скопировать код")
+    let code_w = v.measure_text(code, type_style(p, .Title))
+    let copy_w = press_width(mut v, p, action, .Some(.Copy))
+    let inline = inner >= code_w + 12.0 + copy_w
+    v.col("anki-connect-help", box) { mut v =>
+        let title = if s.prefs.profile.is_empty() { tr(s, "Install AnkiConnect", "Установите AnkiConnect") }
+            else { tr(s, "If AnkiConnect is missing", "Если нет AnkiConnect") }
+        heading(mut v, "title", title, p)
+        adaptive(mut v, "addon", inline, ui.Box { gap: 12.0, align: if inline { .Center } else { .Start } }) { mut v =>
+            copy(mut v, p, "code", code, .Title, p.text, .Left, .Hug)
+            press(mut v, p, "copy", action, .CopyAddon, .Secondary, .Some(.Copy))
+        }
+        let instructions = tr(s, "In Anki, open Tools → Add-ons → Get Add-ons. Enter this code, restart Anki, then refresh here.",
+            "В Anki откройте «Инструменты» → «Дополнения» и выберите загрузку дополнений. Введите код, перезапустите Anki и обновите данные здесь.")
+        copy(mut v, p, "steps", instructions, .Body, p.muted)
+    }
+}
+
+priv fn setup_hint(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let settings = tr(s, "Connection settings", "Настройки подключения")
+    if s.platform is .Linux {
+        v.col("help", ui.Box { gap: 8.0 }) { mut v =>
+            anki_connect_help(mut v, s, p, width)
+            press(mut v, p, "settings", settings, .Go(.Sync), .Quiet, .Some(.Settings))
+        }
+        return
+    }
+    let android = s.platform is .Android
+    let retry = android && s.status is .Offline
+    let title = if retry { tr(s, "Check access", "Проверьте доступ") }
+        else { tr(s, "About access", "О доступе к данным") }
+    let info = if retry {
+        tr(s, "In Android settings, check that Anki Streak has permission to read AnkiDroid data.",
+            "В настройках Android проверьте, есть ли у Anki Streak доступ к данным AnkiDroid.")
+    } else if android {
+        tr(s, "Anki Streak reads study counts without editing your cards. You can track your streak without signing in.",
+            "Anki Streak читает статистику и не меняет карточки. Следить за серией можно без входа в аккаунт.")
+    } else {
+        tr(s, "This connection reads study counts from Anki on this computer.",
+            "Данные о занятиях загружаются из Anki на этом компьютере.")
+    }
+    let side = width > 560.0 * p.scale
+    adaptive(mut v, "help", side, ui.Box { gap: p.gap, align: if side { .Center } else { .Start } }) { mut v =>
+        v.row("note", ui.Box { gap: 12.0, pad: ui.Insets { left: p.inset, right: p.inset } }) { mut v =>
+            icon(mut v, "icon", .Lock, p.accent, 20.0)
+            v.decorative()
+            v.col("text", ui.Box { gap: 4.0, max_w: 520.0 }) { mut v =>
+                copy(mut v, p, "title", title, .Label, p.text)
+                copy(mut v, p, "detail", info, .Note, p.muted)
+            }
+        }
+        press(mut v, p, "settings", settings, .Go(.Sync), .Quiet, .Some(.Settings))
+    }
+}
+
+fn connect_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let budget = body_height(s, p, frame_for(s, v.width(), v.height()))
+    let short = budget < 296.0 * p.scale
+    let hide_art = short && (width < 560.0 * p.scale || budget < 200.0 * p.scale)
+    let wide = !hide_art && width >= 600.0 * p.scale
+    let inset = if wide && v.height() >= 700.0 { 32.0f32 } else { p.inset }
+    let span = width - inset * 2.0
+    let recovering = s.status is .Offline && (s.platform is .Android || !s.prefs.profile.is_empty())
+    let compact = recovering || p.scale >= 1.5 || v.height() < 620.0
+    let edge = if wide { std.num.min<f32>(span * 0.41, if v.height() < 700.0 { 212.0 } else { 304.0 }) }
+        else if compact { std.num.clamp<f32>(span * 0.43, 96.0, 144.0) }
+        else { std.num.clamp<f32>(span * 0.62, 120.0, 216.0) }
+    let body = if wide { span - edge - p.gap } else { span }
+    let bg = v.style(ui.Style {
+        radius: p.radius, bg: .Some(rgb(p.surface))
+        gradient: .Some(ui.Gradient { from: rgb(if wide { p.surface } else { p.hero }),
+            to: rgb(if wide { p.hero } else { p.surface }), vertical: !wide })
+    })
+    let box = ui.Box { style: bg, align: .Center, justify: .Center, gap: p.gap, pad: ui.Insets.all(inset) }
+    adaptive(mut v, "connect", wide, box) { mut v =>
+        if !wide && !hide_art { spot(mut v, s, p, .Collection, edge) }
+        setup_text(mut v, s, p, body, wide, short)
+        if wide { spot(mut v, s, p, .Collection, edge) }
+    }
+    if !(s.status is .Reading) { setup_hint(mut v, s, p, width) }
+}

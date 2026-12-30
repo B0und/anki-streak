@@ -66,7 +66,7 @@ pub fn widget_size(p: Prefs) -> (i64, i64) {
 
 @derive(Copy, Eq)
 pub enum Page { Home, Progress, Widget, Friends, Settings, Goals, Decks, Agent, Profile, Invite,
-    Leaders, Appearance, Language, Sync, Celebrations, Layouts, Characters, Award, Interval, Updates }
+    Leaders, Appearance, Language, Sync, Celebrations, Layouts, Characters, Award, Interval, Updates, Inspect }
 
 @derive(Copy, Eq)
 pub enum Preference {
@@ -87,23 +87,36 @@ pub enum Preference {
     AutoDownload
 }
 
+@derive(Copy, Eq)
+pub enum PinFailure { Layer, WorkArea, Launcher }
+
+const ANKICONNECT_CODE: str = "2055492159"
+
 pub enum Msg {
     Host(str)
     Agent(AgentMsg)
     Social(SocialMsg)
     Edit(ui.android.Editor)
     Submit
+    CheckField(ui.Id)
+    Zoom(i64)
     Back
     Place(i64, i64, i64, i64)
     Refresh
     Pin
+    PinFailed(PinFailure)
     Study
+    Install
+    CopyAddon
     Accessibility
     Text(str)
     Go(Page)
     Day(u64)
+    HoverDay(Option<u64>)
+    InspectDay(Option<u64>, ui.Id)
     Medal(u64)
     Flip
+    Inspect(Inspection)
     ChooseWidget(u64)
     PortraitPage(u64)
     DragAlpha(Option<i64>)
@@ -113,6 +126,7 @@ pub enum Msg {
     Goal(u64, ui.Id)
     GoalText(u64, str)
     Preset(u64, i64)
+    MovePreset(u64, i64, ui.Id)
     Step(u64, i64)
     Defaults
     Discard
@@ -133,6 +147,10 @@ pub struct Model {
     updates: Updates = Updates {}
     clock: Clock = Clock {}
     dark: bool = false
+    font_scale: f32 = 1.0
+    pub cjk: bool = false
+    pane: u64 = 1
+    illustration: ui.ImageId = ui.ImageId.none()
     ru: bool = false
     images: Vec<ui.ImageId> = []
     image_support: bool = false
@@ -144,6 +162,8 @@ pub struct Model {
     agent: Agent = Agent {}
     page: Page = .Home
     parent: Page = .Settings
+    friends_from_settings: bool = false
+    layout_on_open: (u64, u64)
     draft: Goals = Goals {}
     editing: u64 = 0
     discard: Option<Page> = .None
@@ -151,6 +171,7 @@ pub struct Model {
     notice_id: u64 = 0
     notice: str = ""
     storage_error: bool = false
+    pin_error: Option<PinFailure> = .None
     access: str = "ready"
     status: Status = .Waiting
     read: Read = Read {}
@@ -163,9 +184,12 @@ pub struct Model {
     score: Option<streak.core.Achievements> = .None
     fallback: Option<i64> = .None
     selected_day: Option<u64> = .None
+    day_hover: Option<u64> = .None
+    outside_press: Option<DayPress> = .None
     flip: bool = false
     widgets: Vec<WidgetBounds> = []
     selected_widget: u64 = 0
+    inspection: Inspection = Inspection {}
     portrait_page: u64 = 0
     drag_alpha: Option<i64> = .None
     celebrated: bool = false
@@ -174,7 +198,7 @@ pub struct Model {
 }
 
 pub fn create(platform: Platform) -> Model {
-    let m = Model { platform }
+    let m = Model { platform, layout_on_open: (0, 0) }
     sync_portraits(mut m)
     move m
 }
@@ -222,18 +246,51 @@ impl ui.App<Msg> for Model {
     }
 
     fn on(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
-        let had_reward = s.celebrated || !s.award.is_empty()
+        let had_reward = reward_visible(s)
         let page = s.page
+        let day = s.selected_day
+        let confirming = s.friends.confirm
+        let invite = s.friends.preview.is_empty()
+        let invalid = s.friends.invalid_field
+        let approval = s.agent.phase is .Approval
+        let notice = s.notice.is_empty()
+        let had_discard = s.discard.is_some()
+        let previous_scale = s.font_scale
         match msg {
             .Host(data) => receive(mut s, data)
             .Social(action) => social_action(mut s, action)
             .Agent(action) => agent_action(mut s, action)
+            .Zoom(steps) => {
+                if s.platform is .Linux {
+                    s.font_scale = if steps == 0 { 1.0 } else {
+                        std.num.clamp<f32>(s.font_scale + steps.to_f32() * 0.1, 0.85, 2.0)
+                    }
+                }
+            }
             .Refresh => {
                 s.selected_day = .None
                 connect(mut s)
             }
             .Study => study(mut s)
-            .Pin => pin_widget(mut s)
+            .CopyAddon => if s.platform is .Linux && (s.page is .Home || s.page is .Sync || s.page is .Decks) {
+                emit(mut s, "copy", ANKICONNECT_CODE)
+            }
+            .Install => {
+                if s.platform is .Android && (s.status is .Missing || s.status is .Unsupported) {
+                    emit(mut s, "open", "install")
+                }
+            }
+            .Pin => {
+                s.pin_error = .None
+                pin_widget(mut s)
+            }
+            .PinFailed(reason) => {
+                if s.platform is .Linux && s.prefs.pinned {
+                    s.pin_error = .Some(reason)
+                    s.prefs.pinned = false
+                    save(mut s)
+                }
+            }
             .Place(x, y, w, h) => place_widget(mut s, x, y, w, h)
             .Accessibility => emit(mut s, "open", "accessibility")
             .Go(to) => navigate(mut s, to)
@@ -252,10 +309,20 @@ impl ui.App<Msg> for Model {
                 if s.page is .Goals || s.page is .Interval { commit_goals(mut s, mut cmds) }
                 if s.page is .Profile { social_action(mut s, .Save) }
                 if s.page is .Invite { social_action(mut s, .Preview) }
-                cmds.focus(ui.Id.none())
+                if !s.friends.invalid_field && (!(s.page is .Invite) || invite_entered(s)) { cmds.focus(ui.Id.none()) }
+            }
+            .CheckField(id) => {
+                if s.page is .Profile { social_action(mut s, .Save) }
+                if s.page is .Invite { social_action(mut s, .Preview) }
+                if s.friends.invalid_field { cmds.focus(id) }
             }
             .Day(ago) => {
                 s.selected_day = if s.selected_day == .Some(ago) { .None } else { .Some(ago) }
+            }
+            .HoverDay(ago) => if s.page is .Home { s.day_hover = ago }
+            .InspectDay(day, id) => if s.page is .Home {
+                if day is .Some(ago) { s.selected_day = .Some(ago) }
+                cmds.focus(id)
             }
             .Medal(i) => {
                 if i < 4 && s.prefs.awards.contains(AWARDS[i]) {
@@ -265,6 +332,7 @@ impl ui.App<Msg> for Model {
                 }
             }
             .Flip => s.flip = !s.flip
+            .Inspect(state) => if s.page is .Inspect { s.inspection = state }
             .ChooseWidget(id) => s.selected_widget = id
             .PortraitPage(n) => if s.page is .Characters && n <= (art_count(s) / 2 - 1) / CHARACTERS_PER_PAGE {
                 s.portrait_page = n
@@ -288,6 +356,11 @@ impl ui.App<Msg> for Model {
             .Preset(index, n) => {
                 select_goal(mut s, index)
                 preset(mut s, n)
+            }
+            .MovePreset(index, n, target) => {
+                select_goal(mut s, index)
+                preset(mut s, n)
+                cmds.focus(target)
             }
             .Step(index, amount) => {
                 select_goal(mut s, index)
@@ -317,12 +390,30 @@ impl ui.App<Msg> for Model {
                 }
             }
             .Dismiss => dismiss(mut s)
-            .Expire(id) => if s.notice_id == id { dismiss(mut s) }
+            .Expire(id) => if s.notice_id == id {
+                if s.agent.phase is .Approval {
+                    // The decision takes precedence over a celebration. Let
+                    // ordinary notices expire, then restart the reward timer
+                    // only when the user can actually read the achievement.
+                    s.notice = ""
+                    s.undo = .None
+                } else { dismiss(mut s) }
+            }
             .Update(action) => update_action(mut s, action)
         }
-        if s.page != page || s.discard.is_some() { cmds.focus(ui.Id.none()) }
-        if !had_reward && (s.celebrated || !s.award.is_empty()) { timeout(mut s, mut cmds) }
-        let p = colors(s)
+        if s.page != page || had_discard != s.discard.is_some() || confirming != s.friends.confirm
+            || (s.page is .Invite && invite != s.friends.preview.is_empty())
+            || (s.page is .Agent && approval != (s.agent.phase is .Approval)) {
+            s.pane += 1
+            cmds.focus(ui.Id.none())
+        }
+        if !invalid && s.friends.invalid_field { s.pane += 1 }
+        if previous_scale != s.font_scale { editor_size(mut s, s.page is .Goals || s.page is .Interval) }
+        if s.page != page || s.selected_day != day { s.outside_press = .None }
+        if s.page != page { s.day_hover = .None }
+        if !had_reward && reward_visible(s) { timeout(mut s, mut cmds) }
+        if notice && !s.notice.is_empty() && s.undo.is_none() { timeout(mut s, mut cmds) }
+        let p = theme_for(s, app_dark(s), 0.0)
         s.editor.rgb = p.text
         s.editor.hint_rgb = p.muted
         s.editor.caret_rgb = .Some(p.accent)

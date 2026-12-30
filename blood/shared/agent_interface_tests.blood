@@ -1,0 +1,202 @@
+namespace streak
+
+priv fn agent_test_connection(ru: bool, scale: f32, images: bool, platform: Platform = .Android) -> Model {
+    let s = create(platform)
+    app_step(mut s, .Host(r#"{"event":"start","social":true,"account":true,"clock":{"at":1000}}"#))
+    s.image_support = images
+    s.ru = ru
+    s.font_scale = scale
+    if platform is .Android { s.insets = ui.Insets { top: 28.0, bottom: 24.0 } }
+    app_step(mut s, .Go(.Agent))
+    app_step(mut s, .Agent(.Connect))
+    move s
+}
+
+priv fn agent_test_request(mut s: Model, name: str = "Desktop") -> u64 {
+    let id = s.agent.id
+    host_response(mut s, id, r#"{"sessionId":"session","code":"example"}"#)
+    let ticket = s.agent.id
+    host_response(mut s, ticket, "{\"kind\":\"approve\",\"requestId\":\"approval\",\"client\":${std.json.encode(name)},\"deadline\":12000}")
+    ticket
+}
+
+test "Agent approval scrolls the request, warning and actions together" {
+    for ru in [true, false] {
+        for width in [540.0f32, 640.0f32] {
+            for scale in [1.0f32, 1.3f32, 2.0f32] {
+                for images in [true, false] {
+                    let s = agent_test_connection(ru, scale, images)
+                    let ticket = agent_test_request(mut s)
+                    assert s.agent.phase is .Approval && s.agent.images == images
+                    if images { s.notice = tr(s, "Goals saved", "Цели сохранены") }
+                    let scene = ui.Scene.open<Msg>(1024, width, 320.0)
+                    let window = ui.Window.headless(.Light)
+                    scene.prefer(.Instant)
+                    let _ = scene.step(s, mut window, ui.OutlineText {})
+                    let title = semantic_node(scene, approval_scope(s), .Heading)
+                    let client = semantic_node(scene, "Desktop", .Label)
+                    let warning = semantic_node(scene, tr(s, "Approve only requests you started.",
+                        "Разрешайте только свои запросы."), .Label)
+                    let .Some(summary) = scene.rect_of(title) else { return std.r#test.fail_msg("Missing scope") }
+                    let .Some(source) = scene.rect_of(client) else { return std.r#test.fail_msg("Missing client") }
+                    let .Some(note) = scene.rect_of(warning) else { return std.r#test.fail_msg("Missing warning") }
+                    assert summary.y >= s.insets.top && summary.y + summary.h <= source.y
+                    assert source.y + source.h <= note.y
+                    let approve = spoken_action(scene, tr(s, "Approve", "Разрешить"))
+                    let deny = spoken_action(scene, tr(s, "Deny", "Отклонить"))
+                    for action in [deny, approve] {
+                        let .Some(button) = scene.rect_of(action) else { return std.r#test.fail_msg("Missing action") }
+                        assert button.y >= note.y + note.h && button.h >= 48.0 && button.y + button.h <= 296.0
+                    }
+                    let .Some(before) = scene.rect_of(approve) else { return std.r#test.fail_msg("Missing Approve") }
+                    scene.input(mut s, .Wheel { x: width / 2.0, y: summary.y + 4.0, dy: 40.0 })
+                    let _ = scene.step(s, mut window, ui.OutlineText {})
+                    let .Some(moved) = scene.rect_of(title) else { return std.r#test.fail_msg("Missing scope") }
+                    let delta = summary.y - moved.y
+                    assert delta > 0.0
+                    assert scene.rect_of(client) is .Some(now) && now.y == source.y - delta
+                    assert scene.rect_of(warning) is .Some(now) && now.y == note.y - delta
+                    assert scene.rect_of(approve) is .Some(now) && now.y == before.y - delta
+                    scene.input(mut s, .Activate { id: approve })
+                    assert s.agent.phase is .Granting && s.agent.ticket == ticket
+                }
+            }
+        }
+    }
+}
+
+test "a small portrait phone keeps the requesting client above the warning at double text size" {
+    for ru in [true, false] {
+        for images in [true, false] {
+            let s = agent_test_connection(ru, 2.0, images)
+            let _ = agent_test_request(mut s)
+            let scene = ui.Scene.open<Msg>(1024, 320.0, 568.0)
+            let window = ui.Window.headless(.Light)
+            scene.prefer(.Instant)
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let title = semantic_node(scene, approval_scope(s), .Heading)
+            let client = semantic_node(scene, "Desktop", .Label)
+            let warning = semantic_node(scene, tr(s, "Approve only requests you started.",
+                "Разрешайте только свои запросы."), .Label)
+            let .Some(summary) = scene.rect_of(title) else { return std.r#test.fail_msg("Missing scope") }
+            let .Some(source) = scene.rect_of(client) else { return std.r#test.fail_msg("Missing client") }
+            let .Some(note) = scene.rect_of(warning) else { return std.r#test.fail_msg("Missing warning") }
+            assert summary.y >= s.insets.top && summary.y + summary.h <= source.y
+            assert source.y + source.h + 8.0 <= note.y
+            let submit = spoken_action(scene, tr(s, "Approve", "Разрешить"))
+            assert scene.rect_of(submit) is .Some(button) && button.y >= note.y + note.h && button.y + button.h <= 544.0
+        }
+    }
+}
+
+test "Agent on a short Linux window shows the request within the space left by the sidebar" {
+    for ru in [true, false] {
+        for scale in [1.0f32, 1.3f32, 2.0f32] {
+            let s = agent_test_connection(ru, scale, true, .Linux)
+            let _ = agent_test_request(mut s)
+            let scene = ui.Scene.open<Msg>(1024, 640.0, 340.0)
+            let window = ui.Window.headless(.Dark)
+            scene.prefer(.Instant)
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let f = frame_for(s, 640.0, 340.0)
+            assert f.rail > 0.0
+            let top = f.header
+            for id in [
+                semantic_node(scene, approval_scope(s), .Heading),
+                semantic_node(scene, "Desktop", .Label),
+                semantic_node(scene, approval_warning(s), .Label),
+                spoken_action(scene, tr(s, "Approve", "Разрешить"))
+            ] {
+                let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("Missing Agent context") }
+                assert box.x >= f.rail && box.x + box.w <= 640.0
+                assert box.h > 0.0 && box.y >= top
+                top = box.y + box.h
+            }
+            assert top <= 340.0
+        }
+    }
+}
+
+test "Agent wraps a 200-character client before either decision and reveals the focused controls" {
+    for platform in [Platform.Linux, .Android] {
+        for ru in [true, false] {
+            let desktop = platform is .Linux
+            let width = if desktop { 640.0f32 } else { 320.0f32 }
+            let height = if desktop { 340.0f32 } else { 568.0f32 }
+            let s = agent_test_connection(ru, 2.0, true, platform)
+            let segment = tr(s, "MCPdesktop", "КлиентТест")
+            let name = ""
+            for _ in 0..20 { name = "$name$segment" }
+            let ticket = agent_test_request(mut s, name)
+            assert s.agent.phase is .Approval && s.agent.client == name
+            let window = ui.Window.headless(.Light)
+            let scene = ui.Scene.open<Msg>(1024, width, height)
+            scene.prefer(.Instant)
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let client = semantic_node(scene, name, .Label)
+            let warning = semantic_node(scene, approval_warning(s), .Label)
+            let deny = spoken_action(scene, tr(s, "Deny", "Отклонить"))
+            let approve = spoken_action(scene, tr(s, "Approve", "Разрешить"))
+            let .Some(source) = scene.rect_of(client) else { return std.r#test.fail_msg("Missing full client") }
+            let .Some(note) = scene.rect_of(warning) else { return std.r#test.fail_msg("Missing trust warning") }
+            assert source.y < height && source.y + source.h > height && source.y + source.h <= note.y
+            for id in [deny, approve] {
+                assert scene.rect_of(id) is .Some(button) && button.y >= note.y + note.h
+                assert scene.control(id).is_none()
+            }
+            let tab = ui.engine.HostEvent {
+                kind: ui.engine.EV_KEY, mods: 0, a: ui.engine.HOST_KEY_TAB, b: 0, t_ns: 1
+            }
+            for id in [deny, approve] {
+                for _ in 0..scene.node_count() {
+                    if reveal_tab(mut scene, tab) is .Some(next) {
+                        let _ = scene.step(s, mut window, ui.OutlineText {})
+                        scene.input(mut s, .Focus { id: next })
+                    } else { android_input(mut scene, mut s, tab) }
+                    let _ = scene.step(s, mut window, ui.OutlineText {})
+                    if scene.focused() == id { break }
+                }
+                assert scene.focused() == id && scene.focus_visible()
+                let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("Missing decision") }
+                assert box.y + box.h <= height - s.insets.bottom
+                assert scene.pick(.Control, box.x + box.w * 0.5, box.y + box.h * 0.5) is .Some(hit) && hit.target.owner.key == id.bits
+            }
+            let .Some(action) = scene.a11y.node(approve) else { return std.r#test.fail_msg("Missing approval semantics") }
+            let start = action.value_at.to_u64()
+            let details = std.text.from_utf8_slice(scene.a11y.curr.name_bytes()[start..(start + action.value_len.to_u64())]) ?? ""
+            assert details.contains(approval_scope(s)) && details.contains(name) && details.contains(approval_warning(s))
+            scene.input(mut s, .Voice { id: approve })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert scene.a11y.voice == approve
+            if desktop { scene.input(mut s, .Key { key: .Enter }) }
+            else { scene.input(mut s, .Activate { id: approve }) }
+            assert s.agent.phase is .Granting && s.agent.ticket == ticket
+        }
+    }
+}
+
+test "Agent expired code explains how to end the session and request another code" {
+    for ru in [true, false] {
+        let s = agent_test_connection(ru, 2.0, true)
+        let id = s.agent.id
+        host_response(mut s, id, r#"{"sessionId":"session","code":"example","serverTime":1000,"pairingExpiresAt":1000}"#)
+        assert s.agent.phase is .Waiting && s.agent.code.is_empty() && !s.agent.paired
+        let scene = ui.Scene.open<Msg>(1024, 540.0, 320.0)
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let hint = tr(s, "For a new code, end this session and enable agent mode again.",
+            "Для нового кода завершите сеанс и снова включите режим агента.")
+        let text = semantic_node(scene, hint, .Label)
+        let end = spoken_action(scene, tr(s, "End session", "Завершить сеанс"))
+        assert !text.is_none() && !end.is_none()
+        assert spoken_action(scene, tr(s, "Copy code", "Скопировать код")).is_none()
+        scene.input(mut s, .Activate { id: end })
+        assert s.agent.phase is .Ended
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let retry = spoken_action(scene, tr(s, "Enable agent mode", "Включить режим агента"))
+        assert !retry.is_none()
+        scene.input(mut s, .Activate { id: retry })
+        assert s.agent.phase is .Connecting && s.agent.id != id
+    }
+}

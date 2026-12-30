@@ -1,0 +1,419 @@
+/// Dedicated offscreen entry point. Uses the same Surface, font registration
+/// and texture loading as the Linux client, with no live window or workers.
+namespace streak.app.gallery
+
+@derive(std.Json)
+struct Capture {
+    name: str
+    file: str
+    start: str
+    width: u32
+    height: u32
+    android: bool
+    dark: bool
+    inset_top: u32 = 0
+    inset_bottom: u32 = 0
+    bottom: bool = false
+    tabs: u64 = 0
+    traverse: bool = false
+    journey: bool = false
+}
+
+@derive(std.Json)
+struct Element {
+    label: str
+    value: str
+    role: str
+    preset_group: u64 = 0
+    slider: bool = false
+    range: Vec<f32> = []
+    flags: u8
+    focus: bool
+    click: str = ""
+    live: bool = false
+    requests_focus: bool = false
+    bounds: Vec<f32>
+}
+
+@derive(std.Json)
+struct TextRun {
+    text: str
+    face: u8
+    size: f32
+    advance: f32
+    align: u8
+    bounds: Vec<f32>
+    wraps: bool
+}
+
+@derive(std.Json)
+struct Issue {
+    rule: str
+    detail: str
+    label: str
+    measured: f32
+    limit: f32
+    bounds: Vec<f32>
+}
+
+@derive(std.Json)
+struct Report {
+    page: str
+    status: str
+    scroll: f32 = 0.0
+    max_scroll: f32 = 0.0
+    stops: u64 = 0
+    nodes: Vec<Element> = []
+    issues: Vec<Issue> = []
+    runs: Vec<TextRun> = []
+    icons: Vec<Vec<f32>> = []
+}
+
+fn bounds(r: ui.Rect) -> Vec<f32> { [r.x, r.y, r.w, r.h] }
+fn body_y(s: streak.Model, h: f32) -> f32 { (h + s.insets.top - s.insets.bottom) * 0.5 }
+
+fn inspect(surface: streak.app.Surface, s: streak.Model, shot: Capture) -> Report needs { ui.WindowHost } {
+    let report = Report { page: streak.gallery_title(s), status: streak.gallery_status(s) }
+    let scene = surface.scene
+    let decl = scene.slab.v.decl
+    if scene.scroll_range(shot.width.to_f32() * 0.6, body_y(s, shot.height.to_f32())) is .Some(range) {
+        report.max_scroll = range.most
+        report.scroll = scene.scroll_of(ui.Id { bits: range.key })
+    }
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let removed: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
+    for node in nodes {
+        let id = ui.Id { bits: node.id }
+        let .Some(sem) = scene.a11y.node(id) else { continue }
+        let at = node.label_at.to_u64()
+        let label = std.text.from_utf8_slice(bytes.view_of()[at..(at + node.label_len.to_u64())]) ?? ""
+        let start = node.value_at.to_u64()
+        let value = std.text.from_utf8_slice(bytes.view_of()[start..(start + node.value_len.to_u64())]) ?? ""
+        let rect = scene.rect_of(id) ?? ui.Rect.zero()
+        let item = Element { label, value, role: "${sem.role}", flags: node.flags, focus: scene.focused() == id, bounds: bounds(rect) }
+        if sem.role is .RadioButton { item.preset_group = preset_group(scene, id) }
+        for mark in decl.marks {
+            if decl.id[mark.node.to_u64()] != id { continue }
+            if mark.extra == ui.engine.MARK_LIVE_POLITE { item.live = true }
+            if mark.extra == ui.engine.MARK_FOCUS_REQ { item.requests_focus = true }
+            if mark.extra == ui.engine.MARK_SLIDER || mark.extra == ui.engine.MARK_RANGE || mark.extra == ui.engine.MARK_RANGE_ADJ {
+                item.slider = mark.extra == ui.engine.MARK_SLIDER
+                item.range = [std.f32.from_bits(mark.aux1), std.f32.from_bits(mark.aux0), std.f32.from_bits(mark.aux2)]
+            }
+            if mark.extra == ui.engine.MARK_CLICK_LABEL {
+                let offset = mark.value_at.to_u64()
+                item.click = std.text.from_utf8_slice(decl.bytes.view_of()[offset..(offset + mark.value_len.to_u64())]) ?? ""
+            }
+        }
+        report.nodes.push(move item)
+    }
+    for canvas in decl.canvases {
+        let r = scene.slab.shown.presented[canvas.node.to_u64()]
+        if r.w >= 12.0 && r.w <= 36.0 && r.w == r.h { report.icons.push(bounds(r)) }
+    }
+    let host = surface.window.host_text()
+    let fb = surface.window.core.fb
+    let text_bytes = if fb.text.len() > 0 { fb.text } else { decl.bytes }
+    for run in fb.runs {
+        if run.rgba[3] == 0 || run.size_milli == 0 { continue }
+        let size = run.size_milli.to_f32() / 64.0
+        let font = ui.Font { size_pt: size, face: run.face, explicit_face: true }
+        let line = host.line(font, text_bytes, run.byte_off, run.byte_len)
+        let at = run.byte_off.to_u64()
+        let text = std.text.from_utf8_slice(text_bytes.view_of()[at..(at + run.byte_len.to_u64())]) ?? ""
+        let r = std.simd.f32x4.to_array(run.rect)
+        report.runs.push(TextRun {
+            text, face: run.face, size, advance: line.w, align: run.align & 3u8, bounds: [r[0], r[1], r[2], r[3]]
+            wraps: ui.engine.text_run_is_wrapped(run.align, size, r[3])
+        })
+    }
+    let findings = ui.lint_layout_frame(scene, surface.window.core.fb, ui.LayoutLintConfig {
+        theme: if shot.dark { .Dark } else { .Light }, check_text_below_6pt: true, flags: ui.LINT_FOCUS_IN_HIDDEN_FADE
+    })
+    ui.lint_contrast(scene, ui.ContrastConfig { theme: if shot.dark { .Dark } else { .Light } }, mut findings)
+    for hit in findings {
+        let i = hit.node.to_u64()
+        let label = ""
+        if i < decl.len() {
+            let at = decl.text_at[i].to_u64()
+            label = std.text.from_utf8_slice(decl.bytes.view_of()[at..(at + decl.text_len[i].to_u64())]) ?? ""
+        }
+        report.issues.push(Issue {
+            rule: hit.rule.slug(), detail: hit.detail.clone(), label, measured: hit.measured, limit: hit.limit, bounds: bounds(hit.rect)
+        })
+    }
+    move report
+}
+
+fn route(scene: ui.Scene<streak.Msg>, page: streak.Page) -> ui.Id {
+    let .Some(block) = scene.routing.displayed.block else { return ui.Id.none() }
+    let bindings = scene.bindings[block]
+    for action in bindings.actions {
+        if bindings.msgs[action.msg.to_u64()] is .Go(to) && to == page { return ui.Id { bits: action.key } }
+    }
+    ui.Id.none()
+}
+
+fn named_button(scene: ui.Scene<streak.Msg>, en: str, ru: str) -> ui.Id {
+    let .Some(block) = scene.routing.displayed.block else { return ui.Id.none() }
+    let bytes = scene.a11y.curr.name_bytes()
+    for action in scene.bindings[block].actions {
+        let id = ui.Id { bits: action.key }
+        let .Some(node) = scene.a11y.node(id) else { continue }
+        let start = node.label_at.to_u64()
+        let name = std.text.from_utf8_slice(bytes[start..(start + node.label_len.to_u64())]) ?? ""
+        if name == en || name == ru { return id }
+    }
+    ui.Id.none()
+}
+
+/// Keyboard navigation may have left another group in view. Use a real
+/// wheel delta to bring the requested control into the presented viewport.
+fn reveal(mut surface: streak.app.Surface, mut s: streak.Model, id: ui.Id) -> bool needs { ui.WindowHost } {
+    let .Some(row) = surface.scene.rect_of(id) else { return false }
+    let size = surface.scene.vp()
+    let y = body_y(s, size.h)
+    surface.scene.input(mut s, .Wheel { x: size.w * 0.6, y, dy: row.y + row.h * 0.5 - y })
+    surface.frame(s)
+    true
+}
+
+fn tab(mut surface: streak.app.Surface, mut s: streak.Model, reverse: bool = false) -> ui.Id needs { ui.WindowHost } {
+    let event = ui.engine.HostEvent {
+        kind: ui.engine.EV_KEY, mods: if reverse { 2u32 } else { 0u32 }
+        a: ui.engine.HOST_KEY_TAB, b: 0, t_ns: surface.scene.now_ns
+    }
+    if !surface.route(mut s, event) { return ui.Id.none() }
+    surface.frame(s)
+    surface.scene.focused()
+}
+
+// The old comparison app has the same typed actions without arrow bindings.
+// Check the actual key registry, so that comparison still visits every radio.
+fn preset_group(scene: ui.Scene<streak.Msg>, id: ui.Id) -> u64 {
+    let d = scene.slab.v.decl
+    if !(for key in d.keys { if key.owner == id && key.key is .Right { break true } } else { false }) { return 0 }
+    let .Some(index) = d.find(id) else { return 0 }
+    let .Some(msg) = d.msg[index.to_u64()] else { return 0 }
+    let .Some(block) = scene.routing.displayed.block else { return 0 }
+    let .Preset(group, _) = scene.bindings[block].msgs[msg.to_u64()] else { return 0 }
+    group + 1
+}
+
+fn traverse_presets(mut surface: streak.app.Surface, mut s: streak.Model, id: ui.Id, group: u64) -> str needs { ui.WindowHost } {
+    if !reveal(mut surface, mut s, id) { return "missing preset group $group" }
+    surface.scene.input(mut s, .Focus { id })
+    surface.frame(s)
+    for key in [ui.engine.HOST_KEY_RIGHT, ui.engine.HOST_KEY_LEFT] {
+        let seen: Vec<ui.Id> = []
+        for _ in 0..4 {
+            let event = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: key, b: 0, t_ns: surface.scene.now_ns }
+            if !surface.route(mut s, event) { return "preset arrow quit" }
+            surface.frame(s)
+            let focus = surface.scene.focused()
+            let .Some(node) = surface.scene.a11y.node(focus) else { return "preset focus lost" }
+            if seen.contains(focus) || preset_group(surface.scene, focus) != group || (node.flags & ui.CHECKED) == 0u8 ||
+                surface.scene.control(focus).is_none() || !surface.scene.focus_visible() { return "invalid arrow step in preset group $group" }
+            seen.push(focus)
+        }
+        if surface.scene.focused() != id { return "preset group failed to wrap" }
+    }
+    ""
+}
+
+// Use the full semantic tree as an independent count. Only visible controls
+// appear in Blood's hit list, so the hit list cannot expose skipped rows.
+fn traverse(mut surface: streak.app.Surface, mut s: streak.Model, mut report: Report) -> str needs { ui.WindowHost } {
+    let expected = 0u64
+    let groups: Vec<u64> = []
+    for node in report.nodes {
+        if (node.flags & ui.DISABLED) != 0u8 { continue }
+        if node.preset_group > 0 {
+            if groups.contains(node.preset_group) { continue }
+            groups.push(node.preset_group)
+        }
+        if node.role == "Role.Button" || node.role == "Role.Switch" || node.role == "Role.RadioButton" ||
+            node.role == "Role.TextField" || !node.click.is_empty() { expected += 1 }
+    }
+    let order: Vec<ui.Id> = []
+    for i in 0..expected {
+        let id = tab(mut surface, mut s)
+        if id.is_none() || order.contains(id) { return "missing control at $i / $expected" }
+        let scene = surface.scene
+        let .Some(sem) = scene.a11y.node(id) else { return "hidden control at $i" }
+        if sem.label_len == 0 || !scene.focus_visible() { return "missing name or focus ring at $i" }
+        let .Some(box) = scene.rect_of(id) else { return "missing bounds at $i" }
+        let .Some(index) = scene.slab.v.decl.find(id) else { return "missing declaration at $i" }
+        let clip = scene.slab.shown.clip[index.to_u64()]
+        let hit = ui.engine.clip_to(clip, box)
+        // A grouped row shares one logical point of border at each edge.
+        if hit.h + 2.0 < std.num.min(clip.h, box.h) {
+            return "clipped keyboard target at $i, visible ${hit.h} of ${box.h} starting at ${box.y} in ${clip.y} + ${clip.h}"
+        }
+        let x = hit.x + hit.w * 0.5
+        let y = hit.y + hit.h * 0.5
+        if !(scene.pick(.Control, x, y) is .Some(pick) && pick.target.owner.key == id.bits) {
+            return "keyboard target unreachable by pointer at $i"
+        }
+        order.push(id)
+    }
+    let wrap = tab(mut surface, mut s)
+    if expected == 0 { return if wrap.is_none() { "" } else { "unexpected keyboard stop" } }
+    if wrap != order[0] { return "Tab failed to cycle" }
+    for i in 0..expected {
+        if tab(mut surface, mut s, true) != order[expected - i - 1] { return "Shift+Tab order at $i" }
+    }
+    for id in order {
+        let group = preset_group(surface.scene, id)
+        if group == 0 { continue }
+        let failure = traverse_presets(mut surface, mut s, id, group)
+        if !failure.is_empty() { return failure }
+    }
+    report.stops = expected
+    ""
+}
+
+/// Exercise delivered input against registered controls, independent of
+/// translated labels and the position of the rail, toolbar and page body.
+fn smoke(mut surface: streak.app.Surface, mut s: streak.Model) -> str needs { ui.WindowHost } {
+    let size = surface.scene.vp()
+    let x = size.w * 0.6
+    let y = body_y(s, size.h)
+    if surface.scene.scroll_range(x, y) is .Some(range) && range.most > 0.5 {
+        surface.scene.input(mut s, .Wheel { x, y, dy: 90.0 })
+        surface.frame(s)
+        let scroll = ui.Id { bits: range.key }
+        if surface.scene.scroll_of(scroll) <= 0.0 { return "wheel" }
+        surface.scene.input(mut s, .Pan { x, y, dy: -surface.scene.scroll_of(scroll) })
+        surface.frame(s)
+        if surface.scene.scroll_of(scroll) > 0.5 { return "pan" }
+    }
+    let appearance = route(surface.scene, .Appearance)
+    if !reveal(mut surface, mut s, appearance) { return "appearance row" }
+    let .Some(rect) = surface.scene.rect_of(appearance) else { return "appearance control" }
+    let px = rect.x + rect.w * 0.5
+    let py = rect.y + rect.h * 0.5
+    surface.scene.input(mut s, .Move { x: px, y: py })
+    surface.scene.input(mut s, .Down { x: px, y: py })
+    surface.scene.input(mut s, .Up { x: px, y: py })
+    surface.frame(s)
+    if !(s.page is .Appearance) { return "pointer activation" }
+    surface.scene.input(mut s, .Key { key: .Escape })
+    surface.frame(s)
+    if !(s.page is .Settings) { return "escape" }
+    let language = route(surface.scene, .Language)
+    if language.is_none() { return "language control" }
+    for _ in 0..surface.scene.node_count() {
+        if tab(mut surface, mut s) == language { break }
+    }
+    if surface.scene.focused() != language || !surface.scene.focus_visible() { return "tab traversal" }
+    surface.scene.input(mut s, .Key { key: .Enter })
+    surface.frame(s)
+    if !(s.page is .Language) { return "enter activation" }
+    surface.scene.input(mut s, .Key { key: .Escape })
+    surface.frame(s)
+    if !(s.page is .Settings) { return "back from language" }
+    let goals = route(surface.scene, .Goals)
+    if !reveal(mut surface, mut s, goals) { return "goals row" }
+    if surface.scene.a11y.node(goals).is_none() { return "goals semantics" }
+    surface.scene.input(mut s, .Voice { id: goals })
+    surface.frame(s)
+    if surface.scene.a11y.voice != goals { return "accessibility cursor" }
+    surface.scene.input(mut s, .Activate { id: goals })
+    surface.frame(s)
+    if !(s.page is .Goals) { return "accessibility activation" }
+    ""
+}
+
+fn render(shot: Capture) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio, std.sys.Env }
+    fails { std.sys.IoError }
+{
+    let w = shot.width.to_f32()
+    let h = shot.height.to_f32()
+    let surface = streak.app.Surface {
+        window: ui.Window.open(w, h, "anki-gallery", if shot.dark { .Dark } else { .Light }, .Headless {})
+        scene: ui.Scene.open_in<streak.Msg>(4, 512, w, h)
+    }
+    if !surface.window.is_open() { return false }
+    defer surface.window.close()
+    surface.load_art(streak.app.art_dir())
+    for slot in surface.images { if slot.image.is_none() { return false } }
+    let s = streak.create(if shot.android { .Android } else { .Linux })
+    s.insets = ui.Insets { top: shot.inset_top.to_f32(), bottom: shot.inset_bottom.to_f32() }
+    surface.scene.prefer(.Instant)
+    let name = if shot.name == "smoke" { "settings" } else { shot.name.clone() }
+    if !streak.gallery_fixture(mut surface.scene, mut s, name, shot.start) { return false }
+    surface.bind(mut s, ".")
+    surface.frame(s)
+    if shot.journey {
+        let failure = surface.journey(mut s, name)
+        if failure.is_empty() { return true }
+        std.sys.Stdio.eprintln("Pointer journey failed on ${shot.file}: $failure")
+        let _ = surface.window.screenshot("${shot.file}.png")
+        return false
+    }
+    if shot.name == "invite-code-out" {
+        let id = named_button(surface.scene, "Use invite code", "Ввести код")
+        if id.is_none() || !reveal(mut surface, mut s, id) { return false }
+        surface.scene.input(mut s, .Activate { id })
+        surface.frame(s)
+        if !(s.page is .Invite) { return false }
+    }
+    if shot.name == "widget-inspect" || shot.name == "widget-inspect-tall" {
+        let id = named_button(surface.scene, "Inspect widget", "Увеличить виджет")
+        if id.is_none() || !reveal(mut surface, mut s, id) { return false }
+        surface.scene.input(mut s, .Activate { id })
+        surface.frame(s)
+        if named_button(surface.scene, "200%", "200%").is_none() { return false }
+    }
+    if shot.name == "friends-manage" || shot.name == "friends-account" {
+        let manage = shot.name == "friends-manage"
+        let id = if manage { named_button(surface.scene, "Manage friends", "Управлять списком друзей") }
+            else { named_button(surface.scene, "Account", "Аккаунт") }
+        if id.is_none() || !reveal(mut surface, mut s, id) { return false }
+        surface.scene.input(mut s, .Activate { id })
+        surface.frame(s)
+        let check = if manage { named_button(surface.scene, "Remove Alex Chen from friends", "Удалить Alex Chen из друзей") }
+            else { named_button(surface.scene, "Delete account", "Удалить аккаунт") }
+        if check.is_none() || !reveal(mut surface, mut s, check) { return false }
+    }
+    if shot.name == "smoke" {
+        let failure = smoke(mut surface, mut s)
+        if failure.is_empty() { return true }
+        std.sys.Stdio.eprintln("Input check failed at $failure")
+    }
+    if shot.name != "smoke" && shot.bottom {
+        surface.scene.input(mut s, .Wheel { x: w * 0.6, y: body_y(s, h), dy: 10000.0 })
+        surface.frame(s)
+    }
+    let tabs = if shot.name == "smoke" { 0u64 } else { shot.tabs }
+    for _ in 0..tabs {
+        let _ = tab(mut surface, mut s)
+    }
+    let details = inspect(surface, s, shot)
+    if details.nodes.is_empty() || !surface.window.screenshot("${shot.file}.png") { return false }
+    if shot.traverse {
+        let failure = traverse(mut surface, mut s, mut details)
+        if !failure.is_empty() {
+            std.sys.Stdio.eprintln("Keyboard check failed on ${shot.file}: $failure")
+            return false
+        }
+    }
+    std.sys.write_text("${shot.file}.json", std.json.encode(details))?
+    shot.name != "smoke"
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host } {
+        let .Some(path) = std.sys.Env.arg(0) else { return 1 }
+        let text = std.sys.Fs.read_text(path) ?? ""
+        let .Ok(shot) = try std.json.decode<Capture>(text) else { return 2 }
+        if !(render(shot) ?? false) {
+            std.sys.Stdio.eprintln("Failed to render ${shot.file}")
+            return 3
+        }
+        0
+    }
+}

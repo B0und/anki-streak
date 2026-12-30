@@ -1,0 +1,846 @@
+namespace streak
+
+/// A Friday immediately after leap day exercises an incomplete week and a
+/// month boundary. Both tests read the same normalized snapshot as the app.
+fn reviewed(platform: Platform, today: i64 = 1, due: i64 = 5, fresh: i64 = 1) -> Model needs { std.r#test.Asserts } {
+    let s = create(platform)
+    s.clock.at = 1_709_265_600_000
+    let counts = Vec.filled<i64>(streak.core.COMPLETED_DAYS, 0)
+    counts[0] = 3
+    let actual = streak.core.refresh(streak.core.RefreshRequest {
+        started: current(s), finished: current(s), known_decks: [], force: true
+        observed: streak.core.Observed { today, new_today: std.num.min<i64>(today, fresh), introduced: 30,
+            due_reviews: due, included_today: .None }
+        history: streak.core.RefreshHistory { live: .Some(move counts), saved: .None, unchanged: false }
+    })
+    let .Ok(.Ready(snapshot, _)) = actual else { std.r#test.fail_msg("Expected a complete calendar"); return move s }
+    s.status = .Ready
+    s.activity = .Some(move snapshot)
+    recalculate(mut s)
+    move s
+}
+
+priv fn friday_cell(chart: ui.Id, age: u64) -> ui.Id {
+    chart.child("plot").child("grid").index((116 - age) % 7).child("day-$age")
+}
+
+test "desktop history is one keyboard stop and every painted day accepts the pointer" {
+    let s = reviewed(.Linux)
+    let scene = ui.Scene.open<Msg>(1024, 1100.0, 900.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let span = "${date_label(s, s.clock.study(), 116)} – Mar 1, 2024"
+    let chart = semantic_node(scene, "Studied on 2 of 117 days, $span", .Image)
+    assert scene.control(chart).is_some()
+    assert !semantic_node(scene, "Today", .Label).is_none()
+    let edit = spoken_action(scene, "Edit goals")
+    let browse = spoken_action(scene, "Browse days")
+    scene.input(mut s, .Focus { id: edit })
+    for (reverse, expected) in [(false, chart), (false, browse), (true, chart), (true, edit)] {
+        scene.input(mut s, .Key { key: .Tab, mods: ui.Mods { shift: reverse } })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert scene.focused() == expected
+    }
+    for ago in 0..117u64 {
+        let id = friday_cell(chart, ago)
+        let .Some(r) = scene.rect_of(id) else { return std.r#test.fail_msg("Missing date") }
+        let x = r.x + r.w * 0.5
+        let y = r.y + r.h * 0.5
+        assert scene.control(id).is_none() && scene.pick(.Control, x, y) == scene.control(chart)
+    }
+    for ago in [116u64, 15, 1, 0] {
+        let .Some(r) = scene.rect_of(friday_cell(chart, ago)) else { return std.r#test.fail_msg("Missing date") }
+        let x = r.x + r.w * 0.5
+        let y = r.y + r.h * 0.5
+        scene.input(mut s, .Move { x, y })
+        assert s.day_hover == .Some(ago)
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Up { x, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.selected_day == .Some(ago)
+        assert scene.focused() == chart && scene.a11y.node(chart).is_some()
+    }
+    let keys: [ui.KeyIn; 9] = [.Left, .Up, .Right, .Down, .Down, .Home, .Up, .Left, .End]
+    let days = [7u64, 8, 1, 0, 0, 116, 116, 116, 0]
+    for i in 0..keys.len() {
+        scene.input(mut s, .Key { key: keys[i] })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.selected_day == .Some(days[i])
+        assert scene.focused() == chart
+        assert !semantic_node(scene, date_label(s, s.clock.study(), days[i]), .Heading).is_none()
+    }
+    scene.input(mut s, .Key { key: .Tab })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert scene.focused() == spoken_action(scene, "Done")
+    scene.input(mut s, .Key { key: .Tab, mods: ui.Mods { shift: true } })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert scene.focused() == chart
+    assert s.selected_day == .Some(0)
+    scene.input(mut s, .Key { key: .Escape })
+    assert s.selected_day.is_none()
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    scene.input(mut s, .Activate { id: browse })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.selected_day == .Some(0) && scene.focused() == chart
+}
+
+test "Android selects exact calendar cells without adding separate accessibility controls" {
+    let s = reviewed(.Android)
+    let .Some(activity) = s.activity else { std.r#test.fail_msg("Missing study history"); return }
+    assert date_label(s, activity.clock, 1) == "Feb 29, 2024"
+    assert review_label(s, activity.today) == "1 card reviewed"
+    s.prefs.language = "ru"
+    assert date_label(s, activity.clock, 1) == "29.02.2024"
+    assert review_label(s, activity.history.counts[117]) == "3 карточки"
+    let scene = ui.Scene.open<Msg>(1024, 390.0, 980.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let span = "${date_label(s, activity.clock, 116)} – ${date_label(s, activity.clock, 0)}"
+    let grid = semantic_node(scene, "Занятия в 2 из 117 дней, $span", .Image)
+    assert !grid.is_none()
+    assert !semantic_node(scene, "Сегодня", .Label).is_none()
+    assert spoken_action(scene, "Занятия в 2 из 117 дней, $span").is_none()
+    assert spoken_action(scene, "Сегодня, 1 карточка").is_none()
+    assert spoken_action(scene, "Вчера, 3 карточки").is_none()
+    let .Some(box) = scene.rect_of(grid) else { return std.r#test.fail_msg("Missing overview") }
+    assert scene.control(grid).is_some()
+    for ago in 0..117u64 {
+        let day = friday_cell(grid, ago)
+        let .Some(r) = scene.rect_of(day) else { return std.r#test.fail_msg("Missing date") }
+        assert scene.control(day).is_none()
+        assert scene.pick(.Control, r.x + r.w * 0.5, r.y + r.h * 0.5) == scene.control(grid)
+    }
+    // A tap on an axis still opens the browser at today.
+    scene.input(mut s, .Down { x: box.x + 8.0, y: box.y + 8.0 })
+    scene.input(mut s, .Up { x: box.x + 8.0, y: box.y + 8.0 })
+    assert s.selected_day == .Some(0)
+    ui.dispatch(mut scene, mut s, .Back)
+    assert s.selected_day.is_none() && s.page is .Home
+    for ago in [116u64, 69, 13, 1, 0, 0] {
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let .Some(r) = scene.rect_of(friday_cell(grid, ago)) else { return std.r#test.fail_msg("Date disappeared") }
+        let x = r.x + r.w - 0.5
+        let y = r.y + r.h * 0.5
+        assert scene.pick(.Control, x, y) == scene.control(grid)
+        scene.input(mut s, .Down { x, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        scene.input(mut s, .Up { x, y })
+        assert s.selected_day == .Some(ago)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert !semantic_node(scene, date_label(s, s.clock.study(), ago), .Heading).is_none()
+        assert scene.rect_of(friday_cell(grid, ago).child("dot")).is_some()
+    }
+    let .Some(cancel) = scene.rect_of(friday_cell(grid, 35)) else { return std.r#test.fail_msg("Missing date") }
+    let x = cancel.x + 4.0
+    let y = cancel.y + 4.0
+    scene.input(mut s, .Down { x, y })
+    scene.input(mut s, .Cancel)
+    scene.input(mut s, .Up { x, y })
+    assert s.selected_day == .Some(0)
+    ui.dispatch(mut scene, mut s, .Back)
+    for (name, age) in [("По дням", 0u64), ("Предыдущий день", 1u64), ("Предыдущий день", 2u64),
+        ("−7 д. · На неделю назад", 9u64), ("−7 д. · На неделю назад", 16u64),
+        ("+7 д. · На неделю вперёд", 9u64), ("Следующий день", 8u64), ("Сегодня · Перейти к сегодняшнему дню", 0u64)] {
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let target = spoken_action(scene, name)
+        assert !target.is_none()
+        assert scene.rect_of(target) is .Some(r) && r.h >= 48.0 && r.w >= 48.0
+        if name == "Сегодня · Перейти к сегодняшнему дню" {
+            let key = semantic_node(scene, "Сегодня", .Label)
+            assert !key.is_none() && key != target && scene.control(key).is_none()
+        }
+        scene.input(mut s, .Activate { id: target })
+        assert s.selected_day == .Some(age)
+    }
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let done = spoken_action(scene, "Готово")
+    assert scene.rect_of(done) is .Some(r) && r.h >= 48.0 && r.w >= 48.0
+    scene.input(mut s, .Activate { id: done })
+    assert s.selected_day.is_none() && s.page is .Home
+}
+
+test "a swipe from the heatmap scrolls without selecting and the following Android tap uses the moved cell" {
+    let s = reviewed(.Android)
+    let scene = ui.Scene.open<Msg>(1024, 390.0, 680.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    scene.input(mut s, .Wheel { x: 190.0, y: 352.0, dy: 4000.0 })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let span = "${date_label(s, s.clock.study(), 116)} – Mar 1, 2024"
+    let grid = semantic_node(scene, "Studied on 2 of 117 days, $span", .Image)
+    let day = friday_cell(grid, 74)
+    let .Some(box) = scene.rect_of(day) else { return std.r#test.fail_msg("Missing cell") }
+    let down = ui.engine.HostEvent {
+        kind: ui.engine.EV_DOWN, mods: 0, t_ns: 2_000_000
+        a: ((box.x + box.w * 0.5) * 16.0).to_i32(), b: ((box.y + box.h * 0.5) * 16.0).to_i32()
+    }
+    android_input(mut scene, mut s, down)
+    assert scene.has_pointer_capture()
+    android_input(mut scene, mut s, ui.engine.HostEvent {
+        kind: ui.engine.EV_SCROLL, mods: ui.engine.pack_wheel_mods(ui.Mods {}, .Began, .None, true),
+        a: 0, b: 32 * 16, t_ns: 5_000_000
+    })
+    android_input(mut scene, mut s, ui.engine.HostEvent {
+        kind: ui.engine.EV_SCROLL, mods: ui.engine.pack_wheel_mods(ui.Mods {}, .Ended, .None, true),
+        a: 0, b: 0, t_ns: 6_000_000
+    })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let .Some(moved) = scene.rect_of(day) else { return std.r#test.fail_msg("Missing scrolled cell") }
+    assert moved.y > box.y && !scene.has_pointer_capture() && s.selected_day.is_none()
+    let press = ui.engine.HostEvent { b: ((moved.y + moved.h * 0.5) * 16.0).to_i32(), t_ns: 24_000_000, ..down }
+    android_input(mut scene, mut s, press)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    android_input(mut scene, mut s, ui.engine.HostEvent { kind: ui.engine.EV_UP, t_ns: 72_000_000, ..press })
+    assert s.selected_day == .Some(74)
+}
+
+test "rotating and restoring a mobile calendar keeps its date and named jump and Done controls" {
+    let s = reviewed(.Android)
+    s.insets = ui.Insets { top: 28.0, bottom: 24.0 }
+    let scene = ui.Scene.open<Msg>(1024, 390.0, 844.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Day(35))
+    for (width, height) in [(390.0f32, 844.0f32), (640.0f32, 340.0f32), (390.0f32, 844.0f32)] {
+        scene.input(mut s, .Resize { width, height })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.selected_day == .Some(35)
+        assert !semantic_node(scene, date_label(s, s.clock.study(), 35), .Heading).is_none()
+        assert !spoken_action(scene, "Today · Jump to today").is_none()
+        assert !spoken_action(scene, "Done").is_none()
+    }
+    let restored = reviewed(.Android)
+    restore_session(mut restored, session(s))
+    assert restored.selected_day == .Some(35)
+    scene.input(mut restored, .Resize { width: 640.0, height: 340.0 })
+    let _ = scene.step(restored, mut window, ui.OutlineText {})
+    let jump = spoken_action(scene, "Today · Jump to today")
+    scene.input(mut restored, .Activate { id: jump })
+    assert restored.selected_day == .Some(0)
+    let _ = scene.step(restored, mut window, ui.OutlineText {})
+    let done = spoken_action(scene, "Done")
+    scene.input(mut restored, .Activate { id: done })
+    assert restored.selected_day.is_none() && restored.page is .Home
+}
+
+test "the new-card goal is part of the total even when both goals are complete" {
+    let s = reviewed(.Linux, 36, 17, 8)
+    let scene = ui.Scene.open<Msg>(1024, 1440.0, 900.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "Total cards", .Label).is_none()
+    assert !semantic_node(scene, "New cards", .Label).is_none()
+    assert !semantic_node(scene, "Both goals met.", .Label).is_none()
+    assert study_kind(s) is .Primary
+    ui.dispatch(mut scene, mut s, .Go(.Progress))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "36 cards today, including 8 new", .Label).is_none()
+    assert !semantic_node(scene, "Total cards", .Label).is_none()
+    assert !semantic_node(scene, "New cards", .Label).is_none()
+    ui.dispatch(mut scene, mut s, .Set(.Language(2)))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "36 карточек за день, из них 8 новых", .Label).is_none()
+}
+
+test "a saved check uses local midnight instead of the study rollover and never shows a future time" {
+    let s = reviewed(.Linux)
+    s.clock.offset = 3 * 3_600_000
+    s.clock.at = 1_709_265_600_000
+    s.prefs.lastCheck = s.clock.at + 1
+    assert saved_check(s).is_empty()
+    s.prefs.lastCheck = 0
+    assert saved_check(s).is_empty()
+    // 23:30 UTC on leap day is 02:30 on March 1 locally.
+    s.prefs.lastCheck = 1_709_249_400_000
+    assert saved_check(s) == "Last checked at 02:30"
+    assert saved_check(s, true) == "Saved at 02:30"
+    s.prefs.lastCheck -= 86_400_000
+    assert saved_check(s) == "Last checked Feb 29, 2024"
+    assert saved_check(s, true) == "Saved Feb 29, 2024"
+    s.prefs.language = "ru"
+    assert saved_check(s) == "Проверено 29.02.2024"
+    assert saved_check(s, true) == "Сохранено 29.02.2024"
+}
+
+test "Progress places the real due queue beside the study action on both hosts" {
+    for platform in [Platform.Android, .Linux] {
+        let s = reviewed(platform, 36, 17, 8)
+        s.prefs.reviewTarget = 50
+        s.prefs.newTarget = 10
+        recalculate(mut s)
+        let phone = platform is .Android
+        let width = if phone { 390.0f32 } else { 830.0f32 }
+        let scene = ui.Scene.open<Msg>(1024, width, 844.0)
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Progress))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let action = spoken_action(scene, "Study in Anki")
+        let due = semantic_node(scene, "17 cards due in Anki", .Label)
+        let .Some(box) = scene.rect_of(action) else { return std.r#test.fail_msg("Missing study control") }
+        assert scene.rect_of(due) is .Some(r) && r.x + r.w <= box.x && r.y < box.y + box.h && r.y + r.h > box.y
+        assert !spoken_action(scene, "Edit goals").is_none()
+        for value in ["36 / 50", "8 / 10", "14 to goal", "2 to goal"] {
+            let metric = semantic_node(scene, value, .Label)
+            assert scene.rect_of(metric) is .Some(r) && r.y > box.y + box.h
+        }
+        let x = box.x + box.w * 0.5
+        let y = box.y + box.h * 0.5
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Up { x, y })
+        let requests = take_requests(mut s)
+        assert requests.len() == 1 && requests[0].op == "open" && requests[0].body == "anki"
+        assert s.page is .Progress
+    }
+}
+
+test "Progress disables stale study actions while refreshing and offers offline recovery" {
+    for platform in [Platform.Linux, .Android] {
+        let s = reviewed(platform, 36, 17, 8)
+        let .Some(snapshot) = s.activity else { return std.r#test.fail_msg("Missing activity") }
+        s.prefs.snapshot = streak.core.encode_snapshot(snapshot)
+        s.prefs.lastCheck = s.clock.at - 60_000
+        let scene = ui.Scene.open<Msg>(1024, 390.0, 844.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Refresh)
+        let id = s.read.id
+        let _ = take_requests(mut s)
+        ui.dispatch(mut scene, mut s, .Go(.Progress))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let disabled = spoken_action(scene, "Study in Anki")
+        assert scene.a11y.node(disabled) is .Some(button) && (button.flags & ui.DISABLED) != 0
+        scene.input(mut s, .Activate { id: disabled })
+        assert take_requests(mut s).is_empty()
+        ui.dispatch(mut scene, mut s, .Host("{\"event\":\"reply\",\"id\":$id,\"error\":\"offline\"}"))
+        let _ = take_requests(mut s)
+        assert s.status is .Offline
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert semantic_node(scene, "17 cards due in Anki", .Label).is_none()
+        if platform is .Linux {
+            assert !semantic_node(scene, "Anki unavailable · ${saved_check(s, true)}", .Label).is_none()
+        } else { assert s.activity.is_none() }
+        let open = spoken_action(scene, if platform is .Android { "Open AnkiDroid" } else { "Open Anki" })
+        let retry = spoken_action(scene, if platform is .Android { "Refresh" } else { "Refresh progress" })
+        assert !open.is_none() && !retry.is_none() && spoken_action(scene, "Study in Anki").is_none()
+        scene.input(mut s, .Activate { id: open })
+        let requests = take_requests(mut s)
+        assert requests.len() == 1 && requests[0].op == "open" && requests[0].body == "anki"
+        scene.input(mut s, .Activate { id: retry })
+        assert s.status is .Reading
+    }
+}
+
+test "empty queues explain the first review requirement" {
+    let scene = ui.Scene.open<Msg>(1024, 830.0, 635.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let morning = reviewed(.Linux, 0, 0)
+    ui.dispatch(mut scene, mut morning, .Go(.Progress))
+    let _ = scene.step(morning, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "0 of 4 done", .Label).is_none()
+    assert !semantic_node(scene, "No reviews due", .Label).is_none()
+    assert !semantic_node(scene, "Learn a new card to complete this quest.", .Label).is_none()
+    assert semantic_node(scene, "Clear Anki’s queue", .Label).is_none()
+    ui.dispatch(mut scene, mut morning, .Set(.Language(2)))
+    let _ = scene.step(morning, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "Нет карточек к повторению", .Label).is_none()
+    assert semantic_node(scene, "Разобрать очередь Anki", .Label).is_none()
+}
+
+test "a clear queue softens the study action only after both goals are met" {
+    let s = reviewed(.Linux, 36, 0, 8)
+    let .Some(a) = s.activity else { return std.r#test.fail_msg("Missing activity") }
+    s.prefs.reviewTarget = 50
+    s.prefs.newTarget = 10
+    assert goal_next(s, a) == "14 more cards, including 2 new."
+    assert study_kind(s) is .Primary
+    s.prefs.reviewTarget = 35
+    assert goal_next(s, a) == "Learn 2 new cards."
+    assert study_kind(s) is .Primary
+    s.prefs.newTarget = 5
+    assert goal_next(s, a) == "Both goals met." && study_kind(s) is .Quiet
+    let scene = ui.Scene.open<Msg>(1024, 830.0, 635.0)
+    let window = ui.Window.headless(.Light)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "Today’s reviews complete", .Label).is_none()
+    assert !spoken_action(scene, "Study in Anki").is_none()
+}
+
+test "Anki’s queue belongs to the study action and the remaining cards belong to daily goals" {
+    for ru in [false, true] {
+        let s = reviewed(.Linux, 36, 17, 8)
+        s.prefs.language = if ru { "ru" } else { "en" }
+        s.prefs.reviewTarget = 50
+        s.prefs.newTarget = 10
+        let scene = ui.Scene.open<Msg>(1024, 1440.0, 900.0)
+        let window = ui.Window.headless(.Light)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let action = spoken_action(scene, tr(s, "Study in Anki", "Учиться в Anki"))
+        let cue = semantic_node(scene, tr(s, "17 cards due in Anki", "В очереди Anki — 17 карточек"), .Label)
+        let plan = semantic_node(scene, tr(s, "14 more cards, including 2 new.",
+            "Ещё 14 карточек, из них 2 новые."), .Label)
+        let heading = semantic_node(scene, tr(s, "Daily goals", "Цели на день"), .Heading)
+        let first = semantic_node(scene, goal_name(s, 0), .Label)
+        let .Some(box) = scene.rect_of(action) else { return std.r#test.fail_msg("Study action missing") }
+        let .Some(top) = scene.rect_of(cue) else { return std.r#test.fail_msg("Due count missing") }
+        let .Some(bottom) = scene.rect_of(plan) else { return std.r#test.fail_msg("Goal summary missing") }
+        assert top.y < box.y + box.h && top.y + top.h > box.y && top.x >= box.x + box.w
+        assert scene.rect_of(heading) is .Some(h) && h.y > box.y + box.h && h.y + h.h <= bottom.y
+        assert scene.rect_of(first) is .Some(r) && r.y >= bottom.y + bottom.h
+        assert semantic_node(scene, tr(s, "14 to goal", "До цели 14"), .Label).is_none()
+        assert semantic_node(scene, tr(s, "2 to goal", "До цели 2"), .Label).is_none()
+        let .Some(a) = s.activity else { return std.r#test.fail_msg("Missing activity") }
+        assert goal_next(s, a, true) == tr(s, "14 more, 2 of them new", "Ещё 14, из них 2 новые")
+        s.prefs.reviewTarget = 37
+        // Two new cards already cover the one remaining total card.
+        assert goal_next(s, a, true) == tr(s, "Learn 2 new", "Ещё 2 новые")
+    }
+}
+
+test "Home exposes exactly two read-only personal goal ranges and no slider" {
+    let s = reviewed(.Android, 36, 17, 8)
+    s.prefs.reviewTarget = 50
+    s.prefs.newTarget = 10
+    s.prefs.streakTarget = 14
+    s.prefs.milestone = "streakTarget"
+    s.prefs.animate = "on"
+    recalculate(mut s)
+    let scene = ui.Scene.open<Msg>(1024, 390.0, 844.0)
+    let window = ui.Window.headless(.Light)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "Milestone · 14 days", .Label).is_none()
+    let decl = scene.slab.v.decl
+    let ranges = 0u64
+    for mark in decl.marks {
+        assert mark.extra != ui.engine.MARK_SLIDER && mark.extra != ui.engine.MARK_RANGE_ADJ
+        if mark.extra != ui.engine.MARK_RANGE { continue }
+        let meter = decl.id[mark.node.to_u64()]
+        assert scene.control(meter).is_none()
+        assert mark.aux1 == 0.0f32.to_bits()
+        let total = mark.aux0 == 36.0f32.to_bits() && mark.aux2 == 50.0f32.to_bits()
+        let fresh = mark.aux0 == 8.0f32.to_bits() && mark.aux2 == 10.0f32.to_bits()
+        assert (ranges == 0 && total) || (ranges == 1 && fresh)
+        ranges += 1
+    }
+    assert ranges == 2
+}
+
+test "desktop with double size Russian type shows both goal labels and counts" {
+    let s = reviewed(.Linux, 36, 17, 8)
+    s.prefs.reviewTarget = 50
+    s.prefs.newTarget = 10
+    s.prefs.language = "ru"
+    s.font_scale = 2.0
+    let scene = ui.Scene.open<Msg>(1024, 830.0, 635.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    for label in ["Все карты", "36", "/ 50", "Новые карты", "8", "/ 10"] {
+        let id = semantic_node(scene, label, .Label)
+        assert scene.rect_of(id) is .Some(r) && r.y + r.h <= 635.0 && r.x + r.w <= 830.0
+    }
+    ui.dispatch(mut scene, mut s, .Day(1))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let before = spoken_action(scene, "Предыдущий день")
+    let .Some(box) = scene.rect_of(before) else { return std.r#test.fail_msg("Previous day missing") }
+    for label in ["36", "8"] {
+        let id = semantic_node(scene, label, .Label)
+        assert scene.rect_of(id) is .Some(r) && r.y + r.h <= box.y
+    }
+}
+
+test "the Russian streak interval labels the bar directly above its fill" {
+    let s = reviewed(.Android, 36, 17, 8)
+    s.prefs.language = "ru"
+    s.prefs.streakTarget = 14
+    recalculate(mut s)
+    let scene = ui.Scene.open<Msg>(1024, 390.0, 844.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Progress))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let target = semantic_node(scene, "Цель серии · 2 из 14 дней", .Label)
+    let card = spoken_action(scene, "Изменить интервал серии")
+    let track = card.child("target-info").child("interval").child("target")
+    let .Some(caption) = scene.rect_of(target) else { return std.r#test.fail_msg("Streak interval missing") }
+    let .Some(bar) = scene.rect_of(track) else { return std.r#test.fail_msg("Streak bar missing") }
+    assert caption.y + caption.h <= bar.y && caption.y + caption.h + 12.0 >= bar.y
+    assert caption.x == bar.x
+    assert scene.rect_of(track.child("done")) is .Some(fill) && std.f32.abs(fill.w * 7.0 - bar.w) < 1.0
+}
+
+test "completed queues open Anki and progress names the current milestone" {
+    let scene = ui.Scene.open<Msg>(1024, 830.0, 635.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let s = reviewed(.Linux, 1, 0)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert spoken_action(scene, "Study now").is_none()
+    let open = spoken_action(scene, "Study in Anki")
+    assert !open.is_none()
+    scene.input(mut s, .Activate { id: open })
+    let requests = take_requests(mut s)
+    assert requests.len() == 1 && requests[0].op == "open" && requests[0].body == "anki"
+    ui.dispatch(mut scene, mut s, .Go(.Progress))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "Streak goal · 2 of 7 days", .Label).is_none()
+    let interval = spoken_action(scene, "Edit streak interval")
+    assert !interval.is_none()
+    scene.input(mut s, .Activate { id: interval })
+    assert s.page is .Interval && s.parent is .Progress
+    ui.dispatch(mut scene, mut s, .Back)
+    assert s.page is .Progress
+}
+
+test "Linux setup copies the AnkiConnect add-on code" {
+    let scene = ui.Scene.open<Msg>(1024, 830.0, 635.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    let s = create(.Linux)
+    s.status = .Offline
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "Install Anki if needed. Open your profile with AnkiConnect enabled, then refresh here.", .Label).is_none()
+    assert !semantic_node(scene, "2055492159", .Label).is_none()
+    let copy_code = spoken_action(scene, "Copy code")
+    assert scene.rect_of(copy_code) is .Some(r) && r.h >= 40.0 && r.y + r.h <= 635.0
+    scene.input(mut s, .Activate { id: copy_code })
+    let requests = take_requests(mut s)
+    assert requests.len() == 1 && requests[0].op == "copy" && requests[0].body == "2055492159"
+}
+
+test "cached Linux progress keeps the add-on code one step away when Anki is offline" {
+    let s = reviewed(.Linux)
+    s.status = .Offline
+    s.prefs.profile = "Main"
+    let scene = ui.Scene.open<Msg>(1024, 830.0, 635.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let help = spoken_action(scene, "Help with AnkiConnect")
+    assert scene.rect_of(help) is .Some(r) && r.h >= 40.0 && r.y + r.h <= 635.0
+    scene.input(mut s, .Activate { id: help })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.page is .Sync && s.parent is .Home
+    assert !semantic_node(scene, ANKICONNECT_CODE, .Label).is_none()
+    assert !spoken_action(scene, "Copy code").is_none()
+    ui.dispatch(mut scene, mut s, .Back)
+    assert s.page is .Home && s.activity.is_some()
+}
+
+test "only a current review can secure a streak" {
+    let morning = reviewed(.Android, 0, 11)
+    let .Some(earlier) = morning.activity else { std.r#test.fail_msg("Missing prior streak"); return }
+    assert streak_status(morning, earlier) == "1 review to keep it"
+    let s = reviewed(.Linux)
+    let .Some(a) = s.activity else { std.r#test.fail_msg("Missing streak"); return }
+    assert streak_status(s, a) == "Streak secured"
+    s.status = .Offline
+    assert streak_status(s, a).is_empty()
+    s.status = .Reading
+    assert streak_status(s, a).is_empty()
+    s.status = .Ready
+    s.clock.at += 86_400_000
+    assert streak_status(s, a).is_empty()
+}
+
+test "desktop banners leave the history action and both goals in view" {
+    for agent in [false, true] {
+        let s = reviewed(.Linux)
+        if agent { s.agent.phase = .Active } else { s.award = "firstReview" }
+        let scene = ui.Scene.open<Msg>(1024, 830.0, 635.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let .Some(a) = s.activity else { std.r#test.fail_msg("Missing activity"); return }
+        let browse = spoken_action(scene, "Browse days")
+        let avg = semantic_node(scene, "30-day average, ${a.daily_learned} new card per day", .Label)
+        let limit = if agent { 635.0f32 } else { 563.0f32 }
+        assert scene.rect_of(browse) is .Some(r) && r.h >= 40.0 && r.y + r.h <= limit
+        assert scene.rect_of(avg) is .Some(r) && r.y + r.h <= limit
+    }
+}
+
+test "landscape keeps the study action and a scrollable dashboard with status banners" {
+    for scale in [1.0f32, 2.0f32] {
+        for banner in 0..3u64 {
+            let s = reviewed(.Android, 36, 17, 8)
+            s.prefs.language = "ru"
+            s.font_scale = scale
+            s.insets = ui.Insets { top: 28.0, bottom: 24.0 }
+            if banner == 1 { s.award = "weekStreak" }
+            if banner == 2 { s.agent.phase = .Active }
+            let scene = ui.Scene.open<Msg>(1024, 640.0, 320.0)
+            let window = ui.Window.headless(.Dark)
+            scene.prefer(.Instant)
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let action = spoken_action(scene, "Учиться в Anki")
+            let .Some(box) = scene.rect_of(action) else { return std.r#test.fail_msg("No study action") }
+            assert box.h >= 48.0 && box.y + box.h <= 296.0 && box.x + box.w <= 640.0
+            assert scene.scroll_range(box.x + 8.0, box.y + 8.0) is .Some(range) && range.most > 0.0
+            let queue = semantic_node(scene, "В очереди Anki — 17 карточек", .Label)
+            assert scene.rect_of(queue) is .Some(r) && r.y + r.h <= 296.0
+            scene.input(mut s, .Activate { id: action })
+            let requests = take_requests(mut s)
+            assert requests.len() == 1 && requests[0].op == "open" && requests[0].body == "anki"
+        }
+    }
+}
+
+test "new cards can start an empty day on both hosts" {
+    for platform in [Platform.Android, .Linux] {
+        let s = reviewed(platform, 0, 0)
+        let scene = ui.Scene.open<Msg>(1024, 390.0, 844.0)
+        let window = ui.Window.headless(.Light)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert !semantic_node(scene, "No reviews due. Learn new cards.", .Label).is_none()
+        assert !spoken_action(scene, "Study in Anki").is_none()
+        assert semantic_node(scene, "Streak secured", .Label).is_none()
+    }
+}
+
+test "a large Russian study label gets the width of the narrow phone action" {
+    let s = reviewed(.Android, 36, 17, 8)
+    s.prefs.language = "ru"
+    s.font_scale = 2.0
+    s.insets = ui.Insets { top: 28.0, bottom: 24.0 }
+    let scene = ui.Scene.open<Msg>(1024, 320.0, 680.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let action = spoken_action(scene, "Учиться в Anki")
+    let .Some(box) = scene.rect_of(action) else { return std.r#test.fail_msg("Missing study action") }
+    let .Some(tab) = scene.rect_of(spoken_action(scene, "Главная")) else { return std.r#test.fail_msg("Missing navigation") }
+    assert box.h >= 48.0 && box.y + box.h < tab.y
+    assert scene.rect_of(action.child("icon")).is_none()
+    assert scene.rect_of(action.child("label")) is .Some(label) && label.w >= box.w - 34.0
+}
+
+test "offline retry and open remain reachable with double size Russian text" {
+    for (width, height) in [(320.0f32, 680.0f32), (830.0f32, 635.0f32), (1440.0f32, 900.0f32)] {
+        let phone = width == 320.0
+        let s = if phone { create(.Android) } else { reviewed(.Linux) }
+        s.status = .Offline
+        s.prefs.profile = "Main"
+        s.prefs.language = "ru"
+        s.font_scale = 2.0
+        if phone { s.insets = ui.Insets { top: 28.0, bottom: 24.0 } }
+        let scene = ui.Scene.open<Msg>(1024, width, height)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let retry = spoken_action(scene, if phone { "Обновить" } else { "Обновить данные" })
+        let open = spoken_action(scene, if phone { "Открыть AnkiDroid" } else { "Открыть Anki" })
+        if phone { assert !semantic_node(scene, "Нет связи", .Heading).is_none() }
+        let bottom = if phone { height - 92.0 } else { height }
+        for action in [retry, open] {
+            assert scene.rect_of(action) is .Some(box) && box.h >= 40.0 && box.y + box.h <= bottom && box.x + box.w <= width
+        }
+        scene.input(mut s, .Activate { id: retry })
+        assert s.status is .Reading
+    }
+}
+
+test "every character separates inactive days and maintains an ordered activity scale" {
+    let s = create(.Android)
+    for character in CHARACTERS {
+        s.prefs.character = character.key.clone()
+        for dark in [false, true] {
+            let steps = review_palette(theme_for(s, dark, 390.0))
+            let zero = rgb(steps[0])
+            let prior = zero.r * 0.2126 + zero.g * 0.7152 + zero.b * 0.0722
+            for i in 1..steps.len() {
+                let c = rgb(steps[i])
+                let luma = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722
+                let ratio = if dark { (luma + 0.05) / (prior + 0.05) } else { (prior + 0.05) / (luma + 0.05) }
+                assert ratio >= if i == 1 { 2.0 } else { 1.25 }
+                prior = luma
+            }
+        }
+    }
+}
+
+test "zoomed day readout and navigation remain on screen above the navigation bar" {
+    let s = reviewed(.Android)
+    s.prefs.language = "ru"
+    s.font_scale = 2.0
+    s.insets = ui.Insets { top: 28.0, bottom: 24.0 }
+    let scene = ui.Scene.open<Msg>(1024, 320.0, 680.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Day(1))
+    for (caption, age) in [("Предыдущий день", 1u64), ("Следующий день", 2u64), ("Готово", 1u64)] {
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.selected_day == .Some(age)
+        let date = semantic_node(scene, date_label(s, s.clock.study(), age), .Heading)
+        let reviews = semantic_node(scene, if age == 1 { "3 карточки" } else { "0 карточек" }, .Label)
+        assert scene.rect_of(date) is .Some(box) && box.y > 200.0 && box.y + box.h < 600.0
+        assert scene.rect_of(reviews) is .Some(box) && box.y > 200.0 && box.y + box.h < 600.0
+        let button = spoken_action(scene, caption)
+        let .Some(box) = scene.rect_of(button) else { std.r#test.fail_msg("Day control missing"); return }
+        assert box.y > 200.0 && box.y + box.h < 600.0 && box.w >= 48.0 && box.h >= 48.0
+        let x = box.x + box.w * 0.5
+        let y = box.y + box.h * 0.5
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Up { x, y })
+    }
+    assert s.selected_day.is_none()
+}
+
+test "two-row navigation leaves a short day inspector in the scrollable page" {
+    let s = reviewed(.Android)
+    s.prefs.language = "ru"
+    s.font_scale = 2.0
+    s.insets = ui.Insets { top: 28.0, bottom: 24.0 }
+    let scene = ui.Scene.open<Msg>(1024, 320.0, 590.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Day(1))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let prev = spoken_action(scene, "Предыдущий день")
+    let .Some(nav) = scene.rect_of(spoken_action(scene, "Главная")) else { return std.r#test.fail_msg("No bottom navigation") }
+    assert scene.rect_of(prev) is .Some(before) && before.y > nav.y
+    scene.input(mut s, .Wheel { x: 160.0, y: 240.0, dy: 4000.0 })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let .Some(box) = scene.rect_of(prev) else { return std.r#test.fail_msg("Day inspector disappeared") }
+    assert box.h >= 48.0 && box.y > 120.0 && box.y + box.h <= nav.y
+    let x = box.x + box.w * 0.5
+    let y = box.y + box.h * 0.5
+    scene.input(mut s, .Down { x, y })
+    scene.input(mut s, .Up { x, y })
+    assert s.selected_day == .Some(2)
+}
+
+test "the queue is distinct from the daily goal even after it has been met" {
+    for ru in [false, true] {
+        let s = reviewed(.Android)
+        s.prefs.language = if ru { "ru" } else { "en" }
+        s.prefs.reviewTarget = 15
+        s.prefs.newTarget = 1
+        recalculate(mut s)
+        let scene = ui.Scene.open<Msg>(1024, 390.0, 844.0)
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let remaining = semantic_node(scene, tr(s, "14 more cards to go.", "До цели ещё 14 карточек."), .Label)
+        assert !remaining.is_none()
+        assert !semantic_node(scene, tr(s, "Streak secured", "Серия продлена"), .Label).is_none()
+        assert !semantic_node(scene, tr(s, "Goal met", "Цель достигнута"), .Group).is_none()
+        assert !semantic_node(scene, tr(s, "5 cards due in Anki", "В очереди Anki — 5 карточек"), .Label).is_none()
+        let edit = spoken_action(scene, tr(s, "Edit goals", "Изменить цели"))
+        assert scene.rect_of(edit) is .Some(r) && r.h >= 48.0 && r.w >= 48.0
+        scene.input(mut s, .Activate { id: edit })
+        assert s.page is .Goals && s.parent is .Home
+        ui.dispatch(mut scene, mut s, .Back)
+        assert s.page is .Home
+    }
+}
+
+test "unavailable reviews offer separate retry and open actions" {
+    for platform in [Platform.Android, .Linux] {
+        let s = create(platform)
+        s.status = .Offline
+        s.prefs.profile = "Main"
+        let scene = ui.Scene.open<Msg>(1024, 390.0, 844.0)
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let retry = spoken_action(scene, "Refresh")
+        let open = spoken_action(scene, if platform is .Android { "Open AnkiDroid" } else { "Open Anki" })
+        assert !retry.is_none() && !open.is_none()
+        let .Some(first) = scene.rect_of(open) else { return std.r#test.fail_msg("Missing open button") }
+        assert scene.rect_of(retry) is .Some(second) && (first.x < second.x || first.y < second.y)
+        scene.input(mut s, .Activate { id: open })
+        let requests = take_requests(mut s)
+        assert requests.len() == 1 && requests[0].op == "open" && requests[0].body == "anki"
+        scene.input(mut s, .Activate { id: retry })
+        assert s.status is .Reading
+    }
+}
+
+test "editing goals follows the current page and hit box after live resizing" {
+    let s = reviewed(.Linux)
+    let scene = ui.Scene.open<Msg>(1024, 390.0, 900.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    for (width, page) in [(830.0f32, Page.Home), (390.0f32, Page.Progress), (1440.0f32, Page.Progress), (480.0f32, Page.Home)] {
+        ui.dispatch(mut scene, mut s, .Go(page))
+        scene.input(mut s, .Resize { width, height: 900.0 })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let edit = spoken_action(scene, "Edit goals")
+        let .Some(box) = scene.rect_of(edit) else { std.r#test.fail_msg("Missing edit control after resize"); return }
+        assert box.x >= 0.0 && box.x + box.w <= width && box.h >= 40.0 && box.y + box.h < 840.0
+        let x = box.x + box.w * 0.5
+        let y = box.y + box.h * 0.5
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Up { x, y })
+        assert s.page is .Goals && s.parent == page
+        ui.dispatch(mut scene, mut s, .Back)
+        assert s.page == page
+    }
+}
+
+test "progress edits return to quests and only unlocked medals can replay" {
+    for platform in [Platform.Android, .Linux] {
+        let s = reviewed(platform)
+        s.prefs.awards = ["firstReview"]
+        let phone = platform is .Android
+        let scene = ui.Scene.open<Msg>(1024, if phone { 390.0 } else { 830.0 }, if phone { 844.0 } else { 635.0 })
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Progress))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let edit = spoken_action(scene, "Edit goals")
+        assert !edit.is_none()
+        scene.input(mut s, .Activate { id: edit })
+        assert s.page is .Goals && s.parent is .Progress
+        ui.dispatch(mut scene, mut s, .Back)
+        assert s.page is .Progress
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let medal = spoken_action(scene, "First Steps")
+        assert !medal.is_none()
+        assert semantic_node(scene, "First Steps", .Label).is_none()
+        assert spoken_action(scene, "All Caught Up").is_none()
+        assert !semantic_node(scene, "All Caught Up · Locked", .Group).is_none()
+        scene.input(mut s, .Activate { id: medal })
+        assert s.page is .Award && s.medal == 0
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let close = spoken_action(scene, "Continue")
+        assert !close.is_none()
+        if phone {
+            assert scene.rect_of(close) is .Some(r) && r.h >= 48.0
+            scene.input(mut s, .Activate { id: close })
+        } else {
+            scene.input(mut s, .Key { key: .Enter })
+        }
+        assert s.page is .Progress
+    }
+}
+
+test "onboarding offers requests that the Android host can carry out" {
+    let labels = ["Connect AnkiDroid", "Get AnkiDroid", "Update"]
+    let access = ["permission", "missing", "unsupported"]
+    for i in 0..access.len() {
+        let s = create(.Android)
+        let scene = ui.Scene.open<Msg>(1024, 360.0, 760.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        let start = "{\"event\":\"start\",\"access\":\"${access[i]}\",\"clock\":{\"at\":1000}}"
+        ui.dispatch(mut scene, mut s, .Host(start))
+        let _ = take_requests(mut s)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let connect = spoken_action(scene, labels[i])
+        assert !connect.is_none()
+        assert scene.rect_of(connect) is .Some(r) && r.w >= 48.0 && r.h >= 48.0
+        if i > 0 { assert !spoken_action(scene, "Try again").is_none() }
+        scene.input(mut s, .Activate { id: connect })
+        let requests = take_requests(mut s)
+        assert requests.len() == 1 && requests[0].op == "open"
+        assert requests[0].body == if i == 0 { "permission" } else { "install" }
+    }
+}

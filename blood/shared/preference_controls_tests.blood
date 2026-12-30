@@ -1,0 +1,1118 @@
+namespace streak
+
+// Find the presented control by its registered action. Geometry can change
+// with layout, locale, font scale, or the user's choice of input device.
+priv fn preference_control(scene: ui.Scene<Msg>, matches: |Msg| -> bool) -> ui.Id {
+    let .Some(block) = scene.routing.displayed.block else { return ui.Id.none() }
+    let bindings = scene.bindings[block]
+    for action in bindings.actions {
+        if matches(bindings.msgs[action.msg.to_u64()]) { return ui.Id { bits: action.key } }
+    }
+    ui.Id.none()
+}
+
+test "widget opacity previews in place and commits once on release on both platforms" {
+    for platform in [Platform.Linux, .Android] {
+        let s = create(platform)
+        let phone = platform is .Android
+        let scene = ui.Scene.open<Msg>(512, if phone { 390.0 } else { 830.0 }, if phone { 844.0 } else { 635.0 })
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Widget))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let slider = preference_control(scene, { msg => msg is .Set(.Transparency(_)) })
+        let .Some(r) = scene.rect_of(slider) else { return std.r#test.fail_msg("No opacity slider") }
+        assert r.h >= if phone { 48.0 } else { 40.0 }
+        assert scene.a11y.node(slider).is_some()
+        let x = r.x + r.w * 0.5
+        let y = r.y + r.h * 0.5
+        scene.input(mut s, .Down { x, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert transparency(s) == 50 && s.prefs.transparency == 0
+        let .Some(control) = scene.a11y.node(slider) else { return std.r#test.fail_msg("No accessible value") }
+        let start = control.value_at.to_u64()
+        let text = scene.a11y.curr.name_bytes()[start..(start + control.value_len.to_u64())]
+        assert (std.text.from_utf8_slice(text) ?? "") == "50%"
+        let adjustable = for mark in scene.slab.v.decl.marks {
+            if mark.extra == ui.engine.MARK_SLIDER && scene.slab.v.decl.id[mark.node.to_u64()] == slider {
+                break mark.aux0 == 50.0f32.to_bits() && mark.aux1 == 0.0f32.to_bits() && mark.aux2 == 100.0f32.to_bits()
+            }
+        } else { false }
+        assert adjustable
+        scene.input(mut s, .Move { x: r.x + r.w + 12.0, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert transparency(s) == 100 && s.prefs.transparency == 0
+        scene.input(mut s, .Cancel)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.drag_alpha.is_none() && s.prefs.transparency == 0
+        assert take_requests(mut s).is_empty()
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Move { x: r.x + r.w - 6.0, y })
+        scene.input(mut s, .Up { x: r.x + r.w - 6.0, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.drag_alpha.is_none() && s.prefs.transparency == 100
+        let requests = take_requests(mut s)
+        assert requests.len() == 1 && requests[0].op == "save"
+        for _ in 0..scene.node_count() {
+            if scene.focused() == slider { break }
+            scene.input(mut s, .Key { key: .Tab })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+        }
+        assert scene.focused() == slider
+        scene.input(mut s, .Key { key: .Left })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.prefs.transparency == 99
+        scene.input(mut s, .Key { key: .Home })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.prefs.transparency == 0
+    }
+}
+
+test "wide settings shortcuts protect a dirty streak interval and preserve the return page" {
+    let s = create(.Linux)
+    let scene = ui.Scene.open<Msg>(512, 1440.0, 900.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Settings))
+    ui.dispatch(mut scene, mut s, .Go(.Celebrations))
+    ui.dispatch(mut scene, mut s, .Go(.Interval))
+    ui.dispatch(mut scene, mut s, .Preset(2, 14))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let language = preference_control(scene, { msg => msg is .Go(.Language) })
+    assert scene.a11y.node(language).is_some()
+    scene.input(mut s, .Activate { id: language })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.page is .Interval && s.discard == .Some(.Language)
+    let discard = preference_control(scene, { msg => msg is .Discard })
+    assert scene.a11y.node(discard).is_some()
+    scene.input(mut s, .Activate { id: discard })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.page is .Language && s.parent is .Settings && s.prefs.streakTarget == 7
+    scene.input(mut s, .Key { key: .Escape })
+    assert s.page is .Settings
+}
+
+test "a custom portrait can be previewed, flipped and chosen from an active Android session" {
+    let s = create(.Android)
+    let id = "custom-00112233445566778899aabbccddeeff"
+    s.prefs.custom.push(CustomCharacter {
+        id: id.clone(), name: "Maestro portrait", palette: "emilia", waitingWidth: 384, waitingHeight: 256, happyWidth: 300, happyHeight: 384
+    })
+    sync_portraits(mut s)
+    s.prefs.character = id.clone()
+    s.prefs.transparency = 50
+    s.friends.social = true
+    s.friends.account = true
+    s.agent.phase = .Active
+    s.insets = ui.Insets { top: 24.0, bottom: 24.0 }
+    let scene = ui.Scene.open<Msg>(512, 390.0, 844.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Settings))
+    ui.dispatch(mut scene, mut s, .Go(.Agent))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let widget = preference_control(scene, { msg => msg is .Go(.Widget) })
+    scene.input(mut s, .Activate { id: widget })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.page is .Widget && s.agent.phase is .Active
+    let flip = preference_control(scene, { msg => msg is .Flip })
+    assert scene.a11y.node(flip).is_some()
+    let slider = preference_control(scene, { msg => msg is .Set(.Transparency(_)) })
+    assert scene.a11y.node(slider).is_some()
+    for expected in [true, false] {
+        scene.input(mut s, .Activate { id: flip })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.flip == expected && selected_character(s).key == id && transparency(s) == 50
+        assert s.requests.is_empty()
+    }
+    let picker = preference_control(scene, { msg => msg is .Go(.Characters) })
+    scene.input(mut s, .Activate { id: picker })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, tr(s, "Your character sets the app colors.", "Персонаж задаёт цвета приложения."), .Label).is_none()
+    for character in [0u64, 9u64] {
+        let card = preference_control(scene, { msg => msg is .Set(.Character(i)) && i == character })
+        assert scene.a11y.node(card).is_some()
+        let .Some(r) = scene.rect_of(card) else { return std.r#test.fail_msg("No portrait card") }
+        let x = r.x + r.w * 0.5
+        let y = r.y + r.h * 0.25
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Up { x, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.prefs.character == character_at(s, character).key
+    }
+    ui.dispatch(mut scene, mut s, .Back)
+    assert s.page is .Widget && s.prefs.character == id && !s.flip
+}
+
+test "a desktop preset accepts the Save shortcut while invalid targets cannot be committed" {
+    let s = create(.Linux)
+    let scene = ui.Scene.open<Msg>(512, 830.0, 635.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Settings))
+    ui.dispatch(mut scene, mut s, .Go(.Goals))
+    ui.dispatch(mut scene, mut s, .GoalText(0, "0"))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let save = ui.Input.Key { key: .Char { ch: 's' }, mods: ui.Mods { cmd: true } }
+    scene.input(mut s, save)
+    assert s.page is .Goals && s.prefs.reviewTarget == 20
+    let preset = preference_control(scene, { msg => msg is .Preset(0, 30) })
+    scene.input(mut s, .Activate { id: preset })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.draft.reviews == "30" && s.prefs.reviewTarget == 20
+    scene.input(mut s, save)
+    assert s.page is .Settings && s.prefs.reviewTarget == 30 && s.undo.is_some()
+}
+
+test "Android goal inputs share the native editor but retain independent field semantics and values" {
+    let s = create(.Android)
+    let scene = ui.Scene.open<Msg>(512, 390.0, 844.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Settings))
+    ui.dispatch(mut scene, mut s, .Go(.Goals))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert scene.slab.v.fields.len() == 2
+    let reviews = scene.slab.v.fields[0].id
+    let fresh = scene.slab.v.fields[1].id
+    for target in [fresh, reviews] {
+        let .Some(field) = scene.a11y.node(target) else { return std.r#test.fail_msg("No accessible goal input") }
+        assert field.role is .TextField
+        let .Some(r) = scene.rect_of(target) else { return std.r#test.fail_msg("No goal field") }
+        let x = r.x + r.w * 0.5
+        let y = r.y + r.h * 0.5
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Up { x, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert scene.focused() == target
+        assert s.editing == if target == fresh { 1u64 } else { 0u64 }
+        assert s.editor.value == if target == fresh { "5" } else { "20" }
+        ui.dispatch(mut scene, mut s, .Text(if target == fresh { "8" } else { "30" }))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+    }
+    assert s.draft.reviews == "30" && s.draft.new_cards == "8"
+    let outgoing = s.editor.clone()
+    scene.input(mut s, .Focus { id: fresh })
+    ui.dispatch(mut scene, mut s, .Edit(move outgoing))
+    assert s.editing == 1 && s.editor.value == "8"
+    ui.dispatch(mut scene, mut s, .Text("15"))
+    assert s.draft.reviews == "30" && s.draft.new_cards == "15"
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    for _ in 0..scene.node_count() {
+        if scene.focused() == reviews { break }
+        scene.input(mut s, .Key { key: .Tab })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+    }
+    assert scene.focused() == reviews && s.editing == 0 && s.editor.value == "30"
+    assert s.prefs.reviewTarget == 20 && s.prefs.newTarget == 5 && s.requests.is_empty()
+}
+
+priv fn reader_action(id: ui.Id, op: u32) -> ui.engine.HostEvent {
+    ui.engine.HostEvent {
+        kind: ui.android.EV_ACCESS_ACTION, mods: op, t_ns: 1
+        a: id.bits.to_u32().to_i32(), b: (id.bits >> 32).to_u32().to_i32()
+    }
+}
+
+// Blood Android transmits a range extension after the ordinary non-scroll
+// node header, label and value. The Java bridge adds one to the wire kind.
+priv fn projected_range(surface: ui.android.Surface<Msg>, id: ui.Id) -> Option<(u32, f32, f32, f32)> {
+    let node = surface.inner.window.a11y.node(id)?
+    let packet = surface.project_reader([])
+    let bytes = packet.view_of()
+    let prefix = 48u64 + node.label_len.to_u64() + node.value_len.to_u64()
+    if bytes.len() < 12 + prefix + 20 { return .None }
+    for start in 12u64..(bytes.len() - prefix - 19) {
+        if std.bytes.load_u64_le(bytes, start) != id.bits { continue }
+        let at = start + prefix
+        if std.bytes.load_u32_le(bytes, at) != 11 { continue }
+        let kind = std.bytes.load_u32_le(bytes, at + 4) + 1
+        let now = std.f32.from_bits(std.bytes.load_u32_le(bytes, at + 8))
+        let low = std.f32.from_bits(std.bytes.load_u32_le(bytes, at + 12))
+        let high = std.f32.from_bits(std.bytes.load_u32_le(bytes, at + 16))
+        return .Some((kind, now, low, high))
+    }
+    .None
+}
+
+test "Android projects the widget control as a SeekBar and study goals as read-only ranges" {
+    let s = reviewed(.Android, 36, 5, 6)
+    s.prefs.reviewTarget = 50
+    s.prefs.newTarget = 10
+    s.prefs.transparency = 65
+    recalculate(mut s)
+    let surface = ui.android.Surface.new<Msg>(1024, .Light)
+    surface.inner.window.prefer(.Instant)
+    surface.inner.window.input(mut s, .Resize { width: 412.0, height: 980.0 })
+    let _ = surface.inner.window.step(s, mut surface.inner.shell, ui.OutlineText {})
+    let found = false
+    for mark in surface.inner.window.slab.v.decl.marks {
+        if mark.extra != ui.engine.MARK_RANGE || mark.aux2 != 50.0f32.to_bits() { continue }
+        let id = surface.inner.window.slab.v.decl.id[mark.node.to_u64()]
+        assert projected_range(surface, id) == .Some((1u32, 36.0f32, 0.0f32, 50.0f32))
+        assert surface.inner.window.control(id).is_none()
+        found = true
+    }
+    assert found
+    ui.dispatch(mut surface.inner.window, mut s, .Go(.Widget))
+    let _ = surface.inner.window.step(s, mut surface.inner.shell, ui.OutlineText {})
+    let slider = preference_control(surface.inner.window, { msg => msg is .Set(.Transparency(_)) })
+    assert projected_range(surface, slider) == .Some((3u32, 65.0f32, 0.0f32, 100.0f32))
+    assert widget_access(mut surface.inner.window, mut s, reader_action(slider, ui.android.SCROLL_FORWARD), [])
+    let _ = surface.inner.window.step(s, mut surface.inner.shell, ui.OutlineText {})
+    assert projected_range(surface, slider) == .Some((3u32, 70.0f32, 0.0f32, 100.0f32))
+}
+
+test "Android accessibility can set and adjust only the active transparency slider" {
+    let s = create(.Android)
+    let scene = ui.Scene.open<Msg>(512, 390.0, 844.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Widget))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let slider = preference_control(scene, { msg => msg is .Set(.Transparency(_)) })
+    let flip = preference_control(scene, { msg => msg is .Flip })
+    let set = reader_action(slider, ui.android.SET_PROGRESS)
+    let amount = std.bytes.of_str("46.75")
+    assert !widget_access(mut scene, mut s, reader_action(flip, ui.android.SET_PROGRESS), amount.view_of())
+    assert !widget_access(mut scene, mut s, set, std.bytes.of_str("NaN").view_of())
+    assert s.requests.is_empty()
+    assert widget_access(mut scene, mut s, set, amount.view_of())
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.prefs.transparency == 47 && take_requests(mut s).len() == 1
+    let marked = false
+    for mark in scene.slab.v.decl.marks {
+        if mark.extra == ui.engine.MARK_SLIDER && scene.slab.v.decl.id[mark.node.to_u64()] == slider {
+            marked = mark.aux0 == 47.0f32.to_bits() && mark.aux1 == 0.0f32.to_bits() && mark.aux2 == 100.0f32.to_bits()
+        }
+    }
+    assert marked
+    assert widget_access(mut scene, mut s, reader_action(slider, ui.android.SCROLL_FORWARD), [])
+    assert s.prefs.transparency == 52
+    assert widget_access(mut scene, mut s, reader_action(slider, ui.android.SCROLL_BACKWARD), [])
+    assert s.prefs.transparency == 47
+    ui.dispatch(mut scene, mut s, .Go(.Characters))
+    assert !widget_access(mut scene, mut s, set, std.bytes.of_str("10").view_of())
+    assert s.prefs.transparency == 47
+}
+
+test "single-column desktop widget placement precedes inspection even at double text size" {
+    for language in ["ru", "en"] {
+        let s = preferences_phone()
+        s.platform = .Linux
+        s.prefs.language = language.clone()
+        s.insets = ui.Insets.zero()
+        s.font_scale = 2.0
+        let scene = ui.Scene.open<Msg>(512, 830.0, 635.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Widget))
+        for tall in [false, true] {
+            ui.dispatch(mut scene, mut s, .Set(.Tall(tall)))
+            for pinned in [false, true] {
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                assert s.prefs.pinned == pinned
+                let name = if pinned { tr(s, "Hide from desktop", "Скрыть с рабочего стола") }
+                    else { tr(s, "Show on desktop", "Показать на рабочем столе") }
+                let place = spoken_action(scene, name)
+                assert place == preference_control(scene, { msg => msg is .Pin })
+                let .Some(box) = scene.rect_of(place) else { return std.r#test.fail_msg("No placement action") }
+                assert box.y >= 0.0 && box.y + box.h <= 635.0 && box.x >= 0.0 && box.x + box.w <= 830.0
+                if !pinned {
+                    let hint = tr(s, "Once added, you can drag and resize the desktop widget.",
+                        "После добавления виджет можно перетаскивать и менять его размер.")
+                    let .Some(note) = scene.rect_of(semantic_node(scene, hint, .Label)) else {
+                        return std.r#test.fail_msg("No widget placement guidance")
+                    }
+                    assert note.y >= box.y + box.h && note.y + note.h <= 635.0
+                }
+                let inspect = spoken_action(scene, tr(s, "Inspect widget", "Увеличить виджет"))
+                let flip = preference_control(scene, { msg => msg is .Flip })
+                for action in [inspect, flip] {
+                    let .Some(button) = scene.rect_of(action) else { return std.r#test.fail_msg("Missing preview control") }
+                    assert box.y + box.h <= button.y
+                }
+                scene.input(mut s, .Activate { id: place })
+            }
+        }
+        assert !s.prefs.pinned
+    }
+}
+
+test "desktop widget placement actions follow visibility and preserve a saved lock" {
+    let s = create(.Linux)
+    let scene = ui.Scene.open<Msg>(512, 830.0, 635.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Widget))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let show = preference_control(scene, { msg => msg is .Pin })
+    assert !show.is_none() && !s.prefs.pinned
+    assert preference_control(scene, { msg => msg is .Set(.Lock) }).is_none()
+    assert preference_control(scene, { msg => msg is .Set(.ResetPosition) }).is_none()
+    scene.input(mut s, .Activate { id: show })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let lock = preference_control(scene, { msg => msg is .Set(.Lock) })
+    assert !lock.is_none() && s.prefs.pinned
+    assert semantic_node(scene, "Lock size and position", .Switch) == lock
+    assert !semantic_node(scene, "Drag the widget to move it. Drag a corner to resize it.", .Label).is_none()
+    assert !preference_control(scene, { msg => msg is .Set(.ResetPosition) }).is_none()
+    assert !preference_control(scene, { msg => msg is .Set(.ResetSize) }).is_none()
+    scene.input(mut s, .Activate { id: lock })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.prefs.positionLocked
+    let _ = take_requests(mut s)
+    let reset_size = preference_control(scene, { msg => msg is .Set(.ResetSize) })
+    let reset_position = preference_control(scene, { msg => msg is .Set(.ResetPosition) })
+    for reset in [reset_size, reset_position] {
+        let .Some(control) = scene.a11y.node(reset) else { return std.r#test.fail_msg("No disabled reset") }
+        assert control.role is .Button && (control.flags & ui.DISABLED) != 0
+        scene.input(mut s, .Activate { id: reset })
+        assert s.prefs.positionLocked && s.requests.is_empty()
+    }
+    for _ in 0..2u64 {
+        scene.input(mut s, .Activate { id: show })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.prefs.positionLocked && s.prefs.pinned == scene.a11y.node(lock).is_some()
+        let saved = semantic_node(scene, "Size and position are locked. Show the widget to unlock it.", .Label)
+        assert s.prefs.pinned == saved.is_none()
+    }
+    assert s.prefs.pinned
+    ui.dispatch(mut scene, mut s, .PinFailed(.Layer))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !s.prefs.pinned && scene.a11y.node(lock).is_none() && scene.a11y.node(show).is_some()
+}
+
+priv fn preferences_phone() -> Model {
+    let s = create(.Android)
+    s.prefs.language = "ru"
+    s.insets = ui.Insets { top: 28.0, bottom: 24.0 }
+    s.status = .Ready
+    s.activity = .Some(streak.core.Snapshot {
+        kind: "ready", today: 36, new_today: 8, due_reviews: 5, streak: 12
+        clock: s.clock.study(), history: streak.core.History { counts: [8, 24, 36], today_row: 2 }
+        active_exclusions: [], configured_exclusions: [], older_days: .None
+        reward_day: "", expires_at: 1, queue_cleared: false
+        daily_reviewed: 31, daily_learned: 5, celebrate: false
+    })
+    move s
+}
+
+test "small Russian phones keep goal presets, Defaults and Save reachable above navigation" {
+    let s = preferences_phone()
+    let scene = ui.Scene.open<Msg>(512, 320.0, 680.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Settings))
+    ui.dispatch(mut scene, mut s, .Go(.Goals))
+    ui.dispatch(mut scene, mut s, .Preset(0, 50))
+    ui.dispatch(mut scene, mut s, .Preset(1, 10))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let reset = preference_control(scene, { msg => msg is .Defaults })
+    let save = preference_control(scene, { msg => msg is .Submit })
+    let tab = preference_control(scene, { msg => msg is .Go(.Home) })
+    assert spoken_action(scene, "Сбросить") == reset
+    assert !semantic_node(scene, card_counting(s), .Label).is_none()
+    assert !semantic_node(scene, "Все карты", .TextField).is_none()
+    assert !semantic_node(scene, "Новые карты", .TextField).is_none()
+    let .Some(nav) = scene.rect_of(tab) else { return std.r#test.fail_msg("No bottom navigation") }
+    let .Some(primary) = scene.rect_of(save) else { return std.r#test.fail_msg("Missing Save") }
+    for action in [reset, spoken_action(scene, "Отмена"), save] {
+        let .Some(button) = scene.rect_of(action) else { return std.r#test.fail_msg("Missing goal action") }
+        assert button.y >= 28.0 && button.y + button.h + 8.0 <= nav.y && button.h >= 48.0
+        assert button.y == primary.y
+    }
+    scene.input(mut s, .Activate { id: reset })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.draft == targets(Prefs {})
+    for (field, n) in [(0u64, 30i64), (1u64, 15i64)] {
+        let target = preference_control(scene, { msg => msg is .Preset(i, value) && i == field && value == n })
+        let .Some(r) = scene.rect_of(target) else { return std.r#test.fail_msg("No preset") }
+        let x = r.x + r.w * 0.5
+        let y = r.y + r.h * 0.5
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Up { x, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+    }
+    assert s.draft.reviews == "30" && s.draft.new_cards == "15"
+    scene.input(mut s, .Activate { id: save })
+    assert s.page is .Settings && s.prefs.reviewTarget == 30 && s.prefs.newTarget == 15
+    ui.dispatch(mut scene, mut s, .Undo)
+    assert s.prefs.reviewTarget == 20 && s.prefs.newTarget == 5
+}
+
+test "landscape phone keeps both widget size choices and slider visible across rotation" {
+    let s = preferences_phone()
+    s.prefs.compactLayout = "studyPulse"
+    s.prefs.tallLayout = "dailyQuests"
+    let scene = ui.Scene.open<Msg>(512, 915.0, 412.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Widget))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let tall = preference_control(scene, { msg => msg is .Set(.Tall(true)) })
+    let slider = preference_control(scene, { msg => msg is .Set(.Transparency(_)) })
+    let flip = preference_control(scene, { msg => msg is .Flip })
+    for id in [tall, slider, flip] {
+        let .Some(r) = scene.rect_of(id) else { return std.r#test.fail_msg("Missing widget action") }
+        assert r.y >= 28.0 && r.y + r.h <= 388.0 && r.h >= 48.0
+    }
+    scene.input(mut s, .Activate { id: tall })
+    scene.input(mut s, .Resize { width: 412.0, height: 915.0 })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.prefs.tall
+    let compact = preference_control(scene, { msg => msg is .Set(.Tall(false)) })
+    assert scene.a11y.node(compact).is_some()
+    scene.input(mut s, .Activate { id: compact })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let .Some(r) = scene.rect_of(compact) else { return std.r#test.fail_msg("Missing Compact") }
+    assert !s.prefs.tall && s.prefs.compactLayout == "studyPulse" && s.prefs.tallLayout == "dailyQuests"
+    assert r.h >= 48.0 && r.y + r.h < 915.0
+}
+
+test "screen readers get the complete Add widget name even where only Add fits" {
+    let s = preferences_phone()
+    let scene = ui.Scene.open<Msg>(512, 320.0, 680.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Widget))
+    for (language, name) in [(2u64, "Добавить виджет"), (1u64, "Add widget")] {
+        ui.dispatch(mut scene, mut s, .Set(.Language(language)))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let pin = preference_control(scene, { msg => msg is .Pin })
+        assert !pin.is_none() && spoken_action(scene, name) == pin
+        let flip = preference_control(scene, { msg => msg is .Flip })
+        let action = if language == 2 { "Сменить эмоцию в превью" } else { "Flip preview mood" }
+        assert !flip.is_none() && spoken_action(scene, action) == flip
+        let _ = take_requests(mut s)
+        scene.input(mut s, .Activate { id: flip })
+        assert s.flip == (language == 2) && s.requests.is_empty()
+    }
+}
+
+test "access recovery on Android routes to permission or install from each data-dependent page" {
+    for page in [Page.Sync, .Decks, .Widget] {
+        for error in ["permission", "missing", "unsupported"] {
+            let s = create(.Android)
+            let scene = ui.Scene.open<Msg>(512, 390.0, 844.0)
+            let window = ui.Window.headless(.Light)
+            scene.prefer(.Instant)
+            ui.dispatch(mut scene, mut s, .Host("{\"event\":\"start\",\"access\":\"$error\"}"))
+            ui.dispatch(mut scene, mut s, .Go(page))
+            let _ = take_requests(mut s)
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let permission = error == "permission"
+            let button = preference_control(scene, { msg => if permission { msg is .Study } else { msg is .Install } })
+            assert scene.a11y.node(button).is_some()
+            scene.input(mut s, .Activate { id: button })
+            let requests = take_requests(mut s)
+            assert requests.len() == 1 && requests[0].op == "open"
+            assert requests[0].body == if permission { "permission" } else { "install" }
+        }
+    }
+}
+
+test "Android marks auto-refresh as a future preference until access is restored" {
+    for state in ["missing", "permission", "unsupported"] {
+        let s = create(.Android)
+        let scene = ui.Scene.open<Msg>(512, 320.0, 680.0)
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Host("{\"event\":\"start\",\"access\":\"$state\"}"))
+        ui.dispatch(mut scene, mut s, .Go(.Sync))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let later = semantic_node(scene, "Auto-refresh when connected", .Switch)
+        assert !later.is_none() && !semantic_node(scene, "Refresh unavailable", .Heading).is_none()
+        assert preference_control(scene, { msg => msg is .Refresh || msg is .Accessibility }).is_none()
+        let _ = take_requests(mut s)
+        assert s.prefs.automatic
+        scene.input(mut s, .Activate { id: later })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert !s.prefs.automatic
+        for request in take_requests(mut s) { assert request.op == "save" || request.op == "schedule" }
+        ui.dispatch(mut scene, mut s, .Host(r#"{"event":"resume","access":"ready"}"#))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert !s.prefs.automatic && s.status is .Reading
+        assert semantic_node(scene, "Refresh unavailable", .Heading).is_none()
+        assert !semantic_node(scene, "Automatic refresh", .Switch).is_none()
+        assert !preference_control(scene, { msg => msg is .Accessibility }).is_none()
+    }
+}
+
+test "Linux connection settings offer the add-on code before the first sync" {
+    let s = create(.Linux)
+    let scene = ui.Scene.open<Msg>(512, 830.0, 635.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    s.status = .Offline
+    s.prefs.language = "ru"
+    ui.dispatch(mut scene, mut s, .Go(.Settings))
+    ui.dispatch(mut scene, mut s, .Go(.Sync))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let code = spoken_action(scene, "Скопировать код")
+    assert scene.rect_of(code) is .Some(r) && r.y + r.h < 635.0
+    scene.input(mut s, .Activate { id: code })
+    let requests = take_requests(mut s)
+    assert requests.len() == 1 && requests[0].op == "copy" && requests[0].body == ANKICONNECT_CODE
+    let refresh = preference_control(scene, { msg => msg is .Refresh })
+    scene.input(mut s, .Activate { id: refresh })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert s.status is .Reading && scene.a11y.node(code).is_none()
+}
+
+test "widget preview transcripts preserve every design without announcing the artwork twice" {
+    let s = preferences_phone()
+    s.prefs.language = "en"
+    s.prefs.reviewTarget = 50
+    s.prefs.newTarget = 10
+    s.font_scale = 2.0
+    s.insets.top = 32.0
+    let scene = ui.Scene.open<Msg>(512, 320.0, 680.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Widget))
+    for tall in [false, true] {
+        ui.dispatch(mut scene, mut s, .Set(.Tall(tall)))
+        for i in 0..LAYOUTS.len() {
+            if !valid_layout(LAYOUTS[i], tall) { continue }
+            ui.dispatch(mut scene, mut s, .Set(.Layout(i)))
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let n = if s.score is .Some(score) { score.completed } else { 0i64 }
+            let primary = match i {
+                1 => "36 cards today"
+                2 => "12-day streak · 36 cards today"
+                3 => "$n of 4 daily quests"
+                _ => "36 cards today · 12-day streak"
+            }
+            let detail = if i == 4 { "Daily average · 31 cards reviewed · 5 new" }
+                else if tall && i == 0 { "Study days this week · Monday, Tuesday, Wednesday" }
+                else if tall && i == 3 { "Cards 36/50 · New 8/10" } else { "" }
+            for label in [primary, detail] {
+                if label.is_empty() { continue }
+                let id = semantic_node(scene, label, .Label)
+                let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("Missing transcript: $label") }
+                assert box.x >= 16.0 && box.x + box.w <= 304.0 && box.y + box.h <= 552.0
+            }
+            for raw in ["cards today", "avg. reviews", "daily quests", "36"] {
+                assert semantic_node(scene, raw, .Label).is_none()
+            }
+        }
+    }
+}
+
+test "both galleries fit on a small desktop, with an explicit count for each size class" {
+    for language in ["ru", "en"] {
+        let s = preferences_phone()
+        s.platform = .Linux
+        s.prefs.language = language.clone()
+        s.insets = ui.Insets.zero()
+        let scene = ui.Scene.open<Msg>(512, 830.0, 635.0)
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Widget))
+        ui.dispatch(mut scene, mut s, .Go(.Layouts))
+        for tall in [false, true] {
+            ui.dispatch(mut scene, mut s, .Set(.Tall(tall)))
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let count = if tall { tr(s, "4 layouts", "4 макета") } else { tr(s, "5 layouts", "5 макетов") }
+            assert !semantic_node(scene, count, .Label).is_none()
+            if !tall {
+                let progress = semantic_node(scene, layout_name(s, 0), .RadioButton)
+                let pulse = semantic_node(scene, layout_name(s, 4), .RadioButton)
+                let .Some(first) = scene.rect_of(progress) else { return std.r#test.fail_msg("No Daily Progress") }
+                let .Some(next) = scene.rect_of(pulse) else { return std.r#test.fail_msg("No Study Pulse") }
+                assert first.x < next.x && first.y == next.y && first.w == next.w
+            }
+            for i in 0..LAYOUTS.len() {
+                let item = semantic_node(scene, layout_name(s, i), .RadioButton)
+                if !valid_layout(LAYOUTS[i], tall) {
+                    assert item.is_none()
+                    continue
+                }
+                let .Some(box) = scene.rect_of(item) else { return std.r#test.fail_msg("Missing layout $i") }
+                assert box.y >= 76.0 && box.h >= 40.0 && box.x >= 184.0 && box.x + box.w <= 810.1
+                assert box.y + box.h <= 635.0
+            }
+        }
+    }
+}
+
+test "layout choices open on the saved design and stay put while comparing" {
+    for platform in [Platform.Linux, .Android] {
+        let s = preferences_phone()
+        s.platform = platform
+        s.prefs.language = "en"
+        s.prefs.compactLayout = "studyPulse"
+        s.prefs.tallLayout = "dailyQuests"
+        let phone = platform is .Android
+        let scene = ui.Scene.open<Msg>(512, if phone { 390.0 } else { 830.0 }, if phone { 844.0 } else { 635.0 })
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Widget))
+        ui.dispatch(mut scene, mut s, .Go(.Layouts))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let pulse = semantic_node(scene, "Study Pulse", .RadioButton)
+        let progress = semantic_node(scene, "Daily Progress", .RadioButton)
+        let .Some(first) = scene.rect_of(pulse) else { return std.r#test.fail_msg("No current layout") }
+        let .Some(second) = scene.rect_of(progress) else { return std.r#test.fail_msg("No alternate layout") }
+        assert first.y <= second.y && first.x <= second.x
+        assert first.y + first.h < 600.0 && second.y + second.h < if phone { 748.0 } else { 600.0 }
+        scene.input(mut s, .Activate { id: progress })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.prefs.compactLayout == "current" && s.prefs.tallLayout == "dailyQuests"
+        let .Some(after) = scene.rect_of(progress) else { return std.r#test.fail_msg("Selection disappeared") }
+        assert second.x == after.x && second.y == after.y
+        ui.dispatch(mut scene, mut s, .Set(.Tall(true)))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let quests = semantic_node(scene, "Daily quests", .RadioButton)
+        let .Some(tall) = scene.rect_of(quests) else { return std.r#test.fail_msg("No current tall design") }
+        assert first.y == tall.y && first.x == tall.x && scene.a11y.node(pulse).is_none()
+    }
+}
+
+priv fn inspection_surface(scene: ui.Scene<Msg>) -> ui.Id {
+    let .Some(block) = scene.routing.displayed.block else { return ui.Id.none() }
+    let bindings = scene.bindings[block]
+    for action in bindings.actions {
+        let id = ui.Id { bits: action.key }
+        if bindings.msgs[action.msg.to_u64()] is .Inspect(_) && scene.rect_of(id) is .Some(r) && r.h > 140.0 { return id }
+    }
+    ui.Id.none()
+}
+
+test "short landscape inspection starts at actual size, keeps zoom after rotation and scrolls to the transcript" {
+    for platform in [Platform.Android, .Linux] {
+        let phone = platform is .Android
+        let width = if phone { 540.0f32 } else { 640.0f32 }
+        let height = if phone { 320.0f32 } else { 340.0f32 }
+        for language in ["ru", "en"] {
+            let s = preferences_phone()
+            s.platform = platform
+            s.font_scale = 2.0
+            s.prefs.language = language.clone()
+            s.prefs.compactLayout = "studyPulse"
+            if phone { s.widgets = [WidgetBounds { id: 8, width: 360.0, height: 118.0 }] }
+            else { s.insets = ui.Insets {} }
+            let scene = ui.Scene.open<Msg>(512, width, height)
+            let window = ui.Window.headless(.Dark)
+            scene.prefer(.Instant)
+            ui.dispatch(mut scene, mut s, .Go(.Widget))
+            ui.dispatch(mut scene, mut s, .Go(.Inspect))
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let label = tr(s, "1:1 · Actual size, 100%", "1:1 · Исходный размер, 100%")
+            let actual = semantic_node(scene, label, .RadioButton)
+            let enlarge = semantic_node(scene, "200%", .RadioButton)
+            let maximum = semantic_node(scene, "300%", .RadioButton)
+            assert scene.a11y.node(actual) is .Some(n) && (n.flags & ui.CHECKED) != 0u8
+            let pane = inspection_surface(scene)
+            let .Some(box) = scene.rect_of(pane) else { return std.r#test.fail_msg("No landscape preview") }
+            let bounds = selected_bounds(s, candidates(s))
+            assert box.h >= bounds.height && box.w >= bounds.width
+            for id in [pane, actual, enlarge, maximum] {
+                let .Some(r) = scene.rect_of(id) else { return std.r#test.fail_msg("Missing inspection control") }
+                assert r.h >= if phone { 48.0 } else { 40.0 }
+                assert r.y >= s.insets.top && r.y + r.h <= height - s.insets.bottom
+            }
+            let x = box.x + box.w * 0.5
+            let y = box.y + box.h * 0.5
+            scene.input(mut s, .Down { x, y })
+            scene.input(mut s, .Up { x, y })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert !s.inspection.automatic && s.inspection.zoom == 2
+            assert scene.a11y.node(enlarge) is .Some(n) && (n.flags & ui.CHECKED) != 0u8
+            scene.input(mut s, .Activate { id: maximum })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            scene.input(mut s, .Focus { id: pane })
+            scene.input(mut s, .Key { key: .End })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert s.inspection.x == 1.0 && s.inspection.y == 1.0
+            scene.input(mut s, .Resize { width: 390.0, height: 844.0 })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert s.inspection.zoom == 3 && s.inspection.x == 1.0 && s.inspection.y == 1.0
+            scene.input(mut s, .Resize { width, height })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert scene.a11y.node(maximum) is .Some(n) && (n.flags & ui.CHECKED) != 0u8
+            let unit = if phone { " dp" } else { "" }
+            let extent = "${bounds.width.to_i64()} × ${bounds.height.to_i64()}$unit · 300%"
+            let info = semantic_node(scene, extent, .Label)
+            let .Some(below) = scene.rect_of(info) else { return std.r#test.fail_msg("Missing actual size") }
+            scene.input(mut s, .Wheel { x, y, dy: below.y - 100.0 })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert scene.rect_of(info) is .Some(r) && r.y + r.h <= height - s.insets.bottom
+            assert s.inspection.zoom == 3 && s.requests.is_empty()
+        }
+    }
+}
+
+test "inspecting a widget pans its real content, restores cancelled drags and never changes placement" {
+    for platform in [Platform.Android, .Linux] {
+        let s = preferences_phone()
+        s.platform = platform
+        s.prefs.compactLayout = "studyPulse"
+        s.prefs.transparency = 50
+        let scene = ui.Scene.open<Msg>(512, 390.0, 844.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Widget))
+        ui.dispatch(mut scene, mut s, .Flip)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let inspect = preference_control(scene, { msg => msg is .Go(.Inspect) })
+        assert scene.a11y.node(inspect).is_some()
+        scene.input(mut s, .Activate { id: inspect })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.page is .Inspect && s.parent is .Widget && s.flip && s.inspection.zoom == 2
+        let pane = inspection_surface(scene)
+        let .Some(rect) = scene.rect_of(pane) else { return std.r#test.fail_msg("No widget inspection surface") }
+        let x = rect.x + rect.w * 0.5
+        let y = rect.y + rect.h * 0.5
+        scene.input(mut s, .Down { x, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let start = s.inspection.x
+        assert s.inspection.origin.is_some() && start > 0.0 && start < 1.0
+        scene.input(mut s, .Move { x: x - 80.0, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.inspection.x > start
+        scene.input(mut s, .Cancel)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.inspection.x == start && s.inspection.origin.is_none()
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Move { x: x - 800.0, y })
+        scene.input(mut s, .Up { x: x - 800.0, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.inspection.x == 1.0 && s.inspection.origin.is_none()
+        scene.input(mut s, .Focus { id: pane })
+        scene.input(mut s, .Key { key: .Left })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.inspection.x < 1.0
+        scene.input(mut s, .Key { key: .Home })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.inspection.x == 0.0
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Up { x, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.inspection.zoom == 0
+        for zoom in [1u64, 2u64, 3u64] {
+            let option = preference_control(scene, { msg => msg is .Inspect(view) && view.zoom == zoom })
+            assert scene.a11y.node(option) is .Some(n) && n.role is .RadioButton
+            if zoom == 1 { assert option == semantic_node(scene, "1:1 · Исходный размер, 100%", .RadioButton) }
+            scene.input(mut s, .Activate { id: option })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert s.inspection.zoom == zoom && s.inspection.origin.is_none()
+            let bounds = selected_bounds(s, candidates(s))
+            let unit = if platform is .Android { " dp" } else { "" }
+            let extent = "${bounds.width.to_i64()} × ${bounds.height.to_i64()}$unit · ${zoom * 100}%"
+            assert !semantic_node(scene, extent, .Label).is_none()
+        }
+        let last = 0.0f32
+        for (name, blocked) in [("Сдвинуть влево", true), ("Сдвинуть вправо", false), ("Сдвинуть вверх", true), ("Сдвинуть вниз", false)] {
+            let arrow = spoken_action(scene, name)
+            let .Some(node) = scene.a11y.node(arrow) else { return std.r#test.fail_msg("No pan direction") }
+            let .Some(box) = scene.rect_of(arrow) else { return std.r#test.fail_msg("No pan control") }
+            assert ((node.flags & ui.DISABLED) != 0) == blocked
+            assert box.x >= last && (last == 0.0 || box.x - last <= 8.0)
+            last = box.x + box.w
+        }
+        let down = preference_control(scene, { msg => msg is .Inspect(view) && view.zoom == 3 && view.y > 0.0 })
+        let .Some(nudge) = scene.rect_of(down) else { return std.r#test.fail_msg("No vertical pan alternative") }
+        let minimum = if platform is .Android { 48.0f32 } else { 40.0f32 }
+        assert nudge.h >= minimum && nudge.w >= minimum
+        scene.input(mut s, .Activate { id: down })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.inspection.y > 0.0
+        let right = preference_control(scene, { msg => msg is .Inspect(view) && view.zoom == 3 && view.x > 0.0 })
+        let .Some(next) = scene.rect_of(right) else { return std.r#test.fail_msg("No horizontal pan alternative") }
+        let px = next.x + next.w * 0.5
+        let py = next.y + next.h * 0.5
+        scene.input(mut s, .Down { x: px, y: py })
+        scene.input(mut s, .Up { x: px, y: py })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.inspection.x > 0.0 && s.inspection.y > 0.0
+        scene.input(mut s, .Key { key: .Escape })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.page is .Widget && s.flip && s.prefs.transparency == 50 && s.prefs.compactLayout == "studyPulse"
+        assert s.requests.is_empty() && scene.a11y.node(inspect).is_some()
+        let flip = preference_control(scene, { msg => msg is .Flip })
+        scene.input(mut s, .Activate { id: flip })
+        assert !s.flip
+    }
+}
+
+test "failed Android placement names the selected launcher entry and its initial grid at large text sizes" {
+    for language in ["ru", "en"] {
+        let s = preferences_phone()
+        s.prefs.language = language.clone()
+        s.font_scale = 2.0
+        // Existing resized instances can differ from both providers’ starting sizes.
+        s.widgets = [
+            WidgetBounds { id: 11, width: 361.0, height: 118.0 }
+            WidgetBounds { id: 12, width: 365.0, height: 215.0 }
+        ]
+        let scene = ui.Scene.open<Msg>(512, 320.0, 680.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Widget))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let pin = spoken_action(scene, tr(s, "Add widget", "Добавить виджет"))
+        assert !pin.is_none()
+        let short = tr(s, "Anki Streak · Compact (4×1)", "Anki Streak · Компактный (4×1)")
+        let high = tr(s, "Anki Streak · Tall (4×2)", "Anki Streak · Высокий (4×2)")
+        for tall in [false, true] {
+            let expected = if tall { high } else { short }
+            let other = if tall { short } else { high }
+            if tall {
+                let option = preference_control(scene, { msg => msg is .Set(.Tall(true)) })
+                let .Some(choice) = scene.rect_of(option) else { return std.r#test.fail_msg("Missing Tall option") }
+                scene.input(mut s, .Wheel { x: 160.0, y: 240.0, dy: choice.y - 240.0 })
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                scene.input(mut s, .Activate { id: option })
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                assert s.prefs.tall && s.pin_error is .Some(.Launcher)
+                scene.input(mut s, .Wheel { x: 160.0, y: 240.0, dy: -choice.y })
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                assert !semantic_node(scene, expected, .Label).is_none()
+                assert semantic_node(scene, other, .Label).is_none()
+                let _ = take_requests(mut s)
+            }
+            scene.input(mut s, .Activate { id: pin })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert s.pin_error.is_none() && semantic_node(scene, expected, .Label).is_none()
+            let pending = take_requests(mut s)
+            assert pending.len() == 1 && pending[0].op == "pin"
+            assert pending[0].body.contains(if tall { r#""size":"tall""# } else { r#""size":"compact""# })
+            ui.dispatch(mut scene, mut s, .Host(r#"{"event":"actionError","op":"pin"}"#))
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let label = semantic_node(scene, expected, .Label)
+            let .Some(box) = scene.rect_of(label) else { return std.r#test.fail_msg("Missing launcher size") }
+            assert box.x >= 0.0 && box.x + box.w <= 320.0 && box.y > 0.0 && box.y + box.h <= 540.0
+            assert semantic_node(scene, other, .Label).is_none() && s.prefs.tall == tall
+        }
+    }
+}
+
+test "manual Android placement instructions survive a failed attempt until a new launcher id appears" {
+    let s = create(.Android)
+    app_step(mut s, .Host(r#"{"event":"start","widgets":[{"id":11,"width":360,"height":118}]}"#))
+    app_step(mut s, .Go(.Widget))
+    app_step(mut s, .Pin)
+    app_step(mut s, .Host(r#"{"event":"actionError","op":"pin"}"#))
+    assert s.pin_error is .Some(.Launcher) && s.notice.is_empty()
+    app_step(mut s, .Host(r#"{"event":"resume","widgets":[{"id":11,"width":380,"height":150}]}"#))
+    assert s.pin_error is .Some(.Launcher)
+    app_step(mut s, .Host(r#"{"event":"resume","widgets":[{"id":12,"width":380,"height":150}]}"#))
+    assert s.pin_error.is_none()
+    app_step(mut s, .Host(r#"{"event":"actionError","op":"pin"}"#))
+    app_step(mut s, .Pin)
+    assert s.pin_error.is_none()
+}
+
+test "editing an interval keeps the active celebration and both daily targets" {
+    let s = create(.Android)
+    let scene = ui.Scene.open<Msg>(512, 390.0, 844.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Settings))
+    ui.dispatch(mut scene, mut s, .Go(.Celebrations))
+    let previous = s.prefs.milestone.clone()
+    assert previous != "streakTarget"
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let edit = preference_control(scene, { msg => msg is .Go(.Interval) })
+    assert scene.a11y.node(edit).is_some()
+    scene.input(mut s, .Activate { id: edit })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let preset = preference_control(scene, { msg => msg is .Preset(2, 14) })
+    scene.input(mut s, .Activate { id: preset })
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let save = preference_control(scene, { msg => msg is .Submit })
+    scene.input(mut s, .Activate { id: save })
+    assert s.page is .Celebrations && s.prefs.milestone == previous && s.prefs.streakTarget == 14
+    assert s.prefs.reviewTarget == 20 && s.prefs.newTarget == 5
+}
+
+test "the keyboard keeps all three focused goal editors and actions visible through correction" {
+    for zoom in [1.0f32, 2.0f32] {
+        for language in ["ru", "en"] {
+            for index in 0..3u64 {
+                let s = preferences_phone()
+                s.prefs.language = language.clone()
+                s.font_scale = zoom
+                s.insets.top = 32.0
+                let scene = ui.Scene.open<Msg>(512, 320.0, 680.0)
+                let window = ui.Window.headless(.Dark)
+                scene.prefer(.Instant)
+                ui.dispatch(mut scene, mut s, .Go(.Settings))
+                ui.dispatch(mut scene, mut s, .Go(if index == 2 { .Interval } else { .Goals }))
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                if index != 2 && zoom == 1.0 {
+                    let recap = semantic_node(scene, goal_summary(s, s.draft), .Label)
+                    let .Some(summary) = scene.rect_of(recap) else { return std.r#test.fail_msg("No current goals") }
+                    let .Some(footer) = scene.rect_of(preference_control(scene, { msg => msg is .Submit })) else {
+                        return std.r#test.fail_msg("No Save before keyboard")
+                    }
+                    assert summary.y + summary.h <= footer.y
+                }
+                let input = scene.slab.v.fields[if index == 1 { 1u64 } else { 0u64 }].id
+                let .Some(box) = scene.rect_of(input) else { return std.r#test.fail_msg("No field before keyboard") }
+                scene.input(mut s, .Wheel { x: 160.0, y: 320.0, dy: box.y + box.h * 0.5 - 320.0 })
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                let .Some(field) = scene.rect_of(input) else { return std.r#test.fail_msg("Field scrolled away") }
+                let x = field.x + field.w * 0.5
+                let y = field.y + field.h * 0.5
+                scene.input(mut s, .Down { x, y })
+                scene.input(mut s, .Up { x, y })
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                assert scene.focused() == input && s.editing == index
+                s.insets.bottom = 314.0
+                scene.invalidate()
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                let save = preference_control(scene, { msg => msg is .Submit })
+                let cancel = spoken_action(scene, tr(s, "Cancel", "Отмена"))
+                let reset = preference_control(scene, { msg => msg is .Defaults })
+                let .Some(first) = scene.rect_of(input) else { return std.r#test.fail_msg("Keyboard dropped the field") }
+                let .Some(button) = scene.rect_of(save) else { return std.r#test.fail_msg("No sticky Save") }
+                let .Some(secondary) = scene.rect_of(cancel) else { return std.r#test.fail_msg("No Cancel") }
+                let .Some(defaults) = scene.rect_of(reset) else { return std.r#test.fail_msg("No Reset") }
+                for text in ["", "0", "9999"] {
+                    ui.dispatch(mut scene, mut s, .Text(text.clone()))
+                    let _ = scene.step(s, mut window, ui.OutlineText {})
+                    assert scene.focused() == input && s.editing == index && goal_value(s.draft, index) == text
+                    let name = goal_name(s, index)
+                    let reason = tr(s, "Enter a number from 1 to 9999.", "Введите число от 1 до 9999.")
+                    let spoken = if text == "9999" { name.clone() } else { "$name. $reason" }
+                    assert semantic_node(scene, spoken, .TextField) == input
+                    let .Some(now) = scene.rect_of(input) else { return std.r#test.fail_msg("No focused editor") }
+                    assert now.y == first.y && now.y >= 80.0 && now.y + now.h <= button.y
+                    if text != "9999" {
+                        let helper = semantic_node(scene, reason, .Label)
+                        let .Some(error) = scene.rect_of(helper) else { return std.r#test.fail_msg("No inline error") }
+                        let mid = error.y + error.h * 0.5
+                        assert error.x + error.w <= now.x && mid >= now.y && mid <= now.y + now.h
+                    }
+                    let .Some(node) = scene.a11y.node(save) else { return std.r#test.fail_msg("No accessible Save") }
+                    assert ((node.flags & ui.DISABLED) != 0) == (text != "9999")
+                    for (id, before) in [(save, button), (cancel, secondary), (reset, defaults)] {
+                        let .Some(r) = scene.rect_of(id) else { return std.r#test.fail_msg("No action") }
+                        assert r.x == before.x && r.y == before.y && r.w == before.w && r.h == before.h
+                        assert r.h >= 48.0 && r.y + r.h <= 366.0 && r.x >= 0.0 && r.x + r.w <= 320.0
+                    }
+                }
+                scene.input(mut s, .Activate { id: save })
+                assert goal_value(targets(s.prefs), index) == "9999"
+            }
+        }
+    }
+}
+
+test "phone validation stays next to the invalid field before the keyboard opens" {
+    for zoom in [1.0f32, 2.0f32] {
+        for index in 0..3u64 {
+            let s = preferences_phone()
+            s.font_scale = zoom
+            let scene = ui.Scene.open<Msg>(512, 320.0, 680.0)
+            let window = ui.Window.headless(.Dark)
+            scene.prefer(.Instant)
+            ui.dispatch(mut scene, mut s, .Go(.Settings))
+            ui.dispatch(mut scene, mut s, .Go(if index == 2 { .Interval } else { .Goals }))
+            ui.dispatch(mut scene, mut s, .GoalText(index, "0"))
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let input = scene.slab.v.fields[if index == 1 { 1u64 } else { 0u64 }].id
+            let helper = semantic_node(scene, "Введите число от 1 до 9999.", .Label)
+            let .Some(field) = scene.rect_of(input) else { return std.r#test.fail_msg("Missing target") }
+            let .Some(error) = scene.rect_of(helper) else { return std.r#test.fail_msg("Missing range") }
+            assert error.y - (field.y + field.h) <= 12.0 && field.y - (error.y + error.h) <= 12.0
+        }
+    }
+}
+
+test "desktop goal actions stay put through invalid text and zoom" {
+    for zoom in [1.0f32, 2.0f32] {
+        for index in 0..3u64 {
+            let s = preferences_phone()
+            s.platform = .Linux
+            s.prefs.language = "en"
+            s.font_scale = zoom
+            s.insets = ui.Insets.zero()
+            let scene = ui.Scene.open<Msg>(512, 830.0, 635.0)
+            let window = ui.Window.headless(.Light)
+            scene.prefer(.Instant)
+            ui.dispatch(mut scene, mut s, .Go(.Settings))
+            ui.dispatch(mut scene, mut s, .Go(if index == 2 { .Interval } else { .Goals }))
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let save = spoken_action(scene, if index == 2 { "Save interval" } else { "Save goals" })
+            let cancel = spoken_action(scene, "Cancel")
+            let .Some(primary) = scene.rect_of(save) else { return std.r#test.fail_msg("No Save") }
+            let .Some(secondary) = scene.rect_of(cancel) else { return std.r#test.fail_msg("No Cancel") }
+            for text in ["12", "", "0", "9999"] {
+                ui.dispatch(mut scene, mut s, .GoalText(index, text.clone()))
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                let .Some(a) = scene.rect_of(save) else { return std.r#test.fail_msg("Moved Save") }
+                let .Some(b) = scene.rect_of(cancel) else { return std.r#test.fail_msg("Moved Cancel") }
+                assert a.y == primary.y && a.x == primary.x && a.y + a.h <= 635.0
+                assert b.y == secondary.y && b.x == secondary.x && b.y + b.h <= 635.0
+            }
+        }
+    }
+}
+
+test "the tall preview names only the weekdays with reviews" {
+    let s = preferences_phone()
+    s.prefs.tall = true
+    s.prefs.tallLayout = "current"
+    if s.activity is .Some(snapshot) {
+        let a = snapshot.clone()
+        a.history.counts = [8, 0, 36]
+        s.activity = .Some(move a)
+    }
+    let scene = ui.Scene.open<Msg>(512, 390.0, 844.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Widget))
+    for (language, name) in [(2u64, "Дни занятий на этой неделе · понедельник, среда"), (1u64, "Study days this week · Monday, Wednesday")] {
+        ui.dispatch(mut scene, mut s, .Set(.Language(language)))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert !semantic_node(scene, name, .Label).is_none()
+    }
+}
+
+test "deck search keeps the active field, clear action, reload and first result above a large keyboard" {
+    for language in ["ru", "en"] {
+        let s = preferences_phone()
+        s.prefs.language = language.clone()
+        s.font_scale = 2.0
+        s.insets.top = 32.0
+        s.decks = [Deck { id: "1", name: "Biology" }, Deck { id: "2", name: "English::Vocabulary" }]
+        let scene = ui.Scene.open<Msg>(512, 320.0, 680.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Settings))
+        ui.dispatch(mut scene, mut s, .Go(.Decks))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let input = scene.slab.v.fields[0].id
+        let .Some(field) = scene.rect_of(input) else { return std.r#test.fail_msg("No search field") }
+        assert field.y > 32.0 && field.y + field.h <= 540.0
+        let x = field.x + field.w * 0.5
+        let y = field.y + field.h * 0.5
+        scene.input(mut s, .Down { x, y })
+        scene.input(mut s, .Up { x, y })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        s.insets.bottom = 314.0
+        scene.invalidate()
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        ui.dispatch(mut scene, mut s, .Text("Eng"))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert scene.focused() == input && s.editor.value == "Eng"
+        let clear = spoken_action(scene, tr(s, "Clear search", "Очистить поиск"))
+        let reload = spoken_action(scene, tr(s, "Reload decks", "Обновить"))
+        let result = preference_control(scene, { msg => msg is .Exclude(_) })
+        for id in [input, clear, reload, result] {
+            let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("Lost a deck control") }
+            assert box.h >= 48.0 && box.y >= 80.0 && box.y + box.h <= 366.0
+            assert box.x >= 0.0 && box.x + box.w <= 320.0
+        }
+        let all = preference_control(scene, { msg => msg is .IncludeAll })
+        assert !all.is_none()
+        scene.input(mut s, .Activate { id: clear })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.editor.value.is_empty() && spoken_action(scene, tr(s, "Reload decks", "Обновить")) == reload
+        assert !preference_control(scene, { msg => msg is .Exclude(id) && id == "1" }).is_none()
+    }
+}

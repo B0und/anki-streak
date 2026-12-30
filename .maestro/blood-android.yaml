@@ -4,10 +4,12 @@ env:
   YESTERDAY: "${typeof MAESTRO_YESTERDAY === 'undefined' ? '0' : MAESTRO_YESTERDAY}"
   STREAK: "${typeof MAESTRO_STREAK === 'undefined' ? (typeof MAESTRO_REVIEWED === 'undefined' || String(MAESTRO_REVIEWED) === '0' ? '0' : '1') : MAESTRO_STREAK}"
 ---
-# After the study-day rollover, set MAESTRO_YESTERDAY and MAESTRO_STREAK to the fixture counts.
 # English emulator, one Blood widget on the first home screen, and a fresh
 # AnkiDroid collection with one new card in each of Included and Excluded.
 # Set MAESTRO_REVIEWED to the number already answered today to reuse the fixture.
+# After rollover set MAESTRO_YESTERDAY and MAESTRO_STREAK to the known counts.
+# An interrupted rotation run can leave the AVD in landscape.
+- setOrientation: PORTRAIT
 - launchApp:
     permissions:
       com.ichi2.anki.permission.READ_WRITE_DATABASE: deny
@@ -27,15 +29,18 @@ env:
 - tapOn:
     id: ".*:id/permission_allow_button"
 - extendedWaitUntil:
-    visible: "Cards today"
+    visible: "Total cards"
     timeout: 30000
 - assertVisible: "17 weeks"
 - takeScreenshot: blood-dashboard
-- tapOn: "Today, ${TODAY} cards? reviewed"
+- scrollUntilVisible:
+    element: Browse days
+    direction: DOWN
+- tapOn: Browse days
 - assertVisible: "${TODAY} cards? reviewed"
-- tapOn: "Yesterday, ${YESTERDAY} cards? reviewed"
+- tapOn: Previous day
 - assertVisible: "${YESTERDAY} cards? reviewed"
-- tapOn: Cards today
+- tapOn: Done
 - assertVisible: Review history
 - assertVisible: 17 weeks
 - pressKey: Home
@@ -47,51 +52,51 @@ env:
 - tapOn: Settings
 - tapOn: Study goals
 - takeScreenshot: blood-goals
-- tapOn: "30|Reviews 30"
-- assertVisible: "30 reviews · 5 new"
+- tapOn: "30|Total cards 30"
+- assertVisible: "Total cards 30 · New cards 5"
 - tapOn: Cancel
 - assertVisible: "Discard changes[?]"
 - tapOn: Keep editing
-- assertVisible: "30 reviews · 5 new"
+- assertVisible: "Total cards 30 · New cards 5"
 - tapOn: Cancel
 - tapOn: Discard
-- assertVisible: "20 reviews · 5 new"
+- assertVisible: "Total cards 20 · New cards 5"
 - tapOn: Study goals
-- tapOn: "30|Reviews 30"
+- tapOn: "30|Total cards 30"
 - tapOn:
     text: "5"
     index: 0
 - eraseText: 4
 - inputText: "8"
-- assertVisible: "30 reviews · 8 new"
+- assertVisible: "Total cards 30 · New cards 8"
 - takeScreenshot: blood-goal-edit
-# Scroll above the keyboard and outside the native New cards editor.
-- swipe:
-    start: 50%, 44%
-    end: 50%, 18%
-    duration: 450
+# The docked action is visible above the live keyboard without a swipe.
 - tapOn:
     text: Save goals
     retryTapIfNoChange: false
-# The draft summary is also visible in the editor. Only Settings has Celebrations.
+# The same summary is visible in the editor. Wait for a Settings-only row
+# before checking the saved values and forcing a fresh process.
 - extendedWaitUntil:
     visible: Celebrations
     timeout: 6000
-- assertVisible: "30 reviews · 8 new"
+- assertVisible: "Total cards 30 · New cards 8"
 - launchApp
 - tapOn: Progress
 - assertVisible:
     text: "${Number(TODAY) >= 30 ? 'Done' : TODAY + ' / 30'}"
-    rightOf: Review cards
+    rightOf: Total cards
 - assertVisible:
     text: "${Number(TODAY) >= 8 ? 'Done' : TODAY + ' / 8'}"
-    rightOf: Learn new cards
+    rightOf: New cards
 - takeScreenshot: blood-progress
 - runFlow:
     when:
       true: ${Number(TODAY) > 0}
     commands:
-      - tapOn: First Steps
+      - scrollUntilVisible:
+          element: "First Steps(, Review your first card[.])?"
+          direction: DOWN
+      - tapOn: "First Steps(, Review your first card[.])?"
       - assertVisible: Review your first card.
       - waitForAnimationToEnd
       - takeScreenshot: blood-first-steps
@@ -102,14 +107,18 @@ env:
 - tapOn: Defaults
 - tapOn: Save goals
 - tapOn: Celebrations
+# Wait for the new accessibility tree after returning from a goal save.
+- extendedWaitUntil:
+    visible: "Streak milestone · 7"
+    timeout: 15000
 - tapOn: "Streak milestone · 7"
 - tapOn: Streak interval
 - tapOn: "14|Streak interval in days 14"
-- tapOn: Save goals
+- tapOn: Save interval
 - assertVisible: "Streak milestone · 14"
 - tapOn: Streak interval
 - tapOn: Defaults
-- tapOn: Save goals
+- tapOn: Save interval
 - assertVisible: "Streak milestone · 7"
 - tapOn: First review
 - tapOn: Back
@@ -120,7 +129,9 @@ env:
 - assertVisible: Язык
 - tapOn: Виджет
 - tapOn: Высокий
-- assertVisible: "${STREAK} (день|дня|дней) подряд"
+# The Tall preview reads both metrics as one caption. The launcher
+# below has its own compact spelling and accessibility description.
+- assertVisible: "${TODAY}[ \u00A0](карточка|карточки|карточек) сегодня · ${STREAK} (день|дня|дней) подряд"
 - takeScreenshot: blood-widget-ru
 - pressKey: Home
 - extendedWaitUntil:
@@ -169,10 +180,11 @@ env:
 - takeScreenshot: blood-pin-request
 - pressKey: Back
 - assertVisible: Home widget preview
-# Drag past both ends of the track on the portrait Pixel test fixture.
+# Start inside the slider even when the preview or system insets change.
 - swipe:
-    start: 50%, 68%
-    end: 95%, 68%
+    from:
+      text: Background transparency
+    direction: RIGHT
     duration: 450
 - assertVisible: "100%"
 - launchApp
@@ -187,8 +199,9 @@ env:
 - tapOn: "${TODAY} cards? today ${STREAK}-day streak.*"
 - assertVisible: "100%"
 - swipe:
-    start: 50%, 68%
-    end: 5%, 68%
+    from:
+      text: Background transparency
+    direction: LEFT
     duration: 450
 - assertVisible: "0%"
 - tapOn: Character
@@ -196,7 +209,7 @@ env:
 - assertVisible: Emilia
 - takeScreenshot: blood-character-picker
 - assertScreenshot:
-    path: baselines/blood-miku.png
+    path: baselines/blood-miku-full.png
     cropOn: Miku
     thresholdPercentage: 99
 - tapOn: Emilia
@@ -213,7 +226,7 @@ env:
     centerElement: true
 - tapOn: Daily quests
 - tapOn: Back
-- assertVisible: "daily quests"
+- assertVisible: "[0-4] of 4 daily quests"
 - takeScreenshot: blood-widget-quests
 - pressKey: Home
 - extendedWaitUntil:
@@ -234,7 +247,7 @@ env:
     centerElement: true
 - tapOn: Study Pulse
 - tapOn: Back
-- assertVisible: "avg. reviews"
+- assertVisible: "Daily average · [0-9]+ cards? reviewed · [0-9]+ new"
 - takeScreenshot: blood-widget-pulse
 - tapOn: Layout
 - scrollUntilVisible:
@@ -247,30 +260,7 @@ env:
 - extendedWaitUntil:
     visible: "${TODAY} cards? today ${STREAK}-day streak.*"
     timeout: 15000
-- launchApp
-- tapOn: Settings
-- tapOn: Review decks
-- tapOn: Include all
-- assertVisible: Included
-- assertVisible: Excluded
-- tapOn: Search decks
-- inputText: EXCL
-- assertNotVisible: Included
-- assertVisible: Excluded
-- takeScreenshot: blood-deck-search
-- pressKey: Home
-- tapOn: "${TODAY} cards? today ${STREAK}-day streak.*"
-- assertVisible: Review decks
-- assertVisible: Excluded
-- assertNotVisible: Included
-- setOrientation: LANDSCAPE_LEFT
-- assertVisible: Review decks
-- takeScreenshot: blood-deck-landscape
-- setOrientation: PORTRAIT
-- assertVisible: Excluded
-- assertNotVisible: Included
-- inputText: U
-- assertVisible: EXCLU
+- runFlow: blood-deck-restore.yaml
 - tapOn: Excluded
 - tapOn: Back
 - assertVisible: "1 excluded"

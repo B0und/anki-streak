@@ -25,6 +25,8 @@ fn start_social(mut s: Model, op: FriendsOp, method: str, path: str, body: str =
     s.friends.id = id
     s.friends.op = op
     s.friends.failure = ""
+    s.friends.invalid_field = false
+    s.friends.no_provider = false
     s.friends.confirm = .None
 }
 
@@ -64,17 +66,23 @@ fn report_reply(mut s: Model, data: std.json.Value) {
 
 fn open_social(mut s: Model) {
     s.friends.confirm = .None
+    s.friends.tools = .None
+    s.friends.initial_profile = .None
+    s.friends.creating_profile = false
     if s.page is .Profile {
         s.editor.placeholder = tr(s, "Display name", "Имя")
         s.friends.profile = s.prefs.profile.clone()
         s.friends.sharing = false
+        s.friends.creating_profile = s.friends.board is .Some(board) && board.me.is_none()
         if s.friends.board is .Some(board) && board.me is .Some(me) {
             let name = me.name.clone()
             s.friends.sharing = me.sharing && !s.prefs.profile.is_empty() && s.prefs.sharedProfile == s.prefs.profile
+            s.friends.initial_profile = .Some((name.clone(), s.friends.sharing))
             set_field(mut s, name)
         }
     } else if s.page is .Invite {
-        s.editor.placeholder = tr(s, "Invite link or code", "Ссылка или код")
+        s.friends.receiving = false
+        s.editor.placeholder = tr(s, "Code or link", "Код / ссылка")
         s.friends.preview = ""
         s.friends.code = ""
     } else if s.page is .Friends || s.page is .Leaders {
@@ -82,9 +90,19 @@ fn open_social(mut s: Model) {
     }
 }
 
+fn profile_changed(s: Model) -> bool {
+    let .Some((name, sharing)) = s.friends.initial_profile else { return true }
+    name != s.editor.value.trim() || sharing != s.friends.sharing
+}
+
+// Keep partial input editable. A nonempty code or link can be checked
+// and get a specific validation message without a network request.
+fn invite_entered(s: Model) -> bool { !s.editor.value.trim().is_empty() }
+
 fn save_profile(mut s: Model) {
     let name = s.editor.value.trim()
     if !valid_name(name) {
+        s.friends.invalid_field = true
         s.friends.failure = tr(s, "Enter a name of 1–40 characters.", "Введите имя от 1 до 40 символов.")
         return
     }
@@ -95,6 +113,7 @@ fn save_profile(mut s: Model) {
         s.friends.failure = tr(s, "Check the connected Anki profile before sharing.", "Перед публикацией проверьте профиль Anki.")
         return
     }
+    if !profile_changed(s) { return }
     let body = "{\"name\":${std.json.encode(name)},\"sharing\":$share"
     if share && current_report(s) is .Some(r) {
         body.push(",\"report\":${std.json.encode(r)}")
@@ -125,7 +144,18 @@ fn open_invitation(mut s: Model, url: str) {
 
 fn lookup_invite(mut s: Model, code: str, recover: bool) {
     if streak.core.invite_code(code) != code || code.is_empty() {
-        s.friends.failure = tr(s, "Check the invite link or code.", "Проверьте ссылку или код приглашения.")
+        s.friends.invalid_field = true
+        s.friends.failure = tr(s, "Check the invite link or code.", "Проверьте код или ссылку.")
+        return
+    }
+    // Keep only the validated code in this Friends session. Sign-in and a
+    // new profile may both be needed before we can ask who sent the invite.
+    // The preview is never a request to add the sender.
+    if !s.friends.account || !(s.friends.board is .Some(board) && board.me.is_some()) {
+        s.friends.pending = code.clone()
+        s.friends.failure = ""
+        s.friends.invalid_field = false
+        enter(mut s, .Friends)
         return
     }
     s.friends.code = code.clone()
@@ -157,28 +187,62 @@ fn confirm_social(mut s: Model) {
 
 fn social_action(mut s: Model, action: SocialMsg) {
     if !s.friends.social || s.friends.id != 0 || s.background { return }
+    if action is .Preview && !invite_entered(s) { return }
+    if action is .UseCode && s.page is .Friends {
+        enter(mut s, .Invite)
+        s.friends.receiving = true
+        s.friends.failure = ""
+        return
+    }
+    if action is .DismissInvite && (s.page is .Friends || s.page is .Profile) {
+        s.friends.pending = ""
+        return
+    }
     if !s.friends.account {
         if action is .SignIn {
             s.friends.expired = false
             start_social(mut s, .Challenge, "POST", "/v1/auth/challenge")
+        } else if action is .Accounts && s.platform is .Android && s.friends.no_provider {
+            emit(mut s, "open", "accounts")
+        } else if action is .Preview && s.page is .Invite && s.friends.receiving {
+            let code = streak.core.invite_code(s.editor.value)
+            lookup_invite(mut s, code, false)
         }
         return
     }
     match action {
-        .SignIn => {}
+        .SignIn | .UseCode | .Accounts | .DismissInvite => {}
         .Reload => load_board(mut s)
+        .Manage => if s.page is .Friends && s.friends.confirm is .None && s.friends.board is .Some(board)
+            && !board.friends.is_empty() {
+            s.friends.tools = if s.friends.tools is .Manage { .None } else { .Manage }
+        }
+        .Account => if s.page is .Friends && s.friends.confirm is .None {
+            s.friends.tools = if s.friends.tools is .Account { .None } else { .Account }
+        }
         .Toggle => if s.page is .Profile {
             s.friends.profile = s.prefs.profile.clone()
             s.friends.sharing = !s.friends.sharing
         }
         .Save => if s.page is .Profile { save_profile(mut s) }
+        .EditInvite => if s.page is .Invite && !s.friends.preview.is_empty() {
+            s.friends.preview = ""
+            s.friends.code = ""
+            s.friends.failure = ""
+            s.friends.receiving = true
+        }
         .NewLink => start_social(mut s, .Create, "POST", "/v1/friends/invite")
         .Share => if !s.friends.created.is_empty() {
             let link = streak.core.invite_link(s.friends.created)
             emit(mut s, "share", link)
         }
+        .CopyCode => if s.page is .Invite && !s.friends.created.is_empty() {
+            let code = s.friends.created.clone()
+            emit(mut s, "copy", code)
+        }
         .Preview => if s.page is .Invite {
             let code = streak.core.invite_code(s.editor.value)
+            s.friends.receiving = true
             lookup_invite(mut s, code, false)
         }
         .Accept => if s.page is .Invite && !s.friends.preview.is_empty() {
@@ -196,19 +260,42 @@ fn social_action(mut s: Model, action: SocialMsg) {
     }
 }
 
+fn friends_unreachable(s: Model) -> str {
+    tr(s, "Couldn’t reach Friends", "Не удалось связаться с сервисом")
+}
+
+fn friends_connection_error(s: Model) -> str {
+    let issue = friends_unreachable(s)
+    tr(s, "$issue. Try again.", "$issue. Повторите попытку.")
+}
+
 fn service_error(s: Model, op: FriendsOp, status: i64, error: str) -> str {
     if error == "cancelled" { return "" }
     if error == "noProvider" || error == "noAccount" {
-        return tr(s, "Google sign-in is unavailable on this device.", "На этом устройстве вход через Google недоступен.")
+        if s.platform is .Android {
+            return tr(s, "Google sign-in is unavailable. Check Google Play services and add a Google account in Android settings.",
+                "Вход через Google недоступен. Проверьте сервисы Google Play и добавьте аккаунт Google в настройках Android.")
+        }
+        return tr(s, "Google sign-in is unavailable. Check your default browser and try again.",
+            "Вход через Google недоступен. Проверьте браузер по умолчанию и повторите попытку.")
     }
     if status == 429 { return tr(s, "Too many requests. Try again later.", "Слишком много запросов. Повторите позже.") }
+    if op is .Challenge || op is .Credential {
+        return tr(s, "Couldn’t sign in. Check your connection and try again.",
+            "Не удалось войти. Проверьте соединение и повторите попытку.")
+    }
     if op is .Clear { return tr(s, "Couldn’t remove the saved sign-in.", "Не удалось удалить данные входа.") }
     if op is .SignOut { return tr(s, "Couldn’t sign out. Retry or forget this device.", "Выход не выполнен. Повторите или удалите данные входа.") }
     if op is .Delete { return tr(s, "Account deletion wasn’t confirmed.", "Удаление аккаунта не подтверждено.") }
-    if (status == 404 || status == 409) && (op is .Preview || op is .Accept || op is .Recover) {
-        return tr(s, "This invite is invalid or has expired.", "Приглашение недействительно или истекло.")
+    if status == 409 && (op is .Create || op is .Accept) {
+        return tr(s, "Your profile is missing. Go back to Friends and create a profile.",
+            "Профиля нет. Вернитесь в раздел «Друзья» и создайте профиль.")
     }
-    tr(s, "Couldn’t reach Friends. Try again.", "Не удалось связаться с сервисом. Повторите попытку.")
+    if status == 404 && (op is .Preview || op is .Accept || op is .Recover) {
+        return tr(s, "This invite is invalid or has expired. Ask your friend for a new link.",
+            "Код неверен или истёк. Попросите новую ссылку.")
+    }
+    friends_connection_error(s)
 }
 
 fn reset_reporting(mut s: Model) {
@@ -224,6 +311,7 @@ fn preview_pending(mut s: Model) {
     if board.me.is_none() { return }
     let code = std.mem.replace(mut s.friends.pending, "")
     enter(mut s, .Invite)
+    s.friends.receiving = true
     set_field(mut s, code)
     lookup_invite(mut s, code, false)
 }
@@ -247,11 +335,12 @@ fn accept_board(mut s: Model, op: FriendsOp, move board: Board) {
         }
     }
     s.friends.rankings = rank_board(board)
+    if s.friends.tools is .Manage && board.friends.is_empty() { s.friends.tools = .None }
     s.friends.board = .Some(move board)
     if (op is .Update && s.page is .Profile) || (!(op is .Board) && s.page is .Invite) {
         // Already have the current board. No extra GET required on return.
         s.page = .Friends
-        s.parent = .Settings
+        s.parent = if s.friends_from_settings { .Settings } else { .Home }
         set_field(mut s, "")
         s.friends.preview = ""
         s.friends.code = ""
@@ -274,7 +363,22 @@ fn social_reply(mut s: Model, data: std.json.Value) {
             let code = s.friends.code.clone()
             return lookup_invite(mut s, code, true)
         }
+        if status == 409 && op is .Accept && s.page is .Invite {
+            // A missing profile does not invalidate the unredeemed code.
+            s.friends.pending = s.friends.code.clone()
+            s.friends.preview = ""
+            s.friends.receiving = true
+        } else if status == 404 && (op is .Accept || op is .Recover || op is .Preview) {
+            s.friends.preview = ""
+            s.friends.code = ""
+            if s.page is .Invite {
+                s.friends.receiving = true
+                s.friends.invalid_field = true
+            }
+        }
+        s.friends.no_provider = op is .Credential && (error == "noProvider" || error == "noAccount")
         s.friends.failure = service_error(s, op, status, error)
+        if op is .SignOut && s.page is .Friends { s.friends.tools = .Account }
         return
     }
     s.friends.failure = ""

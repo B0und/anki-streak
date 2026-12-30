@@ -3,51 +3,10 @@ namespace streak
 fn milestone_name(s: Model, index: u64) -> str {
     match index {
         0 => tr(s, "First review", "Первое повторение")
-        1 => tr(s, "Review goal", "Цель повторений")
-        2 => tr(s, "New card goal", "Цель новых карт")
-        3 => tr(s, "All due reviews complete", "Все повторения завершены")
+        1 => goal_name(s, 0)
+        2 => goal_name(s, 1)
+        3 => tr(s, "Anki’s due queue cleared", "Очередь повторений Anki пуста")
         _ => tr(s, "Streak milestone", "Цель серии")
-    }
-}
-
-fn group_box(mut v: ui.View<Msg>, p: Colors) -> ui.Box {
-    let style = v.style(ui.Style { bg: .Some(rgb(p.surface)), radius: 20.0, clip_children: true })
-    ui.Box { style }
-}
-
-fn category(mut v: ui.View<Msg>, p: Colors, key: str, title: str) {
-    v.row(key, ui.Box { h: .Fixed(24.0), align: .End, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
-        label(mut v, "text", title, p.muted, 14.0, true)
-        v.describe_heading()
-    }
-}
-
-fn link_row(mut v: ui.View<Msg>, s: Model, p: Colors, dest: Page, glyph: Icon, tone: u32, summary: str, divider: bool) {
-    let title = page_title(s, dest)
-    let id = page_id(dest)
-    let size = v.width()
-    let underneath = size < 610.0 || dest is .Sync
-    let row = v.style(ui.Style { hover_bg: .Some(rgb(p.subtle)), pressed_bg: .Some(rgb(p.hero)) })
-    v.row_ix(id, ui.Box { style: row, min_h: 48.0, gap: 12.0, align: .Center, pad: ui.Insets { left: 14.0, right: 14.0 } }) { mut v =>
-        let badge = surface(mut v, tone, 12.0, 0.1)
-        v.row("badge", ui.Box { style: badge, w: .Fixed(36.0), h: .Fixed(36.0), align: .Center, justify: .Center }) { mut v =>
-            icon(mut v, "symbol", glyph, tone, 19.0)
-        }
-        v.col("content", ui.Box { gap: 4.0, pad: ui.Insets.xy(0.0, if underneath { 10.0 } else { 6.0 }) }) { mut v =>
-            label(mut v, "title", title, p.text, 16.0, true)
-            if underneath && !summary.is_empty() { label(mut v, "summary", summary, p.muted, 14.0) }
-        }
-        if !underneath { label(mut v, "summary", summary, p.muted, 14.0, false, .Right, .Hug) }
-        icon(mut v, "chevron", .Next, p.muted, 16.0)
-    }
-    v.on_click(.Go(dest))
-    v.describe_click_label(title)
-    v.describe(0, title)
-    if divider {
-        let line = surface(mut v, p.line)
-        v.row_at("line", id, ui.Box { pad: ui.Insets { left: 62.0, right: 14.0 } }) { mut v =>
-            v.rect("rule", ui.Box { style: line, h: .Fixed(0.75) })
-        }
     }
 }
 
@@ -61,171 +20,508 @@ fn appearance_name(s: Model, value: str) -> str {
     }
 }
 
-fn settings_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
-    let dark = s.prefs.appearance == "dark" || (s.prefs.appearance == "system" && s.dark)
-    let purple = if dark { 0xc6afffu32 } else { 0x6841b8u32 }
-    let blue = if dark { 0x87ceffu32 } else { 0x146da6u32 }
-    let rose = if dark { 0xff9fbau32 } else { 0xad2e52u32 }
-    let amber = if dark { 0xf6c978u32 } else { 0x915a00u32 }
-    let group = group_box(mut v, p)
-    category(mut v, p, "personal-label", tr(s, "Personal", "Личные"))
-    v.col("personal", group) { mut v =>
-        link_row(mut v, s, p, .Appearance, .Palette, purple, appearance_name(s, s.prefs.appearance), true)
-        link_row(mut v, s, p, .Language, .Language, blue, appearance_name(s, s.prefs.language), true)
-        link_row(mut v, s, p, .Friends, .Friends, rose, tr(s, "Profile and invites", "Профиль и приглашения"), false)
-    }
-    category(mut v, p, "study-label", tr(s, "Study", "Занятия"))
-    v.col("study", group) { mut v =>
-        let goals = tr(s, "${s.prefs.reviewTarget} reviews · ${s.prefs.newTarget} new",
-            "Повторения ${s.prefs.reviewTarget} · Новые ${s.prefs.newTarget}")
-        link_row(mut v, s, p, .Goals, .Goal, blue, goals, true)
-        let milestone = ""
-        for i in 0..5u64 {
-            if s.prefs.milestone == MILESTONES[i] { milestone = milestone_name(s, i) }
+fn checked_at(s: Model) -> str {
+    let time = ((s.prefs.lastCheck + s.clock.offset) / 60_000) % 1440
+    "${padded(time / 60)}:${padded(time % 60)}"
+}
+
+priv fn connection_summary(s: Model) -> str {
+    if !(s.status is .Ready) || s.prefs.lastCheck <= 0 { return status_label(s) }
+    let stamp = checked_at(s)
+    tr(s, "Connected · $stamp", "Подключено · $stamp")
+}
+
+priv fn setting_link(mut v: ui.View<Msg>, s: Model, p: Theme, dest: Page, glyph: Icon, tone: u32, summary: str, divider: bool) {
+    let title = if dest is .Friends && frame_for(s, v.width(), v.height()).rail <= 0.0 {
+        tr(s, "Friends account", "Аккаунт в «Друзьях»")
+    } else { page_title(s, dest) }
+    let id = page_id(dest)
+    let style = row_style(mut v, p)
+    v.row_ix(id, ui.Box { style, min_h: p.hit, gap: 12.0, align: .Center, pad: ui.Insets.xy(p.inset, 12.0) }) { mut v =>
+        icon(mut v, "icon", glyph, tone, 24.0)
+        v.decorative()
+        v.col("content", ui.Box { gap: 4.0 }) { mut v =>
+            copy(mut v, p, "title", title, .Label, p.text)
+            v.decorative()
+            copy(mut v, p, "summary", summary, .Note, p.muted)
         }
-        link_row(mut v, s, p, .Celebrations, .Sparkles, amber, milestone, true)
-        let count = s.prefs.excluded.len()
-        let decks = if count == 0 { tr(s, "All decks", "Все колоды") } else { tr(s, "$count excluded", "Исключено $count") }
-        link_row(mut v, s, p, .Decks, .Layers, blue, decks, false)
+        icon(mut v, "chevron", .Next, p.muted, 16.0)
+        v.decorative()
     }
-    category(mut v, p, "app-label", tr(s, "App", "Приложение"))
-    v.col("app", group) { mut v =>
-        link_row(mut v, s, p, .Agent, .Language, purple,
-            if s.agent.phase is .Off || s.agent.phase is .Ended { tr(s, "Off", "Выключен") } else { agent_status(s) }, true)
-        let summary = if s.status is .Ready && s.prefs.lastCheck > 0 {
-            let time = ((s.prefs.lastCheck + s.clock.offset) / 60_000) % 1440
-            let stamp = "${padded(time / 60)}:${padded(time % 60)}"
-            tr(s, "Connected · $stamp", "Подключено · $stamp")
-        } else { status_label(s) }
-        link_row(mut v, s, p, .Sync, .Refresh, p.accent, summary, s.platform is .Android)
-        if s.platform is .Android {
-            link_row(mut v, s, p, .Updates, .Download, blue, update_summary(s), false)
+    v.on_click(.Go(dest))
+    v.describe_label(title)
+    v.describe_click_label(title)
+    if divider { rule(mut v, p, "line-$id", p.inset + 36.0) }
+}
+
+priv fn shortcut_hint(mut v: ui.View<Msg>, p: Theme, width: f32, key: str, action: str, chord: str) {
+    let style = type_style(p, .Note)
+    let fits = v.measure_text(action, style) + v.measure_text(chord, style) + 32.0 <= width
+    adaptive(mut v, key, fits, ui.Box { gap: if fits { 12.0 } else { 4.0 } }) { mut v =>
+        copy(mut v, p, "action", action, .Note, p.muted)
+        copy(mut v, p, "keys", chord, .Note, p.text, .Left, .Hug)
+    }
+}
+
+priv fn shortcut_guide(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, wide: bool) {
+    let span = if wide { (width - p.gap) * 0.5 } else { width }
+    v.col("keyboard", ui.Box { gap: 12.0 }) { mut v =>
+        heading(mut v, "title", tr(s, "Keyboard shortcuts", "Сочетания клавиш"), p)
+        adaptive(mut v, "hints", wide, ui.Box { gap: if wide { p.gap } else { 8.0 } }) { mut v =>
+            v.col("navigation", ui.Box { gap: 8.0 }) { mut v =>
+                shortcut_hint(mut v, p, span, "switch", tr(s, "Switch sections", "Перейти в раздел"), "Ctrl+1 – Ctrl+7")
+                shortcut_hint(mut v, p, span, "back", tr(s, "Go back", "Назад"), "Esc")
+            }
+            v.col("zoom", ui.Box { gap: 8.0 }) { mut v =>
+                shortcut_hint(mut v, p, span, "size", tr(s, "Text size", "Размер текста"), "Ctrl+−   Ctrl++")
+                shortcut_hint(mut v, p, span, "reset", tr(s, "Reset text size", "Исходный размер"), "Ctrl+0")
+            }
         }
     }
 }
 
-fn radio_row(mut v: ui.View<Msg>, p: Colors, key: str, text: str, selected: bool, move message: Msg) {
-    let style = v.style(ui.Style {
-        bg: .Some(rgb(if selected { p.subtle } else { p.surface })), hover_bg: .Some(rgb(p.subtle)), pressed_bg: .Some(rgb(p.hero))
+fn settings_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let wide = width >= 2.0 * (184.0 * p.scale + 104.0) + p.gap
+    let group = group_box(mut v, p)
+    adaptive(mut v, "settings", wide, ui.Box { gap: p.gap }) { mut v =>
+        v.col("study", ui.Box { gap: 12.0 }) { mut v =>
+            heading(mut v, "title", tr(s, "Study", "Занятия"), p)
+            v.col("links", group) { mut v =>
+                setting_link(mut v, s, p, .Goals, .Goal, p.accent, goal_summary(s, targets(s.prefs)), true)
+                let count = s.prefs.excluded.len()
+                let decks = if count == 0 { tr(s, "All decks", "Все колоды") } else { tr(s, "$count excluded", "Исключено $count") }
+                setting_link(mut v, s, p, .Decks, .Decks, p.accent, decks, true)
+                let milestone = ""
+                for i in 0..5u64 {
+                    if s.prefs.milestone == MILESTONES[i] { milestone = milestone_name(s, i) }
+                }
+                setting_link(mut v, s, p, .Celebrations, .Bell, p.warm, milestone, true)
+                let tone = if s.status is .Ready { p.good } else if s.status is .Reading { p.accent } else { p.warm }
+                setting_link(mut v, s, p, .Sync, .Refresh, tone, connection_summary(s), false)
+            }
+        }
+        v.col("personal", ui.Box { gap: 12.0 }) { mut v =>
+            heading(mut v, "title", tr(s, "App and account", "Приложение и профиль"), p)
+            v.col("links", group) { mut v =>
+                setting_link(mut v, s, p, .Appearance, .Palette, p.accent, appearance_name(s, s.prefs.appearance), true)
+                setting_link(mut v, s, p, .Language, .Language, p.accent, appearance_name(s, s.prefs.language), true)
+                let access = if !s.friends.social { tr(s, "Unavailable", "Недоступно") }
+                    else if !s.friends.account { tr(s, "Signed out", "Вы не вошли") }
+                    else { tr(s, "Profile and invites", "Профиль и приглашения") }
+                setting_link(mut v, s, p, .Friends, .Friends, p.info, access, true)
+                let agent = if s.agent.phase is .Off || s.agent.phase is .Ended { tr(s, "Off", "Выключен") } else { agent_status(s) }
+                setting_link(mut v, s, p, .Agent, .Sparkles, p.info, agent, s.platform is .Android)
+                if s.platform is .Android {
+                    setting_link(mut v, s, p, .Updates, .Download, p.accent, update_summary(s), false)
+                }
+            }
+        }
+    }
+    if s.platform is .Linux { shortcut_guide(mut v, s, p, width, wide) }
+}
+
+fn radio_mark(mut v: ui.View<Msg>, p: Theme, selected: bool) {
+    let circle = v.style(ui.Style {
+        bg: if selected { .Some(rgb(p.accent)) } else { .None }
+        border: .Some(rgb(if selected { p.accent } else { p.outline })), border_w: 1.5, corners: .Circle
     })
-    let ink = if selected { p.accent } else { p.muted }
-    v.row(key, ui.Box { min_h: 56.0, style, align: .Center, gap: 10.0, pad: ui.Insets.xy(14.0, 6.0) }) { mut v =>
-        label(mut v, "title", text, if selected { p.accent } else { p.text }, 16.0)
-        let circle = v.style(ui.Style { border: .Some(rgb(ink)), border_w: 1.6, radius: 10.0 })
-        v.row("circle", ui.Box { style: circle, w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
-            if selected { icon(mut v, "check", .Check, ink, 12.0) }
+    v.row("radio", ui.Box { style: circle, w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center }) { mut v =>
+        if selected { icon(mut v, "check", .Check, p.on_accent, 14.0) }
+    }
+    v.decorative()
+}
+
+fn radio_row(mut v: ui.View<Msg>, p: Theme, key: str, text: str, selected: bool, move message: Msg,
+    detail: str = "", locale: str = "") {
+    let style = row_style(mut v, p, selected)
+    v.row(key, ui.Box { min_h: p.hit + 8.0, style, align: .Center, gap: 12.0, pad: ui.Insets.xy(p.inset, 12.0) }) { mut v =>
+        radio_mark(mut v, p, selected)
+        v.col("copy", ui.Box { gap: 4.0 }) { mut v =>
+            copy(mut v, p, "title", text, if selected { .Label } else { .Body }, if selected { p.accent } else { p.text })
+            if !locale.is_empty() { v.describe_locale(locale) }
+            if !detail.is_empty() { copy(mut v, p, "detail", detail, .Note, p.muted) }
         }
     }
     v.on_click(move message)
     v.describe_click_label(text)
-    v.describe(0, text)
+    v.describe_label(text)
+    if !locale.is_empty() { v.describe_locale(locale) }
     v.describe_radio(selected)
 }
 
-fn appearance_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
-    let language = s.page is .Language
-    let group = group_box(mut v, p)
-    v.col("choices", group) { mut v =>
-        for i in 0..3u64 {
-            let value = if language { LANGUAGES[i] } else { APPEARANCES[i] }
-            let selected = if language { value == s.prefs.language } else { value == s.prefs.appearance }
-            let pref: Preference = if language { .Language(i) } else { .Appearance(i) }
-            radio_row(mut v, p, "option-$i", appearance_name(s, value), selected, .Set(pref))
-        }
-    }
-}
-
-fn celebrations(mut v: ui.View<Msg>, s: Model, p: Colors) {
-    let box = panel(mut v, p)
-    let group = group_box(mut v, p)
-    label(mut v, "when", tr(s, "Choose one milestone per study day.", "Выберите одну цель на учебный день."), p.muted, 14.0)
-    v.col("triggers", group) { mut v =>
-        let order = [0u64, 3, 1, 2, 4]
-        for i in order {
-            let name = milestone_name(s, i)
-            let title = match i {
-                1 => "$name · ${s.prefs.reviewTarget}"
-                2 => "$name · ${s.prefs.newTarget}"
-                4 => "$name · ${s.prefs.streakTarget}"
-                _ => name.clone()
+priv fn color_example(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let c = selected_character(s)
+    let art = if width >= 328.0 { 132.0f32 } else { 100.0f32 }
+    let room = width - p.inset - art - 8.0
+    let role = if v.measure_text(c.name, type_style(p, .Headline)) <= room { TypeRole.Headline }
+        else if v.measure_text(c.name, type_style(p, .Title)) <= room { TypeRole.Title } else { TypeRole.Label }
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(p.hero)), radius: p.radius, clip_children: true
+        gradient: .Some(ui.Gradient { from: rgb(p.subtle), to: rgb(p.hero) })
+    })
+    v.row("palette", ui.Box { style, min_h: 140.0, gap: 8.0, align: .End, pad: ui.Insets { left: p.inset } }) { mut v =>
+        v.col("identity", ui.Box { gap: 12.0, pad: ui.Insets.xy(0.0, p.inset) }) { mut v =>
+            heading(mut v, "name", c.name, p, role)
+            v.row("colors", ui.Box { gap: 4.0 }) { mut v =>
+                v.decorative()
+                for i in 0..4u64 {
+                    let swatch = surface(mut v, p.heat[i + 1], 6.0)
+                    v.rect("tone-$i", ui.Box { style: swatch, w: .Fixed(20.0), h: .Fixed(20.0) })
+                }
             }
-            radio_row(mut v, p, "trigger-$i", title, s.prefs.milestone == MILESTONES[i], .Set(.Milestone(i)))
         }
+        v.col("art", ui.Box { w: .Fixed(art), align: .Center }) { mut v =>
+            portrait(mut v, s, c, true, art, 128.0)
+        }
+        v.decorative()
     }
-    if s.prefs.milestone == "streakTarget" {
-        action_button(mut v, p, "interval", page_title(s, .Interval), .Go(.Interval))
-    }
-    v.col("rewards", box) { mut v =>
-        heading(mut v, "title", tr(s, "When you reach it", "При достижении цели"), p)
-        toggle(mut v, p, "notifications", tr(s, "Notifications", "Уведомления"), s.prefs.notifications == "on", .Set(.Notifications))
-        toggle(mut v, p, "animate", tr(s, "Celebration animation", "Анимация награды"), s.prefs.animate == "on", .Set(.Animate))
-        let hint = if s.platform is .Android {
-            tr(s, "Automatic refresh checks for notifications when you open or leave AnkiDroid.",
-                "При автообновлении приложение проверяет цель при входе в AnkiDroid и выходе из него.")
-        } else { tr(s, "The app checks for milestones each time it refreshes.", "Приложение проверяет цели при обновлении.") }
-        label(mut v, "hint", hint, p.muted, 14.0)
-    }
+    copy(mut v, p, "hint", tr(s, "The character you choose in Widget sets your accent and review history colors.",
+        "Цвета приложения и истории занятий зависят от персонажа на вкладке «Виджет»."), .Body, p.muted)
 }
 
-fn sync_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
-    let box = panel(mut v, p)
-    v.col("sync", box) { mut v =>
-        let name = if s.platform is .Android { "AnkiDroid" } else { "AnkiConnect" }
-        heading(mut v, "provider", name, p)
-        let profile = if s.prefs.profile.is_empty() || s.platform is .Android || s.status is .Waiting { "" } else { "${s.prefs.profile} · " }
-        label(mut v, "status", "$profile${status_label(s)}", p.muted, 14.0)
+priv fn text_size_controls(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let percent = std.f32.round(s.font_scale * 100.0).to_u64()
+    let reset = tr(s, "Reset", "Сбросить")
+    let size = tr(s, "Text size", "Размер текста")
+    let name = "$size · $percent%"
+    let wide = v.measure_text(name, type_style(p, .Label)) + 2.0 * p.hit + 32.0 + press_width(mut v, p, reset) <= width
+    adaptive(mut v, "text-size", wide, ui.Box { gap: 8.0, align: if wide { .Center } else { .Start } }) { mut v =>
+        copy(mut v, p, "label", name, .Label, p.text)
         v.describe_live_polite()
-        if s.activity.is_none() {
-            label(mut v, "guide", guide(s), p.muted, 14.0)
-            if !(s.status is .Missing) {
-                button(mut v, p, "connect", study_label(s), .Study, true)
-            }
-        }
-        toggle(mut v, p, "automatic", tr(s, "Automatic refresh", "Автообновление"), s.prefs.automatic, .Set(.Automatic))
-        if s.platform is .Web && s.prefs.connect {
-            button(mut v, p, "disconnect", tr(s, "Disconnect Anki", "Отключить Anki"), .Set(.Disconnect))
-        }
-        if s.platform is .Android {
-            label(mut v, "hint", tr(s, "Enable the optional accessibility service to update widgets when you leave AnkiDroid.",
-                "Служба специальных возможностей обновляет виджеты при выходе из AnkiDroid."), p.muted, 14.0)
-            button(mut v, p, "accessibility", tr(s, "Open accessibility settings", "Специальные возможности"), .Accessibility)
+        v.row("buttons", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+            press(mut v, p, "smaller", "−", .Zoom(-1), .Secondary, .None, .Hug, percent > 85, tr(s, "Decrease text size", "Уменьшить текст"), 8.0)
+            press(mut v, p, "larger", "+", .Zoom(1), .Secondary, .None, .Hug, percent < 200, tr(s, "Increase text size", "Увеличить текст"), 8.0)
+            press(mut v, p, "reset", reset, .Zoom(0), .Quiet, .None, .Hug, percent != 100, tr(s, "Reset text size", "Сбросить размер текста"), 8.0)
         }
     }
-    button(mut v, p, "refresh", tr(s, "Refresh", "Обновить"), .Refresh, true)
 }
 
-fn deck_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
-    let box = panel(mut v, p)
-    v.col("search", box) { mut v =>
-        label(mut v, "about", tr(s, "Choose which decks count toward due reviews. New decks are included automatically. Subdecks are separate.",
-            "Выберите колоды для очереди повторений. Новые колоды включаются автоматически. Подколоды считаются отдельно."), p.muted, 14.0)
-        entry(mut v, s, p, "search", tr(s, "Search decks", "Поиск колод"))
-        let included = 0u64
-        for deck in s.decks { if !s.prefs.excluded.contains(deck.id) { included += 1 } }
-        let count = s.decks.len()
-        if count > 0 {
-            label(mut v, "count", tr(s, "$included of $count included", "Включено $included из $count"), p.text, 15.0, true)
+fn appearance_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let language = s.page is .Language
+    let wide = width >= 560.0 + 240.0 * (p.scale - 1.0)
+    let span = if wide { (width - p.gap) * 0.5 } else { width }
+    let group = group_box(mut v, p)
+    if !language && s.platform is .Linux { text_size_controls(mut v, s, p, width) }
+    adaptive(mut v, "preference", wide, ui.Box { gap: p.gap }) { mut v =>
+        v.col("choices", group) { mut v =>
+            for i in 0..3u64 {
+                let value = if language { LANGUAGES[i] } else { APPEARANCES[i] }
+                let selected = if language { value == s.prefs.language } else { value == s.prefs.appearance }
+                let pref: Preference = if language { .Language(i) } else { .Appearance(i) }
+                let system = if language {
+                    if s.ru { "Русский" } else { "English" }
+                } else { appearance_name(s, if s.dark { "dark" } else { "light" }) }
+                let detail = if i == 0 { tr(s, "Device setting · $system", "Как на устройстве · $system") } else { "" }
+                let locale = if language && i > 0 { value.clone() } else { "" }
+                radio_row(mut v, p, "option-$i", appearance_name(s, value), selected, .Set(pref), detail, locale)
+            }
         }
-        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
-            button(mut v, p, "all", tr(s, "Include all", "Включить все"), .IncludeAll, false, .Fill, 14.0)
-            button(mut v, p, "reload", tr(s, "Reload decks", "Обновить"), .Refresh, false, .Fill, 14.0)
+        v.col("example", ui.Box { gap: 12.0 }) { mut v =>
+            if language {
+                let bounds = selected_bounds(s, candidates(s))
+                widget_backdrop(mut v, s, p, bounds, span, 184.0)
+                copy(mut v, p, "hint", tr(s, "This language applies to Anki Streak and its widgets.",
+                    "Язык изменится в приложении Anki Streak и его виджетах."), .Body, p.muted)
+                v.describe_live_polite()
+            } else { color_example(mut v, s, p, span) }
         }
-        if !(s.status is .Ready) { label(mut v, "status", status_label(s), p.muted, 14.0) }
     }
+}
+
+fn celebrations(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let wide = width >= 600.0 * p.scale
+    let box = panel(mut v, p, if width < 188.0 * p.scale { 12.0 } else { p.inset }, 8.0)
+    let group = group_box(mut v, p)
+    copy(mut v, p, "when", tr(s, "Choose one milestone per study day.", "Выберите одну цель на учебный день."), .Body, p.muted)
+    adaptive(mut v, "celebrations", wide, ui.Box { gap: p.gap }) { mut v =>
+        v.col("milestone", ui.Box { gap: 8.0 }) { mut v =>
+            v.col("triggers", group) { mut v =>
+                let order = [0u64, 3, 1, 2, 4]
+                for i in order {
+                    let name = milestone_name(s, i)
+                    let title = match i {
+                        1 => "$name · ${s.prefs.reviewTarget}"
+                        2 => "$name · ${s.prefs.newTarget}"
+                        4 => "$name · ${s.prefs.streakTarget}"
+                        _ => name.clone()
+                    }
+                    radio_row(mut v, p, "trigger-$i", title, s.prefs.milestone == MILESTONES[i], .Set(.Milestone(i)))
+                }
+            }
+            press(mut v, p, "interval", page_title(s, .Interval), .Go(.Interval), .Secondary, .Some(.Edit))
+        }
+        v.col("rewards", box) { mut v =>
+            heading(mut v, "title", tr(s, "When you reach it", "При достижении цели"), p)
+            toggle(mut v, p, "notifications", tr(s, "Notifications", "Уведомления"), s.prefs.notifications == "on", .Set(.Notifications))
+            rule(mut v, p, "divider")
+            toggle(mut v, p, "animate", tr(s, "Celebration animation", "Анимация награды"), s.prefs.animate == "on", .Set(.Animate))
+            let hint = if p.touch {
+                tr(s, "With automatic refresh, Anki Streak checks your milestone when you open or leave AnkiDroid.",
+                    "При автообновлении приложение проверяет цель при входе в AnkiDroid и выходе из него.")
+            } else { tr(s, "Anki Streak checks your milestone each time it refreshes.", "Приложение проверяет цель при каждом обновлении.") }
+            copy(mut v, p, "hint", hint, .Note, p.muted)
+        }
+    }
+}
+
+// Reuse the connection guide on every surface where the study data can
+// disappear. Keep the last known streak distinct from today's totals.
+fn source_status(mut v: ui.View<Msg>, s: Model, p: Theme) {
+    let tone: Tone = match s.status {
+        .Ready => .Success
+        .Reading => .Working
+        .Waiting => .Info
+        .Offline => if s.activity.is_some() { .Warning } else { .Error }
+        _ => .Warning
+    }
+    let summary = if s.status is .Reading { setup_detail(s) } else { connection_summary(s) }
+    feedback(mut v, p, "connection", summary, tone)
+    if !(s.status is .Ready || s.status is .Reading) {
+        copy(mut v, p, "guide", setup_detail(s), .Body, p.muted)
+        if s.activity.is_none() && s.fallback is .Some(last) {
+            copy(mut v, p, "last", "${last_streak_title(s)} · ${day_count(s, last)}", .Label, p.warm)
+        }
+    }
+}
+
+fn source_actions(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let install = p.touch && (s.status is .Missing || s.status is .Unsupported)
+    let study = if install {
+        if s.status is .Missing { tr(s, "Install AnkiDroid", "Установить AnkiDroid") }
+        else { tr(s, "Update AnkiDroid", "Обновить AnkiDroid") }
+    } else { study_label(s) }
+    let reload = if s.page is .Decks { tr(s, "Reload decks", "Обновить") } else { tr(s, "Refresh", "Обновить") }
+    // Until Android has access, Refresh would repeat the permission
+    // request or immediately fail before reading a collection.
+    if install || s.status is .Permission {
+        press(mut v, p, "connect", study, if install { .Install } else { .Study }, .Primary)
+        return
+    }
+    let connect = !(s.status is .Reading) && (s.activity.is_none() || !(s.status is .Ready))
+    let pair = press_width(mut v, p, study) + press_width(mut v, p, reload, .Some(.Refresh)) + 8.0 <= width
+    adaptive(mut v, "actions", pair, ui.Box { gap: 8.0 }) { mut v =>
+        if connect { press(mut v, p, "connect", study, .Study, .Primary) }
+        press(mut v, p, "refresh", reload, .Refresh, if connect { .Quiet } else { .Primary }, .Some(.Refresh), .Hug, !(s.status is .Reading))
+    }
+}
+
+fn sync_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let box = panel(mut v, p)
+    let wide = width >= 600.0 * p.scale
+    let inner = (if wide { (width - p.gap) * 0.5 } else { width }) - p.inset * 2.0
+    adaptive(mut v, "sync", wide, ui.Box { gap: p.gap }) { mut v =>
+        v.col("status", box) { mut v =>
+            source_status(mut v, s, p)
+            if !s.prefs.profile.is_empty() && !p.touch && !(s.status is .Waiting) {
+                let profile = s.prefs.profile
+                copy(mut v, p, "profile", tr(s, "Anki profile · $profile", "Профиль Anki · $profile"), .Label, p.text)
+            }
+            source_actions(mut v, s, p, inner)
+            if s.platform is .Web && s.prefs.connect {
+                press(mut v, p, "disconnect", tr(s, "Disconnect Anki", "Отключить Anki"), .Set(.Disconnect), .Danger)
+            }
+        }
+        v.col("preferences", box) { mut v =>
+            if p.touch && (s.status is .Missing || s.status is .Unsupported || s.status is .Permission) {
+                // Keep the user's choice editable without implying an active
+                // connection or asking for an unrelated service permission.
+                heading(mut v, "paused", tr(s, "Refresh unavailable", "Обновление недоступно"), p)
+                let later = tr(s, "Auto-refresh when connected", "Обновлять в фоне, когда будет доступ")
+                toggle(mut v, p, "automatic", later, s.prefs.automatic, .Set(.Automatic))
+                return
+            }
+            let automatic = if inner < 172.0 * p.scale { tr(s, "Automatic refresh", "Обновлять в фоне") }
+                else { tr(s, "Automatic refresh", "Автообновление") }
+            toggle(mut v, p, "automatic", automatic, s.prefs.automatic, .Set(.Automatic))
+            if p.touch {
+                rule(mut v, p, "divider")
+                copy(mut v, p, "hint", tr(s, "The optional accessibility service updates your widgets when you leave AnkiDroid.",
+                    "Служба специальных возможностей обновляет виджеты при выходе из AnkiDroid."), .Body, p.muted)
+                let name = if inner < 176.0 * p.scale { tr(s, "Open settings", "Открыть настройки") }
+                    else { tr(s, "Open accessibility settings", "Специальные возможности") }
+                let glyph: Option<Icon> = if press_width(mut v, p, name, .Some(.External)) <= inner { .Some(.External) } else { .None }
+                press(mut v, p, "accessibility", name, .Accessibility, .Secondary, glyph)
+            } else {
+                copy(mut v, p, "hint", tr(s, "Keep Anki open with AnkiConnect enabled so your study totals stay current.",
+                    "Оставьте Anki с включённым AnkiConnect открытым, чтобы обновлять статистику."), .Body, p.muted)
+            }
+        }
+    }
+    if s.platform is .Linux && !(s.status is .Ready || s.status is .Reading) {
+        anki_connect_help(mut v, s, p, width)
+    }
+}
+
+priv fn deck_search(mut v: ui.View<Msg>, s: Model, p: Theme) {
+    v.row("query", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        entry(mut v, s, p, "search", tr(s, "Search decks", "Поиск колод"))
+        if !s.editor.value.is_empty() {
+            icon_button(mut v, p, "clear", tr(s, "Clear search", "Очистить поиск"), .Close, .Text(""))
+        }
+    }
+}
+
+priv fn deck_path(name: str) -> str { name.replace("::", " › ") }
+
+// Accept Anki's native spelling and the breadcrumb users can see and say.
+priv fn matches_deck(name: str, search: str) -> bool {
+    if search.is_empty() { return true }
+    let lower = std.text.lower(name)
+    lower.contains(search) || (search.contains("›") && deck_path(lower).contains(search))
+}
+
+fn deck_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
     let search = std.text.lower(std.text.trim(s.editor.value))
     let matched: Vec<u64> = []
+    let included = 0u64
     for i in 0..s.decks.len() {
-        if search.is_empty() || std.text.contains(std.text.lower(s.decks[i].name), search) { matched.push(i) }
+        let deck = s.decks[i]
+        if !s.prefs.excluded.contains(deck.id) { included += 1 }
+        if matches_deck(deck.name, search) { matched.push(i) }
     }
-    if !matched.is_empty() {
-        v.col("decks", ui.Box { gap: 4.0, ..box }) { mut v =>
-            for i in matched {
-                let deck = s.decks[i]
-                let included = !s.prefs.excluded.contains(deck.id)
-                toggle(mut v, p, "deck-${deck.id}", deck.name, included, .Exclude(deck.id.clone()))
+    let count = s.decks.len()
+    let all = tr(s, "Include all", "Включить все")
+    if count == 0 {
+        // Android restores the native editor on the first frame, before
+        // the deck provider replies. Give that frame the same field ID.
+        if s.status is .Reading || !s.editor.value.is_empty() {
+            v.col("filters", ui.Box { gap: 12.0 }) { mut v => deck_search(mut v, s, p) }
+        }
+        let box = panel(mut v, p)
+        v.col("empty", box) { mut v =>
+            if s.status is .Ready {
+                let app = if p.touch { "AnkiDroid" } else { "Anki" }
+                feedback(mut v, p, "none", tr(s, "Add a deck in $app, then reload your decks.", "Создайте колоду в $app и обновите список."))
+            } else {
+                source_status(mut v, s, p)
+            }
+            if !(s.status is .Reading) { source_actions(mut v, s, p, width - p.inset * 2.0) }
+            if !s.prefs.excluded.is_empty() { press(mut v, p, "all", all, .IncludeAll) }
+        }
+        return
+    }
+    let typing = p.touch && s.insets.bottom >= 160.0
+    let stale = !(s.status is .Ready || s.status is .Reading)
+    let reload = tr(s, "Reload decks", "Обновить")
+    let tools = press_width(mut v, p, all) + if stale { 0.0f32 } else { press_width(mut v, p, reload, .Some(.Refresh)) + 8.0 }
+    let total = tr(s, "$included of $count included", "Включено $included из $count")
+    let available = width - v.measure_text(total, type_style(p, .Label)) - 8.0
+    let together = typing || available >= tools
+    let compact = p.scale > 1.3 && width < 360.0 * p.scale
+    let scope = tr(s, "This filter only affects Anki’s due count here. Every deck counts toward daily goals.",
+        "Фильтр влияет только на очередь повторений. Для целей учитываются все колоды.")
+    v.col("filters", ui.Box { gap: 12.0 }) { mut v =>
+        // Keep the search at the same origin through rotation and IME
+        // changes, including at a scale where the hint fills a whole page.
+        deck_search(mut v, s, p)
+        if !typing && !compact { copy(mut v, p, "about", scope, .Body, p.muted) }
+        adaptive(mut v, "toolbar", together, ui.Box { gap: 8.0, align: if together { .Center } else { .Start } }) { mut v =>
+            let filtering = typing && !search.is_empty()
+            let brief = typing && !filtering && available < p.hit
+            let status = if filtering { tr(s, "Matches · ${matched.len()}", "Найдено · ${matched.len()}") }
+                else if brief { tr(s, "$included included", "Включено $included") }
+                else { total.clone() }
+            copy(mut v, p, "count", status, .Label, p.text)
+            if brief { v.describe_label(total) }
+            v.describe_live_polite()
+            if typing {
+                if !stale {
+                    icon_button(mut v, p, "reload", reload, .Refresh, .Refresh)
+                    if s.status is .Reading { v.describe(ui.DISABLED, "") }
+                }
+            } else {
+                adaptive(mut v, "actions", tools <= width, ui.Box { gap: 8.0, w: .Hug }) { mut v =>
+                    press(mut v, p, "all", all, .IncludeAll, .Secondary)
+                    if !stale { press(mut v, p, "reload", reload, .Refresh, .Quiet, .Some(.Refresh), .Hug, !(s.status is .Reading)) }
+                }
             }
         }
-    } else if s.status is .Ready {
-        label(mut v, "empty", tr(s, "No matching decks", "Ничего не найдено"), p.muted, 15.0, false, .Center)
+    }
+    // A refresh follows every filter change. Keep the deck rows still
+    // while it runs, so a second tap cannot toggle a neighbouring deck.
+    if stale {
+        let box = panel(mut v, p)
+        v.col("reconnect", box) { mut v =>
+            source_status(mut v, s, p)
+            source_actions(mut v, s, p, width - p.inset * 2.0)
+        }
+    }
+    if !matched.is_empty() {
+        let box = panel(mut v, p, 0.0, 0.0)
+        v.col("decks", ui.Box { pad: ui.Insets.xy(p.inset, 4.0), ..box }) { mut v =>
+            for i in matched {
+                let deck = s.decks[i]
+                if matched[0] != i { rule(mut v, p, "line-$i") }
+                let path = deck_path(deck.name)
+                toggle(mut v, p, "deck-${deck.id}", path, !s.prefs.excluded.contains(deck.id), .Exclude(deck.id.clone()))
+            }
+        }
+    } else {
+        feedback(mut v, p, "empty", tr(s, "No matching decks. Try a shorter name or clear the search.",
+            "Ничего не найдено. Сократите запрос или очистите поиск."))
+    }
+    if typing {
+        let bulk = if search.is_empty() { all.clone() } else { tr(s, "Include all decks", "Включить все колоды") }
+        press(mut v, p, "all", bulk, .IncludeAll, .Secondary)
+    } else {
+        if compact { copy(mut v, p, "about", scope, .Body, p.muted) }
+        copy(mut v, p, "new", tr(s, "New decks are included automatically. Choose subdecks separately.",
+            "Новые колоды включаются автоматически. Подколоды выбирайте отдельно."), .Note, p.muted)
+    }
+}
+
+priv fn related_setting(mut v: ui.View<Msg>, s: Model, p: Theme, target: Page, glyph: Icon) {
+    let title = page_title(s, target)
+    let selected = s.page == target
+    let current_group = selected || (s.page is .Interval && target is .Celebrations)
+    let style = row_style(mut v, p, current_group, p.control)
+    let ink = if selected { p.accent } else { p.text }
+    v.row_ix(page_id(target), ui.Box { style, min_h: p.hit, align: .Center, gap: 12.0, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
+        icon(mut v, "icon", glyph, if selected { ink } else { p.muted }, 20.0)
+        v.decorative()
+        copy(mut v, p, "title", title, if selected { .Label } else { .Body }, ink)
+        v.decorative()
+    }
+    if !selected {
+        v.on_click(.Go(target))
+        v.describe_click_label(title)
+    }
+    v.describe_label(title)
+    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+fn settings_span(s: Model, p: Theme, width: f32) -> f32 {
+    if width >= 900.0 && p.scale <= 1.3 && s.discard.is_none() { width - p.gap - 248.0 } else { width }
+}
+
+fn settings_detail(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let span = settings_span(s, p, width)
+    let links = span < width
+    let aside = width - p.gap - span
+    v.row("settings-detail", ui.Box { gap: p.gap }) { mut v =>
+        v.col("content", ui.Box { gap: p.gap }) { mut v =>
+            match s.page {
+                .Language | .Appearance => appearance_page(mut v, s, p, span)
+                .Sync => sync_page(mut v, s, p, span)
+                .Decks => deck_page(mut v, s, p, span)
+                .Celebrations => celebrations(mut v, s, p, span)
+                .Interval => goal_editor(mut v, s, p, span)
+                _ => {}
+            }
+        }
+        if links {
+            v.col("related", ui.Box { w: .Fixed(aside), gap: 4.0 }) { mut v =>
+                v.col("heading", ui.Box { pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
+                    heading(mut v, "title", page_title(s, .Settings), p)
+                }
+                related_setting(mut v, s, p, .Goals, .Goal)
+                related_setting(mut v, s, p, .Decks, .Decks)
+                related_setting(mut v, s, p, .Celebrations, .Bell)
+                related_setting(mut v, s, p, .Sync, .Refresh)
+                rule(mut v, p, "divider", 12.0)
+                related_setting(mut v, s, p, .Appearance, .Palette)
+                related_setting(mut v, s, p, .Language, .Language)
+            }
+        }
     }
 }

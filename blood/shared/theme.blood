@@ -1,0 +1,166 @@
+/// The app takes its accent and activity scale from the selected character.
+/// Widget and export surfaces keep their own palette, density and font metrics.
+namespace streak
+
+struct Theme {
+    background: u32
+    surface: u32
+    soft: u32
+    subtle: u32
+    hero: u32
+    line: u32
+    outline: u32
+    text: u32
+    muted: u32
+    accent: u32
+    on_accent: u32
+    heat: [u32; 5]
+    warm: u32
+    good: u32
+    danger: u32
+    info: u32
+    dark: bool
+    touch: bool
+    cjk: bool
+    motion: bool
+    scale: f32
+    inset: f32
+    gap: f32
+    hit: f32
+    radius: f32 = 16.0
+    control: f32 = 10.0
+}
+
+@derive(Copy, Eq)
+enum TypeRole { Caption, Note, Body, Label, Action, Title, Headline, Page, Number, Display }
+
+fn blend(a: u32, b: u32, t: f32) -> u32 {
+    let c = ui.Color.mix_srgb(rgb(a), rgb(b), t)
+    (ui.linear_to_srgb_u8(c.r).to_u32() << 16) | (ui.linear_to_srgb_u8(c.g).to_u32() << 8) | ui.linear_to_srgb_u8(c.b).to_u32()
+}
+
+fn app_dark(s: Model) -> bool {
+    s.prefs.appearance == "dark" || (s.prefs.appearance == "system" && s.dark)
+}
+
+fn theme_for(s: Model, dark: bool, width: f32) -> Theme {
+    let c = selected_character(s)
+    let base = if dark { c.dark } else { c.light }
+    let accent = if dark { blend(base.accent, 0x23252e, 0.06) } else { blend(base.accent, 0x151921, 0.08) }
+    let surface = if dark { blend(0x202129, base.surface, 0.45) } else { 0xffffffu32 }
+    let text = if dark { blend(0xf8f8fc, base.text, 0.40) } else { blend(0x1b2028, base.text, 0.40) }
+    let background = if dark { blend(0x111218, base.background, 0.24) } else { blend(0xf7f8fa, base.background, 0.20) }
+    let muted = blend(text, surface, 0.28)
+    let compact = width < 600.0
+    let touch = s.platform is .Android
+    let heat = base.heat
+    heat[0] = blend(surface, text, if dark { 0.085 } else { 0.075 })
+    Theme {
+        background, surface, text, muted, accent, heat
+        on_accent: if dark { base.on_accent } else { 0xffffff }
+        soft: blend(surface, text, if dark { 0.055 } else { 0.045 })
+        subtle: blend(surface, accent, if dark { 0.13 } else { 0.095 })
+        hero: blend(surface, accent, if dark { 0.22 } else { 0.16 })
+        line: blend(surface, text, if dark { 0.125 } else { 0.115 })
+        outline: blend(surface, text, if dark { 0.56 } else { 0.59 })
+        danger: if dark { 0xffaaa5 } else { 0xac2d35 }
+        warm: if dark { 0xffbe66 } else { 0x995008 }
+        good: if dark { 0x84e3b2 } else { 0x126b48 }
+        info: if dark { 0xa2c8ff } else { 0x255e96 }
+        dark, touch, scale: s.font_scale, cjk: s.cjk, motion: s.prefs.animate == "on"
+        inset: if compact { 16.0 } else { 20.0 }
+        gap: if compact { 16.0 } else { 24.0 }
+        hit: if touch { 48.0 } else { 40.0 }
+    }
+}
+
+fn type_size(p: Theme, role: TypeRole) -> f32 {
+    let base = match role {
+        .Caption => 12.0f32
+        .Note => 14.0f32
+        .Body | .Label => if p.touch { 16.0f32 } else { 15.0f32 }
+        .Action => if p.touch { 15.0f32 } else { 14.0f32 }
+        .Title => 18.0f32
+        .Headline => 22.0f32
+        .Page => if p.touch { 26.0f32 } else { 28.0f32 }
+        .Number => 32.0f32
+        .Display => 48.0f32
+    }
+    // Large faces grow more slowly than reading text under accessibility zoom.
+    let scale = if p.scale > 1.0 && base > 20.0 { 1.0 + (p.scale - 1.0) * 20.0 / base } else { p.scale }
+    std.f32.round(base * scale * 2.0) / 2.0
+}
+
+fn type_style(p: Theme, role: TypeRole, align: ui.TextAlign = .Left) -> ui.Font {
+    let bold = !(role is .Body || role is .Note || role is .Caption)
+    let size = type_size(p, role)
+    let data = role is .Number || role is .Display
+    ui.Font {
+        size_pt: size, face: if bold { ui.FACE_BOLD } else { ui.FACE_REGULAR }, align, explicit_face: true
+        tabular_digits: data, line_height: std.f32.round(size * if bold { 1.28f32 } else { 1.42f32 })
+        letter_spacing: if data || role is .Headline || role is .Page { -0.02 * size } else { 0.0 }
+    }
+}
+
+pub const CJK_FACE: u8 = ui.FACE_USER + 2u8
+
+fn needs_cjk(text: str) -> bool {
+    for ch in text.chars() {
+        if (ch >= 0x3000 && ch <= 0x30ff) || (ch >= 0x3400 && ch <= 0x9fff)
+            || (ch >= 0xac00 && ch <= 0xd7af) || (ch >= 0xf900 && ch <= 0xfaff)
+            || (ch >= 0x20000 && ch <= 0x323af) { return true }
+    }
+    false
+}
+
+fn copy(mut v: ui.View<Msg>, p: Theme, key: str, text: str, role: TypeRole, ink: u32,
+    align: ui.TextAlign = .Left, w: ui.Sizing = .Fill) {
+    let font = type_style(p, role, align)
+    if p.cjk && needs_cjk(text) {
+        font.face = if font.face == ui.FACE_BOLD { CJK_FACE + 1u8 } else { CJK_FACE }
+    }
+    let style = v.style(ui.Style { color: .Some(rgb(ink)), font })
+    v.text_box(key, text, w, .Hug, style)
+}
+
+fn heading(mut v: ui.View<Msg>, key: str, text: str, p: Theme, role: TypeRole = .Title) {
+    copy(mut v, p, key, text, role, p.text)
+    v.describe_heading()
+}
+
+fn adaptive(mut v: ui.View<Msg>, key: str, side: bool, box: ui.Box, body: |mut ui.View<Msg>| -> ()) {
+    if side { v.row(key, box, body) } else { v.col(key, box, body) }
+}
+
+fn panel(mut v: ui.View<Msg>, p: Theme, pad: f32 = -1.0, gap: f32 = 12.0) -> ui.Box {
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(p.surface)), radius: p.radius
+        border: .Some(rgb(p.line)), border_w: 1.0
+    })
+    ui.Box { style, pad: ui.Insets.all(if pad < 0.0 { p.inset } else { pad }), gap }
+}
+
+fn group_box(mut v: ui.View<Msg>, p: Theme) -> ui.Box {
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(p.surface)), radius: p.radius, clip_children: true
+        border: .Some(rgb(p.line)), border_w: 1.0
+    })
+    ui.Box { style }
+}
+
+fn row_style(mut v: ui.View<Msg>, p: Theme, selected: bool = false, radius: f32 = 0.0) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(if selected { rgb(p.subtle) } else { ui.Color.clear() }), radius
+        hover_bg: .Some(rgb(if selected { p.hero } else { p.soft }))
+        pressed_bg: .Some(rgb(p.hero)), border: .Some(ui.Color.clear()), border_w: 1.5
+        pressed_border: .Some(rgb(p.accent))
+    })
+}
+
+fn rule(mut v: ui.View<Msg>, p: Theme, key: str, inset: f32 = 0.0) {
+    let style = surface(mut v, p.line)
+    v.row(key, ui.Box { pad: ui.Insets { left: inset } }) { mut v =>
+        v.rect("line", ui.Box { style, h: .Fixed(1.0) })
+    }
+    v.decorative()
+}

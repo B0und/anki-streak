@@ -1,0 +1,99 @@
+namespace streak
+
+/// Four bent facets give the same star a warm and a cool edge.
+fn glint(mut c: ui.canvas.Ctx, origin: ui.canvas.Pt, size: f32, face: u32, edge: u32) {
+    let a = rgb(face)
+    let b = rgb(edge)
+    for x in [-1.0f32, 1.0f32] {
+        for y in [-1.0f32, 1.0f32] {
+            let outer = origin.translate(x * size * 0.21, y * size * 0.21)
+            c.tri(origin, origin.translate(x * size * 0.76, 0.0), outer, a, b, b, 0)
+            c.tri(origin, outer, origin.translate(0.0, y * size), a, b, b, 0)
+        }
+    }
+}
+
+fn streak_flame(mut v: ui.View<Msg>, p: Theme, size: f32, phase: f32) {
+    let k = size / 24.0
+    let scale = 0.74 + 0.26 * phase
+    let origin = point(k, 12.0, 20.0)
+    v.canvas_static("flame", ui.Size { w: size, h: size }) { mut c =>
+        let a = rgb(if p.dark { 0xff8949 } else { 0xe94c16 })
+        let b = rgb(0xffbb39)
+        let hot = rgb(0xfff3b2)
+        let path = [
+            (0.0f32, 3.0f32), (-3.4, 2.4), (-6.5, 0.3), (-8.2, -3.1), (-8.6, -7.0), (-7.5, -12.0),
+            (-6.1, -9.8), (-4.2, -9.4), (-3.0, -11.2), (-2.0, -14.3), (-2.8, -19.3),
+            (0.9, -17.9), (3.4, -15.1), (5.0, -11.8), (5.4, -8.6), (7.5, -10.0),
+            (8.5, -7.4), (8.4, -3.8), (6.6, 0.3), (3.5, 2.5)
+        ]
+        let face = origin.translate(0.0, -4.5 * k)
+        for i in 0..path.len() {
+            let prev = path[i]
+            let next = path[(i + 1) % path.len()]
+            let pa = origin.translate(prev.0 * k * scale, prev.1 * k * scale)
+            let pb = origin.translate(next.0 * k * scale, next.1 * k * scale)
+            c.tri(face, pa, pb, b, a, a, 0)
+        }
+        let flare = [(0.0f32, 2.2f32), (-2.7, 0.8), (-3.7, -1.5), (-3.5, -4.0),
+            (-1.6, -5.8), (0.4, -9.5), (2.7, -6.7), (3.7, -2.7), (2.6, 0.9)]
+        for i in 0..flare.len() {
+            let prev = flare[i]
+            let next = flare[(i + 1) % flare.len()]
+            let pa = origin.translate(prev.0 * k * scale, prev.1 * k * scale)
+            let pb = origin.translate(next.0 * k * scale, next.1 * k * scale)
+            c.tri(origin, pa, pb, hot, b, b, 0)
+        }
+    }
+    v.decorative()
+}
+
+priv fn paper_card(mut c: ui.canvas.Ctx, center: ui.canvas.Pt, w: f32, h: f32, tilt: f32, top: u32, bottom: u32) {
+    let mark = ui.canvas.StrokeStyle { width: h * 0.048, caps: ui.CAP_ROUND, ink: rgb(bottom) }
+    let a = center.translate(-w, -h).rotate(center, tilt)
+    let b = center.translate(w, -h).rotate(center, tilt)
+    let d = center.translate(-w, h).rotate(center, tilt)
+    let e = center.translate(w, h).rotate(center, tilt)
+    c.tri(a, b, e, rgb(top), rgb(top), rgb(bottom), 0)
+    c.tri(a, d, e, rgb(top), rgb(bottom), rgb(bottom), 0)
+    for x in [-0.8f32, -0.65f32] {
+        c.line(center.translate(x * w, -0.68 * h).rotate(center, tilt),
+            center.translate(x * w, -0.23 * h).rotate(center, tilt), mark)
+    }
+}
+
+fn study_portrait(mut v: ui.View<Msg>, s: Model, p: Theme, happy: bool, width: f32, height: f32, phase: f32) {
+    let size = ui.Size { w: width, h: height }
+    let k = std.num.min<f32>(height, width)
+    let shade = blend(p.hero, p.accent, 0.25)
+    let gleam = blend(p.surface, p.accent, 0.06)
+    v.stack("portrait", ui.Box.fixed(width, height)) { mut v =>
+        v.canvas_static("backdrop", size) { mut c =>
+            c.set_clip(ui.Rect.new(0.0, 0.0, width, height))
+            let center = ui.canvas.Pt.new(width * 0.48, height * 0.72)
+            paper_card(mut c, center, width * 0.36, height * 0.41, 0.29, shade, p.hero)
+            paper_card(mut c, center, width * 0.34, height * 0.42, -0.24, gleam, p.hero)
+            glint(mut c, ui.canvas.Pt.new(width * 0.14, height * 0.28), k * 0.055, 0xffce73, 0xef9225)
+            glint(mut c, ui.canvas.Pt.new(width * 0.08, height * 0.39), k * 0.023, p.accent, p.accent)
+            glint(mut c, ui.canvas.Pt.new(width * 0.87, height * 0.24), k * 0.04, gleam, p.accent)
+            glint(mut c, ui.canvas.Pt.new(width * 0.91, height * 0.64), k * 0.053, 0xffce73, 0xef9225)
+        }
+        v.decorative()
+        v.col("figure", ui.Box { align: .Center, justify: .End, h: .Fill }) { mut v =>
+            portrait(mut v, s, selected_character(s), happy, width * 0.88, height * 0.94)
+        }
+        if phase > 0.0 && phase < 1.0 {
+            v.canvas_static("celebration", size) { mut c =>
+                c.set_clip(ui.Rect.new(0.0, 0.0, width, height))
+                c.set_alpha(std.f32.sin(phase * 3.14159265))
+                for i in 0..12u64 {
+                    let x = width * (0.50 + phase * (if i % 2 == 0 { 0.49f32 } else { -0.49f32 }))
+                    let y = height * (1.0 - phase * 1.28 + ((i * 3) % 7).to_f32() * 0.10)
+                    let origin = ui.canvas.Pt.new(x + k * std.f32.cos(i.to_f32()) * 0.12, y)
+                    glint(mut c, origin, k * if i % 3 == 0 { 0.047 } else { 0.027 }, PAPER, GOLD)
+                }
+            }
+            v.decorative()
+        }
+    }
+}

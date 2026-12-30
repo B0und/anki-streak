@@ -1,0 +1,195 @@
+namespace streak
+
+priv fn preset_at(scene: ui.Scene<Msg>, group: u64, n: i64) -> ui.Id {
+    let .Some(block) = scene.routing.displayed.block else { return ui.Id.none() }
+    let bindings = scene.bindings[block]
+    for action in bindings.actions {
+        if bindings.msgs[action.msg.to_u64()] is .Preset(index, value) && index == group && value == n {
+            return ui.Id { bits: action.key }
+        }
+    }
+    ui.Id.none()
+}
+
+test "goal presets enter at the selected or first choice and arrows stay in the group" {
+    for platform in [Platform.Android, .Linux] {
+        for value in [23i64, 30] {
+            let s = create(platform)
+            s.prefs.reviewTarget = value
+            let scene = ui.Scene.open<Msg>(1024, if platform is .Android { 390.0 } else { 1280.0 }, 960.0)
+            let window = ui.Window.headless(.Light)
+            scene.prefer(.Instant)
+            ui.dispatch(mut scene, mut s, .Go(.Goals))
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let inc = spoken_action(scene, "Increase Total cards")
+            assert !inc.is_none()
+            scene.input(mut s, .Focus { id: inc })
+            let tab = ui.engine.HostEvent {
+                kind: ui.engine.EV_KEY, mods: 0, a: ui.engine.HOST_KEY_TAB, b: 0, t_ns: 1
+            }
+            let .Some(id) = reveal_tab(mut scene, tab) else { return std.r#test.fail_msg("Missing radio stop") }
+            assert id == preset_at(scene, 0, if value == 30 { 30 } else { 10 })
+            scene.input(mut s, .Focus { id })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert s.draft.reviews == "$value"
+            for (key, n) in [(ui.KeyIn.End, 50i64), (.Right, 10), (.Down, 20), (.Up, 10), (.Left, 50), (.Home, 10)] {
+                scene.input(mut s, .Key { key })
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                let focus = preset_at(scene, 0, n)
+                assert scene.focused() == focus && s.draft.reviews == "$n"
+                assert scene.a11y.node(focus) is .Some(node) && (node.flags & ui.CHECKED) != 0u8
+            }
+            assert reveal_tab(mut scene, tab) == .Some(spoken_action(scene, "Decrease New cards"))
+            assert reveal_tab(mut scene, ui.engine.HostEvent { mods: 2, ..tab }) == .Some(inc)
+            assert s.prefs.reviewTarget == value
+        }
+    }
+}
+
+priv fn visible_goal_action(scene: ui.Scene<Msg>, s: Model, id: ui.Id) -> bool {
+    let .Some(box) = scene.rect_of(id) else { return false }
+    let .Some(index) = scene.slab.v.decl.find(id) else { return false }
+    let hit = if s.platform is .Android { 48.0f32 } else { 40.0f32 }
+    let size = scene.vp()
+    if box.w < hit || box.h < hit || box.y < s.insets.top || box.y + box.h > size.h - s.insets.bottom { return false }
+    if box.x < s.insets.left || box.x + box.w > size.w - s.insets.right { return false }
+    let visible = ui.engine.clip_to(scene.slab.shown.clip[index.to_u64()], box)
+    if visible.w + 0.5 < box.w || visible.h + 0.5 < box.h { return false }
+    scene.pick(.Control, box.x + box.w * 0.5, box.y + box.h * 0.5) is .Some(pick) && pick.target.owner.key == id.bits
+}
+
+test "both goal editors, eight presets, steppers and all actions fit short windows" {
+    for (platform, width, height) in [(Platform.Android, 540.0f32, 320.0f32), (.Android, 740.0, 360.0),
+        (.Linux, 760.0, 320.0), (.Linux, 640.0, 340.0)] {
+        for language in ["ru", "en"] {
+            for scale in [1.0f32, 1.3f32, 2.0f32] {
+                let s = create(platform)
+                s.prefs.language = language.clone()
+                s.font_scale = scale
+                if platform is .Android { s.insets = ui.Insets { top: 28.0, bottom: 24.0 } }
+                let scene = ui.Scene.open<Msg>(1024, width, height)
+                let window = ui.Window.headless(.Light)
+                scene.prefer(.Instant)
+                ui.dispatch(mut scene, mut s, .Go(.Goals))
+                ui.dispatch(mut scene, mut s, .GoalText(0, "9999"))
+                ui.dispatch(mut scene, mut s, .GoalText(1, "9999"))
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                let save = spoken_action(scene, tr(s, "Save goals", "Сохранить цели"))
+                let .Some(footer) = scene.rect_of(save) else { return std.r#test.fail_msg("No Save action at $width × $height in $language") }
+                let cancel = spoken_action(scene, tr(s, "Cancel", "Отмена"))
+                let reset = spoken_action(scene, tr(s, "Defaults", "Сбросить"))
+                for id in [save, cancel, reset] {
+                    if !visible_goal_action(scene, s, id) {
+                        return std.r#test.fail_msg("Clipped goal action at $width × $height in $language at $scale")
+                    }
+                }
+                let right = 0.0f32
+                for id in 0..2u64 {
+                    let name = goal_name(s, id)
+                    let input = semantic_node(scene, name, .TextField)
+                    let .Some(field) = scene.rect_of(input) else { return std.r#test.fail_msg("No input for goal $id") }
+                    assert field.y >= s.insets.top && field.y + field.h <= footer.y
+                    assert field.x > right && field.x + field.w <= width
+                    right = field.x + field.w
+                    for label in [tr(s, "Decrease $name", "Уменьшить · $name"), tr(s, "Increase $name", "Увеличить · $name")] {
+                        assert visible_goal_action(scene, s, spoken_action(scene, label))
+                    }
+                    let values: [i64; 4] = if id == 0 { [10, 20, 30, 50] } else { [3, 5, 10, 15] }
+                    for n in values {
+                        let preset = preset_at(scene, id, n)
+                        let .Some(box) = scene.rect_of(preset) else { return std.r#test.fail_msg("Missing choice $n") }
+                        assert box.y >= field.y + field.h
+                        if box.y + box.h > footer.y {
+                            std.r#test.fail_msg("Preset $n ends at ${box.y + box.h}, footer at ${footer.y} on $width × $height, $language, $scale")
+                        }
+                        assert visible_goal_action(scene, s, preset)
+                    }
+                }
+                scene.input(mut s, .Focus { id: reset })
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                assert scene.focused() == reset && scene.focus_visible()
+                scene.input(mut s, .Key { key: .Enter })
+                assert s.draft == targets(Prefs {})
+            }
+        }
+    }
+}
+
+test "the keyboard leaves the interval explanation above the fixed actions on a small phone" {
+    for language in ["ru", "en"] {
+        let s = reviewed(.Android)
+        s.prefs.language = language.clone()
+        s.prefs.streakTarget = 14
+        s.insets = ui.Insets { top: 32.0, bottom: 314.0 }
+        let scene = ui.Scene.open<Msg>(512, 320.0, 680.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Interval))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let input = scene.slab.v.fields[0].id
+        scene.input(mut s, .Focus { id: input })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let hint = tr(s, "Celebrate each time your streak reaches a multiple of this many days.",
+            "Награда появляется каждый раз, когда длина серии кратна этому числу дней.")
+        let id = semantic_node(scene, hint, .Label)
+        let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("Missing interval explanation") }
+        let .Some(index) = scene.slab.v.decl.find(id) else { return std.r#test.fail_msg("Missing paragraph") }
+        let visible = ui.engine.clip_to(scene.slab.shown.clip[index.to_u64()], box)
+        assert visible.h == box.h && scene.focused() == input
+        let reset = spoken_action(scene, tr(s, "Defaults", "Сбросить"))
+        assert scene.rect_of(reset) is .Some(action) && box.y + box.h <= action.y
+    }
+}
+
+test "Tab and Shift Tab cross the viewport boundary and Enter opens a revealed row" {
+    for platform in [Platform.Android, .Linux] {
+        let s = create(platform)
+        s.font_scale = 2.0
+        s.friends.social = true
+        if platform is .Android { s.insets = ui.Insets { top: 28.0, bottom: 24.0 } }
+        let scene = ui.Scene.open<Msg>(1024, 640.0, 320.0)
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Settings))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let first = spoken_action(scene, "Study goals")
+        let last = spoken_action(scene, "Agent mode")
+        let tab = ui.engine.HostEvent {
+            kind: ui.engine.EV_KEY, mods: 0, a: ui.engine.HOST_KEY_TAB, b: 0, t_ns: 1
+        }
+        assert !first.is_none() && !last.is_none() && scene.control(last).is_none()
+        let forward: Vec<ui.Id> = []
+        for reverse in [false, true] {
+            for _ in 0..scene.node_count() {
+                let key = ui.engine.HostEvent { mods: if reverse { 2u32 } else { 0u32 }, ..tab }
+                assert reveal_tab(mut scene, ui.engine.HostEvent { mods: 1, ..key }).is_none()
+                if reveal_tab(mut scene, key) is .Some(id) {
+                    let _ = scene.step(s, mut window, ui.OutlineText {})
+                    assert scene.control(id).is_some()
+                    scene.input(mut s, .Focus { id })
+                } else { android_input(mut scene, mut s, key) }
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                let id = scene.focused()
+                let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("No focus target") }
+                assert scene.focus_visible() && scene.a11y.node(id).is_some()
+                assert scene.pick(.Control, box.x + box.w * 0.5, box.y + box.h * 0.5) is .Some(hit) &&
+                    hit.target.owner.key == id.bits
+                if !reverse {
+                    assert !forward.contains(id)
+                    forward.push(id)
+                    if id == last { break }
+                } else {
+                    assert forward.pop()? == id
+                    if id == first { break }
+                }
+            }
+            if !reverse {
+                assert scene.focused() == last && scene.control(first).is_none()
+                let _ = forward.pop()?
+            }
+        }
+        assert scene.focused() == first
+        scene.input(mut s, .Key { key: .Enter })
+        assert s.page is .Goals
+    }
+}

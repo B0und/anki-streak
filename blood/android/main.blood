@@ -31,6 +31,8 @@ struct Texture {
 struct Activity {
     activity: u64
     textures: Vec<Texture> = []
+    illustration: str = ""
+    illustration_slot: u32 = 0
     check_images: bool = true
     dark_icons: Option<bool> = .None
     model: streak.Model
@@ -107,7 +109,7 @@ priv fn update_edges(mut s: Activity, edges: ui.android.Edges) {
     }
 }
 
-priv fn route(mut s: Activity, ev: ui.engine.HostEvent, data: [u8]) {
+priv fn route(mut s: Activity, ev: ui.engine.HostEvent, data: [u8], handle: u64) needs { ui.WindowHost } {
     let id = s.surface.inner.window.focused()
     if ev.kind == ui.android.EV_EXTERNAL {
         let .Ok(message) = try std.text.from_utf8_slice(data) else { return }
@@ -132,9 +134,11 @@ priv fn route(mut s: Activity, ev: ui.engine.HostEvent, data: [u8]) {
         let field = ui.engine.a11y_event_id(ev)
         if ev.mods == ui.android.SET_TEXT && !field.is_none() && ui.engine.current_field(s.surface.inner.window, field) is .Some(_) {
             let .Ok(input) = try std.text.from_utf8_slice(data) else { return }
+            s.surface.inner.window.input(mut s.model, .Focus { id: field })
+            if s.surface.inner.window.focused() != field { return }
             ui.dispatch(mut s.surface.inner.window, mut s.model, .Text(move input))
             s.surface.inner.window.invalidate()
-        } else {
+        } else if !streak.widget_access(mut s.surface.inner.window, mut s.model, ev, data) {
             let _ = s.surface.scroll_page(ev)
         }
     } else if ev.kind == ui.android.EV_EDIT || ev.kind == ui.android.EV_EDITOR_HEIGHT {
@@ -150,6 +154,15 @@ priv fn route(mut s: Activity, ev: ui.engine.HostEvent, data: [u8]) {
             ui.dispatch(mut s.surface.inner.window, mut s.model, .Submit)
         }
     } else {
+        if streak.reveal_tab(mut s.surface.inner.window, ev) is .Some(target) {
+            s.surface.step(s.model, handle)
+            if s.surface.inner.window.control(target).is_some() {
+                s.surface.inner.window.input(mut s.model, .Focus { id: target })
+                s.surface.inner.window.key_handled = true
+                return
+            }
+        }
+        streak.day_pointer(mut s.surface.inner.window, mut s.model, ev)
         streak.android_input(mut s.surface.inner.window, mut s.model, ev)
     }
 }
@@ -160,6 +173,16 @@ priv fn sync_images(mut s: Activity, handle: u64) needs { Android, Artwork, ui.W
     let count = streak.art_count(s.model)
     let spare: Vec<u32> = []
     let changed = s.textures.len() != count
+    let name = streak.illustration_asset(s.model)
+    if name != s.illustration {
+        let previous = s.illustration_slot
+        let slot = if name.is_empty() { 0u32 } else { texture(s.activity, handle, previous, name) }
+        if slot == 0 && previous != 0 { let _ = ui.WindowHost.release_image(handle, previous.to_u64()) }
+        s.illustration_slot = slot
+        s.illustration = name
+        streak.set_illustration(mut s.model, ui.ImageId { raw: slot })
+        changed = true
+    }
     if s.textures.len() < count {
         s.textures.reserve(count - s.textures.len())
         while s.textures.len() < count { s.textures.push(Texture {}) }
@@ -197,7 +220,9 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, t_ns: u64, reduc
     let .Some(s) = std.hot.try_box_take<Activity>(handle) else { return 0 }
     defer { std.hot.box_put<Activity>(handle, move s) }
     s.surface.inner.window.prefer(if reduced { .Instant } else { .Full })
-    route(mut s, ui.engine.HostEvent { kind, mods, a, b, t_ns }, data)
+    provide { ui.WindowHost } {
+        route(mut s, ui.engine.HostEvent { kind, mods, a, b, t_ns }, data, handle)
+    }
     provide { Android } {
         let requests = streak.take_requests(mut s.model)
         for request in requests {

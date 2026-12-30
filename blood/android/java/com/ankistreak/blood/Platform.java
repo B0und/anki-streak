@@ -87,6 +87,7 @@ final class Platform {
             access = "unavailable";
         }
         JSONObject data = new JSONObject().put("clock", time()).put("access", access)
+            .put("fontScale", Math.round(config.fontScale * 100))
             .put("ru", "ru".equals(config.getLocales().get(0).getLanguage()))
             .put("version", BuildConfig.VERSION_NAME)
             .put("dark", (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);

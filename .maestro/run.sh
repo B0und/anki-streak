@@ -124,7 +124,7 @@ for flow in "$@"; do
   case ${flow##*/} in
     blood-add-review.yaml) app=com.ichi2.anki ;;
     blood-upgrade-before.yaml|blood-upgrade-after.yaml) app=com.ankistreak.anime ;;
-    blood-credential.yaml|blood-images.yaml|blood-friends.yaml) app=com.ankistreak.blood.e2e ;;
+    blood-credential.yaml|blood-images.yaml|blood-friends.yaml|blood-preauth.yaml) app=com.ankistreak.blood.e2e ;;
     *) app=com.ankistreak.blood ;;
   esac
   if [[ -z ${versions[$app]:-} ]]; then

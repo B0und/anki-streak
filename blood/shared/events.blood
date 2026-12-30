@@ -87,6 +87,9 @@ fn receive(mut s: Model, raw: str) {
         expire_activity(mut s)
     }
     s.dark = flag(data, "dark", s.dark)
+    if field(data, "fontScale").as_i64() is .Some(percent) {
+        s.font_scale = std.num.clamp<i64>(percent, 85, 200).to_f32() / 100.0
+    }
     s.ru = flag(data, "ru", s.ru)
     s.access = string(data, "access", s.access)
     s.app_version = string(data, "version", s.app_version)
@@ -123,9 +126,28 @@ fn receive(mut s: Model, raw: str) {
             if s.read.phase is .Idle || s.access != "ready" { refresh(mut s, false) }
             update_resume(mut s)
         }
+        "copied" => {
+            if s.undo.is_none() && s.award.is_empty() && !s.celebrated {
+                s.notice = if string(data, "op") == "share" { tr(s, "Invite link copied", "Ссылка скопирована") }
+                    else { tr(s, "Copied to clipboard", "Скопировано в буфер обмена") }
+            }
+        }
         "actionError" => {
+            if string(data, "op") == "pin" && s.platform is .Android && s.page is .Widget {
+                s.pin_error = .Some(.Launcher)
+                return
+            }
             s.notice = if string(data, "op") == "pin" {
                 tr(s, "Hold the home screen and choose Widgets, then Anki Streak.", "Зажмите главный экран и выберите Виджеты, затем Anki Streak.")
+            } else if string(data, "op") == "install" {
+                tr(s, "Open your app store and search for AnkiDroid.", "Откройте магазин приложений и найдите AnkiDroid.")
+            } else if string(data, "op") == "open" && s.platform is .Linux {
+                tr(s, "Couldn’t open Anki. Install it or open it manually, then refresh.",
+                    "Не удалось открыть Anki. Установите или запустите Anki вручную и обновите данные.")
+            } else if string(data, "op") == "copy" && (s.page is .Home || s.page is .Sync || s.page is .Decks) {
+                tr(s, "Couldn’t copy. Enter $ANKICONNECT_CODE in Anki.", "Введите $ANKICONNECT_CODE в Anki вручную.")
+            } else if string(data, "op") == "copy" || string(data, "op") == "share" {
+                tr(s, "Couldn’t copy or share. Try again.", "Не удалось скопировать или отправить. Повторите попытку.")
             } else {
                 tr(s, "Couldn't complete that action.", "Не удалось выполнить действие.")
             }

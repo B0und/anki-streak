@@ -1,0 +1,104 @@
+appId: com.ankistreak.blood.e2e
+---
+# Use the disposable Friends backend and an English emulator with a readable
+# AnkiDroid collection. Only the e2e APK accepts the fixture login argument.
+- setOrientation: PORTRAIT
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: health
+- assertTrue: ${output.fixtureOk}
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: reset
+- launchApp:
+    clearState: true
+    permissions:
+      com.ichi2.anki.permission.READ_WRITE_DATABASE: allow
+    arguments:
+      bloodJourney: images
+- extendedWaitUntil:
+    visible: Total cards
+    timeout: 30000
+
+# A failed board read keeps Alice signed in. Invalidating the actual session
+# must then send her back to sign-in.
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: identity
+      SUBJECT: alice
+- assertTrue: ${output.identityOk}
+- tapOn: Friends
+- tapOn: Ranking
+- assertVisible: Sign in with Google
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: board-unavailable
+- tapOn: Sign in with Google
+- extendedWaitUntil:
+    visible: "Couldn.t reach Friends[.] Try again[.]"
+    timeout: 20000
+- assertNotVisible: Sign in with Google
+- tapOn: Refresh
+- assertVisible: "Invite a friend to compare your Anki streaks[.]"
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: reset
+- tapOn: Refresh
+- assertVisible: "Session expired[.] Sign in again[.]"
+- tapOn: Sign in with Google
+- extendedWaitUntil:
+    visible: Add friends
+    timeout: 20000
+
+# Alice explicitly shares her streak. Her own score appears before she adds
+# anyone, and the fixture can read only a code the app actually created.
+- tapOn: Friends
+- tapOn: Create profile
+- assertVisible: My profile
+- tapOn:
+    text: "Display name.*"
+    below: Display name
+- inputText: Alice
+- assertVisible: Alice
+- tapOn: "Share this profile.s streak"
+- tapOn: Create profile
+- assertVisible: Alice
+- assertVisible: Sharing the streak for AnkiDroid
+- assertVisible: "No friends yet[.]"
+- tapOn: Ranking
+- assertVisible: You
+- assertVisible: "1"
+- assertVisible: "[0-9]+ days?"
+- tapOn: Friends
+- tapOn: Invite a friend
+- tapOn: Create invite link
+- tapOn: Share invite link
+- pressKey: Back
+- assertVisible: New invite link
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: invite
+      SUBJECT: alice
+- assertTrue: ${output.inviteOk}
+- tapOn: Back
+- scrollUntilVisible:
+    element: Sign out
+    direction: DOWN
+- tapOn: Sign out
+- assertVisible: "Sign out[?]"
+- tapOn: Sign out
+- assertVisible: Sign in with Google
+
+# Bob keeps his own streak private. Cancel leaves the invitation usable.
+- runScript:
+    file: friends/fixture.js
+    env:
+      ACTION: identity
+      SUBJECT: bob
+- assertTrue: ${output.identityOk}

@@ -1,0 +1,13 @@
+namespace streak.app
+
+test "opening Anki distinguishes an installed Flatpak from the presence of the CLI" {
+    // Absolute no-op executables keep the test independent of the installed
+    // desktop and avoid launching either the application or the package manager.
+    provide { std.sys.Host } {
+        let missing = "/dev/null/no-such-command"
+        assert !open_anki(missing, missing)
+        assert !open_anki(missing, "/bin/false")
+        assert open_anki(missing, "/bin/true")
+        assert open_anki("/bin/true", "/bin/false")
+    }
+}

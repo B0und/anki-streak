@@ -101,8 +101,19 @@ fn custom_texture(mut window: ui.Window, config: str, name: str, previous: ui.Im
 }
 
 fn Surface.load_art(mut surface: Surface, dir: str) needs { std.sys.Fs, ui.WindowHost, std.sys.Stdio } {
+    surface.stock = dir.clone()
+    surface.illustration = Texture {}
     register_face(mut surface.window, dir, "Roboto-Regular.ttf", ui.FACE_USER, 0)
     register_face(mut surface.window, dir, "Roboto-Bold.ttf", ui.FACE_USER + 1u8, 3)
+    // Blood's default Linux fallback is DejaVu Sans. Resolve an installed
+    // family for CJK deck and profile names without changing the app face.
+    surface.cjk = false
+    for family in ["Noto Sans CJK JP", "Noto Sans JP", "Source Han Sans JP", "IPAGothic", "WenQuanYi Zen Hei"] {
+        if surface.window.font(streak.CJK_FACE, family, 0) && surface.window.font(streak.CJK_FACE + 1u8, family, 3) {
+            surface.cjk = true
+            break
+        }
+    }
     surface.images.clear()
     for i in 0..streak.ART_COUNT {
         let name = streak.asset(i)
@@ -119,6 +130,20 @@ fn Surface.bind(mut surface: Surface, mut model: streak.Model, config: str) need
     let count = streak.art_count(model)
     let spare: Vec<ui.ImageId> = []
     let changed = surface.images.len() != count
+    if !model.widget_only {
+        model.cjk = surface.cjk
+        let name = streak.illustration_asset(model)
+        if name != surface.illustration.name {
+            let previous = surface.illustration.image
+            let image = if name.is_empty() { ui.ImageId.none() } else {
+                upload(mut surface.window, std.path.join(surface.stock, "${name}.rgba"), previous, 512)
+            }
+            if image.is_none() && !previous.is_none() { surface.window.release_image(previous) }
+            surface.illustration = Texture { name, image }
+            changed = true
+        }
+        streak.set_illustration(mut model, surface.illustration.image)
+    }
     for i in streak.ART_COUNT..surface.images.len() {
         let current = surface.images[i]
         if current.name.is_empty() { continue }
@@ -223,6 +248,13 @@ fn launch_external(program: str, move args: Vec<str>) -> bool needs { std.sys.Pr
     }
 }
 
-fn open_anki() -> bool needs { std.sys.Process } {
-    launch_external("anki", []) || launch_external("flatpak", ["run", "net.ankiweb.Anki"])
+fn open_anki(native: str = "anki", flatpak: str = "flatpak") -> bool needs { std.sys.Process } {
+    if launch_external(native, []) { return true }
+    // Starting the Flatpak executable alone also succeeds when the app
+    // isn't installed. Check the local installation on the Anki worker.
+    let check = std.sys.command(flatpak)
+    check.args = ["info", "net.ankiweb.Anki"]
+    check.timeout_ns = 2_000_000_000
+    let installed = try std.sys.Process.run_status(check)
+    installed is .Ok(output) && output.status is .Code(0) && launch_external(flatpak, ["run", "net.ankiweb.Anki"])
 }

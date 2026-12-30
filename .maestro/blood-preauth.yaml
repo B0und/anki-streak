@@ -1,0 +1,70 @@
+appId: com.ankistreak.blood.e2e
+---
+# Enter a real fixture code before sign-in, dismiss it, then use it again.
+- runFlow: prepare-friends.yaml
+- tapOn: Use invite code
+- tapOn: "Invite code or link|Invite link or code"
+- inputText: ${output.inviteCode}
+- tapOn: Continue
+- assertVisible: You have an invite
+- assertVisible: Dismiss invite
+- assertNotVisible: Add friend
+- setOrientation: LANDSCAPE_LEFT
+- extendedWaitUntil:
+    visible: You have an invite
+    timeout: 15000
+- assertVisible: Dismiss invite
+- assertNotVisible: Add friend
+- setOrientation: PORTRAIT
+- extendedWaitUntil:
+    visible: Dismiss invite
+    timeout: 15000
+- tapOn: Dismiss invite
+- assertNotVisible: You have an invite
+- assertVisible: Use invite code
+- tapOn: Use invite code
+- tapOn: "Invite code or link|Invite link or code"
+- inputText: ${output.inviteCode}
+- tapOn: Continue
+- assertVisible: You have an invite
+- assertVisible: Dismiss invite
+- assertNotVisible: Add friend
+- tapOn: Sign in with Google
+- extendedWaitUntil:
+    visible: Create profile
+    timeout: 20000
+- assertVisible: Your invite is waiting
+- assertVisible: Dismiss invite
+- tapOn: Create profile
+- assertVisible: My profile
+- tapOn:
+    text: "Display name.*"
+    below: Display name
+- inputText: Bob
+- assertVisible: Bob
+- tapOn: Create profile
+- extendedWaitUntil:
+    visible: "Add Alice as a friend[?]"
+    timeout: 15000
+- assertVisible: "Your streak stays private[.]"
+- assertVisible: Edit invite code
+- assertVisible: Add friend
+- setOrientation: LANDSCAPE_LEFT
+- extendedWaitUntil:
+    visible: "Add Alice as a friend[?]"
+    timeout: 15000
+- assertVisible: Add friend
+- assertVisible: Cancel
+- setOrientation: PORTRAIT
+- extendedWaitUntil:
+    visible: "Add Alice as a friend[?]"
+    timeout: 15000
+- assertVisible: "Your streak stays private[.]"
+- assertVisible: Edit invite code
+- assertVisible: Add friend
+- tapOn: Cancel
+- extendedWaitUntil:
+    visible: "No friends yet[.]"
+    timeout: 15000
+- assertVisible: "This device isn.t sharing your streak[.]"
+- assertNotVisible: Add friend

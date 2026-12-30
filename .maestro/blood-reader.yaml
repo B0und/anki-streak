@@ -2,37 +2,34 @@ appId: com.ankistreak.blood
 ---
 # Run with .maestro/run.sh on the English AnkiDroid test AVD. The native
 # reader test separately forces the no-frame resume after notice expiry.
+- setOrientation: PORTRAIT
 - launchApp:
     clearState: true
     permissions:
       com.ichi2.anki.permission.READ_WRITE_DATABASE: allow
 - extendedWaitUntil:
-    visible: "Cards today"
+    visible: "Total cards"
     timeout: 30000
 - tapOn: Settings
 - repeat:
     times: 2
     commands:
       - tapOn: Study goals
-      - tapOn: "30|Reviews 30"
+      - tapOn: "30|Total cards 30"
       - tapOn:
           text: "5"
           index: 0
       - eraseText: 4
       - inputText: "8"
-      - assertVisible: "30 reviews · 8 new"
-      # Start above the native editor so the scroll leaves the IME open.
-      - swipe:
-          start: 50%, 44%
-          end: 50%, 18%
-          duration: 450
+      - assertVisible: "Total cards 30 · New cards 8"
+      # The docked action is visible above the live keyboard without a swipe.
       - tapOn:
           text: Save goals
           retryTapIfNoChange: false
       - extendedWaitUntil:
           visible: Celebrations
           timeout: 6000
-      - assertVisible: "30 reviews · 8 new"
+      - assertVisible: "Total cards 30 · New cards 8"
       - tapOn: Celebrations
       - extendedWaitUntil:
           visible: "Streak milestone · 7"
@@ -41,7 +38,7 @@ appId: com.ankistreak.blood
       - tapOn: Back
       - launchApp
       - tapOn: Settings
-      - assertVisible: "30 reviews · 8 new"
+      - assertVisible: "Total cards 30 · New cards 8"
       - tapOn: Study goals
       - tapOn: Defaults
       - tapOn: Save goals
@@ -51,5 +48,5 @@ appId: com.ankistreak.blood
           timeout: 6000
       - assertNotVisible: "Study goals"
       - tapOn: Back
-- assertVisible: "20 reviews · 5 new"
+- assertVisible: "Total cards 20 · New cards 5"
 - takeScreenshot: blood-reader-complete

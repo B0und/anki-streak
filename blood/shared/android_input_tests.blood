@@ -1,20 +1,6 @@
 namespace streak
 
-priv fn spoken_action(scene: ui.Scene<Msg>, title: str) -> ui.Id {
-    let nodes: Vec<ui.engine.A11yNode> = []
-    let removed: Vec<u64> = []
-    let bytes: Vec<u8> = []
-    let _ = scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
-    for node in nodes {
-        if node.role != ui.engine.Role.Button.raw() { continue }
-        let at = node.label_at.to_u64()
-        let text = std.text.from_utf8_slice(bytes.view_of()[at..(at + node.label_len.to_u64())]) ?? ""
-        if text == title { return ui.Id { bits: node.id } }
-    }
-    ui.Id.none()
-}
-
-priv fn press(box: ui.Rect, time: u64) -> ui.engine.HostEvent {
+priv fn editor_down(box: ui.Rect, time: u64) -> ui.engine.HostEvent {
     ui.engine.HostEvent {
         kind: ui.engine.EV_DOWN, mods: 0, t_ns: time
         a: ((box.x + box.w * 0.5) * 16.0).to_i32(), b: ((box.y + box.h * 0.5) * 16.0).to_i32()
@@ -48,9 +34,8 @@ priv fn open_form(mut s: Model, page: Page, new_cards: bool = false) -> ui.andro
     })
     if page is .Goals { ui.dispatch(mut surface.inner.window, mut s, .Go(.Settings)) }
     ui.dispatch(mut surface.inner.window, mut s, .Go(page))
-    if new_cards { ui.dispatch(mut surface.inner.window, mut s, .Preset(1, 15)) }
     frame(mut surface, s)
-    let field = surface.inner.window.slab.v.fields[0].id
+    let field = surface.inner.window.slab.v.fields[if new_cards { 1u64 } else { 0u64 }].id
     surface.inner.window.input(mut s, .Focus { id: field })
     s.insets = ui.Insets { top: 48.0, bottom: 292.0 }
     surface.inner.window.invalidate()
@@ -58,22 +43,23 @@ priv fn open_form(mut s: Model, page: Page, new_cards: bool = false) -> ui.andro
     move surface
 }
 
-test "tapping New cards transfers the live Android editor without losing the Reviews draft" {
+test "tapping New cards transfers the live Android editor without losing the Total cards draft" {
     let s = create(.Android)
     let surface = open_form(mut s, .Goals)
     let initial = surface.inner.window.focused()
     compose(mut surface.inner.window, mut s, "30")
     frame(mut surface, s)
-    let other = spoken_action(surface.inner.window, "5")
+    let other = semantic_node(surface.inner.window, "New cards", .TextField)
     let .Some(box) = surface.inner.window.rect_of(other) else { return std.r#test.fail_msg("No New cards field") }
-    let down = press(box, 10_000_000)
+    let down = editor_down(box, 10_000_000)
     android_input(mut surface.inner.window, mut s, down)
     frame(mut surface, s)
-    assert surface.overlay(initial)
+    // Both targets are native editors. DOWN can transfer focus directly.
+    assert surface.overlay(initial) || surface.overlay(other)
     android_input(mut surface.inner.window, mut s, ui.engine.HostEvent { kind: ui.engine.EV_UP, t_ns: 80_000_000, ..down })
     frame(mut surface, s)
     let field = surface.inner.window.focused()
-    assert field != initial && surface.overlay(field)
+    assert field == other && field != initial && surface.overlay(field)
     assert s.editing == 1 && s.editor.value == "5"
     compose(mut surface.inner.window, mut s, "8")
     assert s.draft.reviews == "30" && s.draft.new_cards == "8" && s.requests.is_empty()
@@ -86,7 +72,8 @@ test "one Android tap above the IME submits exactly once through an intervening 
         s.prefs.newTarget = 15
         s.friends.account = true
         s.friends.social = true
-        s.friends.board = .Some(Board { asOf: 1000, me: .None, friends: [] })
+        let me: Option<Profile> = if page is .Invite { .Some(Profile { name: "Bob", sharing: false, report: .None }) } else { .None }
+        s.friends.board = .Some(Board { asOf: 1000, me, friends: [] })
         let surface = open_form(mut s, page, page is .Goals)
         let field = surface.inner.window.focused()
         let text = if page is .Goals { "8" } else if page is .Profile { "Бо" } else { "abcdefghijklmnopqrstuv" }
@@ -107,10 +94,10 @@ test "one Android tap above the IME submits exactly once through an intervening 
             frame(mut surface, s)
         }
         assert surface.overlay(field)
-        let label = if page is .Goals { "Save goals" } else if page is .Profile { "Create profile" } else { "Check code" }
+        let label = if page is .Goals { "Save goals" } else if page is .Profile { "Create profile" } else { "Check invite" }
         let action = spoken_action(surface.inner.window, label)
         let .Some(box) = surface.inner.window.rect_of(action) else { return std.r#test.fail_msg("No $label above keyboard") }
-        let down = press(box, 10_000_000)
+        let down = editor_down(box, 10_000_000)
         // Android sends BLUR for ACTION_CANCEL. Neither that nor a release
         // away from the captured button should submit or dismiss the editor.
         for kind in [ui.engine.EV_BLUR, ui.engine.EV_UP] {
@@ -141,6 +128,7 @@ test "one Android tap above the IME submits exactly once through an intervening 
         assert !surface.overlay(field)
         if page is .Goals {
             assert s.page is .Settings && s.undo.is_some()
+            ui.dispatch(mut surface.inner.window, mut s, .Submit)
             let writes = 0u64
             for req in s.requests {
                 if req.op != "save" { continue }
@@ -150,6 +138,7 @@ test "one Android tap above the IME submits exactly once through an intervening 
             }
             assert writes == 1
         } else {
+            assert s.friends.op == if page is .Profile { .Update } else { .Preview }
             assert s.requests.len() == 1 && s.requests[0].op == "api"
             let call = std.json.decode<HttpRequest>(s.requests[0].body)?
             let body = std.json.Value.parse(call.body)?

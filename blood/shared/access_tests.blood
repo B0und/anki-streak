@@ -24,6 +24,215 @@ priv fn signed_in(platform: Platform) -> Model {
     move s
 }
 
+test "invite checking waits for input and leaves an empty editor focused" {
+    for platform in [Platform.Android, .Linux] {
+        for account in [false, true] {
+            let s = if account { signed_in(platform) } else { create(platform) }
+            if account { app_step(mut s, .Go(.Invite)) } else {
+                app_step(mut s, .Host(r#"{"event":"start","social":true,"clock":{"at":1000}}"#))
+                app_step(mut s, .Go(.Friends))
+                app_step(mut s, .Social(.UseCode))
+            }
+            let _ = take_requests(mut s)
+            let scene = ui.Scene.open<Msg>(1024, if platform is .Android { 390.0 } else { 830.0 }, 844.0)
+            let window = ui.Window.headless(.Light)
+            scene.prefer(.Instant)
+            let title = if account { "Check invite" } else { "Continue" }
+            for value in ["", "  ", CODE, ""] {
+                ui.dispatch(mut scene, mut s, .Text(value.clone()))
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                let apply = spoken_action(scene, title)
+                let .Some(button) = scene.a11y.node(apply) else { return std.r#test.fail_msg("No $title action") }
+                let blank = value.trim().is_empty()
+                assert ((button.flags & ui.DISABLED) != 0) == blank
+                if blank {
+                    let field = semantic_node(scene, "Invite code or link", .TextField)
+                    scene.input(mut s, .Focus { id: field })
+                    scene.input(mut s, .Activate { id: apply })
+                    ui.dispatch(mut scene, mut s, .Submit)
+                    let _ = scene.step(s, mut window, ui.OutlineText {})
+                    assert button.value_len != 0 && scene.focused() == field && !field.is_none()
+                    assert s.requests.is_empty() && s.friends.pending.is_empty() && s.friends.failure.is_empty()
+                    assert s.page is .Invite && s.friends.op is .Idle
+                }
+            }
+        }
+    }
+}
+
+test "short translated forms expose sharing, creation and copy before any scrolling" {
+    for platform in [Platform.Android, .Linux] {
+        let phone = platform is .Android
+        let s = signed_in(platform)
+        s.font_scale = 2.0
+        s.prefs.language = "ru"
+        s.prefs.profile = "Main"
+        if phone { s.insets = ui.Insets { top: 28.0, bottom: 24.0 } }
+        let width = if phone { 540.0f32 } else { 640.0f32 }
+        let height = if phone { 320.0f32 } else { 340.0f32 }
+        let scene = ui.Scene.open<Msg>(1024, width, height)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Profile))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let sharing = semantic_node(scene, "Делиться серией этого профиля", .Switch)
+        let save = spoken_action(scene, "Сохранить профиль")
+        let .Some(button) = scene.rect_of(save) else { return std.r#test.fail_msg("No Save action") }
+        let .Some(toggle) = scene.rect_of(sharing) else { return std.r#test.fail_msg("No sharing setting") }
+        assert toggle.y >= s.insets.top && toggle.y + toggle.h <= button.y && button.y + button.h <= height - s.insets.bottom
+        assert scene.pick(.Control, toggle.x + toggle.w * 0.5, toggle.y + toggle.h * 0.5) == scene.control(sharing)
+        scene.input(mut s, .Activate { id: sharing })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.friends.sharing && scene.a11y.node(save) is .Some(action) && (action.flags & ui.DISABLED) == 0
+        ui.dispatch(mut scene, mut s, .Back)
+        if s.friends.op is .Board {
+            let refresh = s.friends.id
+            host_response(mut s, refresh, ALICE)
+        }
+        ui.dispatch(mut scene, mut s, .Go(.Invite))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        for title in ["Создать приглашение", if phone { "Поделиться ссылкой" } else { "Скопировать ссылку" }] {
+            let id = spoken_action(scene, title)
+            let .Some(b) = scene.rect_of(id) else { return std.r#test.fail_msg("Missing $title") }
+            assert b.y >= s.insets.top && b.y + b.h <= height - s.insets.bottom
+            let x = b.x + b.w * 0.5
+            let y = b.y + b.h * 0.5
+            assert scene.pick(.Control, x, y) == scene.control(id)
+            let _ = take_requests(mut s)
+            scene.input(mut s, .Down { x, y })
+            scene.input(mut s, .Up { x, y })
+            if title == "Создать приглашение" {
+                assert s.friends.op is .Create
+                let request = s.friends.id
+                host_response(mut s, request, "{\"code\":\"$CODE\"}")
+                scene.invalidate()
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+            }
+        }
+        assert s.requests.len() == 1 && s.requests[0].op == "share" && s.requests[0].body == streak.core.invite_link(CODE)
+    }
+}
+
+test "profile and invite validation returns to the editor and clears the error on edit" {
+    for platform in [Platform.Android, .Linux] {
+        for page in [Page.Profile, .Invite] {
+            for scale in [1.0f32, 2.0f32] {
+                let s = signed_in(platform)
+                let phone = platform is .Android
+                s.font_scale = scale
+                s.ru = phone
+                let height = if phone { 680.0f32 } else { 900.0f32 }
+                if phone { s.insets = ui.Insets { top: 32.0, bottom: 314.0 } }
+                app_step(mut s, .Go(page))
+                app_step(mut s, .Text(if page is .Invite { "incomplete" } else { "" }))
+                let scene = ui.Scene.open<Msg>(1024, if phone { 320.0 } else { 1440.0 }, height)
+                let window = ui.Window.headless(.Light)
+                scene.prefer(.Instant)
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                let title = if page is .Profile { tr(s, "Display name", "Имя") } else { tr(s, "Invite code or link", "Код или ссылка") }
+                let name = if page is .Profile { tr(s, "Save profile", "Сохранить профиль") }
+                    else { tr(s, "Check invite", "Проверить приглашение") }
+                let field = semantic_node(scene, title, .TextField)
+                let apply = spoken_action(scene, name)
+                let .Some(box) = scene.rect_of(field) else { return std.r#test.fail_msg("Missing $title") }
+                let .Some(button) = scene.rect_of(apply) else { return std.r#test.fail_msg("Missing $name") }
+                assert box.y >= s.insets.top && box.y + box.h <= button.y
+                assert button.y + button.h <= height - s.insets.bottom
+                if phone { assert button.h >= 48.0 && button.x >= 0.0 && button.x + button.w <= 320.0 }
+                scene.input(mut s, .Activate { id: apply })
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                assert s.friends.invalid_field && !s.friends.failure.is_empty()
+                let error = s.friends.failure
+                let hint = tr(s, "$title. Invalid. $error", "$title. Ошибка. $error")
+                assert semantic_node(scene, hint, .TextField) == field
+                assert scene.focused() == field
+                if phone || page is .Profile {
+                    assert scene.rect_of(spoken_action(scene, name)) is .Some(retry) && std.f32.abs(retry.y - button.y) < 1.0
+                }
+                ui.dispatch(mut scene, mut s, .Text("A"))
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                assert !s.friends.invalid_field && s.friends.failure.is_empty()
+                assert semantic_node(scene, title, .TextField) == field
+            }
+        }
+    }
+}
+
+test "Friends never exposes a sign-in target while clearing the previous account" {
+    for platform in [Platform.Android, .Linux] {
+        for expired in [true, false] {
+            let s = signed_in(platform)
+            let scene = ui.Scene.open<Msg>(1024, 390.0, 844.0)
+            let window = ui.Window.headless(.Light)
+            scene.prefer(.Instant)
+            if expired {
+                app_step(mut s, .Social(.Reload))
+                let id = s.friends.id
+                host_response(mut s, id, "", 401)
+            } else {
+                app_step(mut s, .Social(.SignOut))
+                app_step(mut s, .Social(.Confirm))
+                let id = s.friends.id
+                host_response(mut s, id, "", 204)
+            }
+            assert s.friends.op is .Clear && !s.friends.account && s.friends.expired == expired
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let sign = "Sign in with Google"
+            assert spoken_action(scene, sign).is_none()
+            let id = s.friends.id
+            ui.dispatch(mut scene, mut s, .Host("{\"event\":\"reply\",\"id\":$id,\"status\":204}"))
+            assert s.friends.id == 0 && s.friends.op is .Idle
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let target = spoken_action(scene, sign)
+            assert !target.is_none()
+            scene.input(mut s, .Activate { id: target })
+            assert s.friends.op is .Challenge
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert spoken_action(scene, sign).is_none()
+        }
+    }
+}
+
+test "copying an invite code sends the code alone and an expired preview can be replaced" {
+    for platform in [Platform.Android, .Linux] {
+        let s = signed_in(platform)
+        app_step(mut s, .Go(.Invite))
+        let _ = take_requests(mut s)
+        app_step(mut s, .Social(.CopyCode))
+        assert s.requests.is_empty()
+        app_step(mut s, .Social(.NewLink))
+        let id = s.friends.id
+        host_response(mut s, id, "{\"code\":\"$CODE\"}")
+        let _ = take_requests(mut s)
+        let scene = ui.Scene.open<Msg>(1024, 390.0, 844.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let copy = spoken_action(scene, "Copy code")
+        assert !copy.is_none()
+        scene.input(mut s, .Activate { id: copy })
+        assert s.requests.len() == 1 && s.requests[0].op == "copy" && s.requests[0].body == CODE
+        app_step(mut s, .Text(OTHER))
+        app_step(mut s, .Submit)
+        let preview = s.friends.id
+        host_response(mut s, preview, BOB)
+        assert s.friends.preview == "Bob"
+        app_step(mut s, .Social(.Accept))
+        let accept = s.friends.id
+        host_response(mut s, accept, "", 404)
+        assert s.friends.preview.is_empty() && s.friends.code.is_empty() && s.friends.receiving
+        assert s.friends.failure.contains("new link")
+        app_step(mut s, .Social(.Accept))
+        assert s.friends.op is .Idle
+        app_step(mut s, .Text(CODE))
+        assert s.friends.failure.is_empty()
+        app_step(mut s, .Back)
+        let _ = take_requests(mut s)
+        app_step(mut s, .Social(.CopyCode))
+        assert s.requests.is_empty()
+    }
+}
+
 test "only the issuer of the current invite can be shown and explicitly accepted" {
     for platform in [Platform.Android, .Linux] {
         for before in [true, false] {
@@ -56,6 +265,336 @@ test "only the issuer of the current invite can be shown and explicitly accepted
             }
         }
     }
+}
+
+test "a signed-out invite waits for a profile and explicit consent and can be dismissed" {
+    for platform in [Platform.Android, .Linux] {
+        for typed in [true, false] {
+            let s = create(platform)
+            app_step(mut s, .Host(r#"{"event":"start","social":true,"clock":{"at":1000}}"#))
+            app_step(mut s, .Go(.Friends))
+            let _ = take_requests(mut s)
+            app_step(mut s, .Social(.UseCode))
+            assert s.page is .Invite && s.friends.receiving
+            app_step(mut s, .Text("bad"))
+            app_step(mut s, .Submit)
+            assert s.friends.invalid_field && s.friends.pending.is_empty() && s.requests.is_empty()
+            app_step(mut s, .Text(OTHER))
+            app_step(mut s, .Submit)
+            assert s.page is .Friends && s.friends.pending == OTHER && s.requests.is_empty()
+            app_step(mut s, .Social(.DismissInvite))
+            assert s.friends.pending.is_empty()
+            if typed {
+                app_step(mut s, .Social(.UseCode))
+                app_step(mut s, .Text(streak.core.invite_link(CODE)))
+                app_step(mut s, .Submit)
+            } else {
+                let link = streak.core.invite_link(CODE)
+                app_step(mut s, .Host("{\"event\":\"invite\",\"trigger\":\"$link\"}"))
+            }
+            assert s.friends.pending == CODE && s.requests.is_empty()
+            app_step(mut s, .Social(.SignIn))
+            let challenge = s.friends.id
+            host_response(mut s, challenge, r#"{"nonce":"ABCDEFGHIJKLMNOPQrstuvwxyzabcdefghijklmnopq","webClientId":"test"}"#)
+            let prompt = s.friends.id
+            host_response(mut s, prompt)
+            let board = s.friends.id
+            host_response(mut s, board, r#"{"asOf":1000,"me":null,"friends":[]}"#)
+            assert s.friends.pending == CODE && s.friends.op is .Idle
+            app_step(mut s, .Go(.Profile))
+            app_step(mut s, .Text("Alice"))
+            app_step(mut s, .Submit)
+            for req in take_requests(mut s) { assert !req.body.contains(CODE) }
+            let save = s.friends.id
+            host_response(mut s, save, ALICE)
+            assert s.page is .Invite && s.friends.op is .Preview && s.friends.code == CODE
+            let lookup = s.friends.id
+            let _ = take_requests(mut s)
+            host_response(mut s, lookup, BOB)
+            assert s.friends.preview == "Bob" && s.friends.op is .Idle && s.requests.is_empty()
+            app_step(mut s, .Social(.EditInvite))
+            assert s.friends.preview.is_empty() && s.editor.value == CODE && s.friends.code.is_empty()
+            app_step(mut s, .Social(.Accept))
+            assert s.requests.is_empty()
+        }
+    }
+}
+
+test "only Android missing-provider errors offer a route to account settings" {
+    for platform in [Platform.Android, .Linux] {
+        for missing in [true, false] {
+            let s = create(platform)
+            s.friends.social = true
+            app_step(mut s, .Go(.Friends))
+            app_step(mut s, .Social(.SignIn))
+            let challenge = s.friends.id
+            host_response(mut s, challenge, r#"{"nonce":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ","webClientId":"test"}"#)
+            let prompt = s.friends.id
+            let reason = if missing { "noProvider" } else { "cancelled" }
+            app_step(mut s, .Host("{\"event\":\"reply\",\"id\":$prompt,\"status\":0,\"error\":\"$reason\"}"))
+            let _ = take_requests(mut s)
+            app_step(mut s, .Social(.Accounts))
+            if missing && platform is .Android {
+                assert s.requests.len() == 1 && s.requests[0].op == "open" && s.requests[0].body == "accounts"
+            } else { assert s.requests.is_empty() }
+            app_step(mut s, .Social(.SignIn))
+            assert s.friends.op is .Challenge && !s.friends.no_provider
+        }
+    }
+}
+
+test "desktop confirmation centers the sender and discloses the actual account visibility" {
+    for shared in [true, false] {
+        let s = signed_in(.Linux)
+        s.friends.board = .Some(Board { asOf: 1000, me: .Some(Profile { name: "Alice", sharing: shared, report: .None }), friends: [] })
+        app_step(mut s, .Social(.UseCode))
+        app_step(mut s, .Text(CODE))
+        app_step(mut s, .Submit)
+        let request = s.friends.id
+        host_response(mut s, request, BOB)
+        let scene = ui.Scene.open<Msg>(1024, 1440.0, 900.0)
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let title = "Add Bob as a friend?"
+        let question = semantic_node(scene, title, .Heading)
+        let .Some(box) = scene.rect_of(question) else { return std.r#test.fail_msg("No invite confirmation") }
+        let f = frame_for(s, 1440.0, 900.0)
+        assert std.f32.abs((box.x - f.rail) - (1440.0 - box.x - box.w)) < 1.0 && f.width == 608.0
+        let detail = if shared { "They’ll see your name, streak length and last check time. Your cards stay private." }
+            else { "Your streak stays private." }
+        let note = semantic_node(scene, detail, .Label)
+        assert !note.is_none()
+        assert semantic_node(scene, "Only your name is visible.", .Label).is_none() == shared
+        let accept = spoken_action(scene, "Add friend")
+        let .Some(node) = scene.a11y.node(accept) else { return std.r#test.fail_msg("No Add friend action") }
+        let start = node.value_at.to_u64()
+        let bytes = scene.a11y.curr.name_bytes()
+        let spoken = std.text.from_utf8_slice(bytes[start..(start + node.value_len.to_u64())]) ?? ""
+        assert spoken.contains(title) && spoken.contains(detail)
+        assert s.friends.op is .Idle
+    }
+}
+
+test "a long friend name wraps in the same column as the other members" {
+    let names = ["Anna", "Анастасия Александровна", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCD"]
+    let friends: Vec<Member> = []
+    for i in 0..names.len() {
+        friends.push(Member { id: "$i", name: names[i].clone(), report: .None })
+    }
+    let s = signed_in(.Linux)
+    s.friends.board = .Some(Board { asOf: 1000, me: .Some(Profile { name: "Alice", sharing: true, report: .None }), friends })
+    let scene = ui.Scene.open<Msg>(1024, 830.0, 635.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let left = 0.0f32
+    let edge = 0.0f32
+    for name in names {
+        let .Some(box) = scene.rect_of(semantic_node(scene, name, .Label)) else { return std.r#test.fail_msg("No friend label") }
+        if left == 0.0 { left = box.x }
+        assert box.y > edge && box.x == left && box.x + box.w <= 830.0
+        edge = box.y + box.h
+    }
+}
+
+test "invite consent and sharing are grouped even with a keyboard and double text size" {
+    for platform in [Platform.Android, .Linux] {
+        let phone = platform is .Android
+        let s = signed_in(platform)
+        s.font_scale = 2.0
+        s.prefs.language = "ru"
+        if phone { s.insets = ui.Insets { top: 32.0, bottom: 314.0 } }
+        app_step(mut s, .Social(.UseCode))
+        app_step(mut s, .Text(CODE))
+        app_step(mut s, .Submit)
+        let lookup = s.friends.id
+        host_response(mut s, lookup, BOB)
+        let scene = ui.Scene.open<Msg>(512, if phone { 320.0 } else { 1440.0 }, if phone { 680.0 } else { 900.0 })
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let info = semantic_node(scene, "Видны длина серии и время проверки. Карточки скрыты.", .Label)
+        let .Some(summary) = scene.rect_of(info) else { return std.r#test.fail_msg("No invite privacy notice") }
+        let accept = spoken_action(scene, "Добавить в друзья")
+        let .Some(button) = scene.rect_of(accept) else { return std.r#test.fail_msg("No accept action") }
+        assert summary.y > s.insets.top && summary.y + summary.h <= button.y && button.y - summary.y - summary.h <= 20.0
+        assert button.y + button.h <= if phone { 366.0 } else { 900.0 }
+        let cancel = spoken_action(scene, "Отмена")
+        scene.input(mut s, .Activate { id: cancel })
+        assert s.page is .Friends && !(s.friends.op is .Accept)
+    }
+}
+
+priv fn recreate_friends(input: Model, account: bool) -> Model {
+    let saved = session(input)
+    let s = create(.Android)
+    app_step(mut s, .Host("{\"event\":\"start\",\"social\":true,\"account\":$account,\"clock\":{\"at\":1000}}"))
+    restore_session(mut s, saved)
+    move s
+}
+
+test "Friends explains the sign-in requirement before inviting code entry" {
+    for platform in [Platform.Android, .Linux] {
+        for language in ["ru", "en"] {
+            let s = create(platform)
+            app_step(mut s, .Host(r#"{"event":"start","social":true,"clock":{"at":1000}}"#))
+            app_step(mut s, .Go(.Friends))
+            let phone = platform is .Android
+            s.prefs.language = language.clone()
+            s.font_scale = if phone { 2.0 } else { 1.0 }
+            if phone { s.insets = ui.Insets { top: 28.0, bottom: 24.0 } }
+            let scene = ui.Scene.open<Msg>(1024, if phone { 320.0 } else { 830.0 }, if phone { 680.0 } else { 635.0 })
+            let window = ui.Window.headless(.Dark)
+            scene.prefer(.Instant)
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let intro = if phone { semantic_node(scene, tr(s, "Sign-in required even with a code", "Даже с кодом нужен вход"), .Heading) }
+                else { semantic_node(scene, tr(s, "You need to sign in to compare streaks, even with an invite code.",
+                    "Сравнивайте серии в Anki с друзьями. Даже с кодом приглашения нужно войти."), .Label) }
+            let code = spoken_action(scene, tr(s, "Use invite code", "Ввести код"))
+            let .Some(explains) = scene.rect_of(intro) else { return std.r#test.fail_msg("Missing invitation sign-in requirement") }
+            let .Some(action) = scene.rect_of(code) else { return std.r#test.fail_msg("No code action") }
+            assert explains.y + explains.h <= action.y
+            assert scene.pick(.Control, action.x + action.w * 0.5, action.y + action.h * 0.5) == scene.control(code)
+            scene.input(mut s, .Activate { id: code })
+            assert s.page is .Invite && s.friends.receiving && !s.friends.account
+        }
+    }
+}
+
+test "large phone text keeps invite actions before ranking and profile controls" {
+    for language in ["ru", "en"] {
+        let s = signed_in(.Android)
+        s.font_scale = 2.0
+        s.prefs.language = language.clone()
+        s.insets = ui.Insets { top: 28.0, bottom: 24.0 }
+        let scene = ui.Scene.open<Msg>(1024, 320.0, 680.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let code = spoken_action(scene, tr(s, "Use invite code", "Ввести код"))
+        let invite = spoken_action(scene, page_title(s, .Invite))
+        let rank = spoken_action(scene, page_title(s, .Leaders))
+        let edit = spoken_action(scene, tr(s, "Edit profile", "Изменить профиль"))
+        let edge = s.insets.top
+        for id in [invite, code, rank, edit] {
+            let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("Missing Friends action") }
+            assert box.y >= edge
+            edge = box.y + box.h
+            if id != edit { assert edge <= 548.0 }
+        }
+        scene.input(mut s, .Activate { id: code })
+        assert s.page is .Invite && s.friends.receiving
+    }
+}
+
+test "a pending invite survives recreation and requires fresh profile and sender checks" {
+    let s = create(.Android)
+    app_step(mut s, .Host(r#"{"event":"start","social":true,"clock":{"at":1000}}"#))
+    app_step(mut s, .Go(.Friends))
+    app_step(mut s, .Social(.UseCode))
+    app_step(mut s, .Text(CODE))
+    app_step(mut s, .Submit)
+    let waiting = recreate_friends(s, false)
+    assert waiting.page is .Friends && waiting.friends.pending == CODE && waiting.friends.op is .Idle
+    app_step(mut waiting, .Social(.DismissInvite))
+    assert !session(waiting).contains(CODE)
+    let profile = recreate_friends(s, true)
+    assert profile.friends.op is .Board
+    let get = profile.friends.id
+    host_response(mut profile, get, r#"{"asOf":1000,"me":null,"friends":[]}"#)
+    app_step(mut profile, .Go(.Profile))
+    app_step(mut profile, .Text("Alice"))
+    let editor = recreate_friends(profile, true)
+    assert editor.page is .Profile && editor.friends.creating_profile && editor.editor.value == "Alice"
+    app_step(mut editor, .Submit)
+    for request in take_requests(mut editor) { assert !request.body.contains(CODE) }
+    let save = editor.friends.id
+    host_response(mut editor, save, ALICE)
+    assert editor.friends.op is .Preview && editor.friends.code == CODE
+    let checking = recreate_friends(editor, true)
+    assert checking.friends.op is .Board && checking.friends.pending == CODE
+    let lookup = editor.friends.id
+    host_response(mut editor, lookup, BOB)
+    assert editor.friends.preview == "Bob" && !session(editor).contains("Bob")
+    let confirm = recreate_friends(editor, true)
+    assert confirm.friends.op is .Board && confirm.friends.preview.is_empty()
+    let fetch = confirm.friends.id
+    host_response(mut confirm, fetch, ALICE)
+    assert confirm.friends.op is .Preview && confirm.friends.code == CODE
+    for request in take_requests(mut confirm) {
+        if request.op == "save" { assert !request.body.contains(CODE) }
+    }
+    let check = confirm.friends.id
+    host_response(mut confirm, check, BOB)
+    assert confirm.page is .Invite && confirm.friends.preview == "Bob" && confirm.requests.is_empty()
+    app_step(mut confirm, .Social(.Accept))
+    assert confirm.friends.op is .Accept
+}
+
+test "a restored code editor must load the current profile before requesting a preview" {
+    let s = signed_in(.Android)
+    app_step(mut s, .Social(.UseCode))
+    app_step(mut s, .Text(CODE))
+    let editor = recreate_friends(s, true)
+    assert editor.page is .Invite && editor.editor.value == CODE && editor.friends.board.is_none()
+    app_step(mut editor, .Submit)
+    assert editor.page is .Friends && editor.friends.pending == CODE && editor.friends.op is .Board
+    let get = editor.friends.id
+    host_response(mut editor, get, ALICE)
+    assert editor.page is .Invite && editor.friends.op is .Preview
+}
+
+test "profile Save follows actual changes including local sharing and restored idle drafts" {
+    for platform in [Platform.Android, .Linux] {
+        let s = signed_in(platform)
+        app_step(mut s, .Go(.Profile))
+        let scene = ui.Scene.open<Msg>(1024, 420.0, 900.0)
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let id = spoken_action(scene, "Save profile")
+        assert scene.a11y.node(id) is .Some(save) && (save.flags & ui.DISABLED) != 0
+        let _ = take_requests(mut s)
+        scene.input(mut s, .Activate { id })
+        app_step(mut s, .Text("  Alice "))
+        app_step(mut s, .Submit)
+        assert s.friends.op is .Idle && s.requests.is_empty()
+        let restored = recreate_friends(s, true)
+        assert !profile_changed(restored)
+        ui.dispatch(mut scene, mut s, .Text("Alicia"))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert scene.a11y.node(id) is .Some(changed) && (changed.flags & ui.DISABLED) == 0
+        app_step(mut s, .Text("Alice"))
+        assert !profile_changed(s)
+        app_step(mut s, .Social(.Toggle))
+        assert profile_changed(s)
+        app_step(mut s, .Social(.Toggle))
+        assert !profile_changed(s)
+    }
+}
+
+test "a missing profile keeps an unused invitation for the profile setup path" {
+    let s = signed_in(.Android)
+    app_step(mut s, .Social(.UseCode))
+    app_step(mut s, .Text(CODE))
+    app_step(mut s, .Submit)
+    let lookup = s.friends.id
+    host_response(mut s, lookup, BOB)
+    app_step(mut s, .Social(.Accept))
+    let accept = s.friends.id
+    host_response(mut s, accept, "", 409)
+    assert s.friends.pending == CODE && s.friends.failure.contains("profile")
+    app_step(mut s, .Back)
+    let refresh = s.friends.id
+    host_response(mut s, refresh, r#"{"asOf":1000,"me":null,"friends":[]}"#)
+    assert s.friends.pending == CODE && s.page is .Friends && s.friends.op is .Idle
+    app_step(mut s, .Go(.Profile))
+    app_step(mut s, .Text("Alice"))
+    app_step(mut s, .Submit)
+    let save = s.friends.id
+    host_response(mut s, save, ALICE)
+    assert s.page is .Invite && s.friends.op is .Preview && s.friends.code == CODE
 }
 
 test "a second invite arriving during lookup reaches its own preview" {
@@ -97,6 +636,57 @@ priv fn agent_step(mut s: Model, step: u64) {
         4 => host_response(mut s, id)
         5 => host_response(mut s, id, PATCH)
         _ => host_response(mut s, id)
+    }
+}
+
+test "Agent approval defers earned achievements until there is time to read them" {
+    let s = signed_in(.Android)
+    app_step(mut s, .Go(.Agent))
+    for i in 0..3u64 { agent_step(mut s, i) }
+    s.award = AWARDS[0].clone()
+    let old = s.notice_id
+    app_step(mut s, .Expire(old))
+    assert !reward_visible(s) && !s.award.is_empty()
+    let ticket = s.agent.ticket
+    app_step(mut s, .Agent(.Decide(ticket, true)))
+    assert reward_visible(s) && s.notice_id != old
+    app_step(mut s, .Expire(old))
+    assert reward_visible(s)
+    let current = s.notice_id
+    app_step(mut s, .Expire(current))
+    assert !reward_visible(s) && s.award.is_empty()
+}
+
+test "Agent scope and both decisions remain visible on short Android screens during a notice" {
+    for scale in [1.0f32, 2.0f32] {
+        for ru in [true, false] {
+            let s = signed_in(.Android)
+            s.image_support = true
+            s.ru = ru
+            s.font_scale = scale
+            s.insets = ui.Insets { top: 28.0, bottom: 24.0 }
+            app_step(mut s, .Go(.Agent))
+            for i in 0..3u64 { agent_step(mut s, i) }
+            assert s.agent.phase is .Approval
+            s.notice = tr(s, "Goals saved", "Цели сохранены")
+            let scene = ui.Scene.open<Msg>(1024, 640.0, 320.0)
+            let window = ui.Window.headless(.Light)
+            scene.prefer(.Instant)
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            let approve = spoken_action(scene, tr(s, "Approve", "Разрешить"))
+            let deny = spoken_action(scene, tr(s, "Deny", "Отклонить"))
+            let scope = semantic_node(scene, approval_scope(s), .Heading)
+            let .Some(summary) = scene.rect_of(scope) else { return std.r#test.fail_msg("Missing compact permission summary") }
+            assert s.agent.images && summary.y >= 28.0 && summary.h > 0.0
+            assert !semantic_node(scene, tr(s, "Scroll for details", "Подробнее ниже"), .Label).is_none()
+            for id in [deny, approve] {
+                let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("Missing an Agent decision") }
+                assert box.y > summary.y + summary.h && box.y + box.h <= 296.0 && box.h >= 48.0
+                assert scene.pick(.Control, box.x + box.w * 0.5, box.y + box.h * 0.5) is .Some(pick) && pick.target.owner.key == id.bits
+            }
+            scene.input(mut s, .Activate { id: deny })
+            assert !(s.agent.phase is .Approval)
+        }
     }
 }
 

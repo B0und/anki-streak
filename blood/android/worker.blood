@@ -12,6 +12,7 @@ extern service Worker {
 struct Signal {
     clock: streak.Clock
     dark: bool
+    fontScale: i64 = 100
     ru: bool
     access: str
     event: str = ""

@@ -1,0 +1,101 @@
+namespace streak
+
+// All choices remain independent pointer and accessibility controls. A
+// hardware keyboard enters each group at the checked choice, or the first
+// choice for a custom value. Arrow bindings on the radios move within it.
+priv fn preset_stops(scene: ui.Scene<Msg>) -> [ui.Id; 3] {
+    let stops = [ui.Id.none(); 3]
+    let .Some(block) = scene.routing.displayed.block else { return stops }
+    let bindings = scene.bindings[block]
+    for action in bindings.actions {
+        let .Preset(index, _) = bindings.msgs[action.msg.to_u64()] else { continue }
+        let id = ui.Id { bits: action.key }
+        if stops[index] == scene.focused() && !stops[index].is_none() { continue }
+        if stops[index].is_none() || id == scene.focused() ||
+            (scene.a11y.node(id) is .Some(node) && (node.flags & ui.CHECKED) != 0u8) {
+            stops[index] = id
+        }
+    }
+    stops
+}
+
+// Blood's built-in Tab order only includes presented hit rectangles. A
+// scrollable column can contain additional actions just outside that clip.
+// Find the next one in declaration order. Never dispatch a message from a
+// declaration: the newly presented control must still accept native focus.
+priv fn next_control(scene: ui.Scene<Msg>, reverse: bool, stops: [ui.Id; 3]) -> Option<u64> {
+    let d = scene.slab.v.decl
+    let focus = scene.focused()
+    let first: Option<u64> = .None
+    let seen = focus.is_none()
+    let disabled_until = 0u64
+    let mark = 0u64
+    // Scan forward in both directions so disabled containers cover their
+    // entire subtree. Reverse traversal remembers the preceding action.
+    let previous: Option<u64> = .None
+    for i in 0..d.id.len() {
+        while mark < d.marks.len() && d.marks[mark].node.to_u64() == i {
+            if (d.marks[mark].flags & ui.DISABLED) != 0u8 {
+                disabled_until = std.num.max(disabled_until, d.end[i].to_u64())
+            }
+            mark += 1
+        }
+        if i < disabled_until || (!(d.kind[i] is .Button) && (i >= d.msg.len() || d.msg[i].is_none())) { continue }
+        if i < d.msg.len() && d.msg[i] is .Some(msg) && scene.routing.displayed.block is .Some(block) &&
+            scene.bindings[block].msgs[msg.to_u64()] is .Preset(group, _) && stops[group] != d.id[i] { continue }
+        if first.is_none() { first = .Some(i) }
+        if !reverse && seen { return .Some(i) }
+        if d.id[i] == focus {
+            if reverse && previous.is_some() { return previous }
+            seen = true
+        }
+        previous = .Some(i)
+    }
+    if reverse { previous } else { first }
+}
+
+/// Return the control to focus after a new layout, or none to use normal
+/// host routing. Pointer, IME, clipboard and modified shortcuts pass through.
+pub fn reveal_tab(mut scene: ui.Scene<Msg>, ev: ui.engine.HostEvent) -> Option<ui.Id> {
+    if ev.kind != ui.engine.EV_KEY || ev.a != ui.engine.HOST_KEY_TAB { return .None }
+    let mods = ui.engine.mac_mods(ev.mods)
+    if mods.cmd || mods.ctrl || mods.opt || scene.routing.displayed.top_modal.is_some() { return .None }
+    let stops = preset_stops(scene)
+    let grouped = !stops[0].is_none() || !stops[1].is_none() || !stops[2].is_none()
+    let i = next_control(scene, mods.shift, stops)?
+    let id = scene.slab.v.decl.id[i]
+    let at = scene.rect_of(id)?
+    let parent = scene.slab.v.decl.parent[i]
+    while parent != ui.NO_NODE {
+        let j = parent.to_u64()
+        if scene.slab.v.decl.kind[j] is .Scroll {
+            let list = scene.slab.v.decl.id[j]
+            let view = scene.rect_of(list)?
+            let range = scene.scroll_range_of(list)?
+            if view.h <= 0.0 || range.most <= 0.0 { break }
+            if id == stops[0] || id == stops[1] || id == stops[2] {
+                let row = scene.slab.v.decl.parent[i]
+                let group = scene.slab.v.decl.parent[row.to_u64()]
+                if scene.rect_of(scene.slab.v.decl.id[group.to_u64()]) is .Some(area) && area.h <= view.h {
+                    at = area
+                }
+            }
+            let margin = std.num.clamp<f32>((view.h - at.h) * 0.5, 0.0, 8.0)
+            let top = at.y - view.y
+            let bottom = top + at.h - view.h
+            let dy = if at.h >= view.h { top }
+                else if top < margin { top - margin }
+                else if bottom > -margin { bottom + margin }
+                else { 0.0f32 }
+            if std.f32.abs(dy) > 0.25 && scene.eph.scroll_by(list, dy, range.most, scene.now_ns) {
+                scene.invalidate()
+                return .Some(id)
+            }
+            break
+        }
+        parent = scene.slab.v.decl.parent[j]
+    }
+    // On a form with radio groups, Blood's plain Tab would visit each
+    // option even inside the viewport. Keep its native focus routing.
+    if grouped { .Some(id) } else { .None }
+}

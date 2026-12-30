@@ -1,0 +1,558 @@
+namespace streak
+
+priv fn luminance(ink: u32) -> f32 {
+    let c = rgb(ink)
+    c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722
+}
+
+priv fn check_contrast(c: Character, dark: bool, a: u32, b: u32, minimum: f32) needs { std.r#test.Asserts } {
+    let x = luminance(a)
+    let y = luminance(b)
+    let ratio = (std.num.max(x, y) + 0.05) / (std.num.min(x, y) + 0.05)
+    if ratio < minimum {
+        std.r#test.fail_msg("${c.key}, dark=$dark · $a on $b has contrast $ratio, expected $minimum")
+    }
+}
+
+test "all character themes keep labels, secondary text, actions and control outlines legible" {
+    let s = create(.Linux)
+    for c in CHARACTERS {
+        s.prefs.character = c.key.clone()
+        for dark in [true, false] {
+            let p = theme_for(s, dark, 626.0)
+            for paper in [p.background, p.surface, p.soft, p.subtle, p.hero] {
+                for ink in [p.text, p.muted, p.accent, p.danger, p.good, p.warm, p.info] {
+                    check_contrast(c, dark, ink, paper, 4.5)
+                }
+                check_contrast(c, dark, p.outline, paper, 3.0)
+            }
+            check_contrast(c, dark, p.on_accent, p.accent, 4.5)
+        }
+    }
+}
+
+test "Android text scaling survives service replies and Linux zoom works on the keyboard" {
+    let s = create(.Android)
+    app_step(mut s, .Host(r#"{"event":"start","fontScale":150,"access":"missing"}"#))
+    app_step(mut s, .Go(.Profile))
+    assert s.editor.size == 24.0 && s.editor.height >= 53.0
+    app_step(mut s, .Host(r#"{"event":"resume","fontScale":200,"access":"missing"}"#))
+    assert s.editor.size == 32.0 && s.editor.height >= 64.0
+    app_step(mut s, .Host(r#"{"event":"tick"}"#))
+    assert s.font_scale == 2.0
+    let desktop = create(.Linux)
+    let scene = ui.Scene.open<Msg>(1024, 830.0, 635.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let _ = scene.step(desktop, mut window, ui.OutlineText {})
+    let ctrl = ui.Mods { cmd: true }
+    scene.input(mut desktop, .Key { key: .Char { ch: '3' }, mods: ctrl })
+    assert desktop.page is .Progress
+    let _ = scene.step(desktop, mut window, ui.OutlineText {})
+    scene.input(mut desktop, .Key { key: .Char { ch: '=' }, mods: ctrl })
+    assert desktop.font_scale > 1.0 && desktop.editor.size > 16.0
+    let _ = scene.step(desktop, mut window, ui.OutlineText {})
+    scene.input(mut desktop, .Key { key: .Char { ch: '0' }, mods: ctrl })
+    assert desktop.font_scale == 1.0
+    assert needs_cjk("Anki · 日本語") && !needs_cjk("Anki · Русский")
+}
+
+test "Linux connection and text size controls expose their actions and recover from launch errors" {
+    let s = create(.Linux)
+    s.status = .Offline
+    let scene = ui.Scene.open<Msg>(1024, 830.0, 635.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let id = spoken_action(scene, "Anki offline · AnkiConnect")
+    assert !id.is_none() && scene.control(id).is_some()
+    scene.input(mut s, .Activate { id })
+    assert s.page is .Sync
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !spoken_action(scene, "Copy code").is_none()
+    ui.dispatch(mut scene, mut s, .Host(r#"{"event":"actionError","op":"open"}"#))
+    assert s.notice.contains("open Anki") && s.notice.contains("manually") && s.notice.contains("refresh")
+    ui.dispatch(mut scene, mut s, .Go(.Settings))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "Keyboard shortcuts", .Heading).is_none()
+    for keys in ["Ctrl+1 – Ctrl+7", "Ctrl+−   Ctrl++", "Ctrl+0", "Esc"] {
+        assert !semantic_node(scene, keys, .Label).is_none()
+    }
+    ui.dispatch(mut scene, mut s, .Go(.Appearance))
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    scene.input(mut s, .Activate { id: spoken_action(scene, "+ · Increase text size") })
+    assert s.font_scale > 1.0
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    assert !semantic_node(scene, "Text size · 110%", .Label).is_none()
+    scene.input(mut s, .Activate { id: spoken_action(scene, "Reset text size") })
+    assert s.font_scale == 1.0
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let reset = spoken_action(scene, "Reset text size")
+    assert scene.a11y.node(reset) is .Some(button) && (button.flags & ui.DISABLED) != 0
+    scene.input(mut s, .Activate { id: spoken_action(scene, "− · Decrease text size") })
+    assert s.font_scale < 1.0
+}
+
+test "Android setup opens the store only where AnkiDroid is missing or outdated" {
+    for platform in [Platform.Android, .Linux] {
+        for status in [Status.Missing, .Unsupported, .Permission, .Offline, .Ready] {
+            let s = create(platform)
+            s.status = status
+            app_step(mut s, .Install)
+            let actions = take_requests(mut s)
+            if platform is .Android && (status is .Missing || status is .Unsupported) {
+                assert actions.len() == 1 && actions[0].op == "open" && actions[0].body == "install"
+                app_step(mut s, .Host(r#"{"event":"actionError","op":"install"}"#))
+                assert s.notice.contains("AnkiDroid")
+            } else { assert actions.is_empty() }
+        }
+    }
+}
+
+test "failed Wayland pin reports why and rolls back once, retry clears the issue" {
+    for reason in [PinFailure.Layer, .WorkArea] {
+        let s = create(.Linux)
+        app_step(mut s, .Go(.Widget))
+        app_step(mut s, .Pin)
+        assert s.prefs.pinned && s.pin_error.is_none()
+        let _ = take_requests(mut s)
+        app_step(mut s, .PinFailed(reason))
+        assert !s.prefs.pinned && s.pin_error == .Some(reason)
+        app_step(mut s, .PinFailed(reason))
+        let requests = take_requests(mut s)
+        assert requests.len() == 1 && requests[0].op == "save"
+        app_step(mut s, .Pin)
+        assert s.prefs.pinned && s.pin_error.is_none()
+    }
+}
+
+test "invitation and profile routes keep Friends selected and return to their source after recreation" {
+    for origin in [Page.Settings, .Home] {
+        for code in [true, false] {
+            let s = create(.Android)
+            s.friends.social = true
+            s.friends.account = true
+            app_step(mut s, .Go(origin))
+            app_step(mut s, .Go(.Friends))
+            let get = s.friends.id
+            host_response(mut s, get, r#"{"asOf":1000,"me":{"name":"Alice","sharing":false,"report":null},"friends":[]}"#)
+            if code { app_step(mut s, .Social(.UseCode)) } else { app_step(mut s, .Go(.Profile)) }
+            assert s.page == if code { Page.Invite } else { Page.Profile }
+            assert current_tab(s, false) is .Friends && current_tab(s, true) is .Friends
+            let restored = create(.Android)
+            restored.friends.social = true
+            restored.friends.account = true
+            restore_session(mut restored, session(s))
+            assert restored.page == s.page && current_tab(restored, false) is .Friends
+            assert restored.friends.receiving == code
+            app_step(mut restored, .Back)
+            assert restored.page is .Friends && current_tab(restored, false) is .Friends
+            app_step(mut restored, .Back)
+            assert restored.page == origin
+        }
+    }
+}
+
+fn semantic_node(scene: ui.Scene<Msg>, title: str, role: ui.engine.Role) -> ui.Id {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let removed: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
+    for node in nodes {
+        if node.role != role.raw() { continue }
+        let at = node.label_at.to_u64()
+        let text = std.text.from_utf8_slice(bytes.view_of()[at..(at + node.label_len.to_u64())]) ?? ""
+        if text == title { return ui.Id { bits: node.id } }
+    }
+    ui.Id.none()
+}
+
+fn spoken_action(scene: ui.Scene<Msg>, title: str) -> ui.Id {
+    semantic_node(scene, title, .Button)
+}
+
+test "an abbreviated button retains the visible words in its spoken name" {
+    assert action_name("Готово", "Сохранить цели") == "Готово · Сохранить цели"
+    assert action_name("Use invite\ncode", "Use invite code") == "Use invite code"
+    assert action_name("Invite", "Invite a friend") == "Invite a friend"
+    assert action_name("Низкий", "Компактный") == "Низкий · Компактный"
+    assert action_name("Manage friends", "") == "Manage friends"
+}
+
+test "phone destinations keep a drawn caption and a full touch target at large text sizes" {
+    for ru in [true, false] {
+        for width in [320.0f32, 390.0f32] {
+            let s = create(.Android)
+            s.friends.social = true
+            s.ru = ru
+            s.insets = ui.Insets { top: 28.0, bottom: 24.0 }
+            let scene = ui.Scene.open<Msg>(1024, width, 680.0)
+            let window = ui.Window.headless(.Light)
+            scene.prefer(.Instant)
+            for scale in [1.0f32, 1.3f32, 2.0f32] {
+                s.font_scale = scale
+                scene.invalidate()
+                let _ = scene.step(s, mut window, ui.OutlineText {})
+                for page in PHONE_NAV {
+                    let name = nav_title(s, page, false)
+                    let id = spoken_action(scene, name)
+                    let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("No tab for $name") }
+                    let .Some(label) = scene.rect_of(id.child("title")) else { return std.r#test.fail_msg("No caption for $name") }
+                    assert box.w >= 48.0 && box.h >= 48.0 && box.y + box.h <= 656.5
+                    assert label.w > 0.0 && label.h > 0.0
+                    assert label.x >= box.x && label.x + label.w <= box.x + box.w + 0.5
+                    assert label.y >= box.y && label.y + label.h <= box.y + box.h + 0.5
+                    assert scene.pick(.Control, box.x + box.w * 0.5, box.y + box.h * 0.5) is .Some(pick) && pick.target.owner.key == id.bits
+                }
+            }
+        }
+    }
+}
+
+test "phone Friends opens Ranking and Back stays within Friends before returning home" {
+    for ru in [true, false] {
+        let s = create(.Android)
+        s.friends.social = true
+        s.ru = ru
+        let scene = ui.Scene.open<Msg>(1024, 320.0, 680.0)
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let friends = spoken_action(scene, page_title(s, .Friends))
+        assert !friends.is_none() && spoken_action(scene, page_title(s, .Leaders)).is_none()
+        scene.input(mut s, .Activate { id: friends })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.page is .Friends && current_tab(s, false) is .Friends
+        let board = spoken_action(scene, page_title(s, .Leaders))
+        assert scene.rect_of(board) is .Some(r) && r.h >= 48.0 && r.y + r.h <= 100.0
+        scene.input(mut s, .Activate { id: board })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.page is .Leaders && current_tab(s, false) is .Friends && current_tab(s, true) is .Leaders
+        let back = spoken_action(scene, tr(s, "Back", "Назад"))
+        assert !back.is_none()
+        scene.input(mut s, .Activate { id: back })
+        assert s.page is .Friends && current_tab(s, false) is .Friends
+        app_step(mut s, .Back)
+        assert s.page is .Home
+    }
+}
+
+test "day details dismiss on an outside tap without exposing a page-sized button" {
+    for platform in [Platform.Android, .Linux] {
+        let s = reviewed(platform)
+        let phone = platform is .Android
+        let width = if phone { 390.0f32 } else { 830.0f32 }
+        let height = if phone { 844.0f32 } else { 635.0f32 }
+        let scene = ui.Scene.open<Msg>(1024, width, height)
+        let window = ui.Window.headless(.Light)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Day(1))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let nodes: Vec<ui.engine.A11yNode> = []
+        let removed: Vec<u64> = []
+        let bytes: Vec<u8> = []
+        let _ = scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
+        for node in nodes {
+            if node.role != ui.engine.Role.Button.raw() { continue }
+            if scene.rect_of(ui.Id { bits: node.id }) is .Some(box) {
+                assert box.w < width || box.h < height
+            }
+        }
+        assert !spoken_action(scene, "Done").is_none()
+        scene.input(mut s, .Key { key: .Tab })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert scene.a11y.node(scene.focused()).is_some()
+        let title = semantic_node(scene, if phone { "Anki Streak" } else { "Today" }, .Heading)
+        let .Some(box) = scene.rect_of(title) else { return std.r#test.fail_msg("Missing Home heading") }
+        let x = box.x + 12.0
+        let y = box.y + box.h * 0.5
+        let down = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), mods: 0, t_ns: 0 }
+        let up = ui.engine.HostEvent { kind: ui.engine.EV_UP, ..down }
+        let .Some(nav) = scene.rect_of(spoken_action(scene, "Settings")) else { return std.r#test.fail_msg("Missing navigation") }
+        let control = ui.engine.HostEvent { a: ((nav.x + nav.w * 0.5) * 16.0).to_i32(), b: ((nav.y + nav.h * 0.5) * 16.0).to_i32(), ..down }
+        day_pointer(mut scene, mut s, control)
+        day_pointer(mut scene, mut s, ui.engine.HostEvent { kind: ui.engine.EV_UP, ..control })
+        assert s.selected_day == .Some(1) && s.outside_press.is_none()
+        for event in [ui.engine.EV_MOVE, ui.engine.EV_SCROLL, ui.engine.EV_BLUR, ui.engine.EV_RESIZE] {
+            day_pointer(mut scene, mut s, down)
+            day_pointer(mut scene, mut s, ui.engine.HostEvent { kind: event, a: down.a + 500, ..down })
+            day_pointer(mut scene, mut s, up)
+            assert s.selected_day == .Some(1)
+        }
+        day_pointer(mut scene, mut s, down)
+        day_pointer(mut scene, mut s, up)
+        assert s.selected_day.is_none() && s.page is .Home
+    }
+}
+
+test "every keyboard stop in the phone overview has an accessible name" {
+    let s = reviewed(.Android, 36, 17, 8)
+    let scene = ui.Scene.open<Msg>(1024, 390.0, 844.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    let first = ui.Id.none()
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    for i in 0..32u64 {
+        scene.input(mut s, .Key { key: .Tab })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let id = scene.focused()
+        let nodes: Vec<ui.engine.A11yNode> = []
+        let removed: Vec<u64> = []
+        let bytes: Vec<u8> = []
+        let _ = scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
+        let named = false
+        for node in nodes { if node.id == id.bits && node.label_len > 0 { named = true } }
+        if !named { return std.r#test.fail_msg("Unlabelled Tab stop $i") }
+        if i == 0 { first = id } else if id == first {
+            assert i >= 5
+            return
+        }
+    }
+    std.r#test.fail_msg("Tab did not cycle back to the first phone control")
+}
+
+test "small Ranking uses one column for scores and keeps the full accessible units and names" {
+    let s = create(.Android)
+    s.friends.social = true
+    s.friends.account = true
+    s.ru = true
+    app_step(mut s, .Go(.Friends))
+    app_step(mut s, .Go(.Leaders))
+    let get = s.friends.id
+    host_response(mut s, get, r#"{"asOf":1000,"me":{"name":"Alice","sharing":false,"report":null},"friends":[{"id":"p1","name":"Анастасия Константинопольская Вишневская","report":{"streak":42,"observedAt":1000}},{"id":"p2","name":"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCD","report":{"streak":7,"observedAt":1000}}]}"#)
+    let scene = ui.Scene.open<Msg>(1024, 320.0, 680.0)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let a = semantic_node(scene, "42 дня", .Label)
+    let b = semantic_node(scene, "7 дней", .Label)
+    let .Some(first) = scene.rect_of(a) else { return std.r#test.fail_msg("No first score with units") }
+    let .Some(second) = scene.rect_of(b) else { return std.r#test.fail_msg("No next score with units") }
+    assert first.x == second.x && first.w == second.w && first.x > 220.0
+    assert !semantic_node(scene, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCD", .Label).is_none()
+}
+
+test "Friends exposes named management actions on request, and back cancels without sending" {
+    for platform in [Platform.Android, .Linux] {
+        let s = create(platform)
+        s.friends.social = true
+        s.friends.account = true
+        app_step(mut s, .Go(.Friends))
+        let get = s.friends.id
+        host_response(mut s, get, r#"{"asOf":1000,"me":{"name":"Alice","sharing":false,"report":null},"friends":[{"id":"p1","name":"Alex Chen","report":null},{"id":"p2","name":"Bob","report":null}]}"#)
+        let _ = take_requests(mut s)
+        let phone = platform is .Android
+        let scene = ui.Scene.open<Msg>(1024, if phone { 390.0 } else { 830.0 }, if phone { 844.0 } else { 635.0 })
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert !spoken_action(scene, "Edit profile").is_none()
+        assert spoken_action(scene, "Delete account").is_none() && spoken_action(scene, "Remove Bob from friends").is_none()
+        let manage = spoken_action(scene, "Manage friends")
+        assert !manage.is_none()
+        scene.input(mut s, .Activate { id: manage })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let alex = spoken_action(scene, "Remove Alex Chen from friends")
+        let bob = spoken_action(scene, "Remove Bob from friends")
+        assert !alex.is_none() && !bob.is_none() && alex != bob && spoken_action(scene, "Remove").is_none()
+        scene.input(mut s, .Activate { id: bob })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.friends.confirm == .Remove(1)
+        scene.input(mut s, .Key { key: .Escape })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.friends.confirm is .None && s.friends.tools is .Manage
+        scene.input(mut s, .Key { key: .Escape })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.page is .Friends && s.friends.tools is .None
+        let account = spoken_action(scene, "Account")
+        assert !account.is_none()
+        scene.input(mut s, .Activate { id: account })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let delete = spoken_action(scene, "Delete account")
+        assert !delete.is_none()
+        scene.input(mut s, .Activate { id: delete })
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert s.friends.confirm is .Delete && s.requests.is_empty()
+        app_step(mut s, .Back)
+        app_step(mut s, .Back)
+        assert s.page is .Friends && s.friends.tools is .None && s.requests.is_empty()
+    }
+}
+
+test "Home shows a local check time only for a successful read on the same calendar day" {
+    let s = create(.Android)
+    s.status = .Ready
+    s.clock.at = 86_400_000
+    s.clock.offset = 3_600_000
+    assert fresh_check(s).is_empty()
+    s.prefs.lastCheck = s.clock.at - 60_000
+    assert fresh_check(s) == "00:59"
+    s.status = .Offline
+    assert fresh_check(s).is_empty()
+    s.status = .Ready
+    s.clock.offset = 0
+    assert fresh_check(s).is_empty()
+    s.prefs.lastCheck = s.clock.at + 60_000
+    assert fresh_check(s).is_empty()
+}
+
+test "wide Linux editors center in the workspace while collections keep a common leading edge" {
+    let s = create(.Linux)
+    let scene = ui.Scene.open<Msg>(1024, 1440.0, 900.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    let left = 0.0f32
+    for page in [Page.Home, .Settings, .Friends, .Goals, .Widget, .Profile, .Invite, .Interval, .Leaders, .Progress] {
+        ui.dispatch(mut scene, mut s, .Go(page))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let title = if page is .Home { "Today" } else { page_title(s, page) }
+        let id = semantic_node(scene, title, .Heading)
+        let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("No header for $title") }
+        if page is .Home { left = box.x }
+        if page is .Goals || page is .Profile || page is .Interval {
+            let f = frame_for(s, 1440.0, 900.0)
+            assert box.x > left && std.f32.abs((box.x - f.rail) - (1440.0 - box.x - f.width)) < 1.0
+        } else { assert left > 0.0 && left == box.x }
+    }
+}
+
+test "discard focuses one question, names both values and leaves a recoverable invalid draft" {
+    for platform in [Platform.Android, .Linux] {
+        let s = create(platform)
+        s.prefs.reviewTarget = 50
+        s.prefs.newTarget = 10
+        let scene = ui.Scene.open<Msg>(1024, if platform is .Android { 320.0 } else { 1440.0 }, 900.0)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        ui.dispatch(mut scene, mut s, .Go(.Goals))
+        ui.dispatch(mut scene, mut s, .GoalText(0, "35"))
+        ui.dispatch(mut scene, mut s, .GoalText(1, ""))
+        assert goal_summary(s, s.draft) == "Check the new card target."
+        ui.dispatch(mut scene, mut s, .Back)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let question = semantic_node(scene, "Discard changes?", .Heading)
+        assert !question.is_none()
+        let decl = scene.slab.v.decl
+        let requests = 0u64
+        for mark in decl.marks {
+            if mark.extra != ui.engine.MARK_FOCUS_REQ { continue }
+            assert decl.id[mark.node.to_u64()] == question
+            requests += 1
+        }
+        assert requests == 1
+        assert !semantic_node(scene, "Total cards. Saved 50. Draft 35.", .Label).is_none()
+        assert !semantic_node(scene, "New cards. Saved 10. Draft blank.", .Label).is_none()
+        scene.input(mut s, .Activate { id: spoken_action(scene, "Keep editing") })
+        assert s.discard.is_none() && s.draft.reviews == "35" && s.draft.new_cards.is_empty()
+        assert s.prefs.reviewTarget == 50 && s.prefs.newTarget == 10
+    }
+}
+
+test "unmodified goals expose a disabled save action that ignores touch and accessibility activation" {
+    let s = create(.Android)
+    app_step(mut s, .Go(.Settings))
+    app_step(mut s, .Go(.Goals))
+    let scene = ui.Scene.open<Msg>(1024, 420.0, 960.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    let _ = scene.step(s, mut window, ui.OutlineText {})
+    let id = spoken_action(scene, "Save goals")
+    let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("No disabled save control") }
+    assert scene.a11y.node(id) is .Some(button) && (button.flags & ui.DISABLED) != 0
+    let x = box.x + box.w * 0.5
+    let y = box.y + box.h * 0.5
+    let _ = take_requests(mut s)
+    scene.input(mut s, .Down { x, y })
+    scene.input(mut s, .Up { x, y })
+    scene.input(mut s, .Activate { id })
+    assert s.page is .Goals && s.requests.is_empty()
+}
+
+test "all sidebar destinations remain visible on short landscape windows at double text size" {
+    for platform in [Platform.Android, .Linux] {
+        let phone = platform is .Android
+        let width = if phone { 915.0f32 } else { 760.0f32 }
+        let height = if phone { 412.0f32 } else { 320.0f32 }
+        let s = create(platform)
+        if phone {
+            s.insets.top = 28.0
+            s.insets.bottom = 24.0
+        }
+        s.font_scale = 2.0
+        s.prefs.language = "ru"
+        let scene = ui.Scene.open<Msg>(1024, width, height)
+        let window = ui.Window.headless(.Dark)
+        scene.prefer(.Instant)
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        let limit = height - s.insets.bottom
+        let previous = s.insets.top
+        for page in [Page.Home, .Widget, .Progress, .Leaders, .Friends, .Agent, .Settings] {
+            let label = nav_title(s, page, true)
+            let id = spoken_action(scene, label)
+            let .Some(box) = scene.rect_of(id) else { return std.r#test.fail_msg("No sidebar action for $label at $width") }
+            if box.y < previous || box.y + box.h > limit || box.h < if phone { 48.0 } else { 40.0 } {
+                std.r#test.fail_msg("$label (${box.y}, ${box.h}) exceeds $previous–$limit at $width")
+            }
+            previous = box.y + box.h
+        }
+        assert previous > s.insets.top && previous <= limit
+    }
+}
+
+test "deck search and the switch accept the same breadcrumb as well as Anki paths" {
+    let s = create(.Android)
+    s.decks = [Deck { id: "1", name: "Russian::Verbs" }, Deck { id: "2", name: "English::Verbs" }]
+    let scene = ui.Scene.open<Msg>(512, 390.0, 844.0)
+    let window = ui.Window.headless(.Light)
+    scene.prefer(.Instant)
+    ui.dispatch(mut scene, mut s, .Go(.Decks))
+    for query in ["Russian::Verbs", "Russian › Verbs", "RUSSIAN › ver"] {
+        ui.dispatch(mut scene, mut s, .Text(query.clone()))
+        let _ = scene.step(s, mut window, ui.OutlineText {})
+        assert semantic_node(scene, "English › Verbs", .Switch).is_none()
+        let toggle = semantic_node(scene, "Russian › Verbs", .Switch)
+        assert !toggle.is_none()
+        let included = !s.prefs.excluded.contains("1")
+        scene.input(mut s, .Activate { id: toggle })
+        assert s.prefs.excluded.contains("1") == included
+        assert !s.prefs.excluded.contains("2")
+    }
+}
+
+test "deck search can restore native focus before the provider replies after both rotations" {
+    for query in ["EXCL", ""] {
+        let initial = create(.Android)
+        initial.status = .Ready
+        initial.decks = [Deck { id: "1", name: "Included" }, Deck { id: "2", name: "Excluded" }]
+        app_step(mut initial, .Go(.Settings))
+        app_step(mut initial, .Go(.Decks))
+        let window = ui.Window.headless(.Light)
+        let original = ui.Scene.open<Msg>(1024, 412.0, 915.0)
+        original.prefer(.Instant)
+        let _ = original.step(initial, mut window, ui.OutlineText {})
+        let id = original.slab.v.fields[0].id
+        original.input(mut initial, .Focus { id })
+        ui.dispatch(mut original, mut initial, .Text(query.clone()))
+        assert original.focused() == id
+        let saved = session(initial)
+        for landscape in [true, false] {
+            let s = create(.Android)
+            s.status = .Reading
+            restore_session(mut s, saved)
+            let scene = ui.Scene.open<Msg>(1024, if landscape { 915.0 } else { 412.0 }, if landscape { 412.0 } else { 915.0 })
+            scene.prefer(.Instant)
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            // Mirrors the single focus restoration attempt in blood/android/main.blood.
+            assert s.decks.is_empty() && ui.engine.current_field(scene, id).is_some()
+            scene.input(mut s, .Focus { id })
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert scene.focused() == id && s.editor.value == query
+            s.status = .Ready
+            s.decks = initial.decks.clone()
+            scene.invalidate()
+            let _ = scene.step(s, mut window, ui.OutlineText {})
+            assert scene.focused() == id && s.editor.selection.anchor == query.len() && s.editor.selection.caret == query.len()
+            saved = session(s)
+        }
+    }
+}

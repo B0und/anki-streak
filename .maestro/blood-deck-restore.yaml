@@ -1,0 +1,35 @@
+appId: com.ankistreak.blood
+---
+# An English device with access to Included and Excluded, and one Blood
+# widget on the current launcher page. Can also run without the parent flow.
+- setOrientation: PORTRAIT
+- launchApp
+- tapOn: Settings
+- tapOn: Review decks
+- extendedWaitUntil:
+    visible: Included
+    timeout: 15000
+- tapOn: Include all
+- assertVisible: Included
+- assertVisible: Excluded
+- tapOn: Search decks
+- inputText: EXCL
+- assertNotVisible: Included
+- assertVisible: Excluded
+- takeScreenshot: blood-deck-search
+- pressKey: Home
+- tapOn:
+    id: "com.ankistreak.blood:id/card"
+    text: "[0-9]+ cards? today [0-9]+-day streak.*"
+- assertVisible: Review decks
+- assertVisible: Excluded
+- assertNotVisible: Included
+- setOrientation: LANDSCAPE_LEFT
+- assertVisible: Review decks
+- takeScreenshot: blood-deck-landscape
+- setOrientation: PORTRAIT
+- assertVisible: Excluded
+- assertNotVisible: Included
+# No second tap on the input. Verify the native editor and caret survived.
+- inputText: U
+- assertVisible: EXCLU

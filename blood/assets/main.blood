@@ -6,8 +6,8 @@ const EDGE: u64 = 512
 
 /// Keep the two hosts' raw portrait format. Blood filters in premultiplied
 /// color and returns straight RGBA, including the translucent edges.
-fn portrait(name: str) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound, image.Error } {
-    let source = image.decode(std.sys.Fs.read("assets/portraits/$name")?, image.Caps.default())?
+fn artwork(folder: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound, image.Error } {
+    let source = image.decode(std.sys.Fs.read("assets/$folder/$name")?, image.Caps.default())?
     let w = source.w.to_u64()
     let h = source.h.to_u64()
     let edge = std.num.max(EDGE, std.num.max(w, h))
@@ -27,9 +27,11 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.N
     for font in ["Roboto-Regular.ttf", "Roboto-Bold.ttf"] {
         let _ = std.sys.Fs.copy_file("blood/fonts/$font", "$ART/$font")?
     }
-    for entry in std.sys.Fs.list("assets/portraits")? {
-        if entry.kind is .File && std.text.ends_with(entry.name, ".webp") {
-            portrait(entry.name)?
+    for folder in ["portraits", "stationery"] {
+        for entry in std.sys.Fs.list("assets/$folder")? {
+            if entry.kind is .File && std.text.ends_with(entry.name, ".webp") {
+                artwork(folder, entry.name)?
+            }
         }
     }
 

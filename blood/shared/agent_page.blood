@@ -1,0 +1,275 @@
+namespace streak
+
+priv fn access_scope(mut v: ui.View<Msg>, s: Model, p: Theme) {
+    let a = s.agent
+    let images = a.images || (s.image_support && (a.phase is .Off || a.phase is .Ended))
+    let box = panel(mut v, p, p.inset, 16.0)
+    v.col("access", box) { mut v =>
+        heading(mut v, "title", tr(s, "Access in this session", "Доступ в этом сеансе"), p)
+        let changes = if images {
+            tr(s, "Change the character and background transparency, add portraits and preview widgets with sample numbers.",
+                "Смена персонажа и прозрачности фона, добавление портретов и просмотр виджетов с условными данными.")
+        } else {
+            tr(s, "Change the character and background transparency.",
+                "Смена персонажа и прозрачности фона.")
+        }
+        if !(a.phase is .Approval) {
+            explanation(mut v, p, "permissions", .Palette, tr(s, "Widget design", "Оформление виджета"), changes)
+        }
+        explanation(mut v, p, "privacy", .Lock, tr(s, "Stays private", "Недоступно агенту"),
+            tr(s, "Study history, friends and account settings.", "История занятий, друзья и настройки аккаунта."))
+        rule(mut v, p, "rule")
+        copy(mut v, p, "timeout", tr(s, "Leaving the app, signing out or losing the connection ends the session. Idle sessions close after 15 minutes.",
+            "Сеанс завершится при выходе из приложения или аккаунта, потере связи или через 15 минут бездействия."), .Note, p.muted)
+    }
+}
+
+priv fn pairing_expired(a: Agent) -> bool { a.phase is .Waiting && a.code.is_empty() && !a.paired }
+
+priv fn agent_server(mut v: ui.View<Msg>, s: Model, p: Theme) {
+    let box = panel(mut v, p)
+    v.col("server", box) { mut v =>
+        heading(mut v, "title", tr(s, "MCP server URL", "Адрес MCP-сервера"), p)
+        copy(mut v, p, "url", "${s.agent.origin}/mcp", .Label, p.accent)
+        press(mut v, p, "copy", tr(s, "Copy URL", "Скопировать адрес"), .Agent(.CopyUrl), .Secondary, .Some(.Copy))
+        let detail = if pairing_expired(s.agent) {
+            tr(s, "Linked agents can still connect until you end the session.",
+                "Пока сеанс открыт, привязанные агенты могут подключаться.")
+        } else {
+            tr(s, "Add this URL to your MCP client and follow its sign-in link on your computer.",
+                "Добавьте адрес в клиент MCP и откройте его ссылку для входа на компьютере.")
+        }
+        copy(mut v, p, "how", detail, .Note, p.muted)
+    }
+}
+
+priv fn agent_recent(mut v: ui.View<Msg>, s: Model, p: Theme) {
+    if s.agent.recent is .None { return }
+    let tone: Tone = match s.agent.recent {
+        .Conflict | .Denied | .Expired | .Inactive => .Warning
+        .Lost | .Failed => .Error
+        _ => .Success
+    }
+    feedback(mut v, p, "recent", agent_note(s), tone)
+}
+
+priv fn agent_invitation(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let large = width >= 580.0 * p.scale
+    let short = body_height(s, p, frame_for(s, v.width(), v.height())) < 220.0 * p.scale
+    let style = v.style(ui.Style {
+        radius: p.radius, bg: .Some(rgb(p.surface))
+        gradient: .Some(ui.Gradient { from: rgb(p.surface), to: rgb(p.hero), vertical: false })
+    })
+    let box = ui.Box { style, gap: 16.0, pad: ui.Insets.all(p.inset), align: if large { .Center } else { .Start } }
+    adaptive(mut v, "start", large, box) { mut v =>
+        v.col("offer", ui.Box { gap: if short { 8.0 } else { 12.0 }, max_w: 472.0 }) { mut v =>
+            heading(mut v, "title", agent_status(s), p, if short { .Title } else { .Headline })
+            v.describe_live_polite()
+            if s.agent.phase is .Off {
+                copy(mut v, p, "purpose", tr(s, "An MCP client can edit your widget with your approval.",
+                    "Клиент MCP сможет менять виджет с вашего разрешения."), if short { .Note } else { .Body }, p.muted)
+            }
+            agent_recent(mut v, s, p)
+            press(mut v, p, "enable", tr(s, "Enable agent mode", "Включить режим агента"), .Agent(.Connect), .Primary, .Some(.Sparkles))
+        }
+        if large { spot(mut v, s, p, .Plotter, std.num.min<f32>(width * 0.30, 216.0)) }
+    }
+}
+
+priv fn approval_warning(s: Model) -> str {
+    tr(s, "Approve only requests you started.", "Разрешайте только свои запросы.")
+}
+
+priv fn agent_decision(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let a = s.agent
+    let deny = tr(s, "Deny", "Отклонить")
+    let approve = tr(s, "Approve", "Разрешить")
+    // Both buttons can give up four points on each side before stacking.
+    let needed = press_width(mut v, p, deny) + press_width(mut v, p, approve) + 12.0
+    let row = needed <= width + 16.0
+    let inset = if row && needed > width { 12.0f32 } else { 16.0f32 }
+    adaptive(mut v, "decision-${a.ticket}", row, ui.Box { gap: 12.0 }) { mut v =>
+        press(mut v, p, "deny", deny, .Agent(.Decide(a.ticket, false)), .Secondary, .None, .Hug, true, "", inset)
+        press(mut v, p, "approve", approve, .Agent(.Decide(a.ticket, true)), .Primary, .None, .Hug, true, "", inset)
+        // A screen reader can jump straight to the action, past the question.
+        // Keep its name identical to the button and supply the request as its value.
+        v.describe(0, "${approval_scope(s)} ${a.client}. ${approval_warning(s)}")
+    }
+}
+
+priv fn agent_approval(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, compact: bool) {
+    let a = s.agent
+    copy(mut v, p, "permission", tr(s, "This client can read and change your widget character and transparency.",
+        "Клиент сможет читать и менять персонажа и прозрачность виджета."), .Body, p.text)
+    if a.images {
+        copy(mut v, p, "portraits", tr(s, "It can also add portraits and request previews with sample numbers.",
+            "Также он сможет добавлять портреты и запрашивать примеры с условными данными."), .Body, p.text)
+    }
+    if compact {
+        copy(mut v, p, "denial", tr(s, "Denying ends the session.", "Отказ завершит сеанс."), .Note, p.muted)
+    } else {
+        feedback(mut v, p, "warning", tr(s, "Approve only if you started this request. Denying ends the session.",
+            "Подтверждайте только свои запросы. Отказ завершит сеанс."), .Warning)
+        agent_decision(mut v, s, p, width)
+    }
+}
+
+priv fn agent_pairing(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let a = s.agent
+    if !a.code.is_empty() {
+        let role = if v.measure_text(a.code, type_style(p, .Headline)) <= width { TypeRole.Headline } else { TypeRole.Title }
+        let style = surface(mut v, p.subtle, p.control)
+        v.col("pair", ui.Box { style, gap: 4.0, pad: ui.Insets.all(12.0), align: .Center }) { mut v =>
+            copy(mut v, p, "label", tr(s, "One-time code", "Одноразовый код"), .Note, p.muted, .Center)
+            copy(mut v, p, "code", a.code, role, p.text, .Center)
+            press(mut v, p, "copy", tr(s, "Copy code", "Скопировать код"), .Agent(.CopyCode), .Quiet, .Some(.Copy))
+        }
+        copy(mut v, p, "warning", tr(s, "Enter the code only at ${a.origin} within five minutes. Keep it out of chat.",
+            "Введите код только на ${a.origin} в течение пяти минут. Не отправляйте его в чат."), .Body, p.text)
+    } else if a.paired {
+        copy(mut v, p, "paired", tr(s, "Connect your agent and approve its request here.",
+            "Подключите агента и подтвердите запрос здесь."), .Body, p.muted)
+    } else {
+        copy(mut v, p, "expired", tr(s, "For a new code, end this session and enable agent mode again.",
+            "Для нового кода завершите сеанс и снова включите режим агента."), .Note, p.text)
+    }
+}
+
+fn approval_scope(s: Model) -> str {
+    if s.agent.images {
+        tr(s, "Edit widget design and add portraits?", "Менять оформление виджета и добавлять портреты?")
+    } else {
+        tr(s, "Change the widget character and opacity?", "Менять персонажа и прозрачность виджета?")
+    }
+}
+
+// One reading and scrolling order, even when the client needs many lines.
+// No decision can float over the request or obscure its trust warning.
+priv fn approval_summary(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, room: f32) {
+    let tight = room < 160.0 || (width < 212.0 * p.scale && room < 260.0)
+    let role = if tight { TypeRole.Caption } else { TypeRole.Label }
+    let title: TypeRole = if room < 100.0 { .Caption } else if tight { .Action } else { .Title }
+    heading(mut v, "title", approval_scope(s), p, title)
+    v.describe_live_polite()
+    v.request_a11y_focus(s.pane)
+    let cue = tr(s, "Scroll for details", "Подробнее ниже")
+    let font = type_style(p, role)
+    if p.cjk && needs_cjk(s.agent.client) {
+        font.face = if font.face == ui.FACE_BOLD { CJK_FACE + 1u8 } else { CJK_FACE }
+    }
+    let client = v.measure_text(s.agent.client, font)
+    let row = client + 68.0 + v.measure_text(cue, type_style(p, .Caption)) <= width
+    let wraps = client + 26.0 > width
+    v.row("source", ui.Box { gap: 8.0, align: if wraps { .Start } else { .Center } }) { mut v =>
+        v.col("identity", ui.Box { w: .Hug, min_h: font.size_pt, justify: .Center }) { mut v =>
+            icon(mut v, "mark", .Lock, p.accent, 18.0)
+            v.decorative()
+        }
+        copy(mut v, p, "client", s.agent.client, role, p.accent)
+        if row {
+            copy(mut v, p, "details", cue, .Caption, p.muted, .Left, .Hug)
+            icon(mut v, "down", .Down, p.muted, 18.0)
+            v.decorative()
+        }
+    }
+    v.row("safety", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        icon(mut v, "mark", .Alert, p.warm, 18.0)
+        v.decorative()
+        copy(mut v, p, "warning", approval_warning(s), .Caption, p.text)
+    }
+    agent_decision(mut v, s, p, width)
+}
+
+priv fn agent_session(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let a = s.agent
+    let f = frame_for(s, v.width(), v.height())
+    let room = body_height(s, p, f) / p.scale
+    let compact = a.phase is .Approval && room < 400.0
+    let expired = pairing_expired(a)
+    if compact {
+        let short = room < 160.0
+        let inset = if short { 12.0f32 } else { p.inset }
+        let card = panel(mut v, p, inset, if short { 4.0 } else { 8.0 })
+        let pad = ui.Insets.xy(inset, if short { 8.0 } else { 12.0 })
+        v.col("request", ui.Box { pad, ..card }) { mut v =>
+            approval_summary(mut v, s, p, width - inset * 2.0, room)
+        }
+    }
+    let box = if expired { panel(mut v, p, 12.0, 8.0) } else { panel(mut v, p, p.inset, 16.0) }
+    v.col("session", box) { mut v =>
+        if !compact {
+            let glyph: Icon = match a.phase {
+                .Approval => .Lock
+                .Active => .Check
+                .Connecting | .Granting | .Ending => .Refresh
+                _ => if expired { .Alert } else { .Sparkles }
+            }
+            let status = agent_status(s)
+            let short = a.phase is .Connecting && v.measure_text(status, type_style(p, .Headline)) + 34.0 > width - 2.0 * p.inset
+            let title = if short { tr(s, "Starting…", "Запуск…") } else { status.clone() }
+            let role = if expired { TypeRole.Title } else { TypeRole.Headline }
+            if expired && v.measure_text(title, type_style(p, role)) + 34.0 > width - 24.0 { role = .Label }
+            v.row("status", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                if glyph is .Refresh && p.motion {
+                    ui.kit.spinner(mut v, "progress", 22.0, rgb(p.accent))
+                } else {
+                    icon(mut v, "mark", glyph, if expired { p.warm } else if a.phase is .Active { p.good } else { p.accent })
+                    v.decorative()
+                }
+                heading(mut v, "title", title, p, role)
+                v.describe_live_polite()
+                if a.phase is .Approval { v.request_a11y_focus(s.pane) }
+            }
+            if !a.client.is_empty() {
+                copy(mut v, p, "client", a.client, .Title, p.accent)
+            }
+        }
+        if a.phase is .Approval {
+            agent_approval(mut v, s, p, width - p.inset * 2.0, compact)
+        } else if a.phase is .Waiting {
+            agent_pairing(mut v, s, p, width - p.inset * 2.0)
+        }
+        if a.phase is .Active {
+            copy(mut v, p, "live", tr(s, "This client can now change your widget. End the session to revoke access.",
+                "Клиент может менять виджет. Чтобы закрыть доступ, завершите сеанс."), .Body, p.muted)
+        }
+        agent_recent(mut v, s, p)
+        if !(a.phase is .Ending || a.phase is .Approval) {
+            press(mut v, p, "end", tr(s, "End session", "Завершить сеанс"), .Agent(.End), .Danger, .Some(.Stop))
+        }
+    }
+}
+
+fn agent_page(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    if !s.friends.social {
+        feature(mut v, s, p, width, .Plotter) { mut v =>
+            feature_text(mut v, p, width, tr(s, "Agent mode is unavailable", "Режим агента недоступен"),
+                tr(s, "This device can’t connect to Friends. You can still customize your widget here.",
+                    "На этом устройстве недоступен сервис «Друзья». Виджет можно настроить вручную."))
+            press(mut v, p, "manual", tr(s, "Customize widget", "Настроить виджет"), .Go(.Widget), .Secondary, .Some(.Widget))
+        }
+        return
+    }
+    if !s.friends.account { return sign_in(mut v, s, p, width) }
+    let off = s.agent.phase is .Off || s.agent.phase is .Ended
+    let side = width >= 612.0 * p.scale
+    if off {
+        agent_invitation(mut v, s, p, width)
+        adaptive(mut v, "guide", side, ui.Box { gap: p.gap }) { mut v =>
+            agent_server(mut v, s, p)
+            access_scope(mut v, s, p)
+        }
+    } else {
+        let span = if side { (width - p.gap) * 0.55 } else { width }
+        adaptive(mut v, "pairing", side, ui.Box { gap: p.gap }) { mut v =>
+            v.col("primary", ui.Box { gap: p.gap, w: if side { .Fixed(span) } else { .Fill } }) { mut v =>
+                agent_session(mut v, s, p, span)
+            }
+            v.col("guide", ui.Box { gap: p.gap }) { mut v =>
+                if s.agent.phase is .Waiting || s.agent.phase is .Connecting { agent_server(mut v, s, p) }
+                access_scope(mut v, s, p)
+                if !(s.agent.phase is .Waiting || s.agent.phase is .Connecting) { agent_server(mut v, s, p) }
+            }
+        }
+    }
+}

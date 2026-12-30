@@ -23,8 +23,8 @@ fn Seal.at(m: Seal, x: f32, y: f32) -> ui.canvas.Pt {
 
 fn ramp(t: f32, start: f32, end: f32) -> f32 { std.num.clamp<f32>((t - start) / (end - start), 0.0, 1.0) }
 
-fn mark(mut c: ui.canvas.Ctx, m: Seal, award: u64) {
-    let pen = ui.canvas.StrokeStyle { width: m.size * 4.2, ink: rgb(PAPER), caps: ui.CAP_ROUND }
+fn mark(mut c: ui.canvas.Ctx, m: Seal, award: u64, ink: u32 = PAPER) {
+    let pen = ui.canvas.StrokeStyle { width: m.size * if m.size < 0.5 { 7.0 } else { 4.2 }, ink: rgb(ink), caps: ui.CAP_ROUND }
     if award == 0 {
         let star = [m.at(0.0, -35.0), m.at(31.0, -4.0), m.at(0.0, 29.0), m.at(-31.0, -4.0)]
         let curves = [m.at(5.0, -9.0), m.at(5.0, 1.0), m.at(-5.0, 1.0), m.at(-5.0, -9.0)]
@@ -79,7 +79,7 @@ fn seal_face(mut c: ui.canvas.Ctx, m: Seal, award: u64) {
         let gold = rgb(GOLD)
         c.tri(rim[i], rim[j], face[j], a, b, gold, 0)
         c.tri(face[i], rim[i], face[j], gold, a, gold, 0)
-        let shade = rgb(if i < 2 || i > 7 { 0x52371f } else { 0x4c3021 })
+        let shade = rgb([0x705038u32, 0x26695e, 0x923e29, 0x553b84][award])
         c.tri(m.center, face[i], face[j], rgb(0x231a17), shade, shade, 0)
         c.line(face[i], face[j], edge)
     }
@@ -108,36 +108,83 @@ fn award_burst(mut c: ui.canvas.Ctx, o: ui.canvas.Pt, k: f32, t: f32, accent: u3
     }
 }
 
-fn award_page(mut v: ui.View<Msg>, s: Model, p: Colors, available: f32, viewport_h: f32, t: f32) {
+fn award_badge(mut v: ui.View<Msg>, p: Theme, i: u64, earned: bool, side: f32) {
+    let m = Seal { center: ui.canvas.Pt.new(side * 0.5, side * 0.43), size: side / 196.0, tilt: 0.0 }
+    v.canvas_static("seal", ui.Size { w: side, h: side }) { mut c =>
+        if earned {
+            seal_face(mut c, m, i)
+        } else {
+            let rim = ui.canvas.StrokeStyle { width: side * 0.038, ink: rgb(p.outline) }
+            c.arc(m.center, side * 0.39, 0.0, 6.2831853, rim)
+            mark(mut c, m, i, p.muted)
+        }
+    }
+    v.decorative()
+}
+
+priv fn award_light(mut v: ui.View<Msg>, width: f32, height: f32, k: f32, phase: f32) {
+    let center = ui.canvas.Pt.new(width * 0.5, height * 0.5)
+    v.canvas_static("light", ui.Size { w: width, h: height }) { mut c =>
+        c.set_alpha(phase)
+        let central = rgb(0xff9f36, 0.39)
+        let edge = rgb(0xffba57, 0.0)
+        let end = center.translate(0.0, height * 0.50)
+        for i in 0..48u64 {
+            let a = end.rotate(center, i.to_f32() * 0.130899694)
+            let b = end.rotate(center, (i + 1).to_f32() * 0.130899694)
+            c.tri(center, a, b, central, edge, edge, 0)
+        }
+        let stars = [(-138.0f32, -28.0f32, 8.0f32), (-103.0, -84.0, 4.0), (-64.0, -68.0, 12.0),
+            (100.0, -85.0, 14.0), (120.0, -39.0, 6.0), (44.0, -106.0, 4.0)]
+        for star in stars {
+            glint(mut c, center.translate(star.0 * k, star.1 * k), star.2 * k, PAPER, GOLD)
+        }
+    }
+    v.decorative()
+}
+
+fn award_page(mut v: ui.View<Msg>, s: Model, p: Theme, available: f32, viewport_h: f32, t: f32) {
     let index = s.medal
-    let width = std.num.clamp<f32>(available - 40.0, 80.0, 440.0)
-    let height = std.num.min<f32>(available * 0.84, 354.0)
-    let vertical = std.num.max<f32>(20.0, (viewport_h - height - 157.0) * 0.5)
-    let k = std.num.min<f32>(width / 360.0, height / 306.0)
+    let width = std.num.clamp<f32>(available - p.inset * 2.0, 80.0, 440.0)
+    let height = std.num.clamp<f32>(std.num.min<f32>(width * 0.87, viewport_h * 0.52), 148.0, 372.0)
+    let k = std.num.min<f32>(width / 336.0, height / 288.0)
     let center = ui.canvas.Pt.new(width * 0.5, height * 0.5)
     let drop = -92.0 + 101.0 * ramp(t, 0.0, 0.23) - 17.0 * ramp(t, 0.23, 0.3) + 8.0 * ramp(t, 0.3, 0.43)
     let tilt = -0.35 + 0.38 * ramp(t, 0.0, 0.23) - 0.1 * ramp(t, 0.23, 0.29) + 0.07 * ramp(t, 0.29, 0.46)
     let size = 0.34 + 0.85 * ramp(t, 0.0, 0.23) - 0.27 * ramp(t, 0.23, 0.29)
         + 0.135 * ramp(t, 0.29, 0.39) - 0.055 * ramp(t, 0.39, 0.56)
     let medal = Seal { center: center.translate(0.0, drop * k), size: k * size, tilt }
-    let bg = surface(mut v, 0x231713)
+    let bg = v.style(ui.Style {
+        bg: .Some(rgb(0x171820))
+        gradient: .Some(ui.Gradient { from: rgb(0x32232a), to: rgb(0x11151c), vertical: true })
+    })
+    let gold = Theme { accent: GOLD, on_accent: 0x34210a, dark: true, ..p }
     v.col("award", ui.Box { h: .Fill, style: bg, align: .Center, pad: s.insets }) { mut v =>
+        v.describe_locale(if russian(s) { "ru" } else { "en" })
+        v.describe_pane_title(page_title(s, .Award))
         v.key(.Escape, ui.Mods {}, .Back)
+        v.key(.Enter, ui.Mods {}, .Back)
         v.scroll("replay", ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
-            v.col("achievement", ui.Box { align: .Center, gap: 14.0, pad: ui.Insets.xy(0.0, vertical) }) { mut v =>
-                v.canvas_static("medal", ui.Size { w: width, h: height }) { mut c =>
-                    c.set_clip(ui.Rect.new(0.0, 0.0, width, height))
-                    award_burst(mut c, center, k, t, p.accent)
-                    c.set_alpha(0.25 + ramp(t, 0.0, 0.17) * 0.75)
-                    seal_face(mut c, medal, index)
+            v.col("achievement", ui.Box { align: .Center, justify: .Center, min_h: viewport_h,
+                gap: 16.0, pad: ui.Insets.xy(0.0, p.gap) }) { mut v =>
+                v.stack("stage", ui.Box.fixed(width, height)) { mut v =>
+                    award_light(mut v, width, height, k, ramp(t, 0.12, 0.38))
+                    laurels(mut v, width, height, k, ramp(t, 0.24, 0.49))
+                    v.canvas_static("medal", ui.Size { w: width, h: height }) { mut c =>
+                        c.set_clip(ui.Rect.new(0.0, 0.0, width, height))
+                        award_burst(mut c, center, k, t, p.accent)
+                        c.set_alpha(0.25 + ramp(t, 0.0, 0.17) * 0.75)
+                        seal_face(mut c, medal, index)
+                    }
+                    v.decorative()
                 }
-                v.decorative()
-                let title = award_name(s, AWARDS[index])
-                let font = fit(mut v, title, width, 34.0, true)
-                label(mut v, "name", title, PAPER, font, true, .Center)
-                v.describe_heading()
-                label(mut v, "description", award_description(s, index), 0xe0c9b4, 16.0, false, .Center)
-                button(mut v, p, "continue", tr(s, "Continue", "Продолжить"), .Back, true)
+                v.col("name", ui.Box { gap: 8.0 }) { mut v =>
+                    copy(mut v, p, "title", award_name(s, AWARDS[index]), .Number, PAPER, .Center)
+                    v.describe_heading()
+                    v.request_a11y_focus(s.pane)
+                    copy(mut v, p, "description", award_description(s, index), .Body, 0xeddcca, .Center)
+                }
+                press(mut v, gold, "continue", tr(s, "Continue", "Продолжить"), .Back, .Primary, .Some(.Check))
             }
         }
     }

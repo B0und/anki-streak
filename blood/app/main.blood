@@ -7,6 +7,9 @@ struct Surface {
     window: ui.Window = ui.Window.headless(.Dark)
     scene: ui.Scene<streak.Msg>
     images: Vec<Texture> = []
+    stock: str = ""
+    cjk: bool = false
+    illustration: Texture = Texture {}
     active: bool = false
     submitted: bool = false
 }
@@ -112,16 +115,32 @@ fn Desktop.show(mut d: Desktop) -> bool needs { std.sys.Fs, std.sys.Stdio, ui.Wi
     true
 }
 
-// Preserve Blood's native IME, clipboard and focus routing while observing
-// focus transitions in the same event batch. A fresh buffer has zero at its
-// first unused slot, distinct from every native HostEvent kind.
-fn Desktop.poll(mut d: Desktop, wait: u64) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, ui.WindowHost } {
-    let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 64]
-    if !d.main.window.poll_inputs(wait, mut events[0..64], mut d.main.scene, mut d.model, ui.OutlineText {}) {
-        return false
+// Deliver each key against the page opened by the preceding event, including
+// two keys in one poll. A composed IME commit owns its pending selection.
+fn Surface.route(mut surface: Surface, mut model: streak.Model, e: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+    let composing = e.kind == ui.engine.EV_COMMIT && (e.mods & ui.engine.COMMIT_COMPOSED) != 0u32 &&
+        surface.scene.eph.deferred_selection.is_some()
+    if !composing && ui.engine.ev_needs_routes(e) && surface.scene.needs_routes_step() {
+        surface.frame(model)
     }
-    for e in events {
-        if e.kind == 0 { break }
+    if !model.widget_only && streak.reveal_tab(mut surface.scene, e) is .Some(target) {
+        let _ = surface.scene.step_host(model, mut surface.window)
+        if surface.scene.control(target).is_some() {
+            surface.scene.input(mut model, .Focus { id: target })
+            return !surface.scene.quit
+        }
+    }
+    streak.day_pointer(mut surface.scene, mut model, e)
+    surface.window.route_event(e, mut surface.scene, mut model)
+}
+
+fn Desktop.poll(mut d: Desktop, wait: u64) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, ui.WindowHost } {
+    if d.main.scene.quit { return false }
+    let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 64]
+    let n = d.main.window.poll_window(wait, mut events[0..64], mut d.main.scene, ui.OutlineText {})
+    for i in 0..n {
+        let e = events[i]
+        if !d.main.route(mut d.model, e) { return false }
         if e.kind == ui.engine.EV_BLUR { d.blurred = true }
         if e.kind == ui.engine.EV_FOCUS && d.blurred {
             d.blurred = false
@@ -196,7 +215,8 @@ fn Desktop.drain(mut d: Desktop, jobs: std.sync.Channel<streak.Request>, social:
                 let _ = social.try_send(Operation { request: r.clone(), generation: epoch.load(.Acquire) })
                 d.pending += 1
             } else if r.op == "share" || r.op == "copy" {
-                if !d.main.window.clipboard_write(r.body) { d.send(Event { event: "actionError", op: r.op.clone() }) }
+                let success = d.main.window.clipboard_write(r.body)
+                d.send(Event { event: if success { "copied" } else { "actionError" }, op: r.op.clone() })
             } else if r.op == "notify" {
                 if jobs.try_send(r.clone()).is_ok() { d.pending += 1 }
                 else { d.reply(ResultBody { id: r.id, body: "blocked" }) }
@@ -293,9 +313,9 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
             d.main.frame(d.model)
             break
         }
-        if !headless && !d.widget.sync(d.model.prefs, d.art) {
+        if !headless && d.widget.sync(d.model.prefs, d.art) is .Some(reason) {
             if !d.main.window.is_open() { return 1 }
-            d.dispatch(.Pin)
+            d.dispatch(.PinFailed(reason))
             continue
         }
         if !d.main.window.is_open() && !d.widget.surface.window.is_open() { break }

@@ -1,0 +1,173 @@
+namespace streak
+
+fn social_status(mut v: ui.View<Msg>, s: Model, p: Theme) {
+    if !s.friends.failure.is_empty() {
+        feedback(mut v, p, "failure", s.friends.failure, .Error)
+    } else if s.friends.expired {
+        feedback(mut v, p, "expired", tr(s, "Session expired. Sign in again.", "Сеанс истёк. Войдите снова."), .Warning)
+    } else if s.friends.id != 0 {
+        let detail = match s.friends.op {
+            .Credential | .Challenge => tr(s, "Signing in…", "Вход…")
+            .Board => if s.friends.board.is_none() { tr(s, "Loading friends…", "Загрузка списка друзей…") }
+                else { tr(s, "Refreshing streaks…", "Обновление серий…") }
+            .Preview | .Recover => tr(s, "Checking invitation…", "Проверка приглашения…")
+            .Create => tr(s, "Creating a link…", "Создание ссылки…")
+            .Update => tr(s, "Saving profile…", "Сохранение профиля…")
+            .Delete => tr(s, "Deleting account…", "Удаление аккаунта…")
+            .SignOut => tr(s, "Signing out…", "Выход из аккаунта…")
+            _ => tr(s, "Updating…", "Обновление…")
+        }
+        feedback(mut v, p, "working", detail, .Working)
+    }
+}
+
+/// A task and a single illustration share one plane. On a short or magnified
+/// phone the text comes first so the action survives the smaller viewport.
+fn feature(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32, kind: Spot, body: |mut ui.View<Msg>| -> ()) {
+    let wide = width >= 556.0 * p.scale
+    let height = v.height() - s.insets.top - s.insets.bottom
+    let compact = !wide && (height < 710.0 || width < 330.0 || p.scale >= 1.2)
+    let tight = !wide && p.touch && (height < 400.0 || (p.scale > 1.5 && width < 236.0 * p.scale))
+    let inset = if tight { 12.0f32 } else if wide { std.num.clamp<f32>(width * 0.045, 24.0, 40.0) }
+        else if compact { p.inset } else { p.inset + 4.0 }
+    let short = height < 556.0 || p.scale > 1.4
+    let gap = if tight { 8.0f32 } else if compact { 12.0f32 } else { 16.0f32 }
+    let edge = if wide { std.num.min<f32>(width * 0.39, 320.0) }
+        else if compact { std.num.clamp<f32>(height * 0.17, 84.0, 120.0) }
+        else { std.num.clamp<f32>(width * 0.47, 128.0, 190.0) }
+    let style = v.style(ui.Style {
+        radius: p.radius, bg: .Some(rgb(p.surface))
+        gradient: .Some(ui.Gradient {
+            from: rgb(if wide { p.surface } else { p.hero })
+            to: rgb(if wide { p.hero } else { p.surface }), vertical: !wide
+        })
+    })
+    let start = wide || short
+    let box = ui.Box { style, gap, align: .Center, justify: .Center, pad: ui.Insets.all(inset) }
+    adaptive(mut v, "feature", wide, box) { mut v =>
+        if !start { spot(mut v, s, p, kind, edge) }
+        v.col("task", ui.Box { gap, align: if wide { .Start } else { .Center }, max_w: 448.0 }) { mut v =>
+            body(mut v)
+        }
+        if start && (wide || !short) { spot(mut v, s, p, kind, edge) }
+    }
+}
+
+fn feature_text(mut v: ui.View<Msg>, p: Theme, width: f32, title: str, detail: str, announcement: str = "") {
+    let wide = width >= 556.0 * p.scale
+    let narrow = width < 238.0 * p.scale
+    let align = if wide { ui.TextAlign.Left } else { ui.TextAlign.Center }
+    v.col("intro", ui.Box { gap: 8.0 }) { mut v =>
+        copy(mut v, p, "title", title, if wide { .Number } else if narrow { .Title } else { .Page }, p.text, align)
+        v.describe_heading()
+        if !announcement.is_empty() {
+            v.describe_label(announcement)
+            v.describe_live_polite()
+        }
+        copy(mut v, p, "detail", detail, if narrow { .Note } else { .Body }, p.muted, align)
+    }
+}
+
+fn explanation(mut v: ui.View<Msg>, p: Theme, key: str, glyph: Icon, title: str, detail: str) {
+    v.row(key, ui.Box { gap: 12.0 }) { mut v =>
+        icon(mut v, "icon", glyph, p.accent, 20.0)
+        v.decorative()
+        v.col("copy", ui.Box { gap: 4.0 }) { mut v =>
+            copy(mut v, p, "title", title, .Label, p.text)
+            copy(mut v, p, "detail", detail, .Note, p.muted)
+        }
+    }
+}
+
+fn invite_alternative(mut v: ui.View<Msg>, s: Model, p: Theme) {
+    if s.friends.id != 0 || !(s.page is .Friends) { return }
+    if s.friends.pending.is_empty() {
+        press(mut v, p, "code", tr(s, "Use invite code", "Ввести код"), .Social(.UseCode), .Quiet, .Some(.Link))
+    } else {
+        press(mut v, p, "ignore", tr(s, "Dismiss invite", "Убрать приглашение"), .Social(.DismissInvite), .Quiet, .Some(.Close))
+    }
+}
+
+fn sign_in(mut v: ui.View<Msg>, s: Model, p: Theme, width: f32) {
+    let pending = !s.friends.pending.is_empty()
+    let agent = s.page is .Agent
+    let leaders = s.page is .Leaders
+    let narrow = width < 238.0 * p.scale
+    let height = v.height() - s.insets.top - s.insets.bottom
+    let tight = p.touch && ((height < 400.0 && p.scale > 1.3) || (narrow && height < 360.0 * p.scale))
+    let kind = if agent { Spot.Plotter } else if leaders { Spot.Trophy } else { Spot.Invitation }
+    feature(mut v, s, p, width, kind) { mut v =>
+        let title = if agent { tr(s, "Design with an agent", "Дизайн с агентом") }
+            else if pending { tr(s, "You have an invite", "Вас пригласили") }
+            else if leaders { tr(s, "Compare streaks", "Сравните серии") }
+            else { tr(s, "Study with friends", "Учитесь вместе") }
+        let detail = if narrow && agent { tr(s, "Sign in to customize the widget with AI.", "Войдите для настройки виджета с ИИ.") }
+            else if narrow && pending { tr(s, "Sign in to review the invite.", "Войдите, чтобы узнать имя друга.") }
+            else if narrow && leaders { tr(s, "See your place among friends.", "Узнайте своё место среди друзей.") }
+            else if narrow { tr(s, "Sign in to compare streaks, even with an invite code.",
+                "Чтобы сравнить серии, нужно войти даже с кодом приглашения.") }
+            else if agent { tr(s, "Use your Friends account to let an AI agent customize your widget.",
+                "Войдите в аккаунт «Друзей», чтобы ИИ-агент мог настроить ваш виджет.") }
+            else if pending { tr(s, "Sign in to see who invited you. You can decide whether to add them.",
+                "Войдите, чтобы узнать, кто вас пригласил, и решить, добавлять ли этого человека.") }
+            else if leaders { tr(s, "See how your current Anki streak ranks among friends who share theirs.",
+                "Узнайте своё место среди друзей, которые делятся сериями в Anki.") }
+            else { tr(s, "You need to sign in to compare streaks, even with an invite code.",
+                "Сравнивайте серии в Anki с друзьями. Даже с кодом приглашения нужно войти.") }
+        let provider = s.friends.no_provider && p.touch && !s.friends.failure.is_empty()
+        if provider {
+            let label = tr(s, "Open account settings", "Открыть настройки аккаунтов")
+            feature_text(mut v, p, width, tr(s, "Google sign-in unavailable", "Вход недоступен"),
+                tr(s, "Add a Google account or check Play services.", "Проверьте аккаунт и сервисы Google Play."))
+            press(mut v, p, "accounts", if narrow { tr(s, "Accounts", "Аккаунты") } else { label.clone() },
+                .Social(.Accounts), .Primary, .Some(.External), .Hug, true, label)
+        } else if tight {
+            let primary = if pending || agent || leaders { title.clone() }
+                else { tr(s, "Sign-in required even with a code", "Даже с кодом нужен вход") }
+            copy(mut v, p, "title", primary, .Title, p.text, .Center)
+            v.describe_heading()
+        } else { feature_text(mut v, p, width, title, detail) }
+        // Keep the sign-in target out of the accessibility tree until local
+        // sign-out has finished and an activation can actually start login.
+        if s.friends.op is .Clear {
+            feedback(mut v, p, "clearing", tr(s, "Signing out…", "Выход из аккаунта…"), .Working)
+        } else {
+            if !provider { social_status(mut v, s, p) }
+            if s.friends.id == 0 {
+                press(mut v, p, "sign-in", tr(s, "Sign in with Google", "Войти через Google"),
+                    .Social(.SignIn), .Provider, .Some(.Google), .Hug, true, "", if narrow { 8.0 } else { 16.0 })
+            }
+        }
+        if agent {
+            press(mut v, p, "friends", tr(s, "Open Friends", "Открыть «Друзья»"), .Go(.Friends), .Quiet, .Some(.Friends))
+        } else if leaders && frame_for(s, v.width(), v.height()).rail > 0.0 {
+            press(mut v, p, "invites", tr(s, "Friends and invitations", "Друзья и приглашения"), .Go(.Friends), .Quiet, .Some(.Mail))
+        } else { invite_alternative(mut v, s, p) }
+    }
+    let f = frame_for(s, v.width(), v.height())
+    if friends_actions_first(s, p, f) { ranking_link(mut v, s, p, f, false) }
+    let wide = width >= 532.0 * p.scale
+    adaptive(mut v, "access", wide, ui.Box { gap: p.gap, pad: ui.Insets.xy(p.inset, 8.0) }) { mut v =>
+        if agent {
+            explanation(mut v, p, "access", .Lock, tr(s, "You approve each session", "Доступ по запросу"),
+                tr(s, "Check the client and its permissions before it can make changes.",
+                    "Проверьте клиент и его права, прежде чем разрешить изменения."))
+            explanation(mut v, p, "privacy", .Decks, tr(s, "Your cards stay private", "Ваши карточки защищены"),
+                tr(s, "Agents can’t read your study history, friends or account settings.",
+                    "Агенту недоступны история занятий, друзья и настройки аккаунта."))
+        } else {
+            explanation(mut v, p, "privacy", .Lock, tr(s, "Sharing is optional", "Вы решаете, делиться ли серией"),
+                tr(s, "If you opt in, Friends receives your streak length and the time it was checked.",
+                    "Только с вашего разрешения сервис получает длину серии и время проверки."))
+            if leaders {
+                explanation(mut v, p, "ranks", .Board, tr(s, "Fresh results", "Актуальные результаты"),
+                    tr(s, "Only streaks updated in the last 48 hours count toward the ranking.",
+                        "В рейтинге учитываются только серии, обновлённые за последние 48 часов."))
+            } else {
+                explanation(mut v, p, "link", .Mail, tr(s, "One link per friend", "Ссылка для каждого друга"),
+                    tr(s, "Each invite works once and expires in 24 hours.",
+                        "Приглашение действует 24 часа. Им можно воспользоваться один раз."))
+            }
+        }
+    }
+}

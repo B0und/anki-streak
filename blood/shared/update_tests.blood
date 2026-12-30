@@ -196,3 +196,16 @@ test "update page is reachable from Android settings with status and action" {
     let _ = scene.step(s, mut window, ui.OutlineText {})
     assert window.core.fb.runs.len() > 0
 }
+
+test "a hidden update bar never consumes Back in Settings or App updates" {
+    let s = test_started()
+    let _ = test_offer_id(mut s, false)
+    test_step(mut s, .Go(.Settings))
+    test_step(mut s, .Go(.Updates))
+    test_step(mut s, .Back)
+    assert s.page is .Settings && !update_prompt_open(s)
+    test_step(mut s, .Back)
+    assert s.page is .Home && update_prompt_open(s)
+    test_step(mut s, .Back)
+    assert !update_prompt_open(s) && s.updates.phase is .Available
+}

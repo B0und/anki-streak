@@ -84,7 +84,7 @@ test "missing tools and invalid imports stop before any browser or files" {
 }
 
 test "the picker can create a new filename and round-trip the exact design without a live desktop" {
-    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Random.Fixed } {
+    provide { std.sys.Host } {
         let scratch = std.r#test.TempDir.new_in("/tmp", "streak-dialog")?
         defer std.r#test.TempDir.close(move scratch)?
         let dir = std.r#test.TempDir.path(scratch)
@@ -110,16 +110,34 @@ test "the picker can create a new filename and round-trip the exact design witho
             std.sys.write_text(path, file)?
             let config = "$dir/user-$name"
             std.sys.Fs.make_dir_all(config)?
-            let incoming = studio_io(studio_job("openDesign"), [], config, tools)
-            assert incoming.body == file && std.sys.Fs.list(config)?.is_empty()
-            let installed = studio_io(studio_job("installDesign", incoming.body), [], config, tools)
+            let d = Desktop { config: config.clone(), art: "", dark: false, ru: false }
+            d.model.prefs.profile = "PRIVATE"
+            d.dispatch(.Go(.Widget))
+            d.dispatch(.Go(.Studio))
+            d.dispatch(.Studio(.Designs))
+            d.dispatch(.Studio(.OpenDesign))
+            let open = streak.take_requests(mut d.model)
+            assert open.len() == 1
+            let incoming = studio_io(open[0], [], config, tools)
+            assert incoming.body == file
+            d.reply(move incoming)
+            assert streak.take_requests(mut d.model).is_empty() && std.sys.Fs.list(config)?.is_empty()
+            assert !streak.studio_pixels(d.model, streak.ART_COUNT).is_empty()
+            d.dispatch(.Studio(.Apply))
+            let apply = streak.take_requests(mut d.model)
+            assert apply.len() == 1
+            let installed = studio_io(apply[0], [], config, tools)
             assert installed.status == 200 && streak.custom_id(installed.body)
-            let id = installed.body
-            let settings = r#"{"compactLayout":"studyPulse","tallLayout":"dailyQuests","transparency":37,"profile":"PRIVATE","character":""#
-            settings.push("$id\",\"custom\":[{\"id\":\"$id\",")
-            settings.push(r#""name":"private portrait","palette":"roxy","waitingWidth":1,"waitingHeight":1,"happyWidth":2,"happyHeight":1}]}"#)
+            let id = installed.body.clone()
+            d.reply(move installed)
+            let save = streak.take_requests(mut d.model)
+            assert save.len() == 1 && save[0].op == "save"
+            let restored = streak.restore_widget(.Linux, streak.WidgetState {
+                settings: save[0].body.clone(), clock: streak.Clock {}, dark: false, ru: false
+            })
+            assert restored.prefs.character == id && restored.prefs.profile == "PRIVATE"
             std.sys.Fs.remove(path)?
-            assert studio_io(studio_job("saveDesign", settings), [], config, tools).status == 200
+            assert studio_io(studio_job("saveDesign", std.json.encode(restored.prefs)), [], config, tools).status == 200
             assert std.sys.Fs.read_text(path)? == file
             std.sys.Fs.remove(path)?
         }

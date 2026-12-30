@@ -239,6 +239,32 @@ test "import has temporary slots, does not commit on back, and rejects late and 
     }
 }
 
+test "Android update and document replies stay independent across picker pause and resume" {
+    let s = create(.Android)
+    app_step(mut s, .Host(r#"{"event":"start","clock":{"at":1000}}"#))
+    let check = s.updates.id
+    app_step(mut s, .Go(.Widget))
+    app_step(mut s, .Go(.Studio))
+    app_step(mut s, .Studio(.Designs))
+    app_step(mut s, .Studio(.OpenDesign))
+    let open = s.studio.id
+    assert check != 0 && open != 0 && check != open
+    let _ = take_requests(mut s)
+    app_step(mut s, .Host(r#"{"event":"pause"}"#))
+    host_response(mut s, open, SEEDLING)
+    assert s.studio.page is .Import && custom_preview(s) && s.updates.id == check
+    app_step(mut s, .Studio(.Apply))
+    assert s.requests.is_empty() && s.prefs.custom.is_empty()
+    app_step(mut s, .Host(r#"{"event":"resume","clock":{"at":2000}}"#))
+    host_response(mut s, check, r#"{"version":"1.16.0","size":30000000,"digest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","auto":false}"#)
+    assert update_prompt_open(s) && custom_preview(s)
+    app_step(mut s, .Back)
+    assert !update_prompt_open(s) && s.studio.page is .Import && custom_preview(s)
+    app_step(mut s, .Back)
+    assert s.studio.page is .Designs && !custom_preview(s) && s.prefs.custom.is_empty()
+    assert s.updates.phase is .Available && s.updates.version == "1.16.0"
+}
+
 test "custom import validates local ID, applies once, and re-exports neither history nor local display names" {
     for platform in [Platform.Android, .Linux] {
         let s = sharing(platform)

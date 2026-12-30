@@ -592,6 +592,7 @@ test "an exact-only offer can add one local pin after a second visible review wi
     b.widgets = [target]
     b.prefs.profile = "phone-only"
     b.prefs.reviewTarget = 715
+    b.prefs.autoDownload = "off"
     let before = std.json.encode(b.prefs)
     let raw = provide { std.sys.MemFs } { staged_offer(mut a, mut b)? }
     let one = transfer_ticket(b)
@@ -620,6 +621,7 @@ test "an exact-only offer can add one local pin after a second visible review wi
     let commit = std.json.decode<DeviceCommit>(save.body)?
     assert commit.digest == document_digest(raw.view_of()) && std.json.encode(b.prefs) == before
     let next = load_prefs("", commit.settings)
+    assert !commit.manifest.contains("autoDownload") && next.autoDownload == "off"
     let source = a.prefs.library.exact(350, 212)
     assert next.library.sizes.len() == 3 && next.library.fallback.is_empty()
     assert next.library.exact(350, 212) == source && next.library.exact(332, 141) == source
@@ -627,7 +629,8 @@ test "an exact-only offer can add one local pin after a second visible review wi
     host_response(mut b, save.id)
     wire(mut b, mut a)
     assert a.device.note is .Sent && b.device.note is .Received
-    assert b.widgets == [target] && b.prefs.library == next.library && a.prefs.library.sizes.len() == 2
+    assert b.widgets == [target] && b.prefs.autoDownload == "off"
+    assert b.prefs.library == next.library && a.prefs.library.sizes.len() == 2
 }
 
 test "decline, new local changes, pause and missing frames never commit a prepared v2 transfer" {

@@ -13,7 +13,7 @@ Run from the workspace root with Bash and Blood 0.0.26. No account, emulator or 
 blood test --frozen blood/shared/{access,agent_design,navigation,refresh_state,widget_selection,widget_controls}_tests.blood blood/verification/{policy,streak,widget,design}_tests.blood blood/server/lifecycle_tests.blood
 ```
 
-Expect 61 tests with zero failures, refusals or skips. Add `-k` with a test name fragment to isolate a failure. Use `BLOOD_NO_VERDICT_CACHE=1` for a fresh run.
+Expect 62 tests with zero failures, refusals or skips. Add `-k` with a test name fragment to isolate a failure. Use `BLOOD_NO_VERDICT_CACHE=1` for a fresh run.
 
 ## Coverage under `blood/`
 
@@ -23,7 +23,7 @@ Expect 61 tests with zero failures, refusals or skips. Add `-k` with a test name
 | `verification/widget_tests.blood` | The existing finite model checks freshness at handoff to `Widgets.update` across 623,635 states. Follow [verify-widget-refresh](../verify-widget-refresh/SKILL.md) for launcher parity. |
 | `verification/design_tests.blood` | Explore one proposal after session approval. The 64 states and 174 edges cover an old or absent frame, changed input, consent, expiry, failed storage, closure while saving, one exact size and a default with another override. Five broken models must yield the expected violations in 3–6 steps. |
 | `shared/agent_design_tests.blood` | Drive the actual `agent_design.blood` and `agent_review.blood` handlers through sample transfer, review, decision, coalesced writes, failure, stale gestures, session closure and reply. Only the matching visible review may commit a proposal. |
-| `shared/navigation_tests.blood` | Walk registered Go and Medal actions from `shell.blood` and its pages with a signed-in profile, one award and the streak milestone. Expect 50 states and 352 edges on Android, 64 and 573 on Linux. Check restoration and a route back to Home. A restored Friends draft keeps the user’s sharing choice and original Anki profile. Widget share drafts and import previews stay out of the saved session. |
+| `shared/navigation_tests.blood` | Walk registered Go and Medal actions from `shell.blood` and its pages with a signed-in profile, one award and the streak milestone. Expect 51 states and 363 edges across 22 Android pages and 64 states and 573 edges across 21 Linux pages. Restore each page and reach Home within four Back actions. A restored Friends draft keeps the user’s sharing choice and original Anki profile. Widget share drafts and import previews stay out of the saved session. |
 | `verification/policy_tests.blood` | Check `core/lib.blood` refresh and restore for six offsets, eight clock changes and 480 milestone cases. |
 | `shared/refresh_state_tests.blood` | Drive `events.blood` receive and notification replies through `refresh.blood` retry and snapshot installation. Cover 192 stale-reply orders, clock rollback, expiry during in-flight reads, revoked Android access and delivery acknowledgments on Android and Linux. |
 | `shared/access_tests.blood` | Exercise overlapping board reads, invitations, sharing edits and account expiry in `friends.blood` with `agent.blood` closure at six stages. |
@@ -43,6 +43,6 @@ Exercise generated consent and storage orderings separately with `BLOOD_TEST_TIM
 
 ## When behavior changes
 
-Last checked against product commit `0012f6859d80b75344c9b247ee33ccdf4a624917`. Compare `git diff 0012f68 -- blood` with the mappings above. Replay the failing events in order and check the emitted requests and saved values against the user-visible contract. For example, save 42 reviews, edit the new-card goal, undo and submit. The review goal must stay undone.
+Last checked against product commit `718adf20db7d4568defd54574b6121d9d7170a9d`. Compare `git diff 718adf2 -- blood` with the mappings above. Replay the failing events in order and check the emitted requests and saved values against the user-visible contract. For example, save 42 reviews, edit the new-card goal, undo and submit. The review goal must stay undone.
 
 Report a real failure with its steps. For an intended change, update the contract, fixtures and bounds together. In an ignored `target/` source copy, remove the late-reply guard in `shared/events.blood` and the mounted ticket check in `shared/agent_review.blood`. Run the native tests matching `superseded replies at every read phase` and `approval requires the same proposal`. Require two assertion failures. Restore both guards and require two passes. Advance the sync commit only after confirming the tests describe the new code.

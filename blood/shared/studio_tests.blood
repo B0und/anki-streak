@@ -429,6 +429,44 @@ priv fn choose_document(mut s: Model, raw: [u8]) {
     supply_bytes(mut s, IncomingBytes { id, file: true }, raw)
 }
 
+test "a v2 file preserves the selected Android pin and local update preference in either reply order" {
+    let raw = provide { std.sys.MemFs } {
+        portable_store("/a")?
+        export_document(portable_settings(), "/a", linux_kind) ?? []
+    }
+    let selected = WidgetBounds { id: 9, width: 350, height: 212, density: 2750, budget: 400_000 }
+    for update_first in [true, false] {
+        let s = sharing(.Android)
+        s.widgets = [WidgetBounds { id: 7, width: 360, height: 120 }, selected]
+        s.prefs.autoDownload = "off"
+        app_step(mut s, .Go(.Widget))
+        app_step(mut s, .ChooseWidget(selected.id))
+        app_step(mut s, .Go(.Studio))
+        app_step(mut s, .Update(.Check))
+        let check = s.updates.id
+        choose_document(mut s, raw.view_of())
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        assert s.designer.visuals[0].bounds == .Some(selected)
+        accept_import(mut s)
+        let jobs = take_requests(mut s)
+        assert jobs.len() == 1 && jobs[0].op == "saveImport" && check != 0 && check != jobs[0].id
+        let commit = std.json.decode<StyleCommit>(jobs[0].body)?
+        let saved = load_prefs("", commit.settings)
+        assert saved.autoDownload == "off" && !saved.library.exact(350, 212).is_empty()
+        if update_first {
+            host_response(mut s, check, "current")
+            assert s.prefs.library.saved.is_empty() && s.studio.id == jobs[0].id
+        }
+        host_response(mut s, jobs[0].id)
+        if !update_first {
+            assert s.updates.id == check && s.updates.phase is .Checking
+            host_response(mut s, check, "current")
+        }
+        assert s.page is .Widget && target_bounds(s) == selected && s.prefs.library == saved.library
+        assert s.prefs.autoDownload == "off" && s.updates.phase is .Idle && s.updates.id == 0
+    }
+}
+
 test "file review cannot save a stale ticket, a different size or anything before durable confirmation" {
     let raw = provide { std.sys.MemFs } {
         portable_store("/a")?

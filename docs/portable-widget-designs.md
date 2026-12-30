@@ -42,29 +42,33 @@ A second run used a [desktop Agent proposal with an italic count](screenshots/po
 
 ## What stays local
 
-- The desktop and phone keep their own widget positions, selected sizes, screen density, bitmap limits, language, study data and account state. A size picker is a preview until the user applies a rule or explicitly resizes a desktop widget.
+- The desktop and phone keep their own widget positions, selected sizes, screen density, bitmap limits, language, study data, account state and update preferences. A size picker is a preview until the user applies a rule or explicitly resizes a desktop widget.
 - The Agent connection streams matching uploads and previews through the existing relay with no server image store. Once saved, a paired sync uses a direct, certificate-pinned connection. File creation and preview work locally. A destination app or document provider you choose may retain a copy.
 - The native renderer receives the same layer order, colors, RGBA pixels and glyph masks. At matching bounds, density, bitmap budget, language and data the before-and-after source frames agree. A launcher may scale or composite that frame. A different size can deliberately show different layers.
 - A missing or corrupt dependency, conflicting immutable ID, interrupted transfer, failed save or oversized package leaves the earlier setup active. Retry after fixing the source or storage issue. A missing final acknowledgement warrants checking the receiving device first. See the [format and limits](ankistyle.md) and [connection guide](device-sync.md).
 
 ## Reproduce the combined check
 
-Use Blood 0.0.26 and the prerequisites in [Widget Designer](widget-designer.md#reproduce-the-checks) and [Device sync](device-sync.md#developer-checks). Use a new local output directory. The harness runs an isolated Agent fixture and loopback peers with synthetic data. Keep its temporary files local.
+Use Blood 0.0.26 and the prerequisites in [Widget Designer](widget-designer.md#reproduce-the-checks) and [Device sync](device-sync.md#developer-checks). Use a new local output directory. The harness runs an isolated Agent fixture and loopback peers with synthetic data. The loopback URL keeps the Linux builds independent of local release settings. Keep the temporary files local.
 
 ```bash
 mkdir -p target
 out=$(mktemp -d "$PWD/target/portable.XXXXXXXX")
 server/build.sh
-blood/linux/build.sh
-blood/linux/build.sh --agent-fixture
-SYNC_DESIGN_DIR="$out/design" bun server/e2e/desktop-design.ts \
+LEADERBOARD_URL=http://127.0.0.1:1 blood/linux/build.sh --agent-fixture
+LEADERBOARD_URL=http://127.0.0.1:1 blood/linux/build.sh
+LEADERBOARD_URL=http://127.0.0.1:1 blood/linux/build.sh --verify-sharing
+ANKI_STREAK_TEST_WIDGET_PARITY=1 SYNC_DESIGN_DIR="$out/design" bun server/e2e/desktop-design.ts \
   --evidence "$out/previews" --placement "$out/placement"
+blood/linux/widget-showcase.sh "$out/desktop" --placement "$out/placement"
+blood build streak.screenshot.main --frozen -o "$out/compare"
+"$out/compare" compare "$out/previews/widget-night-sky.png" "$out/desktop/custom-source.png" \
+  --exact --output "$out/comparison.png"
 SYNC_DESIGN_DIR="$out/design" SYNC_CAPTURE_DIR="$out/peers" \
   blood/verification/device-link/peers.sh
 blood/verification/device-link/test.sh
-blood/linux/build.sh --verify-sharing
 blood test --frozen blood/core blood/shared blood/server blood/verification --guard --timeout 180
-blood test --frozen blood/app blood/linux --timeout 120
+blood test --frozen blood/app blood/linux --engine native --timeout 120
 BLOOD_TEST_TIMEOUT_MS=240000 blood test --frozen --guard --seeds 2048 \
   blood/core/design_tests.blood blood/shared/{agent_design,lettering,widget_selection,templates,portable}_tests.blood \
   blood/server/design_tests.blood
@@ -74,7 +78,7 @@ The [Agent test](../server/e2e/desktop-design.ts) saves an exact rule and a reco
 
 The peer test deliberately makes the first Linux settings write fail. The log line `Anki Streak cannot commit` is expected **in this test**. The first `linux-file-review.png` is the clean preview above. The harness then captures the simulated write failure in `linux-file-failed.png` and the second review in `linux-file-retry.png`. The warning about the failed save stays visible until a successful retry. The final `linux-file-saved.png` shows the committed design. The test checks rollback on disk, a fresh approval, removal of the warning and a byte-identical re-export.
 
-For the italic run, [pack a font](../tools/font/README.md) you may use and set `ANKI_STREAK_TEST_FONT` to its absolute `.asfont` path before the Agent test. Start with a new output directory. Both peer runs use the same commands.
+For the italic run, [pack a font](../tools/font/README.md) you may use and set `ANKI_STREAK_TEST_FONT` to its absolute `.asfont` path before the Agent test. Start with a new output directory. Omit `ANKI_STREAK_TEST_WIDGET_PARITY=1` for this run because the published reference PNGs use Roboto Bold. Keep the exact Agent-to-desktop comparison and both peer commands.
 
 On a **disposable English emulator only**, install the debug build. Each flow below clears the debug app’s data. Keep the synthetic `trial.packet` on the host. For the file flow, make `trial.ankistyle` from the same directory available in the emulator’s local Downloads folder.
 

@@ -18,7 +18,7 @@ enum AgentProtocol { Current, LegacyImages, Legacy }
 enum AgentNotice { None, Conflict, Lost, Denied, Expired, Inactive, Read, Applied, Failed, Staged, Created, Previewed }
 
 struct Agent {
-    origin: str = "https://192.145.45.73"
+    origin: str = ""
     phase: AgentPhase = .Off
     recent: AgentNotice = .None
     id: u64 = 0

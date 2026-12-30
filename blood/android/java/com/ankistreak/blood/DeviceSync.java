@@ -8,6 +8,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /** Only one active foreground peer. The network thread holds one incoming
  * packet in memory until the app authorizes installation on Platform.serial. */
@@ -22,13 +23,14 @@ final class DeviceSync {
     private static final ExecutorService reads = worker("Device sync receive");
     private static final ExecutorService writes = worker("Device sync send");
     private final Events events;
-    private final byte[] root;
+    // No directory access during Activity startup or a headless refresh.
+    private final Supplier<byte[]> root;
     private boolean foreground = true;
     private DeviceLink peer;
     private long epoch;
     private byte[] packet;
 
-    DeviceSync(byte[] root, Events events) {
+    DeviceSync(Supplier<byte[]> root, Events events) {
         this.root = root;
         this.events = events;
     }
@@ -101,7 +103,7 @@ final class DeviceSync {
             writes.execute(() -> {
                 if (!current(id)) return;
                 try {
-                    byte[] frame = images ? pack(root, body) : body;
+                    byte[] frame = images ? pack(root.get(), body) : body;
                     if (frame == null) { failed(id, "media"); return; }
                     if (current(id)) link.send(frame);
                 } catch (IOException | RuntimeException error) { failed(id, "lost"); }
@@ -119,7 +121,7 @@ final class DeviceSync {
     boolean commit(long id, byte[] manifest, Save save) {
         byte[] frame = take(id);
         if (frame == null) return false;
-        long files = install(id, root, manifest, frame);
+        long files = install(id, root.get(), manifest, frame);
         if (files == 0) return false;
         boolean saved = false;
         try {

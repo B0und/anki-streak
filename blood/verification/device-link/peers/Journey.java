@@ -18,7 +18,7 @@ final class Journey {
     private Journey(Path root) {
         scratch = root.resolve("android");
         desktop = root.resolve("linux");
-        phone = new DeviceSync(scratch.toString().getBytes(UTF_8), (id, op, body) -> events.offer(new Event(id, op, body)));
+        phone = new DeviceSync(() -> scratch.toString().getBytes(UTF_8), (id, op, body) -> events.offer(new Event(id, op, body)));
     }
     private String[] act(String op, String value) {
         return new String(step(state, op.getBytes(UTF_8), value.getBytes(UTF_8)), UTF_8).split("\n", 3);

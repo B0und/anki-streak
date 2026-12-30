@@ -1,0 +1,482 @@
+namespace streak
+
+const UPDATE_CHECK_INTERVAL: i64 = 5 * 60 * 1000
+const UPDATE_MAX_BYTES: i64 = 128 * 1024 * 1024
+
+@derive(Copy, Eq)
+pub enum UpdateMsg { Check, Install, Later }
+
+@derive(Copy, Eq)
+enum UpdatePhase { Idle, Checking, Available, Downloading, Ready, Permission, Error }
+
+@derive(Copy, Eq)
+enum UpdateAction { None, Check, Prepare, Install }
+
+struct Updates {
+    started: bool = false
+    phase: UpdatePhase = .Idle
+    previous: UpdatePhase = .Idle
+    action: UpdateAction = .None
+    id: u64 = 0
+    version: str = ""
+    size: i64 = 0
+    digest: str = ""
+    received: i64 = 0
+    speed: i64 = 0
+    last_check: i64 = 0
+    manual: bool = false
+    prepared: bool = false
+    prompt: bool = true
+    error: str = ""
+}
+
+@derive(std.Json)
+struct UpdateRequest {
+    version: str
+    digest: str
+    size: i64
+}
+
+fn update_version_ok(version: str) -> bool {
+    if version.is_empty() || version.len() > 32 { return false }
+    let dots = 0u64
+    let digit = false
+    for i in 0..version.len() {
+        let c = version.byte(i)
+        if c == '.' {
+            if !digit { return false }
+            dots += 1
+            digit = false
+        } else if std.text.is_ascii_digit(c) {
+            digit = true
+        } else { return false }
+    }
+    dots == 2 && digit
+}
+
+fn update_digest_ok(digest: str) -> bool {
+    if digest.len() != 64 { return false }
+    for i in 0..digest.len() {
+        let c = digest.byte(i)
+        if !std.text.is_ascii_digit(c) && !(c >= 97u8 && c <= 102u8) { return false }
+    }
+    true
+}
+
+fn update_configure(mut s: Model) {
+    if s.platform is .Android { emit(mut s, "updateConfig", enabled(s.prefs.autoDownload == "on")) }
+}
+
+fn update_start(mut s: Model) {
+    if !(s.platform is .Android) || s.background || s.widget_only { return }
+    s.updates.started = true
+    update_configure(mut s)
+    update_check(mut s, false)
+}
+
+fn update_due(s: Model) -> bool {
+    let now = s.clock.at
+    let last = s.updates.last_check
+    last <= 0 || now < last || now - last >= UPDATE_CHECK_INTERVAL
+}
+
+fn update_check(mut s: Model, manual: bool) {
+    if !(s.platform is .Android) || s.background || s.widget_only { return }
+    if !(s.updates.action is .None) { return }
+    s.updates.previous = s.updates.phase
+    s.updates.phase = .Checking
+    s.updates.action = .Check
+    s.updates.manual = manual
+    s.updates.error = ""
+    let auto = s.prefs.autoDownload == "on"
+    let id = request(mut s, "updateCheck", "{\"auto\":$auto}")
+    s.updates.id = id
+}
+
+fn update_tick(mut s: Model) {
+    if !(s.platform is .Android) || !s.updates.started || s.background || s.widget_only { return }
+    if !(s.updates.action is .None) || s.updates.phase is .Permission { return }
+    if update_due(s) { update_check(mut s, false) }
+}
+
+fn update_resume(mut s: Model) {
+    update_tick(mut s)
+}
+
+fn update_request(mut s: Model, op: str, action: UpdateAction) {
+    let body = std.json.encode(UpdateRequest {
+        version: s.updates.version.clone(), digest: s.updates.digest.clone(), size: s.updates.size
+    })
+    let id = request(mut s, op, body)
+    s.updates.id = id
+    s.updates.action = action
+    s.updates.phase = .Downloading
+    s.updates.received = 0
+    s.updates.speed = 0
+    s.updates.error = ""
+}
+
+fn update_prepare(mut s: Model) {
+    if s.updates.version.is_empty() || s.updates.digest.is_empty() || s.updates.size <= 0 { return }
+    update_request(mut s, "updatePrepare", .Prepare)
+}
+
+fn update_install(mut s: Model) {
+    if s.platform is .Android && !s.background && !s.widget_only
+        && s.updates.action is .None && !s.updates.version.is_empty() {
+        if s.updates.phase is .Idle || s.updates.phase is .Checking || s.updates.phase is .Downloading { return }
+        if s.updates.phase is .Error && s.updates.error == "check" { return }
+        update_request(mut s, "updateInstall", .Install)
+    }
+}
+
+fn update_action(mut s: Model, action: UpdateMsg) {
+    match action {
+        .Check => update_check(mut s, true)
+        .Install => update_install(mut s)
+        .Later => s.updates.prompt = false
+    }
+}
+
+fn update_clear(mut s: Model) {
+    let prompt = s.updates.prompt
+    let started = s.updates.started
+    let last = s.updates.last_check
+    s.updates = Updates { started: started, prompt: prompt, last_check: last }
+}
+
+fn update_progress(mut s: Model, raw: str) {
+    let data = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return }
+    let id = field(data, "id").as_u64() ?? 0
+    if id == 0 || id != s.updates.id || s.updates.action is .Check || s.updates.action is .None { return }
+    let received = integer(data, "received", -1)
+    let size = integer(data, "size", s.updates.size)
+    let speed = integer(data, "speed", -1)
+    if received < 0 || size <= 0 || size > UPDATE_MAX_BYTES || received > size || speed < 0 { return }
+    s.updates.received = received
+    s.updates.size = size
+    s.updates.speed = speed
+}
+
+fn update_offer(mut s: Model, body: str) -> bool {
+    let offer = std.json.Value.parse(body) catch { std.json.Bad { .. } => return false }
+    let version = string(offer, "version")
+    let digest = string(offer, "digest")
+    let size = integer(offer, "size", 0)
+    let auto = flag(offer, "auto", false)
+    if !update_version_ok(version) || !update_digest_ok(digest) || size <= 0 || size > UPDATE_MAX_BYTES {
+        return false
+    }
+    let same = !s.updates.version.is_empty() && s.updates.version == version && s.updates.digest == digest
+    if !same {
+        s.updates.version = version
+        s.updates.digest = digest
+        s.updates.size = size
+        s.updates.received = 0
+        s.updates.speed = 0
+        s.updates.prepared = false
+        s.updates.prompt = true
+    } else { s.updates.size = size }
+    s.updates.error = ""
+    if same && s.updates.prepared {
+        s.updates.phase = .Ready
+        return true
+    }
+    if auto {
+        update_prepare(mut s)
+    } else {
+        s.updates.phase = .Available
+        s.updates.action = .None
+        s.updates.id = 0
+    }
+    true
+}
+
+fn update_reply(mut s: Model, data: std.json.Value) {
+    let id = field(data, "id").as_u64() ?? 0
+    if id == 0 || id != s.updates.id { return }
+    let body = string(data, "body")
+    let error = string(data, "error")
+    let status = integer(data, "status", 0)
+    let failed = !error.is_empty() || status < 200 || status >= 300
+    let action = s.updates.action
+    let previous = s.updates.previous
+    s.updates.id = 0
+    s.updates.action = .None
+    match action {
+        .None => {}
+        .Check => {
+            s.updates.last_check = s.clock.at
+            let manual = s.updates.manual
+            s.updates.manual = false
+            s.updates.previous = .Idle
+            if failed {
+                if manual {
+                    s.updates.phase = .Error
+                    s.updates.error = "check"
+                } else if previous is .Ready || previous is .Available || previous is .Permission || previous is .Error {
+                    s.updates.phase = previous
+                } else {
+                    s.updates.phase = .Idle
+                }
+                return
+            }
+            if body == "current" {
+                update_clear(mut s)
+                return
+            }
+            if !update_offer(mut s, body) {
+                if manual {
+                    s.updates.phase = .Error
+                    s.updates.error = "check"
+                } else if previous is .Ready || previous is .Available || previous is .Permission || previous is .Error {
+                    s.updates.phase = previous
+                } else {
+                    s.updates.phase = .Idle
+                }
+            }
+        }
+        .Prepare => {
+            if failed {
+                s.updates.phase = .Error
+                s.updates.error = "download"
+                s.updates.prepared = false
+                s.updates.received = 0
+                s.updates.speed = 0
+                return
+            }
+            if body == "current" {
+                update_clear(mut s)
+                s.updates.last_check = 0
+                return
+            }
+            if body == "prepared" {
+                s.updates.phase = .Ready
+                s.updates.prepared = true
+                s.updates.received = s.updates.size
+                s.updates.speed = 0
+                s.updates.error = ""
+                return
+            }
+            s.updates.phase = .Error
+            s.updates.error = "download"
+            s.updates.prepared = false
+        }
+        .Install => {
+            if failed {
+                s.updates.phase = .Error
+                s.updates.error = "download"
+                s.updates.prepared = false
+                s.updates.received = 0
+                s.updates.speed = 0
+                return
+            }
+            if body == "current" {
+                update_clear(mut s)
+                s.updates.last_check = 0
+                return
+            }
+            if body == "permission" {
+                s.updates.phase = .Permission
+                s.updates.prepared = true
+                s.updates.received = s.updates.size
+                s.updates.speed = 0
+                s.updates.error = ""
+                return
+            }
+            if body == "ready" {
+                s.updates.phase = .Ready
+                s.updates.prepared = true
+                s.updates.received = s.updates.size
+                s.updates.speed = 0
+                s.updates.error = ""
+                return
+            }
+            s.updates.phase = .Error
+            s.updates.error = "download"
+            s.updates.prepared = false
+        }
+    }
+}
+
+fn update_permission(mut s: Model, allowed: bool) {
+    if s.platform is .Android && allowed && s.updates.phase is .Permission && s.updates.action is .None {
+        update_install(mut s)
+    }
+}
+
+fn update_prompt_open(s: Model) -> bool {
+    if !(s.platform is .Android) || s.background || s.widget_only || s.page is .Award || !s.updates.prompt { return false }
+    if s.updates.version.is_empty() { return false }
+    let phase = s.updates.phase
+    phase is .Available || phase is .Downloading || phase is .Ready || phase is .Permission
+        || (phase is .Error && s.updates.error != "check")
+}
+
+fn mb_text(s: Model, bytes: i64) -> str {
+    if bytes <= 0 { return "0.0" }
+    let tenths = (bytes * 10 + 500_000) / 1_000_000
+    if russian(s) { "${tenths / 10},${tenths % 10}" } else { "${tenths / 10}.${tenths % 10}" }
+}
+
+fn update_summary(s: Model) -> str {
+    let phase = s.updates.phase
+    if phase is .Checking { return tr(s, "Checking…", "Проверяем…") }
+    if phase is .Downloading { return tr(s, "Downloading…", "Загрузка…") }
+    if phase is .Error && s.updates.error == "check" { return tr(s, "Check failed", "Ошибка проверки") }
+    if !s.updates.version.is_empty() {
+        if phase is .Ready || phase is .Permission {
+            return tr(s, "Update ready · v${s.updates.version}", "Готово к установке · v${s.updates.version}")
+        }
+        if phase is .Error { return tr(s, "Update failed", "Ошибка обновления") }
+        if phase is .Available {
+            return tr(s, "Update available · v${s.updates.version}", "Доступно обновление · v${s.updates.version}")
+        }
+    }
+    if s.app_version.is_empty() { return tr(s, "Version", "Версия") }
+    tr(s, "Version ${s.app_version}", "Версия ${s.app_version}")
+}
+
+fn update_detail(s: Model) -> str {
+    let u = s.updates
+    match u.phase {
+        .Ready => tr(s, "Download complete", "Загрузка завершена")
+        .Permission => tr(s, "Allow installs from Anki Streak, then return to the app.",
+            "Разрешите установку из Anki Streak и вернитесь в приложение.")
+        .Error => if u.error == "check" {
+            tr(s, "Couldn’t check for updates. Try again.", "Не удалось проверить обновления. Попробуй ещё раз.")
+        } else { tr(s, "Couldn’t prepare the update. Try again.", "Не удалось подготовить обновление. Попробуй ещё раз.") }
+        _ => tr(s, "Download size: ${mb_text(s, u.size)} MB", "Размер загрузки: ${mb_text(s, u.size)} МБ")
+    }
+}
+
+fn update_progress_view(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let total = std.num.max<i64>(1, s.updates.size)
+    let received = std.num.clamp<i64>(s.updates.received, 0, total)
+    let percent = received * 100 / total
+    let verifying = received >= total
+    let bar_width = std.num.max<f32>(1.0, width)
+    v.col("download", ui.Box { gap: 6.0 }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            label(mut v, "label", if verifying { tr(s, "Verifying update…", "Проверяем обновление…") }
+                else { tr(s, "Downloading update…", "Скачиваем обновление…") }, p.text, 13.0, true)
+            label(mut v, "percent", "$percent%", p.accent, 13.0, true, .Right, .Hug)
+        }
+        bar(mut v, "bar", received, total, p.accent, bar_width, 6.0)
+        v.row("meta", ui.Box { gap: 8.0 }) { mut v =>
+            label(mut v, "size", tr(s, "${mb_text(s, received)} / ${mb_text(s, total)} MB",
+                "${mb_text(s, received)} / ${mb_text(s, total)} МБ"), p.muted, 12.0)
+            if !verifying {
+                let rate = s.updates.speed
+                let speed = if rate >= 1_000_000 {
+                    tr(s, "${mb_text(s, rate)} MB/s", "${mb_text(s, rate)} МБ/с")
+                } else { tr(s, "${(rate + 500) / 1000} kB/s", "${(rate + 500) / 1000} КБ/с") }
+                label(mut v, "speed", speed, p.muted, 12.0, false, .Right, .Hug)
+            }
+        }
+        v.describe_live_polite()
+    }
+}
+
+fn updates_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let box = panel(mut v, p, 17.0)
+    v.col("version", box) { mut v =>
+        heading(mut v, "app", "Anki Streak", p)
+        let version = if s.app_version.is_empty() { tr(s, "Version", "Версия") }
+            else { tr(s, "Version ${s.app_version}", "Версия ${s.app_version}") }
+        label(mut v, "installed", version, p.muted, 14.0)
+    }
+    let card = panel(mut v, p, 17.0)
+    v.col("update", card) { mut v =>
+        let phase = s.updates.phase
+        if phase is .Idle || phase is .Checking {
+            if phase is .Checking {
+                label(mut v, "status", tr(s, "Checking for updates…", "Проверяем обновления…"), p.muted, 14.0)
+            }
+            let title = if phase is .Checking { tr(s, "Checking for updates…", "Проверяем обновления…") }
+                else { tr(s, "Check for updates", "Проверить обновления") }
+            button(mut v, p, "check", title, .Update(.Check), true)
+        } else if phase is .Downloading {
+            update_progress_view(mut v, s, p, width - 34.0)
+        } else if phase is .Error && s.updates.error == "check" {
+            label(mut v, "detail", update_detail(s), p.muted, 14.0)
+            button(mut v, p, "retry", tr(s, "Try again", "Повторить"), .Update(.Check), true)
+        } else if !s.updates.version.is_empty() {
+            label(mut v, "release", tr(s, "Version ${s.updates.version} · ${mb_text(s, s.updates.size)} MB",
+                "Версия ${s.updates.version} · ${mb_text(s, s.updates.size)} МБ"), p.text, 15.0, true)
+            label(mut v, "detail", update_detail(s), p.muted, 14.0)
+            if phase is .Ready || phase is .Permission || phase is .Error {
+                let title = if phase is .Error { tr(s, "Try again", "Повторить") }
+                    else { tr(s, "Install update", "Установить обновление") }
+                button(mut v, p, "install", title, .Update(.Install), true)
+            } else {
+                button(mut v, p, "install", tr(s, "Download and install", "Скачать и установить"), .Update(.Install), true)
+            }
+            if phase is .Available || phase is .Ready || phase is .Permission {
+                button(mut v, p, "recheck", tr(s, "Check for updates", "Проверить обновления"), .Update(.Check))
+            }
+        } else {
+            label(mut v, "detail", update_detail(s), p.muted, 14.0)
+            button(mut v, p, "retry", tr(s, "Try again", "Повторить"), .Update(.Check), true)
+        }
+        v.describe_live_polite()
+        toggle(mut v, p, "auto-download", tr(s, "Auto-download on unmetered networks", "Автозагрузка в безлимитных сетях"),
+            s.prefs.autoDownload != "off", .Set(.AutoDownload))
+        label(mut v, "hint", tr(s,
+            "The app checks when you open it and every few minutes while active. Android also checks on unmetered networks in the background. Android asks before installing an APK.",
+            "Приложение проверяет обновления при запуске и каждые несколько минут. Android также проверяет их в фоне в безлимитных сетях. Установку APK нужно подтвердить в Android."),
+            p.muted, 14.0)
+    }
+}
+
+fn update_bar_title(s: Model) -> str {
+    let phase = s.updates.phase
+    if phase is .Error { return tr(s, "Update failed", "Ошибка обновления") }
+    if phase is .Ready || phase is .Permission { return tr(s, "Update ready", "Обновление готово") }
+    tr(s, "Update available", "Доступно обновление")
+}
+
+fn update_bar_detail(s: Model) -> str {
+    let phase = s.updates.phase
+    if phase is .Permission || phase is .Error { return update_detail(s) }
+    tr(s, "Version ${s.updates.version} · ${mb_text(s, s.updates.size)} MB",
+        "Версия ${s.updates.version} · ${mb_text(s, s.updates.size)} МБ")
+}
+
+fn update_bar_action(s: Model) -> str {
+    let phase = s.updates.phase
+    if phase is .Ready || phase is .Permission { return tr(s, "Install update", "Установить обновление") }
+    if phase is .Error { return tr(s, "Try again", "Повторить") }
+    tr(s, "Update", "Обновить")
+}
+
+fn update_bar(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    if !update_prompt_open(s) || s.page is .Settings || s.page is .Updates { return }
+    let line = surface(mut v, p.line)
+    let bg = surface(mut v, p.surface)
+    v.col("update-panel", ui.Box { w: .Fill }) { mut v =>
+        v.rect("rule", ui.Box { style: line, h: .Fixed(1.0) })
+        v.col("update-bar", ui.Box { style: bg, pad: ui.Insets { left: 16.0, right: 16.0, top: 10.0, bottom: 10.0 }, gap: 8.0 }) { mut v =>
+            v.row("top", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.col("summary", ui.Box { gap: 2.0 }) { mut v =>
+                    label(mut v, "title", update_bar_title(s), p.text, 15.0, true)
+                    label(mut v, "detail", update_bar_detail(s), p.muted, 13.0)
+                }
+                v.on_click(.Go(.Updates))
+                v.describe_click_label(page_title(s, .Updates))
+                let later_style = v.style(ui.Style {
+                    font: typeface(15.0, true, .Center), color: .Some(rgb(p.accent)),
+                    pad: ui.Insets.xy(10.0, 7.0), bg: .Some(ui.Color.clear()), radius: 12.0,
+                    hover_bg: .Some(rgb(p.subtle)), pressed_bg: .Some(rgb(p.hero))
+                })
+                v.button_box("later", tr(s, "Later", "Позже"), .Hug, .Fixed(44.0), later_style, .Update(.Later))
+            }
+            if s.updates.phase is .Downloading {
+                update_progress_view(mut v, s, p, width - 32.0)
+            } else {
+                button(mut v, p, "action", update_bar_action(s), .Update(.Install), true, .Fill, 15.0, 44.0)
+            }
+        }
+    }
+    v.describe_live_polite()
+}

@@ -559,3 +559,32 @@ test "applying private settings does not read Anki, report progress or touch ano
     assert b.requests.len() == 1 && b.requests[0].op == "deviceSend"
     assert !b.prefs.automatic && b.prefs.sharedProfile == "phone-only" && b.prefs.reviewTarget == 44
 }
+
+test "a pending Android update check and a device save resolve independently in either order" {
+    for update_first in [true, false] {
+        let (desktop, phone) = paired()
+        phone.prefs.autoDownload = "off"
+        desktop.prefs.transparency = 37
+        app_step(mut phone, .Update(.Check))
+        let check = outgoing(mut phone, "updateCheck")
+        assert check.id != 0 && check.body == "{\"auto\":false}"
+        offer(mut desktop, mut phone)
+        let write = pending_save(mut desktop, mut phone)
+        assert check.id != write.id
+        let .Ok(commit) = try std.json.decode<DeviceCommit>(write.body) else { return std.r#test.fail_msg("commit") }
+        assert !commit.manifest.contains("autoDownload") && load_prefs("", commit.settings).autoDownload == "off"
+        if update_first {
+            host_response(mut phone, check.id, "current")
+            assert phone.updates.id == 0 && phone.device.phase is .Saving && phone.requests.is_empty()
+        }
+        host_response(mut phone, write.id)
+        wire(mut phone, mut desktop)
+        if !update_first {
+            assert phone.updates.id == check.id && phone.updates.phase is .Checking
+            host_response(mut phone, check.id, "current")
+        }
+        assert desktop.device.note is .Sent && phone.device.note is .Received
+        assert phone.prefs.transparency == 37 && phone.prefs.autoDownload == "off"
+        assert phone.updates.phase is .Idle && phone.updates.id == 0 && phone.requests.is_empty()
+    }
+}

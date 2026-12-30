@@ -109,6 +109,7 @@ fn read_prefs(mut p: Prefs, text: str, legacy: bool) {
     p.snapshot = string(v, "snapshot", p.snapshot)
     p.lastCheck = integer(v, "lastCheck", p.lastCheck)
     p.automatic = flag(v, "automatic", p.automatic)
+    p.autoDownload = enabled(flag(v, "autoDownload", p.autoDownload == "on"))
     p.tall = flag(v, "tall", p.tall)
     p.positionLocked = flag(v, "positionLocked", p.positionLocked)
     if legacy {

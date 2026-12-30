@@ -27,7 +27,7 @@ A saved desktop Agent edit follows this same path. Wait until Agent finishes sav
 | --- | --- |
 | Appearance, active character, background transparency, compact and tall layouts | Language, selected widget size, launcher placement, bounds, pin and position lock |
 | Review, new-card and streak targets, celebration trigger and animation | Collection, exclusions, study history, streak data, achievements and notification history |
-| Selected custom themes, their palettes, dimensions and names | Permissions, notifications, automatic refresh, Anki connection, accounts, credentials and Agent sessions |
+| Selected custom themes, their palettes, dimensions and names | Permissions, notifications, automatic refresh, Android update downloads, Anki connection, accounts, credentials and Agent sessions |
 
 Each included custom theme has two files. The waiting and happy portraits travel only after approval. Built-in artwork already ships with the app. A receiving library keeps its own themes. A matching identity is reused only when the metadata and both files agree.
 

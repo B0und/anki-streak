@@ -13,7 +13,7 @@ test "device sync transmits only widget and goal settings and merges the complet
         appearance: "dark", compactLayout: "studyPulse", tallLayout: "dailyQuests", transparency: 39
         character: DESKTOP_THEME.clone(), reviewTarget: 1, newTarget: 111, streakTarget: 9999
         milestone: "streakTarget", animate: "off", custom: [sync_theme(DESKTOP_THEME), sync_theme(PHONE_THEME)]
-        language: "ru", pinned: true, profile: "private-profile", snapshot: "private-history", connect: true
+        language: "ru", autoDownload: "off", pinned: true, profile: "private-profile", snapshot: "private-history", connect: true
         sharedProfile: "private-account", awards: ["monthStreak"], access: "permission", excluded: ["42"]
     }
     let text = std.json.encode(device_setup(source))
@@ -23,7 +23,7 @@ test "device sync transmits only widget and goal settings and merges the complet
         milestone: "streakTarget", animate: "off", custom: [sync_theme(DESKTOP_THEME), sync_theme(PHONE_THEME)]
     })
     assert std.json.encode(portable) == text
-    assert !text.contains("private") && !text.contains("language") && !text.contains("profile")
+    assert !text.contains("private") && !text.contains("language") && !text.contains("profile") && !text.contains("autoDownload")
     let .Some(setup) = parse_device_setup(text) else { return std.r#test.fail_msg("valid setup rejected") }
     assert setup == portable
     let dest = Prefs {

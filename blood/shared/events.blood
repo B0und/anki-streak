@@ -81,7 +81,7 @@ fn receive(mut s: Model, raw: str) {
     let id = field(data, "id").as_u64() ?? 0
     if event == "reply" && (id == 0 || (id != s.read.id && id != s.friends.id
         && id != s.friends.report_id && id != s.agent.id && id != s.notification_id
-        && id != s.updates.id)) { return }
+        && id != s.updates.id && id != s.lock.apps_id && id != s.lock.save_id)) { return }
     if clock_from(data) is .Some(now) {
         s.clock = now
         expire_activity(mut s)
@@ -90,7 +90,12 @@ fn receive(mut s: Model, raw: str) {
     s.ru = flag(data, "ru", s.ru)
     s.access = string(data, "access", s.access)
     s.app_version = string(data, "version", s.app_version)
+    if s.platform is .Android && (event == "start" || event == "resume") {
+        read_lock(mut s, string(data, "lock"))
+    }
     match event {
+        "appPause" => open_pause(mut s, raw)
+        "lockService" => if s.platform is .Android { s.lock.local.service = flag(data, "available", false) }
         "start" => {
             s.background = flag(data, "background", false)
             s.widget_only = flag(data, "widget", s.widget_only)
@@ -141,6 +146,7 @@ fn receive(mut s: Model, raw: str) {
         "updateProgress" => update_progress(mut s, string(data, "trigger"))
         "installAllowed" => update_permission(mut s, string(data, "trigger") == "true")
         "reply" => {
+            if id == s.lock.apps_id || id == s.lock.save_id { return lock_reply(mut s, data, id) }
             if id == s.notification_id { return notification_reply(mut s, data) }
             if id == s.updates.id { return update_reply(mut s, data) }
             if id == s.friends.id { return social_reply(mut s, data) }

@@ -1,0 +1,82 @@
+appId: com.ankistreak.blood.e2e
+---
+# A disposable English Android 16 AVD, test APKs only. No AnkiDroid edits.
+- launchApp:
+    clearState: true
+    permissions:
+      com.ichi2.anki.permission.READ_WRITE_DATABASE: allow
+- extendedWaitUntil:
+    visible: Cards today
+    timeout: 30000
+- tapOn: Settings
+- tapOn: Anki Lock
+- assertVisible: "11 / 20 reviewed"
+- assertVisible: "None selected"
+- takeScreenshot: anki-lock-setup
+- tapOn: Choose apps
+- extendedWaitUntil:
+    visible: Orbit Arcade
+    timeout: 15000
+- assertNotVisible: Relay Chat
+- assertNotVisible: AnkiDroid
+- tapOn: Search apps
+- inputText: ORBIT
+- hideKeyboard
+- tapOn: Orbit Arcade
+- assertVisible: "Done · 1"
+- tapOn: Deselect all
+- assertVisible: "Done · 0"
+- tapOn: Orbit Arcade
+- assertVisible: "Done · 1"
+- takeScreenshot: anki-lock-picker
+- tapOn: "Done · 1"
+- scrollUntilVisible:
+    element: Turn on Anki Lock
+    direction: DOWN
+- tapOn: Turn on Anki Lock
+- assertVisible: Accessibility access
+- takeScreenshot: anki-lock-consent
+- scrollUntilVisible:
+    element: Not now
+    direction: DOWN
+- tapOn: Not now
+- assertNotVisible: Turn off Anki Lock
+- scrollUntilVisible:
+    element: Turn on Anki Lock
+    direction: DOWN
+- tapOn: Turn on Anki Lock
+- scrollUntilVisible:
+    element: Agree and turn on
+    direction: DOWN
+- tapOn: Agree and turn on
+- extendedWaitUntil:
+    visible: Turn off Anki Lock
+    timeout: 10000
+- tapOn: Open accessibility settings
+- assertVisible: Accessibility
+- runFlow:
+    when:
+      visible: "Downloaded apps|Installed apps"
+    commands:
+      - tapOn: "Downloaded apps|Installed apps"
+- tapOn: "Anki Streak · Blood [(]test[)]"
+- assertVisible:
+    id: ".*:id/switch_widget"
+    checked: false
+- tapOn: "Use Anki Streak · Blood [(]test[)]"
+- tapOn: "(?i)Allow"
+- assertVisible:
+    id: ".*:id/switch_widget"
+    checked: true
+- pressKey: Back
+- runFlow:
+    when:
+      visible: "Downloaded apps|Installed apps"
+    commands:
+      - pressKey: Back
+- runFlow:
+    when:
+      visible: Accessibility
+    commands:
+      - pressKey: Back
+- pressKey: Home

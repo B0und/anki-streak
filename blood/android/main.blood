@@ -204,7 +204,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, t_ns: u64, reduc
             if request.op == "dropMedia" {
                 Android.post(s.activity, [], false)
             } else {
-                let read = request.op == "cards" || request.op == "decks"
+                let read = request.op == "cards" || request.op == "decks" || request.op == "lockApps"
                 Android.post(s.activity, std.bytes.of_str(std.json.encode(request)).view_of(), read)
             }
         }

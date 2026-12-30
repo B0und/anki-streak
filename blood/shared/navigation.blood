@@ -1,7 +1,8 @@
 namespace streak
 
-const PAGES: [Page; 20] = [.Home, .Progress, .Widget, .Friends, .Settings, .Goals, .Decks, .Agent, .Profile, .Invite,
-    .Leaders, .Appearance, .Language, .Sync, .Celebrations, .Layouts, .Characters, .Award, .Interval, .Updates]
+const PAGES: [Page; 23] = [.Home, .Progress, .Widget, .Friends, .Settings, .Goals, .Decks, .Agent, .Profile, .Invite,
+    .Leaders, .Appearance, .Language, .Sync, .Celebrations, .Layouts, .Characters, .Award, .Interval, .Updates,
+    .AnkiLock, .LockApps, .LockConsent]
 
 fn page_id(page: Page) -> u64 {
     for i in 0..PAGES.len() {
@@ -20,6 +21,9 @@ fn page_title(s: Model, page: Page) -> str {
         .Friends => tr(s, "Friends", "Друзья")
         .Settings => tr(s, "Settings", "Настройки")
         .Goals => tr(s, "Study goals", "Цели")
+        .AnkiLock => "Anki Lock"
+        .LockApps => tr(s, "Choose apps", "Выбрать приложения")
+        .LockConsent => tr(s, "Turn on Anki Lock", "Включить Anki Lock")
         .Decks => tr(s, "Review decks", "Колоды")
         .Agent => tr(s, "Agent mode", "Режим агента")
         .Leaders => tr(s, "Leaderboards", "Рейтинг")
@@ -54,10 +58,18 @@ fn set_field(mut s: Model, text: str) {
 }
 
 fn enter(mut s: Model, to: Page) {
+    if lock_page(to) && !(s.platform is .Android) { return }
+    if s.page is .LockApps {
+        s.lock.apps_id = 0
+        s.lock.apps.clear()
+    }
+    if lock_page(s.page) && !lock_page(to) { leave_lock(mut s) }
     if !top_level(to) && (top_level(s.page) || s.page is .Friends) { s.parent = s.page }
     if to is .Friends && s.parent is .Friends { s.parent = .Settings }
     if to is .Interval { s.parent = .Celebrations }
     if to is .Celebrations { s.parent = .Settings }
+    if to is .AnkiLock { s.parent = .Settings }
+    if to is .LockApps || to is .LockConsent { s.parent = .AnkiLock }
     if to is .Characters { s.portrait_page = 0 }
     if !(to is .Friends || to is .Profile) { s.friends.pending = "" }
     s.page = to
@@ -80,6 +92,10 @@ fn enter(mut s: Model, to: Page) {
     } else if to is .Decks {
         s.editor.action = .Search
         s.editor.placeholder = tr(s, "Search decks", "Поиск колод")
+    } else if to is .LockApps {
+        s.editor.action = .Search
+        s.editor.placeholder = tr(s, "Search apps", "Поиск приложений")
+        load_lock_apps(mut s)
     }
 }
 
@@ -249,13 +265,17 @@ pub fn session(s: Model) -> str {
     } else { .None }
     std.json.encode(Session {
         page: page_id(s.page), parent: page_id(s.parent), goal: s.editing, draft: s.draft.clone()
-        text: s.editor.value.clone(), anchor: s.editor.selection.anchor, caret: s.editor.selection.caret, medal: s.medal, selected, discard, profile
+        text: if s.page is .LockApps { "" } else { s.editor.value.clone() }
+        anchor: s.editor.selection.anchor, caret: s.editor.selection.caret, medal: s.medal, selected, discard, profile
     })
 }
 
 pub fn restore_session(mut s: Model, json: str) {
     let r = std.json.decode<Session>(json) catch { std.json.Bad { .. } => return }
-    if r.page >= PAGES.len() || (r.parent >= 5 && r.parent != 10 && r.parent != page_id(.Celebrations)) || r.goal > 2 { return }
+    if r.page >= PAGES.len() || (r.parent >= 5 && r.parent != 10 && r.parent != page_id(.Celebrations)
+        && r.parent != page_id(.AnkiLock)) || r.goal > 2 { return }
+    if lock_page(PAGES[r.page]) && !(s.platform is .Android) { return }
+    if r.parent == page_id(.AnkiLock) && !(PAGES[r.page] is .LockApps || PAGES[r.page] is .LockConsent) { return }
     enter(mut s, PAGES[r.page])
     s.parent = PAGES[r.parent]
     if s.page is .Profile {

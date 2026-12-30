@@ -39,9 +39,16 @@ fn option(mut v: ui.View<Msg>, p: Colors, id: str, text: str, selected: bool, mo
     v.describe_radio(selected)
 }
 
-fn toggle(mut v: ui.View<Msg>, p: Colors, id: str, text: str, on: bool, move message: Msg) {
-    v.row(id, ui.Box { min_h: 48.0, gap: 12.0, align: .Center }) { mut v =>
-        label(mut v, "name", text, p.text, 14.0)
+fn toggle(mut v: ui.View<Msg>, p: Colors, id: str, text: str, on: bool, move message: Msg, detail: str = "") {
+    let height = if detail.is_empty() { 48.0f32 } else { 60.0f32 }
+    v.row(id, ui.Box { min_h: height, gap: 12.0, align: .Center }) { mut v =>
+        if detail.is_empty() { label(mut v, "name", text, p.text, 14.0) }
+        else {
+            v.col("identity", ui.Box { gap: 4.0, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+                label(mut v, "name", text, p.text, 15.0, true)
+                label(mut v, "detail", detail, p.muted, 13.0)
+            }
+        }
         let track = surface(mut v, if on { p.accent } else { p.line }, 14.0)
         let dot = surface(mut v, if on { p.on_accent } else { p.surface }, 10.0)
         v.row("switch", ui.Box { style: track, w: .Fixed(44.0), h: .Fixed(24.0),

@@ -1,0 +1,26 @@
+appId: com.ankistreak.blood.e2e
+---
+- assertVisible: "11 / 20 reviewed"
+- assertVisible: "9 cards to go"
+- assertVisible: Review in AnkiDroid
+- assertVisible: Turn off Anki Lock
+- assertNotVisible: Start a 5 min break
+- takeScreenshot: anki-lock-daily
+- tapOn: Open anyway
+- assertVisible: "Round ready|Start round in 8 seconds"
+- launchApp:
+    stopApp: false
+- tapOn: Settings
+- tapOn: Study goals
+- tapOn:
+    text: "10|Reviews 10"
+    index: 0
+- assertVisible: "10 reviews · 5 new"
+- tapOn: Save goals
+- tapOn: Anki Lock
+- extendedWaitUntil:
+    visible: Goal reached
+    timeout: 15000
+- assertVisible: "11 / 10 reviewed"
+- takeScreenshot: anki-lock-goal
+- pressKey: Home

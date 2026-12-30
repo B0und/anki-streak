@@ -1,0 +1,35 @@
+appId: com.ankistreak.blood.e2e
+---
+# The same real launch is now free. No cards in AnkiDroid were changed.
+- assertVisible: Round ready
+- assertNotVisible: Anki Lock
+- launchApp:
+    stopApp: false
+- tapOn: Settings
+- tapOn: Study goals
+- tapOn: Defaults
+- tapOn: Save goals
+- tapOn: Anki Lock
+- extendedWaitUntil:
+    visible: "11 / 20 reviewed"
+    timeout: 15000
+- scrollUntilVisible:
+    element: Earn time
+    direction: DOWN
+- tapOn: Earn time
+- assertVisible: Save changes
+- takeScreenshot: anki-lock-rate
+- tapOn: Save changes
+- assertNotVisible: Save changes
+- tapOn: Settings
+- tapOn: Appearance
+- tapOn: Dark
+- tapOn: Back
+- tapOn: Language
+- tapOn: Русский
+- tapOn: Настройки
+- tapOn: Anki Lock
+- assertVisible: "Повторено 11 из 20"
+- assertVisible: Накоплено 5 мин
+- takeScreenshot: anki-lock-settings-ru
+- pressKey: Home

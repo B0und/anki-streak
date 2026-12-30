@@ -1,0 +1,263 @@
+namespace streak
+
+fn lock_summary(s: Model) -> str {
+    let .Some(plan) = active_plan(s.lock.local) else { return tr(s, "Off · Pause distracting apps", "Выключено · Пауза для приложений") }
+    if !s.lock.local.service { return tr(s, "Waiting for accessibility access", "Ожидает доступа") }
+    if plan.earn { tr(s, "On · Earn time", "Включено · Перерывы") }
+    else { tr(s, "On · Daily goal", "Включено · Цель дня") }
+}
+
+fn lock_left(s: Model, n: i64) -> str {
+    tr(s, if n == 1 { "1 card to go" } else { "$n cards to go" }, "Ещё $n ${cards_ru(n)}")
+}
+
+fn lock_balance(s: Model, available: i64, minutes: i64, next: i64, remaining: i64) -> str {
+    if available > 0 {
+        let n = available * minutes
+        return tr(s, "$n min earned", "Накоплено $n мин")
+    }
+    if next < remaining {
+        return tr(s, if next == 1 { "1 more card for a break" } else { "$next more cards for a break" },
+            "До перерыва ещё $next ${cards_ru(next)}")
+    }
+    tr(s, "Reach today’s goal to open all your apps freely.", "Выполните дневную цель, чтобы снять паузу со всех приложений.")
+}
+
+fn lock_off(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    let title = tr(s, "Turn off Anki Lock", "Выключить Anki Lock")
+    let style = v.style(ui.Style { radius: 12.0, pressed_bg: .Some(rgb(p.subtle)) })
+    v.col("off", ui.Box { style, min_h: 52.0, gap: 3.0, justify: .Center, pad: ui.Insets.xy(4.0, 5.0) }) { mut v =>
+        label(mut v, "title", title, p.accent, 15.0, true, .Center)
+        label(mut v, "reset", tr(s, "Clears your app list and earned time", "Список приложений и накопленное время сбросятся"), p.muted, 13.0, false, .Center)
+    }
+    v.on_click(.Lock(.Disable))
+    v.describe_click_label(title)
+    v.describe(0, title)
+}
+
+fn lock_changes(s: Model) -> bool {
+    let .Some(saved) = active_plan(s.lock.local) else { return false }
+    saved != s.lock.draft
+}
+
+fn lock_save_bar(mut v: ui.View<Msg>, s: Model, p: Colors, pad: f32) {
+    if s.lock.draft.apps.is_empty() || s.lock.save_id != 0 || !lock_changes(s) { return }
+    v.col("commit", ui.Box { pad: ui.Insets.xy(pad, 8.0) }) { mut v =>
+        button(mut v, p, "save", tr(s, "Save changes", "Сохранить изменения"), .Lock(.Save), true)
+    }
+}
+
+fn lock_meter(mut v: ui.View<Msg>, s: Model, p: Colors, today: i64, goal: i64, width: f32, hint: str) {
+    let done = today >= goal
+    let tint = surface(mut v, p.hero, 20.0)
+    v.col("progress", ui.Box { style: tint, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.row("status", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.col("daily", ui.Box { gap: 5.0 }) { mut v =>
+                let title = if done { tr(s, "Goal reached", "Цель достигнута") } else { lock_left(s, goal - today) }
+                heading(mut v, "remaining", title, p, 22.0)
+                label(mut v, "count", tr(s, "$today / $goal reviewed", "Повторено $today из $goal"), p.muted, 15.0)
+            }
+            if width >= 282.0 { portrait(mut v, s, selected_character(s), done, 78.0, 68.0) }
+        }
+        bar(mut v, "bar", today, goal, p.accent, width - 32.0, 7.0)
+        if !hint.is_empty() { label(mut v, "hint", hint, p.text, 14.0) }
+    }
+}
+
+fn lock_today(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    if s.status is .Ready && s.access == "ready" && s.activity is .Some(a) {
+        let goal = s.prefs.reviewTarget
+        let hint = ""
+        if a.today >= goal {
+            hint = tr(s, "Your apps are open until the next study day at 4 AM.", "Приложения доступны до начала нового дня в 4:00.")
+        } else if active_plan(s.lock.local) is .Some(plan) {
+            if last_break(s.lock.local) is .Ok(last) {
+                match streak.core.lock_progress(plan, last, a.today, goal, s.clock.study()) {
+                    .Free(until) => {
+                        let n = (until - s.clock.at + 59_999) / 60_000
+                        hint = tr(s, "Break in progress · $n min left", "Перерыв · Осталось $n мин")
+                    }
+                    .Pause(available, next) => if plan.earn {
+                        hint = lock_balance(s, available, plan.minutes, next, goal - a.today)
+                    }
+                    .Unavailable => hint = tr(s, "Apps stay available until the count is confirmed.", "Пока нет точных данных, приложения доступны.")
+                    .Goal => {}
+                }
+            } else {
+                hint = tr(s, "Apps are open. Turn Anki Lock off and on to reset your balance.",
+                    "Приложения доступны. Чтобы сбросить время, выключите и снова включите Anki Lock.")
+            }
+        }
+        lock_meter(mut v, s, p, a.today, goal, width, hint)
+    } else {
+        let box = panel(mut v, p)
+        v.col("offline", box) { mut v =>
+            heading(mut v, "status", status_label(s), p)
+            label(mut v, "hint", tr(s, "Apps stay available if AnkiDroid can’t confirm today’s count.",
+                "Если AnkiDroid не подтвердит число повторений, приложения останутся доступны."), p.muted, 14.0)
+            if !(s.status is .Reading) {
+                if s.status is .Missing || s.status is .Unsupported { label(mut v, "guide", guide(s), p.muted, 14.0) }
+                else { button(mut v, p, "retry", if s.access == "permission" { study_label(s) } else { tr(s, "Refresh", "Обновить") }, .Refresh) }
+            }
+        }
+    }
+}
+
+fn lock_rate(mut v: ui.View<Msg>, s: Model, p: Colors, minutes: bool) {
+    let value = if minutes { s.lock.draft.minutes } else { s.lock.draft.cards }
+    let id = if minutes { "minutes" } else { "cards" }
+    let name = if minutes { tr(s, "Minutes per break", "Минут на перерыв") } else { tr(s, "Cards per break", "Карт на перерыв") }
+    v.row(id, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        label(mut v, "label", name, p.text, 15.0)
+        let less = if minutes { LockMsg.Minutes(value - 1) } else { LockMsg.Cards(value - 1) }
+        let more = if minutes { LockMsg.Minutes(value + 1) } else { LockMsg.Cards(value + 1) }
+        icon_button(mut v, p, "less", tr(s, "Decrease · $name", "Уменьшить · $name"), .Minus, .Lock(move less), true, 48.0)
+        label(mut v, "value", "$value", p.text, 18.0, true, .Center, .Fixed(44.0))
+        v.describe_live_polite()
+        icon_button(mut v, p, "more", tr(s, "Increase · $name", "Увеличить · $name"), .Plus, .Lock(move more), true, 48.0)
+    }
+}
+
+fn lock_settings(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let active = active_plan(s.lock.local).is_some()
+    let editing = lock_changes(s)
+    let n = s.lock.draft.apps.len()
+    let selected = tr(s, "$n selected", "Выбрано $n")
+    let group = group_box(mut v, p)
+    if active {
+        lock_off(mut v, s, p)
+        if !s.lock.local.service {
+            label(mut v, "waiting", tr(s, "Apps open freely until the service connects. Check that Anki Streak is on in Accessibility.",
+                "Пока служба не подключена, приложения доступны. Проверьте, включён ли Anki Streak в специальных возможностях."), p.text)
+            v.describe_live_polite()
+            button(mut v, p, "accessibility", tr(s, "Open accessibility settings", "Специальные возможности"), .Accessibility, !editing)
+        }
+    } else {
+        label(mut v, "intro", tr(s, "Pause selected apps until you reach today’s review goal. You can always open them anyway.",
+            "Поставьте выбранные приложения на паузу до выполнения дневной цели. Паузу всегда можно пропустить."), p.text, 16.0)
+    }
+    lock_today(mut v, s, p, width)
+    if active && s.lock.local.service && s.status is .Ready {
+        button(mut v, p, "review", tr(s, "Review in AnkiDroid", "Повторить в AnkiDroid"), .Study, !editing)
+    }
+    v.col("apps", group) { mut v =>
+        link_row(mut v, s, p, .LockApps, .Layers, p.accent,
+            if n == 0 { tr(s, "None selected", "Ничего не выбрано") } else { selected }, false)
+    }
+    let box = panel(mut v, p, 14.0, 8.0)
+    v.col("rule", box) { mut v =>
+        let earn = s.lock.draft.earn
+        toggle(mut v, p, "earn", tr(s, "Earn time", "Перерывы за повторения"), earn, .Lock(.Earn(!earn)))
+        if earn {
+            lock_rate(mut v, s, p, false)
+            lock_rate(mut v, s, p, true)
+            let cards = s.lock.draft.cards
+            let minutes = s.lock.draft.minutes
+            let detail = if cards >= s.prefs.reviewTarget {
+                tr(s, "Choose fewer cards than your daily goal to earn a break before you finish.",
+                    "Укажите меньше карт, чем в цели на день, чтобы успеть заработать перерыв.")
+            } else {
+                let rate = if cards == 1 { "Earn $minutes min per card." } else { "Earn $minutes min for every $cards cards." }
+                tr(s, "$rate A break covers all selected apps and keeps running if you leave. The pause returns on the next launch after it ends.",
+                    "За $cards ${ru_form(cards, "карту", "карты", "карт")} — $minutes мин. Перерыв общий для всех выбранных приложений и идёт даже после выхода. Когда время истечёт, пауза вернётся при следующем запуске.")
+            }
+            label(mut v, "rate", detail, p.muted, 14.0)
+        } else {
+            label(mut v, "detail", tr(s, "Earn a break as you review. Once you reach your daily goal, all your apps open freely.",
+                "Повторяйте карточки, чтобы заработать время на перерыв. Когда дневная цель выполнена, пауза снимается."), p.muted, 14.0)
+        }
+    }
+    if s.lock.save_id != 0 { label(mut v, "saving", tr(s, "Saving…", "Сохранение…"), p.muted) }
+    else if !active {
+        button(mut v, p, "consent", if n == 0 { tr(s, "How it works", "Как это работает") } else { page_title(s, .LockConsent) },
+            .Go(.LockConsent), n > 0)
+    } else if editing && n == 0 {
+        label(mut v, "removed", tr(s, "Choose apps to save changes, or turn off Anki Lock to clear your selection.",
+            "Выберите приложения или выключите Anki Lock, чтобы очистить список."), p.text)
+    }
+    if active && s.lock.local.service {
+        button(mut v, p, "accessibility", tr(s, "Open accessibility settings", "Специальные возможности"), .Accessibility)
+    }
+}
+
+fn lock_consent(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    let box = panel(mut v, p)
+    v.col("disclosure", box) { mut v =>
+        heading(mut v, "access", tr(s, "Accessibility access", "Специальные возможности"), p)
+        label(mut v, "what", tr(s, "Android tells Anki Streak which app is open. The service uses app IDs to refresh widgets when you leave AnkiDroid and to pause the apps you choose.",
+            "Android сообщает Anki Streak, какое приложение открыто. По его идентификатору служба обновляет виджеты при выходе из AnkiDroid и ставит на паузу выбранные приложения."), p.text)
+        label(mut v, "when", tr(s, "Anki Lock checks the current review count in AnkiDroid. If it can’t check, the app opens normally.",
+            "Anki Lock проверяет число повторений в AnkiDroid. Если проверить не удалось, приложение откроется как обычно."), p.text)
+        label(mut v, "privacy", tr(s, "Your selection and break balance stay on this device. No screen content, typing or app history is collected or shared.",
+            "Выбранные приложения и остаток времени хранятся только на устройстве. Служба не собирает и не передаёт содержимое экрана, вводимый текст и историю приложений."), p.text)
+    }
+    label(mut v, "exit", tr(s, "Continue or turn off Anki Lock on any pause screen. You can also disable the service in Android settings.",
+        "На экране паузы всегда можно продолжить или выключить Anki Lock. Службу можно отключить в настройках Android."), p.muted)
+    if !s.lock.draft.apps.is_empty() && active_plan(s.lock.local).is_none() {
+        button(mut v, p, "allow", tr(s, "Agree and turn on", "Согласиться и включить"), .Lock(.Agree), true)
+    } else {
+        button(mut v, p, "choose", page_title(s, .LockApps), .Go(.LockApps), true)
+    }
+    button(mut v, p, "decline", tr(s, "Not now", "Не сейчас"), .Back)
+}
+
+fn lock_picker(mut v: ui.View<Msg>, s: Model, p: Colors) {
+    let n = s.lock.draft.apps.len()
+    label(mut v, "about", tr(s, "Choose games, media or news apps. System apps, launchers, calls, messaging and Anki stay available.",
+        "Выберите игры, плееры или новости. Системные приложения, лаунчеры, звонки, сообщения и Anki всегда доступны."), p.muted, 14.0)
+    entry(mut v, s, p, "query", tr(s, "Search apps", "Поиск приложений"))
+    v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+        button(mut v, p, "done", tr(s, "Done · $n", "Готово · $n"), .Back, true)
+        if n > 0 { button(mut v, p, "clear", tr(s, "Deselect all", "Снять выбор"), .Lock(.Clear)) }
+    }
+    if s.lock.apps_id != 0 { label(mut v, "loading", tr(s, "Finding apps…", "Ищем приложения…"), p.muted); return }
+    let search = std.text.lower(s.editor.value.trim())
+    let matches: Vec<u64> = []
+    for i in 0..s.lock.apps.len() {
+        let app = s.lock.apps[i]
+        if search.is_empty() || std.text.lower(app.label).contains(search) || app.id.contains(search) { matches.push(i) }
+    }
+    if matches.is_empty() {
+        let hint = if s.lock.failed { tr(s, "Couldn’t load your apps.", "Не удалось загрузить список.") }
+            else if !search.is_empty() { tr(s, "No matching apps. Try another name.", "Ничего не найдено. Попробуйте другое название.") }
+            else { tr(s, "No eligible apps installed.", "Нет подходящих приложений.") }
+        label(mut v, "empty", hint, p.muted)
+        button(mut v, p, "reload", tr(s, "Reload apps", "Обновить список"), .Lock(.Reload))
+        return
+    }
+    let box = group_box(mut v, p)
+    v.col("apps", ui.Box { pad: ui.Insets.xy(14.0, 4.0), ..box }) { mut v =>
+        for i in matches {
+            let app = s.lock.apps[i]
+            toggle(mut v, p, "app-$i", app.label, s.lock.draft.apps.contains(app.id), .Lock(.Pick(app.id.clone())), app.id)
+        }
+    }
+}
+
+fn draw_pause(mut v: ui.View<Msg>, s: Model, p: Colors, a: AppPause, available: f32, height: f32) {
+    let bg = surface(mut v, p.background)
+    let clip = v.style(ui.Style { clip_children: true })
+    let width = std.num.max<f32>(120.0, std.num.min<f32>(available, 500.0) - 36.0)
+    let hint = if a.earn { lock_balance(s, a.available, a.minutes, a.next, a.prefs.reviewTarget - a.today) }
+        else { tr(s, "Meet today’s goal to open all your apps freely until 4 AM.", "Выполните дневную цель, и все приложения будут доступны до 4:00.") }
+    v.col("pause", ui.Box { h: .Fill, align: .Center, style: bg, pad: s.insets }) { mut v =>
+        v.col("frame", ui.Box { h: .Fill, max_w: 500.0, pad: ui.Insets.xy(18.0, 12.0), gap: 12.0 }) { mut v =>
+            v.scroll("body", ui.Box { h: .Fill, style: clip }) { mut v =>
+                v.col("content", ui.Box { min_h: std.num.max<f32>(0.0, height - 172.0), justify: .Center, gap: 16.0 }) { mut v =>
+                    v.row("brand", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                        icon(mut v, "lock", .Lock, p.accent, 24.0)
+                        heading(mut v, "name", "Anki Lock", p, 23.0)
+                    }
+                    label(mut v, "selected", tr(s, "${a.label} is on pause.", "«${a.label}» на паузе до выполнения дневной цели."), p.text, 17.0)
+                    lock_meter(mut v, s, p, a.today, a.prefs.reviewTarget, width, hint)
+                    button(mut v, p, "study", tr(s, "Review in AnkiDroid", "Повторить в AnkiDroid"), .Lock(.Study), true)
+                    if !a.claim.is_empty() {
+                        button(mut v, p, "break", tr(s, "Start a ${a.minutes} min break", "Начать перерыв на ${a.minutes} мин"), .Lock(.UseBreak))
+                    }
+                }
+            }
+            button(mut v, p, "continue", tr(s, "Open anyway", "Всё равно открыть"), .Lock(.Continue))
+            lock_off(mut v, s, p)
+        }
+    }
+}

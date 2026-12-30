@@ -79,6 +79,9 @@ fn settings_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
         let goals = tr(s, "${s.prefs.reviewTarget} reviews · ${s.prefs.newTarget} new",
             "Повторения ${s.prefs.reviewTarget} · Новые ${s.prefs.newTarget}")
         link_row(mut v, s, p, .Goals, .Goal, blue, goals, true)
+        if s.platform is .Android {
+            link_row(mut v, s, p, .AnkiLock, .Lock, p.accent, lock_summary(s), true)
+        }
         let milestone = ""
         for i in 0..5u64 {
             if s.prefs.milestone == MILESTONES[i] { milestone = milestone_name(s, i) }
@@ -186,8 +189,8 @@ fn sync_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
             button(mut v, p, "disconnect", tr(s, "Disconnect Anki", "Отключить Anki"), .Set(.Disconnect))
         }
         if s.platform is .Android {
-            label(mut v, "hint", tr(s, "Enable the optional accessibility service to update widgets when you leave AnkiDroid.",
-                "Служба специальных возможностей обновляет виджеты при выходе из AnkiDroid."), p.muted, 14.0)
+            label(mut v, "hint", tr(s, "The optional accessibility service checks app names on this device to refresh widgets when you leave AnkiDroid. Anki Lock needs separate consent. No screen text or typing is read.",
+                "Служба специальных возможностей сверяет имена приложений на устройстве, чтобы обновлять виджеты при выходе из AnkiDroid. Для Anki Lock нужно отдельное согласие. Служба не читает экран и вводимый текст."), p.muted, 14.0)
             button(mut v, p, "accessibility", tr(s, "Open accessibility settings", "Специальные возможности"), .Accessibility)
         }
     }

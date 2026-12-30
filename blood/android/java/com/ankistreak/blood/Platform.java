@@ -68,14 +68,14 @@ final class Platform {
 
     private static byte[] bytes(String text) { return text.getBytes(StandardCharsets.UTF_8); }
 
-    private JSONObject time() throws JSONException {
+    static JSONObject time(SharedPreferences store) throws JSONException {
         long at = System.currentTimeMillis();
         TimeZone zone = TimeZone.getDefault();
         return new JSONObject().put("at", at).put("zone", zone.getID()).put("offset", zone.getOffset(at))
             .put("changes", store.getLong("zoneChanges", 0));
     }
 
-    byte[] clock() throws JSONException { return bytes(time().toString()); }
+    byte[] clock() throws JSONException { return bytes(time(store).toString()); }
 
     byte[] facts(boolean state, boolean sizes) throws JSONException {
         Configuration config = app.getResources().getConfiguration();
@@ -86,7 +86,7 @@ final class Platform {
             Log.w("AnkiStreak", "Provider access unavailable", failure);
             access = "unavailable";
         }
-        JSONObject data = new JSONObject().put("clock", time()).put("access", access)
+        JSONObject data = new JSONObject().put("clock", time(store)).put("access", access)
             .put("ru", "ru".equals(config.getLocales().get(0).getLanguage()))
             .put("version", BuildConfig.VERSION_NAME)
             .put("dark", (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
@@ -125,6 +125,13 @@ final class Platform {
             } catch (Throwable failure) {
                 Log.w("AnkiStreak", "Widget dimensions unavailable", failure);
                 data.put("widgets", new JSONArray());
+            }
+            if (activity != null) {
+                try {
+                    data.put("lock", LockStore.facts(app).toString());
+                } catch (Throwable failure) {
+                    Log.w("AnkiStreak", "Anki Lock preferences unavailable");
+                }
             }
         }
         return bytes(data.toString());
@@ -166,6 +173,14 @@ final class Platform {
     }
 
     void actionError(String op) { activity.deliver(signal(bytes("actionError"), bytes(op))); }
+
+    static void lockServiceChanged(boolean available) {
+        serial.execute(() -> {
+            if (active != null && active.started) {
+                active.activity.deliver(bytes("{\"event\":\"lockService\",\"available\":" + available + "}"));
+            }
+        });
+    }
 
     void event(String name) { event(name, null); }
 
@@ -255,6 +270,11 @@ final class Platform {
             if (active == this) activity.deliver(reply(id, status, bytes(result), bytes(error)));
         };
         switch (op) {
+            case "lockApps" -> { return bytes(LockApps.list(app)); }
+            case "lockSave" -> {
+                String result = LockStore.save(app, body);
+                return result == null ? null : bytes(result);
+            }
             case "api", "poll", "disconnect" -> account.request(op, new JSONObject(body), callback);
             case "credential" -> account.credential(activity, body, callback);
             case "media" -> account.media.request(data, callback);

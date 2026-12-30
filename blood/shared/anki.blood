@@ -33,9 +33,11 @@ fn batch_queries(queries: Vec<Search>, active: Vec<str>) -> str {
     anki_multi(actions)
 }
 
+fn review_search() -> Search { Search { query: "prop:rated=0" } }
+
 fn searches(excluded: bool) -> Vec<Search> {
     let result: Vec<Search> = [
-        Search { query: "prop:rated=0" }
+        review_search()
         Search { query: "introduced:1" }
         Search { query: "introduced:${streak.core.AVERAGE_DAYS + 1} -introduced:1" }
         Search { query: "is:due -is:suspended -is:buried", decks: excluded }

@@ -2,7 +2,7 @@
     <string name="name" translatable="false">Anki Streak · Blood</string>
     <string name="compact">Anki Streak · Compact</string>
     <string name="tall">Anki Streak · Tall</string>
-    <string name="review_events">Refresh the widget after leaving AnkiDroid. Observes app changes only. Cannot read screen contents or perform actions.</string>
+    <string name="review_events">This service checks app IDs on this device to refresh widgets when you leave AnkiDroid. If you also turn on Anki Lock, it shows a pause you can skip when a chosen app opens. It collects no screen content, typing or app history.</string>
     <color name="icon_background">#0D292E</color>
     <item type="id" name="blood" />
     <style name="App" parent="android:style/Theme.Material.Light.NoActionBar">

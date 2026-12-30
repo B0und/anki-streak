@@ -7,3 +7,9 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = 'AnkiStreakBlood'
+
+// Only an explicit test build includes the two disposable launcher apps.
+if (providers.gradleProperty("lockFixture").isPresent()) {
+    include ':lockFixture'
+    project(':lockFixture').projectDir = file('../../.maestro/lock-fixture')
+}

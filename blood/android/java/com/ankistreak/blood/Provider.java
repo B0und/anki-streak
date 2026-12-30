@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.CancellationSignal;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -35,6 +36,10 @@ final class Provider {
     }
 
     static String cards(Context context, String request) throws JSONException {
+        return cards(context, request, null);
+    }
+
+    static String cards(Context context, String request, CancellationSignal cancellation) throws JSONException {
         JSONArray queries = new JSONArray(request);
         JSONArray result = new JSONArray();
         for (int i = 0; i < queries.length(); i++) {
@@ -42,7 +47,7 @@ final class Provider {
             boolean decks = item.getBoolean("decks");
             String[] columns = decks ? new String[]{"deck_id", "original_deck_id"} : new String[]{"_id"};
             try (Cursor rows = context.getContentResolver().query(CARDS,
-                    columns, item.getString("query"), null, null)) {
+                    columns, item.getString("query"), null, null, cancellation)) {
                 if (rows == null) throw new IllegalStateException();
                 if (decks) {
                     JSONArray pairs = new JSONArray();

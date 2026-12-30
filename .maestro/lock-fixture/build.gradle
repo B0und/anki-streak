@@ -1,0 +1,27 @@
+apply plugin: 'com.android.application'
+
+layout.buildDirectory.set(file('../../target/blood/android/lock-fixture'))
+android {
+    namespace 'org.example.focusdemo'
+    compileSdk 37
+    defaultConfig {
+        applicationId 'org.example.focusdemo'
+        minSdk 28
+        targetSdk 37
+        versionCode 1
+        versionName '1-test'
+    }
+    flavorDimensions += 'role'
+    productFlavors {
+        orbit {
+            dimension 'role'
+            applicationIdSuffix '.orbit'
+            manifestPlaceholders = [label: 'Orbit Arcade']
+        }
+        relay {
+            dimension 'role'
+            applicationIdSuffix '.relay'
+            manifestPlaceholders = [label: 'Relay Chat']
+        }
+    }
+}

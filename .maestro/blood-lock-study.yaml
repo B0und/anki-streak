@@ -1,0 +1,11 @@
+appId: com.ankistreak.blood.e2e
+---
+# Choosing to study opens the real provider app. Leave the disposable
+# collection unmodified.
+- assertVisible: "9 cards to go"
+- tapOn: Review in AnkiDroid
+- extendedWaitUntil:
+    visible:
+      id: "com.ichi2.anki:id/.*"
+    timeout: 20000
+- pressKey: Home

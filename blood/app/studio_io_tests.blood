@@ -1,0 +1,176 @@
+namespace streak.app
+
+priv fn studio_job(action: str, style: str = "") -> streak.Request {
+    let req = streak.StudioRequest { action: action.clone(), style: style.clone(), text: "Anki Streak" }
+    streak.Request { op: "studio", id: 21, body: std.json.encode(req) }
+}
+
+test "X receives one UTF-8 encoded caption and no other intent parameters" {
+    assert x_draft("Я #Anki + 50%\n&url=https://a/?b=c") ==
+        "https://x.com/intent/tweet?text=%D0%AF%20%23Anki%20%2B%2050%25%0A%26url%3Dhttps%3A%2F%2Fa%2F%3Fb%3Dc"
+}
+
+test "KDE and GTK use one local filename and a matching format" {
+    let kde = picker_command("/usr/bin/kdialog", "Виджет", "png", true)
+    assert kde.args == ["--title", "Виджет", "--getsavefilename", "Anki-Streak.png", "*.png"]
+    let gtk = picker_command("/usr/bin/zenity", "Open", "ankistyle", false)
+    assert gtk.args == ["--file-selection", "--title=Open", "--file-filter=*.ankistyle"]
+    assert picked_file("/tmp/Мой виджет\n", "png", true) == .Some("/tmp/Мой виджет.png")
+    assert picked_file("/tmp/space & quote'.ankistyle", "ankistyle", false) == .Some("/tmp/space & quote'.ankistyle")
+    for path in ["", "ftp://server/a.png", "relative.png", "//share/path.png", "/tmp/bad.png\n/tmp/a.png\n",
+        "/tmp/bad.png\r\n", "/tmp/../a.png", "/tmp/a.png/", "/tmp/a.desktop", "/tmp/.profile"] {
+        assert picked_file(path, "png", true).is_none()
+    }
+    assert picked_file("/tmp/no-extension", "ankistyle", false).is_none()
+}
+
+test "exclusive exports survive conflicts and a bounded import refuses links and damaged files" {
+    provide { std.sys.SystemFs } {
+        let scratch = std.r#test.TempDir.new_in("/tmp", "streak-file")?
+        defer std.r#test.TempDir.close(move scratch)?
+        let dir = std.r#test.TempDir.path(scratch)
+        let path = "$dir/sample.ankistyle"
+        let data = "ANKISTYLE1000000000000000000000000D19F934F"
+        publish_export(path, data)?
+        assert (std.sys.Fs.lstat(path)?.mode & 0o777u16) == 0o600u16
+        assert read_design_file(path) == .Some(std.bytes.of_str(data))
+        assert (try publish_export(path, "replacement")).is_err()
+        assert std.sys.Fs.read_text(path)? == data
+        std.sys.Fs.symlink(path, "$dir/link.ankistyle")?
+        assert (try publish_export("$dir/link.ankistyle", "replacement")).is_err()
+        assert read_design_file("$dir/link.ankistyle").is_none()
+        assert std.sys.Fs.read_text(path)? == data
+        std.sys.write_text(path, "${data}x")?
+        assert read_design_file(path).is_none()
+        std.sys.Fs.write(path, Vec.filled(streak.DOCUMENT_LIMIT + 1, 0u8))?
+        assert read_design_file(path).is_none()
+        assert std.sys.Fs.list(dir)?.len() == 2
+    }
+}
+
+test "clipboard stdin preserves binary bytes across pipe buffers" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let scratch = std.r#test.TempDir.new_in("/tmp", "streak-pipe")?
+        defer std.r#test.TempDir.close(move scratch)?
+        let path = "${std.r#test.TempDir.path(scratch)}/capture"
+        let cmd = std.sys.command("/usr/bin/cat")
+        cmd.stdout = .File { path: path.clone() }
+        cmd.timeout_ns = 5_000_000_000
+        let png = Vec.filled(1_048_576, 255u8)
+        png[10] = 0
+        png[1_048_575] = 10
+        assert pipe_png(cmd, png.view_of())
+        assert std.sys.Fs.read(path)? == png
+        assert !pipe_png(std.sys.command("/usr/bin/false"), png.view_of())
+    }
+}
+
+test "missing tools and invalid imports stop before any browser or files" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Env.Empty, std.sys.Random.Fixed } {
+        let scratch = std.r#test.TempDir.new_in("/tmp", "streak-isolated")?
+        defer std.r#test.TempDir.close(move scratch)?
+        let dir = std.r#test.TempDir.path(scratch)
+        for action in ["copyImage", "postX"] {
+            assert studio_io(studio_job(action), [], dir).error == "unavailable"
+            assert studio_io(studio_job(action), [1,2], dir).error == "clipboard"
+        }
+        assert studio_io(studio_job("openDesign"), [], dir).error == "picker"
+        assert studio_io(studio_job("saveImage"), [1,2], dir).error == "picker"
+        assert studio_io(studio_job("saveDesign", std.json.encode(streak.Prefs {})), [], dir).error == "picker"
+        assert studio_io(studio_job("installDesign", "../payload"), [], dir).error == "invalid"
+        assert studio_io(studio_job("none"), [], dir).error == "invalid"
+        assert std.sys.Fs.list(dir)?.is_empty()
+    }
+}
+
+priv fn apply_control(model: streak.Model, replace: bool = false) -> u64 {
+    let view = ui.View.new<streak.Msg>(512, WIDTH, HEIGHT)
+    view.begin()
+    ui.App.draw(model, mut view)
+    view.finish_build()
+    for slot in view.decl.msg {
+        let .Some(id) = slot else { continue }
+        if replace {
+            if view.msgs[id.to_u64()] is .ImportMode(ticket, .Setup) { return ticket }
+            continue
+        }
+        let .Studio(action) = view.msgs[id.to_u64()] else { continue }
+        if action is .Apply(ticket) { return ticket }
+    }
+    0
+}
+
+test "the picker can create a new filename and round-trip the exact design without a live desktop" {
+    provide { std.sys.Host } {
+        let scratch = std.r#test.TempDir.new_in("/tmp", "streak-dialog")?
+        defer std.r#test.TempDir.close(move scratch)?
+        let dir = std.r#test.TempDir.path(scratch)
+        let path = "$dir/sample.ankistyle"
+        for name in ["kdialog", "zenity"] {
+            // Fixed test executable. No shell is ever used by the app.
+            let dialog = "$dir/$name"
+            let chooser = std.sys.AtomicFile.create(dialog, 0o700u32)?
+            chooser.write_all("#!/bin/sh\nprintf '%s/sample.ankistyle\\n' \"$${0%/*}\"\n") catch { e => {
+                std.sys.AtomicFile.abort(move chooser)
+                fail e
+            } }
+            std.sys.AtomicFile.commit_with(move chooser, .None)?
+            let tools = StudioTools { dialog }
+            let request = studio_job("saveDesign", std.json.encode(streak.Prefs {}))
+            let saved = studio_io(request, [], dir, tools)
+            assert saved.status == 200
+            assert studio_io(request, [], dir, tools).error == "exists"
+            let read = studio_io(studio_job("openDesign"), [], dir, tools)
+            assert read.status == 200 && read.body == "document" && std.bytes.eq(read.document.view_of(), "ANKISTYLE1000000000000000000000000D19F934F")
+            std.sys.Fs.remove(path)?
+            let file = "ANKISTYLE1040403250001000100020001FF4500FF01020380000000001AD3F36A"
+            std.sys.write_text(path, file)?
+            let config = "$dir/user-$name"
+            std.sys.Fs.make_dir_all(config)?
+            let d = Desktop { config: config.clone(), art: "tools/font", dark: false, ru: false }
+            d.model.prefs.profile = "PRIVATE"
+            d.dispatch(.Go(.Widget))
+            d.dispatch(.Go(.Studio))
+            d.dispatch(.Studio(.Designs))
+            d.dispatch(.Studio(.OpenDesign))
+            let open = streak.take_requests(mut d.model)
+            assert open.len() == 1
+            let incoming = studio_io(open[0], [], config, tools)
+            assert incoming.body == "document" && std.bytes.eq(incoming.document.view_of(), file) && std.sys.Fs.list(config)?.is_empty()
+            d.reply(move incoming)
+            assert streak.take_requests(mut d.model).is_empty() && apply_control(d.model) == 0
+            for i in streak.ART_COUNT..streak.art_count(d.model) {
+                assert !streak.studio_pixels(d.model, i).is_empty()
+                streak.set_image(mut d.model, i, ui.ImageId { raw: i.to_u32() })
+            }
+            let choose = apply_control(d.model, true)
+            assert choose != 0
+            d.dispatch(.ImportMode(choose, .Setup))
+            let frames = streak.WidgetCache {}
+            for upload in frames.prepare(d.model, .None, |key: str| -> Vec<u8> { read_widget_asset(d.art, config, key) }) {
+                let .Some(frame) = upload.frame else { fail NotFound {} }
+                assert frame.visible() && frame.fits()
+                frames.uploaded(upload.slot, ui.ImageId { raw: 7 })
+            }
+            frames.attach(mut d.model)
+            let ticket = apply_control(d.model)
+            assert ticket != 0 && std.sys.Fs.list(config)?.is_empty()
+            std.sys.Fs.remove(path)?
+            d.dispatch(.Studio(.Apply(ticket)))
+            let save = streak.take_requests(mut d.model)
+            assert save.len() == 1 && save[0].op == "saveImport"
+            assert d.commit_document(save[0].body) && !d.commit_document(save[0].body)
+            d.reply(ResultBody { id: save[0].id, status: 200 })
+            let items = std.sys.Fs.list("$config/characters")?
+            assert items.len() == 1 && streak.custom_id(items[0].name)
+            let restored = streak.restore_widget(.Linux, streak.WidgetState {
+                settings: std.sys.Fs.read_text("$config/desktop-blood.json")?, clock: streak.Clock {}, dark: false, ru: false
+            })
+            assert restored.prefs.character == items[0].name && restored.prefs.profile == "PRIVATE"
+            assert d.model.prefs.character == restored.prefs.character
+            assert studio_io(studio_job("saveDesign", std.json.encode(restored.prefs)), [], config, tools).status == 200
+            assert std.sys.Fs.read_text(path)? == file
+            std.sys.Fs.remove(path)?
+        }
+    }
+}

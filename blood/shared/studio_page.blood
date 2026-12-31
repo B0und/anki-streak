@@ -1,0 +1,283 @@
+namespace streak
+
+priv fn studio_option(mut v: ui.View<Msg>, p: Colors, key: str, text: str, msg: StudioMsg, on: bool, width: f32) {
+    let font = fit(mut v, text, width - 12.0, 14.0, true)
+    let style = v.style(ui.Style {
+        font: typeface(font, true, .Center), color: .Some(rgb(if on { p.accent } else { p.text }))
+        pad: ui.Insets.xy(4.0, (48.0 - font * 1.3) / 2.0), radius: 12.0
+        bg: .Some(rgb(if on { p.subtle } else { p.surface })), border_w: if on { 2.0 } else { 1.0 }
+        border: .Some(rgb(if on { p.accent } else { p.line })), hover_bg: .Some(rgb(p.hero))
+        pressed_bg: .Some(rgb(p.subtle))
+    })
+    v.button_box(key, text, .Fill, .Fixed(48.0), style, .Studio(msg))
+    v.describe_radio(on)
+}
+
+priv fn studio_tabs(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let pair = s.studio.page is .Images || s.studio.page is .Designs
+    if !pair { return }
+    let gap = if width >= 650.0 { 24.0f32 } else { 8.0f32 }
+    let half = (width - gap) * 0.5
+    v.row("sections", ui.Box { gap }) { mut v =>
+        studio_option(mut v, p, "images", tr(s, "Pictures", "Картинки"), .Images, s.studio.page is .Images, half)
+        studio_option(mut v, p, "designs", tr(s, "Design exchange", "Обмен дизайнами"), .Designs, s.studio.page is .Designs, half)
+    }
+}
+
+priv fn image_preview(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print, w: f32, wide: bool) {
+    let (a, b) = print_logical(frame)
+    let (px, py) = print_size(frame)
+    let (x, y) = if frame.picture is .Widget { print_bounds(frame, 0).pixels() } else { (2 * px, 2 * py) }
+    let note = if frame.picture is .Challenge { tr(s, "Invitation", "Приглашение") }
+        else if frame.personal { tr(s, "Your stats", "Ваши данные") } else { tr(s, "Sample stats", "Пример данных") }
+    let backdrop = if frame.picture is .Widget && frame.transparency > 40 { 0x343b42 } else { p.surface }
+    let bg = surface(mut v, backdrop, 16.0)
+    let height = if wide { if frame.picture is .Widget { 264.0f32 } else if frame.format is .Story { 444.0f32 } else { 324.0f32 } }
+        else if frame.picture is .Widget { 172.0f32 } else { 216.0f32 }
+    let scale = std.num.min<f32>((w - 24.0) / a.to_f32(), (height - 24.0) / b.to_f32())
+    v.col("canvas", ui.Box { style: bg, align: .Center, justify: .Center, h: .Fixed(height) }) { mut v =>
+        let model = studio_preview(s, frame)
+        draw_print(mut v, model, frame, a.to_f32() * scale, b.to_f32() * scale)
+    }
+    v.row("meta", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+        label(mut v, "source", note, if frame.personal { p.accent } else { p.muted }, 14.0, true)
+        label(mut v, "size", "PNG  $x × $y", p.muted, 13.0, false, .Right, .Hug)
+    }
+    if frame.portrait.is_some() || !frame.library.assets(false).is_empty() || !frame.extra.is_empty() {
+        label(mut v, "artwork", tr(s, "Check the artwork and text before sharing.", "Проверьте рисунки и текст перед отправкой."), p.muted, 14.0)
+    }
+}
+
+priv fn studio_poses(mut v: ui.View<Msg>, model: Model, p: Colors, width: f32) {
+    // Never rely on a cropped design alone when consenting to share art.
+    let c = selected_character(model)
+    v.row("art", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        for happy in [false, true] {
+            v.col(if happy { "happy" } else { "waiting" }, ui.Box { align: .Center }) { mut v =>
+                portrait(mut v, model, c, happy, (width - 12.0) * 0.5, 92.0)
+                let pose = if happy { tr(model, "Happy", "Радость") } else { tr(model, "Waiting", "Ожидание") }
+                label(mut v, "pose", pose, p.muted, 14.0, false, .Center)
+            }
+        }
+    }
+}
+
+priv fn design_preview(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print, width: f32, wide: bool) {
+    if s.studio.incoming is .Some(pending) {
+        preview_style(mut v, s, p, pending, width, true)
+        if frame.portrait.is_some() && studio_art_ready(s, frame) {
+            studio_poses(mut v, studio_preview(s, frame), p, width)
+        }
+        return
+    }
+    let model = studio_preview(s, frame)
+    let bg = surface(mut v, if frame.transparency > 40 { 0x343b42 } else { p.surface }, 16.0)
+    let space = width - 24.0
+    let scale = std.num.min<f32>(space / 344.0, if wide { 0.95f32 } else { 0.64f32 })
+    label(mut v, "source", tr(s, "Preview with sample stats", "Пример с условными данными"), p.muted, 14.0, true)
+    v.col("examples", ui.Box { style: bg, align: .Center, gap: 12.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        if frame.portrait.is_some() { studio_poses(mut v, model, p, space) }
+        v.col("small", ui.Box { align: .Center }) { mut v =>
+            print_widget(mut v, model, frame, 0, 344.0 * scale, 142.0 * scale)
+        }
+        v.col("large", ui.Box { align: .Center }) { mut v =>
+            print_widget(mut v, model, frame, 1, 344.0 * scale, 212.0 * scale)
+        }
+    }
+    let title = art_label(s, frame, custom_print(frame))
+    let alpha = tr(s, "${frame.transparency}% transparent", "Прозрачность ${frame.transparency}%")
+    let font = fit(mut v, "$title · $alpha", width, 15.0, true)
+    label(mut v, "details", "$title · $alpha", p.text, font, true, .Center)
+    let layouts = print_names(s, frame)
+    if !frame.library.sizes.is_empty() || !frame.library.fallback.is_empty() {
+        label(mut v, "summary", layout_summary(s, frame.library), p.muted, 14.0, false, .Center)
+    }
+    label(mut v, "layouts", layouts, p.muted, 14.0, false, .Center)
+}
+
+priv fn picture_name(s: Model, which: Picture) -> str {
+    match which {
+        .Widget => tr(s, "Widget", "Виджет")
+        .Moods => tr(s, "Before & after", "До и после")
+        .Sizes => tr(s, "Two sizes", "Два размера")
+        .Week => tr(s, "Week", "Неделя")
+        .Streak => tr(s, "Streak", "Серия")
+        .Challenge => tr(s, "Challenge", "Вызов")
+    }
+}
+
+priv fn picture_choices(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let choices: [Picture; 6] = [.Widget, .Moods, .Sizes, .Week, .Streak, .Challenge]
+    let span = (width - 16.0) / 3.0
+    v.col("pictures", ui.Box { gap: 8.0 }) { mut v =>
+        for row in 0..2u64 {
+            v.row_ix(row, ui.Box { gap: 8.0 }) { mut v =>
+                for col in 0..3u64 {
+                    let kind = choices[3 * row + col]
+                    studio_option(mut v, p, "kind-$col", picture_name(s, kind), .Choose(kind), kind == s.studio.picture, span)
+                }
+            }
+        }
+    }
+    if s.studio.picture is .Widget { return }
+    v.row("format", ui.Box { gap: 8.0 }) { mut v =>
+        let sizes: [Format; 3] = [.Wide, .Square, .Story]
+        let names = [tr(s, "Wide", "Широкий"), tr(s, "Square", "Квадрат"), tr(s, "Story", "История")]
+        for i in 0..3u64 {
+            studio_option(mut v, p, "size-$i", names[i], .Size(sizes[i]), s.studio.format == sizes[i], span)
+        }
+    }
+    if s.studio.picture is .Challenge {
+        v.row("length", ui.Box { gap: 8.0 }) { mut v =>
+            for n in [7i64, 14, 30] {
+                studio_option(mut v, p, "length-$n", day_count(s, n), .Duration(n), s.studio.challenge == n, span)
+            }
+        }
+    }
+}
+
+priv fn image_actions(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print, width: f32) {
+    picture_choices(mut v, s, p, width)
+    if personal_picture(frame.picture) {
+        if personal_figures(s).is_some() {
+            let name = match frame.picture {
+                .Streak => tr(s, "Show my streak", "Показать мою серию")
+                .Week => tr(s, "Show my last 7 days", "Показать мои 7 дней")
+                _ => tr(s, "Use my widget stats", "Показать мои данные")
+            }
+            toggle(mut v, p, "personal", name, frame.personal, .Studio(.Personal))
+        } else {
+            label(mut v, "sample", tr(s, "Connect Anki to use your own numbers.", "Подключите Anki, чтобы показать свои данные."), p.muted, 14.0)
+        }
+    }
+    let title = if s.platform is .Android { tr(s, "Review before sharing", "Проверить перед отправкой") }
+        else { tr(s, "Review draft for X", "Черновик для X") }
+    let copy = tr(s, "Copy image", "Скопировать")
+    let save = tr(s, "Save PNG", "Сохранить PNG")
+    v.row("output", ui.Box { gap: 8.0 }) { mut v =>
+        let half = (width - 8.0) * 0.5 - 12.0
+        let a = fit(mut v, copy, half, 15.0, true)
+        let b = fit(mut v, save, half, 15.0, true)
+        button(mut v, p, "copy", copy, .Studio(.CopyImage), true, .Fill, a)
+        button(mut v, p, "save", save, .Studio(.SaveImage), false, .Fill, b)
+    }
+    button(mut v, p, "review", title, .Studio(.Review))
+}
+
+priv fn review_actions(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print, width: f32) {
+    let alt = s.studio.alt
+    v.row("text-choice", ui.Box { gap: 8.0 }) { mut v =>
+        let half = (width - 8.0) * 0.5
+        studio_option(mut v, p, "caption", tr(s, "Caption", "Подпись"), .Alt(false), !alt, half)
+        studio_option(mut v, p, "alt", tr(s, "Alt text", "Описание"), .Alt(true), alt, half)
+    }
+    let text = if alt { alt_text(s, frame) } else { caption(s, frame) }
+    let box = panel(mut v, p, 14.0, 5.0)
+    v.col("draft", box) { mut v => label(mut v, "copy", text, p.text) }
+    if !alt {
+        v.col("extras", ui.Box {}) { mut v =>
+            toggle(mut v, p, "link", tr(s, "Include download link", "Ссылка на приложение"), s.studio.include_link, .Studio(.Link))
+            if !remix_code(frame).is_empty() {
+                toggle(mut v, p, "code", tr(s, "Include design code", "Код оформления"), s.studio.remix, .Studio(.Remix))
+            }
+        }
+    }
+    let copy = if alt { tr(s, "Copy alt text", "Скопировать описание") } else { tr(s, "Copy caption", "Скопировать подпись") }
+    button(mut v, p, "copy", copy, .Studio(.CopyText), alt)
+    if alt {
+        label(mut v, "hint", tr(s, "Paste this into the image description when you post.",
+            "Вставьте этот текст в описание картинки при публикации."), p.muted, 14.0)
+    } else if s.platform is .Android {
+        label(mut v, "hint", tr(s, "Check the picture and caption before sending. Some apps drop the text.",
+            "Проверьте картинку и подпись перед отправкой. Некоторые приложения убирают текст."), p.muted, 14.0)
+        v.row("send", ui.Box { gap: 8.0 }) { mut v =>
+            button(mut v, p, "x", tr(s, "Open X", "Открыть X"), .Studio(.PostX), true)
+            button(mut v, p, "chooser", tr(s, "Other apps", "Поделиться"), .Studio(.SendImage))
+        }
+    } else {
+        label(mut v, "hint", tr(s, "X will get the caption. Paste the copied picture into the draft before posting.",
+            "Подпись откроется в X. Вставьте скопированную картинку в черновик перед публикацией."), p.muted, 14.0)
+        button(mut v, p, "x", tr(s, "Copy image and open X", "Скопировать и открыть X"), .Studio(.PostX), true)
+    }
+    button(mut v, p, "back", tr(s, "Back to picture", "К картинке"), .Studio(.Cancel))
+}
+
+priv fn design_actions(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print) {
+    let art = frame.portrait.is_some() || frame.library.has_rules()
+    if s.studio.page is .Import {
+        heading(mut v, "heading", tr(s, "Import style", "Импорт стиля"), p)
+        if s.studio.incoming is .Some(pending) {
+            let style = active_style(pending.prefs)
+            label(mut v, "art", portrait_notice(s, style.library, style.character, style.custom), p.text)
+        }
+        if s.studio.incoming is .Some(pending) && pending.ready(s) {
+            button(mut v, p, "apply-${pending.ticket}", pending.mode.action(s), .Studio(.Apply(pending.ticket)), true)
+        }
+        button(mut v, p, "cancel", tr(s, "Cancel", "Отмена"), .Studio(.Cancel))
+        return
+    }
+    heading(mut v, "share", tr(s, "Share this design", "Поделиться дизайном"), p)
+    let note = if art { tr(s, "Includes full images, even outside the crop, text and font masks. Check for private details. No study history.",
+        "В файле полные рисунки, включая обрезанные части, текст и шрифты. Проверьте личные данные. Без истории занятий.") }
+        else { tr(s, "Send the file or paste the code in a message. Neither includes your stats.",
+            "Отправьте файл или вставьте код в сообщение. Оба без ваших данных об учёбе.") }
+    label(mut v, "note", note, p.muted, 14.0)
+    if art {
+        let style = active_style(portable_selection(s))
+        label(mut v, "art", portrait_notice(s, style.library, style.character, style.custom), p.text, 14.0)
+    }
+    if !art {
+        let code = remix_code(frame)
+        label(mut v, "code", code, p.text, 16.0, true, .Center)
+        button(mut v, p, "copy-code", tr(s, "Copy design code", "Скопировать код"), .Studio(.CopyCode), true)
+    }
+    if s.platform is .Android {
+        button(mut v, p, "send", tr(s, "Share file", "Отправить файл"), .Studio(.SendDesign), art)
+    }
+    button(mut v, p, "save", tr(s, "Save .ankistyle", "Сохранить .ankistyle"), .Studio(.SaveDesign), art && s.platform is .Linux)
+    let line = surface(mut v, p.line)
+    v.rect("divider", ui.Box { style: line, h: .Fixed(1.0) })
+    heading(mut v, "open", tr(s, "Try a design", "Примерить дизайн"), p)
+    button(mut v, p, "file", tr(s, "Open .ankistyle", "Открыть .ankistyle"), .Studio(.OpenDesign))
+    entry(mut v, s, p, "paste", tr(s, "Design code", "Код оформления"))
+    button(mut v, p, "check", tr(s, "Preview code", "Посмотреть по коду"), .Studio(.CheckCode))
+}
+
+priv fn studio_controls(mut v: ui.View<Msg>, s: Model, p: Colors, frame: Print, width: f32) {
+    if s.studio.id != 0 {
+        label(mut v, "busy", tr(s, "Please wait…", "Подождите…"), p.muted, 15.0, false, .Center)
+        v.describe_live_polite()
+        return
+    }
+    if !studio_art_ready(s, frame) && !(s.studio.page is .Designs) {
+        label(mut v, "missing", tr(s, "Artwork unavailable. Choose a different design.",
+            "Рисунок недоступен. Выберите другой дизайн."), p.text)
+        button(mut v, p, "back", tr(s, "Back", "Назад"), .Back)
+        return
+    }
+    match s.studio.page {
+        .Images => image_actions(mut v, s, p, frame, width)
+        .Review => review_actions(mut v, s, p, frame, width)
+        _ => design_actions(mut v, s, p, frame)
+    }
+}
+
+fn studio_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let frame = design_frame(s)
+    let designs = s.studio.page is .Designs || s.studio.page is .Import
+    studio_tabs(mut v, s, p, width)
+    if width >= 650.0 {
+        let half = (width - 24.0) * 0.5
+        v.row("columns", ui.Box { gap: 24.0 }) { mut v =>
+            v.col("preview", ui.Box { gap: 12.0, w: .Fixed(half) }) { mut v =>
+                if designs { design_preview(mut v, s, p, frame, half, true) }
+                else { image_preview(mut v, s, p, frame, half, true) }
+            }
+            v.col("controls", ui.Box { gap: 12.0 }) { mut v => studio_controls(mut v, s, p, frame, half) }
+        }
+    } else {
+        if designs { design_preview(mut v, s, p, frame, width, false) }
+        else { image_preview(mut v, s, p, frame, width, false) }
+        studio_controls(mut v, s, p, frame, width)
+    }
+}

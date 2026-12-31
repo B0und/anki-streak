@@ -1,5 +1,5 @@
-// Real SDK calls from the isolated device journey. Only the decision itself
-// happens in the app. No transfer capabilities leave this test process.
+// Real SDK calls from the isolated device journey. Only the initial connection
+// is approved in the app. No transfer capabilities leave this test process.
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import { resolve } from 'node:path';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -9,18 +9,19 @@ const body = z.object({ content: z.array(z.object({ text: z.string() })) });
 const outcome = z.object({
   status: z.string(), sessionId: z.string().optional(), readinessToken: z.string().optional(),
   uploadUrl: z.string().optional(), downloadUrl: z.string().optional(), asset: z.string().optional(),
-  previewId: z.string().optional(), reason: z.string().optional(),
+  previewId: z.string().optional(), reason: z.string().optional(), source: z.string().optional(), scope: z.string().optional(),
   lastTransfer: z.object({ ok: z.boolean(), asset: z.string(), previewId: z.string().optional() }).optional(),
-  lastDesign: z.object({ previewId: z.string(), status: z.string(), scope: z.string() }).optional(),
+  lastDesign: z.object({ previewId: z.string(), status: z.string(), scope: z.string(), source: z.string().optional() }).optional(),
 });
 const dimensions = { width: z.int().positive(), height: z.int().positive() };
+const widget = z.string().regex(/^widget-[a-f0-9]{16}$/u).optional();
 const inventory = z.strictObject({
   status: z.literal('ok'), ...dimensions, source: z.string(), theme: z.string(), transparency: z.int(),
-  targets: z.array(z.strictObject({ ...dimensions, pinned: z.boolean() })),
+  widget, targets: z.array(z.strictObject({ ...dimensions, pinned: z.boolean(), selected: z.boolean(), source: z.string(), widget })),
   saved: z.array(z.strictObject({ id: z.string(), name: z.string() })),
   fonts: z.array(z.string()), images: z.array(z.string()),
   design: z.looseObject({
-    version: z.literal(1), name: z.string(),
+    version: z.literal(1), name: z.string(), style: z.strictObject({ character: z.string(), transparency: z.int() }),
     layers: z.array(z.looseObject({ id: z.string(), kind: z.string() })),
   }),
 });
@@ -75,7 +76,7 @@ export function designJourney(client: Client, origin: string) {
         const ticket = { sessionId: current.sessionId, readinessToken: current.readinessToken, requestId: crypto.randomUUID() };
         return { ticket, ...current };
       }
-      ok(current.status === 'busy' || current.status === 'awaiting_design_approval');
+      equal(current.status, 'busy');
       await Bun.sleep(125);
     }
     throw new Error('Device not ready for the next design request');
@@ -102,7 +103,7 @@ export function designJourney(client: Client, origin: string) {
     equal(replay.uploadUrl, undefined);
     return kind + '-' + result.asset;
   }
-  async function preview(size: { width: number; height: number }, design: object, happy = true) {
+  async function preview(size: { width: number; height: number; widget?: string }, design: object, happy = true) {
     const { ticket } = await ready();
     const args = { ...ticket, ...size, happy, design };
     const result = await call('preview_widget_design', args);
@@ -123,20 +124,19 @@ export function designJourney(client: Client, origin: string) {
     equal((await call('preview_widget_design', args)).status, 'ok');
     return { image, previewId: ticket.requestId };
   }
-  async function apply(previewId: string, scope: 'size' | 'default') {
-    const request = { ...(await ready()).ticket, previewId, scope };
-    const sent = await call('apply_widget_design', request);
-    equal(sent.status, 'pending');
-    equal(sent.previewId, previewId);
-    equal((await call('get_connection_status')).status, 'awaiting_design_approval');
-    return request;
-  }
-  async function verifyDecision(request: Awaited<ReturnType<typeof apply>>, status: 'applied' | 'denied') {
+  async function apply(previewId: string, scope: 'widget' | 'default' | 'range' | 'gallery' = 'widget', area = {}) {
+    const request = { ...(await ready()).ticket, previewId, scope, ...area };
+    const saved = await call('apply_widget_design', request);
+    equal(saved.status, 'applied');
+    equal(saved.previewId, previewId);
+    equal(saved.scope, scope);
+    ok(saved.source?.startsWith('design-'));
     const { lastDesign } = await ready();
-    deepEqual(lastDesign, { previewId: request.previewId, status, scope: request.scope });
-    equal((await call('apply_widget_design', request)).status, status);
+    deepEqual(lastDesign, saved);
+    deepEqual(await call('apply_widget_design', request), saved);
+    return saved.source;
   }
-  async function propose() {
+  async function saveDesign() {
     const tools = (await client.listTools()).tools;
     ok(tools.some((t) => t.name === 'get_widget_design' && t.annotations?.readOnlyHint));
     ok(tools.some((t) => t.name === 'preview_widget_design' && t.inputSchema.properties?.design));
@@ -144,7 +144,11 @@ export function designJourney(client: Client, origin: string) {
     z.object({ format: z.object({ example: z.object({ version: z.literal(1) }) }) }).parse(requirements);
 
     const before = await inspect();
-    const size = { width: before.width, height: before.height };
+    const size = { width: before.width, height: before.height, widget: before.widget };
+    deepEqual(before.design.style, { character: before.theme, transparency: before.transparency });
+    if (before.widget) {
+      ok(before.targets.some((target) => target.widget === before.widget && target.selected));
+    }
     const pulse = await inspect({ ...size, source: 'studyPulse' });
     equal(pulse.source, 'studyPulse');
     const original = await preview(size, before.design);
@@ -192,40 +196,27 @@ export function designJourney(client: Client, origin: string) {
     }
     const draft = await preview(size, design);
     ok(!draft.image.equals(original.image), 'Freeform design should change the preview');
-    const request = await apply(draft.previewId, 'size');
-    const samples = { current: original.image, recolored: changed.image, freeform: draft.image, port };
-    return { before, image, font, design, size, request, samples };
+    const id = await apply(draft.previewId);
+    const after = await inspect(size);
+    equal(after.source, id);
+    equal(after.design.name, design.name);
+    ok(after.saved.some((item) => item.name === design.name && item.id === after.source));
+    ok(after.fonts.includes(font) && after.images.includes(image));
+    equal(after.design.layers.find((item) => item.id === 'portrait')?.image, image);
+    equal(after.design.layers.find((item) => item.id === 'reviews')?.font, font);
+    deepEqual((await inspect({ source: after.source, ...size })).design, after.design);
+    return { current: original.image, recolored: changed.image, freeform: draft.image, port };
   }
 
-  let pending: Awaited<ReturnType<typeof propose>> | undefined;
   return {
-    async begin(capture?: (samples: Awaited<ReturnType<typeof propose>>['samples']) => void) {
-      pending = await propose();
-      capture?.(pending.samples);
-      return { status: 'pending' };
+    async begin(capture?: (samples: Awaited<ReturnType<typeof saveDesign>>) => void) {
+      const samples = await saveDesign();
+      capture?.(samples);
+      return { status: 'applied' };
     },
-    async verify(decision: 'applied' | 'denied') {
-      ok(pending);
-      const { before, image, font, design, size, request } = pending;
-      await verifyDecision(request, decision);
-      const after = await inspect(size);
-      if (decision === 'denied') {
-        deepEqual(after.design, before.design);
-        deepEqual(after.saved, before.saved);
-      } else {
-        equal(after.design.name, design.name);
-        ok(after.saved.some((item) => item.name === design.name && item.id === after.source));
-        ok(after.fonts.includes(font) && after.images.includes(image));
-        equal(after.design.layers.find((item) => item.id === 'portrait')?.image, image);
-        equal(after.design.layers.find((item) => item.id === 'reviews')?.font, font);
-        deepEqual((await inspect({ source: after.source, ...size })).design, after.design);
-      }
-      pending = undefined;
-      return { status: decision };
-    },
-    async snapshot() {
-      const { width, height, source, design, fonts, images } = await inspect();
-      const { image } = await preview({ width, height }, design);
+    async snapshot(target: object = {}) {
+      const { width, height, source, design, fonts, images, widget } = await inspect(target);
+      const { image } = await preview({ width, height, widget }, design);
       return { width, height, source, design, fonts, images, image };
     },
     async rejectTruncatedAssets() {
@@ -266,7 +257,7 @@ export function designJourney(client: Client, origin: string) {
       }
       deepEqual(await inspect(), current);
     },
-    async exerciseDefault(approve: () => Promise<void>) {
+    async exerciseDefault() {
       const exact = await inspect();
       const { width, height } = exact;
       const unpinned = { width: 283, height: 234 };
@@ -279,17 +270,44 @@ export function designJourney(client: Client, origin: string) {
       const reviews = edited.layers.find((l) => l.id === 'reviews');
       ok(reviews);
       reviews.color = '#F9C082';
-      for (const target of [unpinned, { width, height }]) {
-        const draft = await preview(target, edited);
-        const request = await apply(draft.previewId, 'default');
-        await approve();
-        await verifyDecision(request, 'applied');
-        // A default leaves another size's override alone. Applying it on that
-        // size then clears the override, including after reusing a saved design.
-        deepEqual((await inspect({ width, height })).design, target === unpinned ? exact.design : edited);
-        deepEqual((await inspect(unpinned)).design, edited);
-        deepEqual((await inspect(other)).design, edited);
+      const draft = await preview({ width, height, widget: exact.widget }, edited);
+      const fallback = await apply(draft.previewId, 'default');
+      deepEqual((await inspect()).design, exact.design);
+      deepEqual((await inspect(unpinned)).design, edited);
+      deepEqual((await inspect(other)).design, edited);
+
+      const variant = structuredClone(edited);
+      variant.style = { character: 'emilia', transparency: 43 };
+      variant.name = 'Night sky with Emilia';
+      for (const layer of variant.layers) {
+        if (layer.kind === 'image') layer.image = 'character';
       }
+      const copy = await preview(unpinned, variant);
+      const gallery = await apply(copy.previewId, 'gallery');
+      deepEqual((await inspect({ source: gallery })).design, variant);
+      deepEqual((await inspect()).design, exact.design);
+      deepEqual((await inspect(unpinned)).design, edited);
+
+      const range = { minWidth: 280, maxWidth: 300, minHeight: 225, maxHeight: 250 };
+      const target = await preview(unpinned, variant);
+      equal(await apply(target.previewId, 'range', range), gallery);
+      deepEqual((await inspect(unpinned)).design, variant);
+      deepEqual((await inspect({ width: 300, height: 250 })).design, variant);
+      deepEqual((await inspect({ width: 301, height: 250 })).design, edited);
+      deepEqual((await inspect()).design, exact.design);
+      deepEqual((await inspect(other)).design, edited);
+
+      const changed = await raw('update_widget_settings', {
+        ...(await ready()).ticket, patch: { theme: 'roxy', transparency: 29 },
+      });
+      deepEqual(changed, { status: 'applied', theme: 'roxy', transparency: 29 });
+      const updated = await inspect();
+      deepEqual(updated.design.style, { character: 'roxy', transparency: 29 });
+      deepEqual(updated.design.layers, exact.design.layers);
+      deepEqual((await inspect({ source: exact.source })).design, exact.design);
+      deepEqual((await inspect(unpinned)).design, variant);
+      deepEqual((await inspect(other)).design, edited);
+      return fallback;
     },
   };
 }

@@ -1,0 +1,66 @@
+/// The same placement and renderer drive the Studio preview, native PNG
+/// export and launcher. Posters compose those frames at a smaller scale.
+namespace streak
+
+fn print_bounds(p: Print, slot: u64) -> WidgetBounds {
+    let b = WidgetBounds { width: p.width, height: p.height, density: p.density, budget: p.budget }
+    if !(p.picture is .Sizes) || b.tall() == (slot == 1) { return b }
+    for rule in p.library.sizes {
+        let other = WidgetBounds { width: rule.width, height: rule.height, density: p.density, budget: p.budget }
+        if other.tall() == (slot == 1) { return other }
+    }
+    WidgetBounds { width: 344, height: if slot == 1 { 212 } else { 142 }, density: p.density, budget: p.budget }
+}
+
+fn print_names(s: Model, p: Print) -> str {
+    let style = print_style(p)
+    let names = ""
+    for i in 0..2u64 {
+        let source = design_source(style, print_bounds(p, i))
+        if i != 0 { names.push(" / ") }
+        names.push(design_name(s, p.library, source))
+    }
+    move names
+}
+
+fn print_slots(p: Print) -> u64 {
+    match p.picture {
+        .Widget => 1
+        .Sizes | .Moods => 2
+        _ => 0
+    }
+}
+
+fn print_scenes(model: Model, p: Print) -> Vec<WidgetScene> {
+    let scenes: Vec<WidgetScene> = []
+    for i in 0..print_slots(p) {
+        let b = print_bounds(p, i)
+        let name = design_source(model.prefs, b)
+        let .Some(d) = resolve_design(model.prefs, b, name) else { return [] }
+        let data = print_stats(p.figures, i == 0 && p.picture is .Moods)
+        scenes.push(scene_for(model, b, d, WidgetDisplay {}, .Some(data)))
+    }
+    move scenes
+}
+
+pub fn poster_ready(s: Model) -> bool {
+    let .Some(p) = s.print else { return false }
+    if p.picture is .Widget || s.designer.visuals.len() != print_slots(p) { return false }
+    for visual in s.designer.visuals { if !usable_frame(visual) { return false } }
+    true
+}
+
+pub fn print_widget_png(s: Model, read: |str| -> Vec<u8> from { read }) -> Vec<u8> {
+    let .Some(p) = s.print else { return [] }
+    if !(p.picture is .Widget) { return [] }
+    let scenes = print_scenes(s, p)
+    if scenes.len() != 1 { return [] }
+    let resources = WidgetResources {}
+    let .Some(frame) = render_widget(mut resources, scenes[0], read) else { return [] }
+    if frame.missing || !frame.visible() { return [] }
+    frame.png() ?? []
+}
+
+fn print_widget(mut v: ui.View<Msg>, s: Model, p: Print, slot: u64, width: f32, height: f32) {
+    display_frame(mut v, s, print_bounds(p, slot), "", slot, width, height)
+}

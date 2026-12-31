@@ -1,0 +1,188 @@
+/// AnkiStyle v2 is a bounded local file, never a transport for settings.
+/// Only the approved drawings and the bytes needed to render them cross.
+namespace streak
+
+pub const DOCUMENT_LIMIT: u64 = DEVICE_PACKET_BYTES + 1
+const STYLE_PREFIX: str = "ANKISTYLE2"
+
+@derive(std.Json, Eq)
+@std.Json(deny_unknown_fields)
+struct StyleHeader {
+    compact: str
+    tall: str
+    transparency: i64
+    character: str
+    custom: Vec<CustomCharacter>
+    library: DesignLibrary
+}
+
+struct WidgetDocument {
+    setup: DeviceSetup
+    media: WidgetMedia
+}
+
+// The host needs local keys to locate files, never a copy of the user's
+// account, collection or other designs. This projection stays on-device.
+fn export_style(p: Prefs) -> Prefs {
+    let style = active_style(p)
+    for item in mut style.custom { item.name = "Artwork" }
+    move style
+}
+
+priv fn clear_hidden_rgb(mut data: Vec<u8>) {
+    let i = 8u64
+    while i + 4 <= data.len() {
+        if data[i + 3] == 0 { data[i] = 0; data[i + 1] = 0; data[i + 2] = 0 }
+        i += 4
+    }
+}
+
+pub fn document_digest(raw: [u8]) -> str {
+    let digest = std.crypto.sha256(raw)
+    std.enc.hex_str(digest[0..32])
+}
+
+// Distinct keys can hold identical art. Include the ordinal so one exported
+// asset can never accidentally stand in for two distinct layer references.
+priv fn portable_id(prefix: str, i: u64, a: [u8], b: [u8] = [], palette: str = "") -> str {
+    let stamp = "$prefix-$i-$palette-${document_digest(a)}-${document_digest(b)}"
+    let hash = std.crypto.sha256(std.bytes.of_str(stamp).view_of())
+    "$prefix-${std.enc.hex_str(hash[0..16])}"
+}
+
+priv fn mapped(keys: [(str, str)], key: str) -> str {
+    for (from, to) in keys { if from == key { return to.clone() } }
+    key.clone()
+}
+
+// Normalize all names and local identifiers, including internal layer IDs
+// and their alignment references. Only literal text drawn by a layer stays.
+fn file_header(s: DeviceSetup, media: WidgetMedia) -> Option<StyleHeader> {
+    let .Some(active) = s.library else { return .None }
+    let header = StyleHeader {
+        compact: s.compactLayout.clone(), tall: s.tallLayout.clone(), transparency: s.transparency
+        character: s.character.clone(), custom: [], library: active.clone()
+    }
+    let keys: Vec<(str, str)> = []
+    for i in 0..s.custom.len() {
+        let old = s.custom[i]
+        if !s.referenced(old.id) { return .None }
+        let id = portable_id("custom", i, media.items[i * 2].data.view_of(), media.items[i * 2 + 1].data.view_of(), old.palette)
+        keys.push((old.id.clone(), id.clone()))
+        header.custom.push(CustomCharacter { id, name: "Artwork ${i + 1}", ..old.clone() })
+    }
+    header.character = mapped(keys.view_of(), s.character)
+    for i in (2 * s.custom.len())..media.items.len() {
+        let asset = media.items[i]
+        let prefix = if asset.key.starts_with("image-") { "image" } else { "font" }
+        keys.push((asset.key.clone(), portable_id(prefix, i, asset.data.view_of())))
+    }
+    for i in 0..active.saved.len() {
+        let old = active.saved[i]
+        let design = old.design.clone()
+        design.name = "Layout ${i + 1}"
+        if old.design.style is .Some(style) {
+            design.style = .Some(streak.core.WidgetStyle { character: mapped(keys.view_of(), style.character), transparency: style.transparency })
+        }
+        let layers: Vec<(str, str)> = []
+        for j in 0..design.layers.len() {
+            let item = old.design.layers[j]
+            let id = "layer${j + 1}"
+            layers.push((item.id.clone(), id.clone()))
+            design.layers[j] = streak.core.WidgetLayer {
+                id, after: mapped(layers.view_of(), item.after)
+                image: mapped(keys.view_of(), item.image), font: mapped(keys.view_of(), item.font)
+                ..item.clone()
+            }
+        }
+        let id = design_id(design)
+        keys.push((old.id.clone(), id.clone()))
+        header.library.saved[i] = SavedDesign { id, design }
+    }
+    header.library.fallback = mapped(keys.view_of(), active.fallback)
+    for rule in mut header.library.sizes { rule.source = mapped(keys.view_of(), rule.source) }
+    for rule in mut header.library.ranges { rule.source = mapped(keys.view_of(), rule.source) }
+    .Some(move header)
+}
+
+fn header_setup(h: StyleHeader) -> Option<DeviceSetup> {
+    let setup = device_setup(Prefs {
+        compactLayout: h.compact.clone(), tallLayout: h.tall.clone(), character: h.character.clone()
+        transparency: h.transparency, custom: h.custom.clone(), library: h.library.clone()
+    })
+    // Reject orphan documents, including a nonempty gallery with no rules.
+    if setup.version != 2 || setup.library != .Some(h.library.clone()) { return .None }
+    parse_device_setup(std.json.encode(setup))
+}
+
+pub fn export_document(p: Prefs, root: str, kind: |str| -> std.sys.FileKind from { kind })
+    -> Option<Vec<u8>> needs { std.sys.Fs }
+{
+    let style = export_style(p)
+    let setup = device_setup(style)
+    if setup.version == 1 {
+        let .Some(d) = load_design(style, root, kind) else { return .None }
+        return encode_design(d)
+    }
+    if parse_device_setup(std.json.encode(setup)).is_none() { return .None }
+    let .Some(media) = load_media(setup, root, kind) else { return .None }
+    for item in mut media.items {
+        if !item.key.starts_with("font-") { clear_hidden_rgb(mut item.data) }
+    }
+    let .Some(header) = file_header(setup, media) else { return .None }
+    let .Some(portable) = header_setup(header) else { return .None }
+    pack_widget(STYLE_PREFIX, std.json.encode(header), portable, media)
+}
+
+fn legacy_document(move d: Design) -> WidgetDocument {
+    let prefs = Prefs {
+        character: d.palette.clone(), compactLayout: d.compact.clone(), tallLayout: d.tall.clone()
+        transparency: d.transparency
+    }
+    let media = WidgetMedia {}
+    if !d.waiting.is_empty() {
+        let id = portable_id("custom", 0, d.waiting.view_of(), d.happy.view_of(), d.palette)
+        prefs.character = id.clone()
+        prefs.custom.push(CustomCharacter {
+            id: id.clone(), name: "Artwork 1", palette: d.palette.clone()
+            waitingWidth: std.bytes.load_u32_le(d.waiting.view_of(), 0).to_i64()
+            waitingHeight: std.bytes.load_u32_le(d.waiting.view_of(), 4).to_i64()
+            happyWidth: std.bytes.load_u32_le(d.happy.view_of(), 0).to_i64()
+            happyHeight: std.bytes.load_u32_le(d.happy.view_of(), 4).to_i64()
+        })
+        let _ = media.add("$id/waiting", move d.waiting)
+        let _ = media.add("$id/happy", move d.happy)
+    }
+    WidgetDocument { setup: device_setup(prefs), media }
+}
+
+fn parse_document(raw: [u8]) -> Option<WidgetDocument> {
+    if !std.bytes.starts_with(raw, STYLE_PREFIX) {
+        let .Some(d) = decode_design(raw) else { return .None }
+        return .Some(legacy_document(move d))
+    }
+    let offset = STYLE_PREFIX.len()
+    if raw.len() < offset + 8 || raw.len() > DOCUMENT_LIMIT { return .None }
+    let count = std.bytes.load_u32_le(raw, offset).to_u64()
+    let start = offset + 4 + count
+    if count > STYLE_MANIFEST_BYTES || start > raw.len() - 4 { return .None }
+    let .Ok(text) = try std.text.from_utf8_slice(raw[(offset + 4)..start]) else { return .None }
+    if !(try std.json.check_depth_at(text, 0, std.json.MAX_DEPTH - 7)).is_ok() { return .None }
+    let .Ok(header) = try std.json.decode<StyleHeader>(text) else { return .None }
+    if std.json.encode(header) != text { return .None }
+    let .Some(setup) = header_setup(header) else { return .None }
+    let .Some(media) = unpack_widget(raw, start, setup, true) else { return .None }
+    let .Some(canonical) = file_header(setup, media) else { return .None }
+    if header != canonical { return .None }
+    .Some(WidgetDocument { setup, media })
+}
+
+pub fn valid_document(raw: [u8]) -> bool { parse_document(raw).is_some() }
+
+pub fn install_document(root: str, digest: str, raw: [u8], kind: |str| -> std.sys.FileKind from { kind },
+    settings: str = "") -> Option<DeviceFiles> needs { std.sys.Fs, std.sys.Random }
+{
+    if raw.len() > DOCUMENT_LIMIT || digest != document_digest(raw) { return .None }
+    let .Some(d) = parse_document(raw) else { return .None }
+    install_media(root, d.setup, d.media, kind, || -> bool { true }, settings)
+}

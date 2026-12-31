@@ -48,7 +48,7 @@ capture() {
     local name=$1
     shift
     local source=()
-    if [[ $1 == --widget || $1 == --widget-page ]]; then
+    if [[ $1 == --widget || $1 == --widget-page || $1 == --remix ]]; then
         source=(--widget-source "$out/$name-source.png")
     fi
     env -i HOME="$scratch" XDG_RUNTIME_DIR="$scratch" PATH="$scratch" LANG=en_US.UTF-8 \
@@ -63,10 +63,14 @@ prefs en light 321 120 miku current
 capture placement --widget
 capture desktop --widget-page
 compare placement desktop 208,366,850,606
-capture layouts --layouts --viewport 1440x900
+capture layouts --styles --viewport 1440x900
 capture phone --widget-page --viewport 390x844
 capture choose --sizes --viewport 390x844
 capture trial --try-layout 3 --viewport 390x844
+prefs en light 380 212 miku current
+capture original --widget
+capture copy --remix
+compare original copy 518,252,1278,676
 prefs ru dark 318 166 emilia current
 capture placement-ru --widget
 capture phone-ru --widget-page --viewport 390x844

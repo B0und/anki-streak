@@ -8,6 +8,15 @@ const DESIGN_IMAGES: u64 = 4
 const DESIGN_FONTS: u64 = 2
 pub const DESIGN_TEXT_GAP: u64 = 5
 
+/// These are part of the drawing. A missing style is a legacy document or
+/// a new drawing which will inherit the current target exactly once.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct WidgetStyle {
+    pub character: str
+    pub transparency: i64
+}
+
 @derive(Eq, std.Json)
 @std.Json(deny_unknown_fields)
 pub struct WidgetDesign {
@@ -17,6 +26,8 @@ pub struct WidgetDesign {
     pub height: u64 = 120
     pub radius: u64 = 20
     pub layers: Vec<WidgetLayer>
+    @std.Json(omit_empty)
+    pub style: Option<WidgetStyle> = .None
 }
 
 /// Positions and extents use ten-thousandths of the corresponding axis.
@@ -159,6 +170,10 @@ priv fn valid_layer(item: WidgetLayer) -> bool {
 pub fn valid_design(d: WidgetDesign) -> bool {
     if d.version != 1 || !valid_design_name(d.name) || !design_size(d.width, d.height)
         || d.radius > 512 || d.layers.is_empty() || d.layers.len() > DESIGN_LAYERS { return false }
+    if d.style is .Some(style) {
+        if style.transparency < 0 || style.transparency > 100
+            || (!listed(style.character, PORTRAITS) && !custom_id(style.character)) { return false }
+    }
     let ids: Vec<str> = []
     let fonts: Vec<str> = []
     let images: Vec<str> = []
@@ -232,6 +247,8 @@ pub fn encode_design(d: WidgetDesign) -> str {
         changed_property(mut out, "maxHeight", l.maxHeight, base.maxHeight)
         out.push("}")
     }
-    out.push("]}")
+    out.push("]")
+    if d.style is .Some(style) { out.push(",\"style\":${std.json.encode(style)}") }
+    out.push("}")
     move out
 }

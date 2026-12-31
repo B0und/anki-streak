@@ -1,0 +1,235 @@
+/// Standalone verification entry. Only synthetic requests are answered here.
+/// No desktop, provider, clipboard, browser, network or live config access.
+namespace streak.app
+
+priv const CAPTURE_DIR: str = "target/studio/gallery"
+priv const SAMPLE_ART: str = "target/blood/art"
+
+priv fn capture_step(mut m: streak.Model, move msg: streak.Msg) {
+    let cmds = ui.Cmds.new<streak.Msg>()
+    ui.App.on(mut m, msg, mut cmds)
+}
+
+priv fn reply_fixture(mut m: streak.Model, id: u64, body: str) {
+    capture_step(mut m, .Host("{\"event\":\"reply\",\"status\":200,\"id\":$id,\"body\":${std.json.encode(body)}}"))
+}
+
+priv fn sample_activity(today: i64) -> streak.Model {
+    let m = streak.create(.Android)
+    capture_step(mut m, .Host(r#"{"event":"start","clock":{"at":1709265600000}}"#))
+    let counts = true
+    let history = 0u64
+    for _ in 0..15 {
+        let requests = streak.take_requests(mut m)
+        if requests.is_empty() { break }
+        for r in requests {
+            if r.op == "decks" {
+                reply_fixture(mut m, r.id, r#"[{"id":"7","name":"Fixture"}]"#)
+            } else if r.op == "cards" {
+                if counts {
+                    let new_cards = if today == 0 { 0i64 } else { 6i64 }
+                    reply_fixture(mut m, r.id, "[$today,$new_cards,$new_cards,0]")
+                    counts = false
+                } else {
+                    let value = std.json.Value.parse(r.body) ?? .Null
+                    let .List { items } = value else { continue }
+                    let data: Vec<i64> = []
+                    for _ in 0..items.len() {
+                        data.push(if history < 13 { 7 + (history.to_i64() * 19 + 10) % 31 } else { 0 })
+                        history += 1
+                    }
+                    reply_fixture(mut m, r.id, std.json.encode(data))
+                }
+            }
+        }
+    }
+    move m
+}
+
+priv fn studio_screen(mut m: streak.Model, name: str, w: f32, h: f32) -> bool
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio }
+{
+    let surface = Surface {
+        window: ui.Window.open(w, h, "anki-streak-studio-test", .Light, .Headless {})
+        scene: ui.Scene.open_in<streak.Msg>(1, 384, w, h)
+    }
+    if !surface.window.is_open() { return false }
+    defer surface.window.close()
+    surface.scene.prefer(.Instant)
+    surface.load_art(SAMPLE_ART)
+    surface.bind(mut m, CAPTURE_DIR)
+    surface.frame(m)
+    surface.window.screenshot("$CAPTURE_DIR/$name.png")
+}
+
+priv fn request_snapshot(mut m: streak.Model) -> Option<streak.StudioRequest> {
+    capture_step(mut m, .Studio(.CopyImage))
+    let jobs = streak.take_requests(mut m)
+    if jobs.len() != 1 || jobs[0].op != "studio" { return .None }
+    reply_fixture(mut m, jobs[0].id, "")
+    (try std.json.decode<streak.StudioRequest>(jobs[0].body)).ok()
+}
+
+priv fn verify_parity(mut m: streak.Model, name: str) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost, std.sys.Random, SampleFrame }
+{
+    let .Some(req) = request_snapshot(mut m) else { return false }
+    if !req.frame.contains("\"personal\":true") { return false }
+    let png = studio_image(SAMPLE_ART, CAPTURE_DIR, req)
+    if png.is_empty() { return false }
+    let (w, h) = streak.widget_size(m.prefs)
+    let b = streak.WidgetBounds { width: w.to_u64(), height: h.to_u64() }
+    let resources = streak.WidgetResources {}
+    let .Some(actual) = streak.render_widget(mut resources, streak.publication_scene(m, b),
+        |key: str| -> Vec<u8> { read_widget_asset(SAMPLE_ART, CAPTURE_DIR, key) }) else { return false }
+    let .Ok(expected) = try actual.png() else { return false }
+    !actual.missing && png == expected && (try std.sys.Fs.write_atomic("$CAPTURE_DIR/$name.png", png)).is_ok()
+}
+
+priv fn check_layouts() -> bool
+    needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost, std.sys.Random, SampleFrame }
+{
+    for today in [0i64, 37] {
+        let m = sample_activity(today)
+        m.platform = .Linux
+        m.prefs.character = "emilia"
+        m.prefs.language = if today == 0 { "ru" } else { "en" }
+        m.prefs.transparency = if today == 0 { 38 } else { 0 }
+        capture_step(mut m, .Go(.Studio))
+        for tall in [false, true] {
+            for layout in ["current", "focus", "first", "dailyQuests", "studyPulse"] {
+                if tall && layout == "studyPulse" { continue }
+                m.prefs.tall = tall
+                if tall { m.prefs.tallLayout = layout.clone() } else { m.prefs.compactLayout = layout.clone() }
+                capture_step(mut m, .Studio(.Personal))
+                if !verify_parity(mut m, "widget-$layout-$tall-$today") {
+                    std.sys.Stdio.eprintln("Preview mismatch: $layout (tall=$tall, cards=$today)")
+                    return false
+                }
+                capture_step(mut m, .Studio(.Personal))
+            }
+        }
+    }
+    true
+}
+
+priv fn record_cards(mut m: streak.Model) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost, std.sys.Random, SampleFrame }
+{
+    let kinds: [streak.Picture; 5] = [.Moods, .Sizes, .Week, .Streak, .Challenge]
+    let formats: [streak.Format; 3] = [.Wide, .Square, .Story]
+    let names = ["moods", "sizes", "week", "streak", "challenge"]
+    let formats_names = ["wide", "square", "story"]
+    let characters = ["emilia", "miku", "roxy", "eris", "sylphiette"]
+    for i in 0..kinds.len() {
+        m.prefs.character = characters[i].clone()
+        capture_step(mut m, .Studio(.Choose(kinds[i])))
+        capture_step(mut m, .Studio(.Duration(14)))
+        for j in 0..formats.len() {
+            m.prefs.language = if j == 2 { "ru" } else { "en" }
+            capture_step(mut m, .Studio(.Size(formats[j])))
+            let .Some(req) = request_snapshot(mut m) else { return false }
+            let png = studio_image(SAMPLE_ART, CAPTURE_DIR, req)
+            let path = "$CAPTURE_DIR/${names[i]}-${formats_names[j]}.png"
+            if png.is_empty() || (try std.sys.Fs.write_atomic(path, png.view_of())).is_err() { return false }
+        }
+    }
+    true
+}
+
+priv fn sample_pose(happy: bool) -> Vec<u8> {
+    // A small original pixel-art seedling. Both states travel through the
+    // real codec and in-memory preview, with no external image decoder.
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_u32_le(24)
+    bytes.push_u32_le(24)
+    for y in 0..24i64 {
+        for x in 0..24i64 {
+            let nx = x - 12
+            let ny = y - 14
+            let r = nx * nx + ny * ny
+            let color = 0u32
+            if (nx == 0 || nx == -1) && y >= 4 && y <= 8 { color = 0x37b783ff }
+            if (x - 8) * (x - 8) + (y - 4) * (y - 4) * 2 < 13 { color = 0x8cdf95ff }
+            if (x - 15) * (x - 15) + (y - 3) * (y - 3) * 2 < 13 { color = 0x4fc595ff }
+            if r <= 74 {
+                color = if ny > 5 { 0xf3ae4cff } else { 0xffdc79ff }
+                if (nx == 3 || nx == -3) && ny >= -2 && ny <= 0 { color = 0x513634ff }
+                if (nx == 5 || nx == -5) && ny == 1 { color = 0xf18863ff }
+                if nx >= -2 && nx <= 2 && ny == if happy { if nx == 2 || nx == -2 { 2 } else { 3 } } else { 2 } {
+                    color = 0x513634ff
+                }
+            }
+            bytes.push_u32_be(color)
+        }
+    }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+priv fn record_exchange(mut m: streak.Model) -> bool needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
+    capture_step(mut m, .Studio(.Designs))
+    if !studio_screen(mut m, "exchange", 1024.0, 770.0) { return false }
+    capture_step(mut m, .Studio(.OpenDesign))
+    let jobs = streak.take_requests(mut m)
+    if jobs.len() != 1 { return false }
+    let design = streak.Design { palette: "miku", compact: "studyPulse", tall: "current", transparency: 12,
+        waiting: sample_pose(false), happy: sample_pose(true) }
+    let .Some(raw) = streak.encode_design(design) else { return false }
+    reply_fixture(mut m, jobs[0].id, "document")
+    let .Some(source) = streak.pending_bytes(m) else { return false }
+    streak.supply_bytes(mut m, source, raw.view_of())
+    studio_screen(mut m, "preview", 1024.0, 680.0)
+}
+
+pub fn studio_capture() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, ui.WindowHost, SampleFrame } {
+    std.sys.Fs.make_dir_all(CAPTURE_DIR) catch { std.sys.IoError { path, kind } => {
+        std.sys.Stdio.eprintln("Cannot create gallery at $path ($kind)")
+        return 1
+    } }
+    let m = sample_activity(37)
+    m.platform = .Linux
+    m.prefs.compactLayout = "studyPulse"
+    m.prefs.character = "emilia"
+    capture_step(mut m, .Go(.Widget))
+    if !studio_screen(mut m, "widget-page", 830.0, 635.0) { return 2 }
+    capture_step(mut m, .Go(.Studio))
+    if !studio_screen(mut m, "desktop", 1440.0, 900.0) || !studio_screen(mut m, "small", 830.0, 635.0) { return 3 }
+    m.platform = .Android
+    if !studio_screen(mut m, "phone", 390.0, 844.0) { return 4 }
+    capture_step(mut m, .Studio(.Choose(.Week)))
+    capture_step(mut m, .Studio(.Size(.Square)))
+    capture_step(mut m, .Studio(.Review))
+    if !studio_screen(mut m, "review", 390.0, 844.0) { return 4 }
+    capture_step(mut m, .Studio(.Alt(true)))
+    if !studio_screen(mut m, "description", 390.0, 844.0) { return 4 }
+    capture_step(mut m, .Studio(.Cancel))
+    capture_step(mut m, .Studio(.Choose(.Widget)))
+    m.prefs.language = "ru"
+    if !studio_screen(mut m, "phone-ru", 320.0, 760.0) { return 5 }
+    m.prefs.appearance = "dark"
+    capture_step(mut m, .Studio(.Choose(.Challenge)))
+    capture_step(mut m, .Studio(.Size(.Story)))
+    capture_step(mut m, .Studio(.Duration(30)))
+    if !studio_screen(mut m, "challenge-ru", 390.0, 844.0) { return 5 }
+    capture_step(mut m, .Studio(.Review))
+    if !studio_screen(mut m, "review-ru", 320.0, 780.0) { return 5 }
+    capture_step(mut m, .Studio(.Cancel))
+    m.prefs.appearance = "light"
+    m.platform = .Linux
+    capture_step(mut m, .Studio(.Choose(.Moods)))
+    capture_step(mut m, .Studio(.Size(.Wide)))
+    if !studio_screen(mut m, "pair-ru", 1024.0, 680.0) { return 6 }
+    capture_step(mut m, .Studio(.Review))
+    capture_step(mut m, .Studio(.Remix))
+    if !studio_screen(mut m, "draft-ru", 1024.0, 760.0) { return 7 }
+    capture_step(mut m, .Studio(.Cancel))
+    m.prefs.language = "en"
+    if !record_exchange(mut m) { return 8 }
+    capture_step(mut m, .Studio(.Cancel))
+    capture_step(mut m, .Studio(.Images))
+    let _ = streak.take_requests(mut m)
+    if !record_cards(mut m) { return 9 }
+    if !check_layouts() { return 10 }
+    std.sys.Stdio.eprintln("18 identical widget PNGs across all 9 layouts. Screens and posters in $CAPTURE_DIR.")
+    0
+}

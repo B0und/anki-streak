@@ -8,6 +8,8 @@ env:
 # English emulator, one Blood widget on the first home screen, and a fresh
 # AnkiDroid collection with one new card in each of Included and Excluded.
 # Set MAESTRO_REVIEWED to the number already answered today to reuse the fixture.
+# Set MAESTRO_NEW separately if some of those answers were reviews of old cards.
+- evalScript: "${output.newToday = typeof MAESTRO_NEW === 'undefined' ? TODAY : MAESTRO_NEW}"
 - launchApp:
     permissions:
       com.ichi2.anki.permission.READ_WRITE_DATABASE: deny
@@ -86,7 +88,7 @@ env:
     text: "${Number(TODAY) >= 30 ? 'Done' : TODAY + ' / 30'}"
     rightOf: Review cards
 - assertVisible:
-    text: "${Number(TODAY) >= 8 ? 'Done' : TODAY + ' / 8'}"
+    text: "${Number(output.newToday) >= 8 ? 'Done' : output.newToday + ' / 8'}"
     rightOf: Learn new cards
 - takeScreenshot: blood-progress
 - runFlow:
@@ -123,7 +125,7 @@ env:
 - tapOn: Виджет
 - tapOn: "[0-9]+ × [0-9]+|Выбрать размер"
 - assertVisible: Другой размер
-- assertVisible: "(На главном экране|[0-9]+ виджет[а-я]*) +· +[0-9]+ × [0-9]+"
+- assertVisible: "(На главном экране|Виджет [0-9]+) +· +[0-9]+ × [0-9]+"
 - tapOn: "360 × 220"
 - assertVisible: "${TODAY} (карта|карты|карт) сегодня ${STREAK} (день|дня|дней) подряд пн вт ср чт пт сб вс"
 - takeScreenshot: blood-widget-ru
@@ -166,14 +168,14 @@ env:
 - tapOn: Back
 - launchApp
 - tapOn: Widget
-- assertVisible: "On home screen|[0-9]+ widgets"
+- assertVisible: "On home screen|Widget [0-9]+"
 - tapOn: "[0-9]+ × [0-9]+|Choose size"
 - assertVisible: "Choose size"
-- assertVisible: "(On home screen|[0-9]+ widgets) +· +[0-9]+ × [0-9]+"
+- assertVisible: "(On home screen|Widget [0-9]+) +· +[0-9]+ × [0-9]+"
 - assertVisible: "The launcher sets the final size[.] Resize it on your home screen[.]"
 - takeScreenshot: blood-widget-sizes
 - tapOn: "360 × 220"
-- assertVisible: Layout
+- assertVisible: Widget style
 - assertVisible: "${TODAY} cards? today ${STREAK}-day streak mon tue wed thu fri sat sun"
 - takeScreenshot: blood-widget-tall
 - tapOn: Flip preview mood
@@ -187,8 +189,29 @@ env:
 - takeScreenshot: blood-pin-request
 - pressKey: Back
 - assertVisible: Add widget
-# The slider is the accessible range beneath the percentage label. Its
-# position changes with the viewport, pin state and accessibility insets.
+# Return to a real pin before checking the placed widget. Drafts never
+# repaint the launcher until Save copy.
+- tapOn: "[0-9]+ × [0-9]+|Choose size"
+- tapOn: "(On home screen|Widget 1) +· +[0-9]+ × [0-9]+"
+- scrollUntilVisible:
+    element: Make a copy
+    direction: DOWN
+- tapOn: Make a copy
+- assertVisible: Miku
+- tapOn: Next artwork
+- assertVisible: 2B
+- tapOn: Next artwork
+- assertVisible: Emilia
+- takeScreenshot: blood-style-copy
+- scrollUntilVisible:
+    element: Cancel
+    direction: DOWN
+- tapOn: Cancel
+- scrollUntilVisible:
+    element: Make a copy
+    direction: DOWN
+- tapOn: Make a copy
+- assertVisible: Miku
 - scrollUntilVisible:
     element:
       text: Background transparency
@@ -201,11 +224,18 @@ env:
     direction: RIGHT
     duration: 450
 - assertVisible: "100%"
+- scrollUntilVisible:
+    element: Save copy
+    direction: DOWN
+- tapOn: Save copy
+- assertVisible: Follow size rules
 - launchApp
 - tapOn: Widget
 - scrollUntilVisible:
-    element: "100%"
+    element: Make a copy
     direction: DOWN
+- tapOn: Make a copy
+- assertVisible: "100%"
 - takeScreenshot: blood-widget-transparent
 - pressKey: Home
 - extendedWaitUntil:
@@ -214,52 +244,40 @@ env:
       text: "${TODAY} cards?( today)? ${STREAK}-day streak.*"
     timeout: 15000
 - takeScreenshot: blood-launcher-transparent
-- tapOn:
-    id: "com.ankistreak.blood:id/card"
-    text: "${TODAY} cards?( today)? ${STREAK}-day streak.*"
+- launchApp
+- tapOn: Widget
 - scrollUntilVisible:
-    element:
-      text: Background transparency
-      below: "100%"
+    element: Follow size rules
     direction: DOWN
-- swipe:
-    from:
-      text: Background transparency
-      below: "100%"
-    direction: LEFT
-    duration: 450
+- tapOn: Follow size rules
+- scrollUntilVisible:
+    element: Make a copy
+    direction: DOWN
+- tapOn: Make a copy
 - assertVisible: "0%"
-- tapOn: Character
-- assertVisible: Miku
+- tapOn: Next artwork
+- tapOn: Next artwork
 - assertVisible: Emilia
-- takeScreenshot: blood-character-picker
-- assertScreenshot:
-    path: baselines/blood-miku.png
-    cropOn: Miku
-    thresholdPercentage: 99
-- tapOn: Emilia
-- tapOn: Back
-- assertVisible: Emilia
+- scrollUntilVisible:
+    element: Save copy
+    direction: DOWN
+- tapOn: Save copy
+- assertVisible: ".*Emilia"
 - takeScreenshot: blood-widget-character
-- tapOn: Character
-- tapOn: Miku
-- tapOn: Back
-# Select the real pinned dimensions before applying the trial. A preset
-# can be unpinned and must never implicitly replace the launcher layout.
-- tapOn: "[0-9]+ × [0-9]+|Choose size"
-- tapOn: "(On home screen|[0-9]+ widgets) +· +[0-9]+ × [0-9]+"
-- tapOn: Layout
+- tapOn: Follow size rules
+- assertVisible: Daily Progress
+- tapOn: Widget style
 - scrollUntilVisible:
     element: Daily quests
     direction: DOWN
     centerElement: true
 - tapOn: Daily quests
-- assertVisible: Try layout
+- assertVisible: Try style
 - assertVisible: "[0-4]/4 daily quests.*"
 - takeScreenshot: blood-widget-quests-trial
-- tapOn: "Apply to [0-9]+ × [0-9]+"
-- assertVisible: Use default layout
-- assertNotVisible: Try layout
+- tapOn: Use on this widget
+- assertVisible: Follow size rules
+- assertNotVisible: Try style
 - takeScreenshot: blood-widget-quests
 - pressKey: Home
 - extendedWaitUntil:
@@ -271,24 +289,26 @@ env:
 - launchApp
 - tapOn: Widget
 - assertVisible: "[0-4]/4 daily quests.*"
-- tapOn: Use default layout
+- tapOn: Follow size rules
 - assertVisible: Daily Progress
 - tapOn: "[0-9]+ × [0-9]+|Choose size"
 - tapOn: "360 × 120"
-- tapOn: Layout
+- tapOn: Widget style
+# Two saved copies and five built-ins put Study Pulse on page two.
+- tapOn: Next
 - scrollUntilVisible:
     element: Study Pulse
     direction: DOWN
     centerElement: true
 - tapOn: Study Pulse
-- assertVisible: Try layout
+- assertVisible: Try style
 - assertVisible: "${TODAY} cards? today streak ${STREAK} avg[.] reviews [0-9]+ avg[.] new [0-9]+"
 - tapOn: Apply to 360 × 120
-- assertVisible: Use default layout
+- assertVisible: Follow size rules
 - takeScreenshot: blood-widget-pulse
-- tapOn: Use default layout
+- tapOn: Follow size rules
 - assertVisible: Daily Progress
-- assertNotVisible: Use default layout
+- assertNotVisible: Follow size rules
 - pressKey: Home
 - extendedWaitUntil:
     visible:

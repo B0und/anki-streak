@@ -1,0 +1,165 @@
+/// A stdio client owns its uploads and its latest successful preview.
+/// Commands run on the profile owner. No preferences cross the IPC boundary.
+namespace streak
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct LocalCall {
+    pub name: str
+    pub session: str
+    pub args: str = "{}"
+    pub assets: Vec<str> = []
+    pub preview: str = ""
+    pub previewId: str = ""
+    pub revision: str = ""
+    pub portrait: str = ""
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct LocalReply {
+    pub value: str = ""
+    pub error: str = ""
+    pub sample: str = ""
+    pub revision: str = ""
+    pub saved: bool = false
+}
+
+pub fn local_model(legacy: str, settings: str, ru: bool) -> Model {
+    Model { platform: .Linux, prefs: desktop_prefs(legacy, settings), ru }
+}
+
+pub fn local_folder(dir: str, session: str) -> str {
+    std.path.join(dir, ".mcp-$session")
+}
+
+pub fn local_character_info(args: std.json.Value) -> bool {
+    custom_name(string(args, "name")) && builtin(string(args, "palette"))
+}
+
+priv fn local_character(staged: str, call: LocalCall, args: std.json.Value,
+    kind: |str| -> std.sys.FileKind from { kind }) -> Option<CustomCharacter> needs { std.sys.Fs }
+{
+    let id = call.portrait
+    let name = string(args, "name")
+    let palette = string(args, "palette")
+    if !custom_id(id) || !local_character_info(args) { return .None }
+    let a = read_stored_character(staged, "$id/waiting", kind)
+    let b = read_stored_character(staged, "$id/happy", kind)
+    let .Some((w, h)) = pose_size(a.view_of()) else { return .None }
+    let .Some((x, y)) = pose_size(b.view_of()) else { return .None }
+    if w == 0 || x == 0 { return .None }
+    .Some(CustomCharacter {
+        id: id.clone(), name, palette, waitingWidth: w.to_i64(), waitingHeight: h.to_i64()
+        happyWidth: x.to_i64(), happyHeight: y.to_i64()
+    })
+}
+
+priv fn local_media(staged: str, call: LocalCall, next: Prefs, setup: DeviceSetup,
+    kind: |str| -> std.sys.FileKind from { kind }) -> Option<WidgetMedia> needs { std.sys.Fs }
+{
+    if !setup.custom.is_empty() { return load_media(setup, staged, kind) }
+    let media = WidgetMedia {}
+    for font in [true, false] {
+        for key in next.library.assets(font) {
+            if call.assets.contains(key) && !media.add(key, read_design_asset(staged, key, kind)) { return .None }
+        }
+    }
+    .Some(move media)
+}
+
+// The same save path handles an idle profile and an active desktop. Construct
+// a narrow model so a local connection never borrows a relay's staged files,
+// lifecycle, pending requests or authorization state.
+pub fn local_command(mut owner: Model, call: LocalCall, dir: str, kind: |str| -> std.sys.FileKind from { kind },
+    persist: |str| -> bool from { persist }) -> LocalReply needs { std.sys.Fs, std.sys.Random }
+{
+    let invalid = LocalReply { error: "Invalid widget request." }
+    if !custom_id("custom-${call.session}") || call.assets.len() > streak.core.MAX_DESIGN_UPLOADS { return invalid }
+    let .Ok(data) = try std.json.Value.parse(call.args) else { return invalid }
+    let s = Model {
+        platform: .Linux, ru: owner.ru, prefs: owner.prefs.clone()
+        designer: Designer { preview: owner.designer.preview, desktop: owner.designer.desktop, density: owner.designer.density }
+        agent: Agent { session: call.session.clone(), images: true, phase: .Active, assets: call.assets.clone() }
+    }
+    let staged = local_folder(dir, call.session)
+    let setup = device_setup(Prefs {})
+    let answer = ""
+    let active = false
+    match call.name {
+        "get_connection_status" => return LocalReply { value: r#"{"status":"ready","transport":"stdio","device":"linux","local":true}"# }
+        "get_widget_settings" => return LocalReply { value: agent_read(s) }
+        "get_widget_design" => {
+            let .Some(value) = agent_inspect(s, data) else { return LocalReply { error: "Unknown design or invalid target dimensions." } }
+            return LocalReply { value }
+        }
+        "preview_widget" => {
+            let theme = string(data, "theme")
+            let transparency = integer(data, "transparency", -1)
+            let .Some(happy) = field(data, "happy").as_bool() else { return invalid }
+            if !known_character(s.prefs, theme) || transparency < 0 || transparency > 100 { return invalid }
+            let custom: Vec<CustomCharacter> = []
+            for item in s.prefs.custom { if item.id == theme { custom.push(item.clone()) } }
+            let sample = std.json.encode(Upload { theme, transparency, happy, custom, sessionId: "", deadline: 0, uploadToken: "" })
+            return LocalReply { value: r#"{"status":"ok"}"#, sample }
+        }
+        "preview_widget_design" | "apply_widget_design" => {
+            let applying = call.name == "apply_widget_design"
+            let .Ok(raw) = try std.json.Value.parse(if applying { call.preview } else { call.args }) else { return invalid }
+            let .Some(happy) = field(raw, "happy").as_bool() else { return invalid }
+            if !url_token(call.previewId) { return invalid }
+            let .Some(proposal) = agent_preview(s, raw, call.previewId) else {
+                return LocalReply { error: "Invalid layout, unavailable asset or changed target. Inspect the widget and preview again." }
+            }
+            let revision = proposal.revision.clone()
+            if !applying {
+                let sample = agent_preview_body(s, proposal, happy)
+                return LocalReply { value: "{\"status\":\"ok\",\"previewId\":\"${call.previewId}\"}", sample, revision }
+            }
+            if call.revision != revision || string(data, "previewId") != call.previewId {
+                return LocalReply { error: "The widget changed. Preview it again before applying." }
+            }
+            let .Some(library) = agent_changes(s, data, proposal) else {
+                return LocalReply { error: "Cannot save this scope. Check the target, overrides and library capacity." }
+            }
+            s.prefs.library = move library
+            active = streak.core.design_scope(data) != "gallery" && target_bounds(s) == proposal.bounds
+                && design_source(s.prefs, proposal.bounds) == design_id(proposal.design)
+            answer = "{\"status\":\"applied\",\"source\":\"${design_id(proposal.design)}\"}"
+        }
+        "update_widget_settings" => {
+            let .Some((library, style)) = agent_settings(s, data) else {
+                return LocalReply { error: "Check the character ID, transparency and library capacity." }
+            }
+            s.prefs.library = move library
+            answer = "{\"status\":\"applied\",\"theme\":${std.json.encode(style.character)},\"transparency\":${style.transparency}}"
+        }
+        "create_character" => {
+            let .Some(item) = local_character(staged, call, data, kind) else { return invalid }
+            if known_character(s.prefs, item.id) { return invalid }
+            answer = "{\"status\":\"applied\",\"theme\":${std.json.encode(item.id)}}"
+            setup.custom.push(item.clone())
+            s.prefs.custom.push(move item)
+        }
+        _ => return invalid
+    }
+    if owner.writing.is_some() || owner.device.phase is .Saving || owner.studio.operation == "saving" {
+        return LocalReply { error: "A widget save is in progress. Try again when it finishes." }
+    }
+    let .Some(media) = local_media(staged, call, s.prefs, setup, kind) else { return invalid }
+    let .Some(files) = install_media(dir, setup, media, kind, || -> bool { true }) else {
+        return LocalReply { error: "Cannot save the widget assets." }
+    }
+    if !persist(std.json.encode(s.prefs)) {
+        DeviceFiles.rollback(move files)
+        return LocalReply { error: "Could not save the widget settings." }
+    }
+    owner.prefs = move s.prefs
+    if call.name == "create_character" {
+        sync_portraits(mut owner)
+    } else if active {
+        owner.designer.trial = ""
+        owner.flip = false
+    }
+    LocalReply { value: answer, saved: true }
+}

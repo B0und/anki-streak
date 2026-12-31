@@ -39,10 +39,11 @@ pub fn read_widget_asset(host: u64, snapshot: bool, key: str) -> Vec<u8> needs {
     []
 }
 
-fn texture(activity: u64, handle: u64, slot: u32, name: str) -> u32
+fn texture(activity: u64, handle: u64, slot: u32, name: str, model: streak.Model, index: u64) -> u32
     needs { Android, Artwork, ui.WindowHost, std.sys.Fs }
 {
-    let data = read_widget_asset(activity, false, name)
+    let data = if name.starts_with("preview-") { streak.studio_pixels(model, index) }
+        else { read_widget_asset(activity, false, name) }
     if data.len() < 8 { return 0 }
     let w = std.bytes.load_u32_le(data.view_of(), 0).to_u64()
     let h = std.bytes.load_u32_le(data.view_of(), 4).to_u64()

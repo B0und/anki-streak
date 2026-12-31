@@ -1,0 +1,14 @@
+/// Local host messages only. The PNG renderer, clipboard and document picker
+/// are deliberately independent of API, account and agent transfer requests.
+namespace streak
+
+@derive(std.Json)
+pub struct StudioRequest {
+    pub action: str
+    pub text: str = ""
+    pub frame: str = ""
+    pub style: str = ""
+    pub widget: bool = false
+    pub width: u64 = 0
+    pub height: u64 = 0
+}

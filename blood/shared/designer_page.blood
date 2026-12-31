@@ -7,6 +7,7 @@ struct WidgetVisual {
     missing: bool = false
     empty: bool = false
     review: u64 = 0
+    bounds: Option<WidgetBounds> = .None
 }
 
 fn preview_controls(s: Model) -> WidgetControls {
@@ -39,8 +40,10 @@ fn display_frame(mut v: ui.View<Msg>, s: Model, b: WidgetBounds, source: str, in
     }
 }
 
-fn preview_stage(mut v: ui.View<Msg>, s: Model, p: Colors, b: WidgetBounds, source: str, width: f32, height: f32) {
-    let style = surface(mut v, if transparency(s) > 40 { 0x343b42 } else { p.background }, 12.0)
+fn preview_stage(mut v: ui.View<Msg>, s: Model, p: Colors, b: WidgetBounds, source: str, width: f32,
+    height: f32, incoming: Option<i64> = .None) {
+    let alpha = incoming ?? transparency(s)
+    let style = surface(mut v, if alpha > 0 { 0x343b42 } else { p.background }, 12.0)
     v.col("stage", ui.Box { style, h: .Fixed(height), align: .Center, justify: .Center }) { mut v =>
         display_frame(mut v, s, b, source, 0, width, height)
     }
@@ -53,12 +56,21 @@ fn preview_stage(mut v: ui.View<Msg>, s: Model, p: Colors, b: WidgetBounds, sour
     }
 }
 
-priv fn target_title(s: Model, b: WidgetBounds) -> str {
-    if !b.pinned() { return if b.alternate { tr(s, "Other orientation", "При повороте") } else { tr(s, "Preview only", "Пример размера") } }
-    if s.platform is .Linux { return tr(s, "On desktop", "На рабочем столе") }
+fn target_title(s: Model, b: WidgetBounds) -> str {
+    if b.id == 0 { return tr(s, "Preview only", "Пример размера") }
+    if s.platform is .Linux {
+        if !s.prefs.pinned { return tr(s, "Hidden on desktop", "Скрыт на рабочем столе") }
+        return tr(s, "On desktop", "На рабочем столе")
+    }
     let count = 0u64
-    for pin in s.widgets { if pin.pinned() && pin.same(b) { count += 1 } }
-    if count > 1 { return tr(s, "$count widgets", "$count ${ru_form(count.to_i64(), "виджет", "виджета", "виджетов")}") }
+    let index = 0u64
+    for pin in s.widgets {
+        if pin.alternate { continue }
+        count += 1
+        if pin.id == b.id { index = count }
+    }
+    if b.alternate { return tr(s, "Widget $index · rotated", "Виджет $index · поворот") }
+    if count > 1 { return tr(s, "Widget $index", "Виджет $index") }
     tr(s, "On home screen", "На главном экране")
 }
 
@@ -69,8 +81,8 @@ fn design_link(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
         icon(mut v, "icon", .Sparkles, p.accent, 24.0)
         v.col("content", ui.Box { gap: 3.0 }) { mut v =>
             label(mut v, "title", title, p.accent, 16.0, true)
-            let hint = if width < 310.0 { tr(s, "Create a custom layout", "Создать свой макет") }
-                else { tr(s, "Edit this layout or design a new one", "Изменить макет или создать свой") }
+            let hint = if width < 310.0 { tr(s, "Create a style", "Создать стиль") }
+                else { tr(s, "Copy this style or create a new one", "Скопировать стиль или создать свой") }
             label(mut v, "hint", hint, p.muted, 14.0)
         }
         icon(mut v, "next", .Next, p.accent, 20.0)
@@ -78,6 +90,14 @@ fn design_link(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     v.on_click(.Go(.Agent))
     v.describe_click_label(title)
     v.describe(0, title)
+    v.row("exchange", ui.Box { gap: 8.0 }) { mut v =>
+        let half = (width - 8.0) * 0.5
+        for (key, page) in [("devices", Page.Devices), ("share", Page.Studio)] {
+            let text = page_title(s, page)
+            let size = fit(mut v, text, half - 16.0, 15.0, true)
+            button(mut v, p, key, text, .Go(page), false, .Fill, size, 48.0)
+        }
+    }
 }
 
 fn widget_rule(mut v: ui.View<Msg>, p: Colors, key: str) {
@@ -86,12 +106,31 @@ fn widget_rule(mut v: ui.View<Msg>, p: Colors, key: str) {
 }
 
 priv fn scope_controls(mut v: ui.View<Msg>, s: Model, p: Colors, b: WidgetBounds, width: f32) {
-    let title = tr(s, "Apply to ${b.label()}", "Применить к ${b.label()}")
+    let title = if b.id != 0 { tr(s, "Use on this widget", "Только для этого виджета") }
+        else { tr(s, "Apply to ${b.label()}", "Применить к ${b.label()}") }
     let size = fit(mut v, title, width - 18.0, 15.0, true)
     if !s.designer.visuals.is_empty() && !usable_frame(s.designer.visuals[0]) {
         button(mut v, p, "cancel", tr(s, "Cancel", "Отмена"), .Designer(.Cancel))
     } else if s.flip {
         button(mut v, p, "restore", tr(s, "Show current mood", "Вернуть настроение"), .Flip)
+    } else if s.designer.range {
+        let prompt = tr(s, "Smallest – largest", "От меньшего к большему")
+        heading(mut v, "range", prompt, p, 16.0)
+        entry(mut v, s, p, "range-value", prompt)
+        if typed_range(s.editor.value) is .Some(area) && s.prefs.library.can_apply_range(area, b) {
+            if resolve_design(s.prefs, b, s.designer.trial) is .Some(d) && area.visible_throughout(d) {
+                button(mut v, p, "save-range", tr(s, "Use for this range", "Применить к диапазону"), .Designer(.SaveRange), true)
+                label(mut v, "scope", tr(s, "Includes both limits. Individual widgets and exact sizes keep their styles.",
+                    "Включая границы. Свои стили виджетов и точных размеров сохранятся."), p.muted, 14.0)
+            } else {
+                label(mut v, "gap", tr(s, "This style would be blank at some sizes. Try a smaller range.",
+                    "При некоторых размерах стиль будет пустым. Уменьшите диапазон."), p.muted, 14.0)
+            }
+        } else {
+            label(mut v, "error", tr(s, "Include the preview size and avoid overlapping another range. Try 300×120 – 400×180.",
+                "Включите текущий размер и не пересекайте другие диапазоны. Пример 300×120 – 400×180."), p.muted, 14.0)
+        }
+        button(mut v, p, "cancel-range", tr(s, "Cancel", "Отмена"), .Designer(.Range))
     } else {
         button(mut v, p, "apply", title, .Designer(.Apply(false)), true, .Fill, size)
         let fallback = tr(s, "Use as default", "По умолчанию")
@@ -100,8 +139,12 @@ priv fn scope_controls(mut v: ui.View<Msg>, s: Model, p: Colors, b: WidgetBounds
             button(mut v, p, "default", fallback, .Designer(.Apply(true)), false, .Fixed(width * 0.6 - 4.0), small)
             button(mut v, p, "cancel", tr(s, "Cancel", "Отмена"), .Designer(.Cancel), false, .Fill, 14.0)
         }
-        label(mut v, "scope", tr(s, "The default covers this size and any size without a layout of its own.",
-            "Макет по умолчанию действует для этого размера и всех размеров без своего макета."), p.muted, 14.0)
+        let lib = s.prefs.library
+        if lib.pin(b.id).is_empty() && lib.exact(b.width, b.height).is_empty() {
+            button(mut v, p, "range", tr(s, "Set a size range", "Задать диапазон размеров"), .Designer(.Range))
+        }
+        label(mut v, "scope", tr(s, "The default applies only where no widget or size rule is set.",
+            "Стиль по умолчанию действует там, где нет своего стиля или правила размера."), p.muted, 14.0)
     }
 }
 
@@ -109,7 +152,7 @@ fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, side: boo
     let b = target_bounds(s)
     let source = preview_source(s, b)
     let trial = !s.designer.trial.is_empty()
-    let title = if trial { tr(s, "Try layout", "Примерка макета") } else { target_title(s, b) }
+    let title = if trial { tr(s, "Try style", "Примерка стиля") } else { target_title(s, b) }
     let dimensions = b.label()
     let amount = std.num.min<f32>(width * 0.5, v.measure_text(dimensions, typeface(15.0, true)) + 42.0)
     let size = fit(mut v, dimensions, amount - 12.0, 15.0, true)
@@ -121,10 +164,17 @@ fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, side: boo
     }
     let height = if side { 198.0f32 } else if v.height() < 710.0 { 138.0f32 } else { 174.0f32 }
     preview_stage(mut v, s, p, b, source, width, height)
-    if trial && s.activity.is_none() {
+    if offers_example(s) {
+        toggle(mut v, p, "sample", tr(s, "Preview with sample numbers", "Пример с условными данными"),
+            s.designer.example, .Designer(.Example))
+        if s.designer.example {
+            label(mut v, "offline", tr(s, "Your placed widget still needs data from Anki.",
+                "Виджету на экране нужны данные из Anki."), p.muted, 14.0)
+        }
+    } else if trial && s.activity.is_none() {
         label(mut v, "example", tr(s, "Preview with sample numbers", "Пример с вымышленными данными"), p.muted, 14.0)
     }
-    let layout = tr(s, "Layout", "Макет")
+    let layout = tr(s, "Widget style", "Стиль виджета")
     let name = source_name(s, source)
     let detail = fit(mut v, name, width - 92.0, 17.0, true)
     v.row("actions", ui.Box { gap: 10.0, align: .Center }) { mut v =>
@@ -139,7 +189,7 @@ fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, side: boo
         v.describe(0, layout)
         v.describe_click_label(layout)
         if preview_controls(s).mood || s.flip {
-            let happy = if s.activity is .Some(a) { a.today > 0 } else { trial }
+            let happy = if s.activity is .Some(a) { a.today > 0 } else { trial || s.designer.example }
             let face = if happy != s.flip { Icon.Smile } else { Icon.Frown }
             icon_button(mut v, p, "flip", tr(s, "Flip preview mood", "Сменить настроение"), face, .Flip, true, 48.0)
         }
@@ -148,11 +198,13 @@ fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, side: boo
     if s.flip {
         label(mut v, "mood", tr(s, "Mood changed in preview only.", "Настроение изменено только в примере."), p.muted, 14.0)
     }
-    let exact = !s.prefs.library.exact(b.width, b.height).is_empty()
-    if exact {
-        button(mut v, p, "inherit", tr(s, "Use default layout", "Вернуть общий макет"), .Designer(.Inherit))
-    } else if !s.prefs.library.fallback.is_empty() {
-        button(mut v, p, "clear", tr(s, "Reset default layout", "Сбросить общий макет"), .Designer(.ClearDefault))
+    let lib = s.prefs.library
+    let exact = !lib.exact(b.width, b.height).is_empty()
+    if !lib.pin(b.id).is_empty() || (b.id == 0 && exact) {
+        button(mut v, p, "inherit", tr(s, "Follow size rules", "Следовать правилам размера"), .Designer(.Inherit))
+    } else if !lib.matching_range(b).is_empty() && !exact {
+        let area = suggested_range(lib, b).label()
+        label(mut v, "range", tr(s, "Size range · $area", "Диапазон · $area"), p.muted, 14.0)
     }
     if !(s.platform is .Linux) {
         let text = if s.platform is .Web { tr(s, "Open widget", "Открыть виджет") } else { tr(s, "Add widget", "Добавить виджет") }
@@ -170,25 +222,12 @@ fn widget_sample(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32, side: boo
 
 priv fn appearance_controls(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     let box = panel(mut v, p, 16.0, 8.0)
-    v.col("appearance", box) { mut v =>
-        let controls = preview_controls(s)
-        heading(mut v, "title", tr(s, "Widget defaults", "Общие настройки"), p)
-        character_row(mut v, s, p)
-        if !controls.character || controls.artwork {
-            let hint = if controls.character {
-                tr(s, "Extra artwork stays the same.", "Дополнительные рисунки не изменятся.")
-            } else if controls.palette {
-                tr(s, "Only the colors change in this layout.", "В этом макете меняются только цвета.")
-            } else if controls.artwork {
-                tr(s, "This layout uses its own artwork.", "У этого макета свой рисунок.")
-            } else { tr(s, "This layout uses no character.", "В этом макете нет персонажа.") }
-            label(mut v, "character-scope", hint, p.muted, 14.0)
-        }
-        widget_rule(mut v, p, "rule")
-        alpha_control(mut v, s, p, width - 32.0)
-        if !controls.background {
-            label(mut v, "alpha-scope", tr(s, "This layout sets its own transparency.",
-                "У этого макета своя прозрачность."), p.muted, 14.0)
+    let controls = preview_controls(s)
+    if s.designer.trial.is_empty() && (controls.character || controls.palette || controls.background) {
+        v.col("copy", box) { mut v =>
+            button(mut v, p, "remix", page_title(s, .Remix), .Go(.Remix))
+            label(mut v, "hint", tr(s, "Change this widget and keep the original style.",
+                "Измените виджет, сохранив исходный стиль."), p.muted, 14.0)
         }
     }
     if !(s.platform is .Linux) { return }
@@ -241,8 +280,8 @@ priv fn size_picker(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
             let item = choices[i]
             let text = "${target_title(s, item)}  ·  ${item.label()}"
             let size = fit(mut v, text, width - 58.0, 15.0, true)
-            let msg: Msg = if item.alternate { .Designer(.Preview(item.width, item.height)) } else { .ChooseWidget(item.id) }
-            option(mut v, p, "target-$i", text, item.same(b), move msg, size)
+            let msg: Msg = if item.alternate { .Designer(.Orientation(i)) } else { .ChooseWidget(item.id) }
+            option(mut v, p, "target-$i", text, item == b, move msg, size)
         }
         widget_rule(mut v, p, "line")
         heading(mut v, "sizes", tr(s, "Try another size", "Другой размер"), p, 16.0)
@@ -268,16 +307,34 @@ priv fn size_picker(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
                 "Размер задаёт лаунчер. Измените его на главном экране.")
         } else { tr(s, "Previewing leaves your widget in place.", "Просмотр не меняет размер виджета.") }
         label(mut v, "help", help, p.muted, 14.0)
-        let saved = unpinned_assignments(s)
-        if !saved.is_empty() {
+        let lib = s.prefs.library
+        if !lib.fallback.is_empty() {
+            let name = source_name(s, lib.fallback)
+            label(mut v, "current-default", tr(s, "Default · $name", "По умолчанию · $name"), p.text, 15.0, true)
+            button(mut v, p, "clear", tr(s, "Reset default style", "Сбросить общий стиль"), .Designer(.ClearDefault))
+        }
+        if !lib.ranges.is_empty() {
+            widget_rule(mut v, p, "range-rule")
+            heading(mut v, "ranges", tr(s, "Size ranges", "Диапазоны размеров"), p, 16.0)
+            for i in 0..lib.ranges.len() {
+                let rule = lib.ranges[i]
+                let text = "${source_name(s, rule.source)} · ${rule.area.label()}"
+                label(mut v, "range-$i", text, p.text, 14.0)
+                button(mut v, p, "drop-range-$i", tr(s, "Remove range", "Убрать диапазон"), .Designer(.DropRange(rule.area)), false, .Fill, 14.0)
+            }
+        }
+        if !lib.sizes.is_empty() {
             widget_rule(mut v, p, "assignments")
-            heading(mut v, "saved", tr(s, "Saved for other sizes", "Другие размеры с макетом"), p, 16.0)
-            for item in saved {
-                let name = source_name(s, s.prefs.library.exact(item.width, item.height))
+            heading(mut v, "saved", tr(s, "Exact sizes", "Точные размеры"), p, 16.0)
+            for rule in lib.sizes {
+                let item = WidgetBounds { width: rule.width, height: rule.height }
+                let name = source_name(s, rule.source)
                 let text = "${item.label()}  ·  $name"
                 let size = fit(mut v, text, width - 58.0, 15.0, true)
-                option(mut v, p, "saved-${item.width}-${item.height}", text, item.same(b),
+                option(mut v, p, "saved-${item.width}-${item.height}", text, item.same(b) && lib.pin(b.id).is_empty(),
                     .Designer(.Preview(item.width, item.height)), size)
+                button(mut v, p, "drop-${item.width}-${item.height}", tr(s, "Remove size rule", "Убрать правило"),
+                    .Designer(.DropSize(item.width, item.height)), false, .Fill, 14.0)
             }
         }
     }
@@ -290,9 +347,9 @@ fn layout_picker(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     let inner = (width + 12.0) / columns.to_f32() - 44.0
     let start = s.designer.gallery * GALLERY_PAGE
     let total = design_count(s)
-    let count = std.num.min<u64>(total - start, GALLERY_PAGE)
-    label(mut v, "hint", tr(s, "Preview a layout at ${b.label()} before applying it.",
-        "Выберите макет для просмотра в размере ${b.label()}."), p.muted, 15.0)
+    let count = std.num.min<u64>(total - std.num.min(start, total), GALLERY_PAGE)
+    label(mut v, "hint", tr(s, "Preview a style at ${b.label()} before applying it.",
+        "Выберите стиль для просмотра в размере ${b.label()}."), p.muted, 15.0)
     if s.activity.is_none() {
         label(mut v, "example", tr(s, "Previews use sample numbers.", "В примерах вымышленные данные."), p.muted, 14.0)
     }
@@ -317,7 +374,8 @@ fn layout_picker(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
                 v.col_ix(col, ui.Box { gap: 8.0 }) { mut v =>
                     v.col("tile", ui.Box { style: tile, gap: 12.0, align: .Center, pad: ui.Insets.all(16.0) }) { mut v =>
                         v.row("label", ui.Box { align: .Center, gap: 8.0, min_h: 24.0 }) { mut v =>
-                            label(mut v, "title", name, if active { p.accent } else { p.text }, 16.0, true)
+                            let title_size = fit(mut v, name, inner - 26.0, 16.0, true)
+                            label(mut v, "title", name, if active { p.accent } else { p.text }, title_size, true)
                             if active { icon(mut v, "check", .Check, p.accent, 18.0) }
                         }
                         display_frame(mut v, s, b, source, slot, inner, height)
@@ -333,7 +391,7 @@ fn layout_picker(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
                                 button(mut v, p, "delete", tr(s, "Delete", "Удалить"), .Designer(.ConfirmRemove), true, .Fill, 14.0)
                             }
                         } else {
-                            button(mut v, p, "remove", tr(s, "Remove layout", "Удалить макет"), .Designer(.Remove(i)), false, .Fill, 14.0)
+                            button(mut v, p, "remove", tr(s, "Remove style", "Удалить стиль"), .Designer(.Remove(i)), false, .Fill, 14.0)
                         }
                     }
                 }

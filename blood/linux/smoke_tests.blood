@@ -142,29 +142,6 @@ priv fn notification_delivery(d: Desktop) needs { std.sys.Fs, std.sys.Process }
     }
 }
 
-priv fn miku_match(picker: image.Image) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
-    // Use Maestro's selected portrait, cropped inside the border at 110 points.
-    let baseline = image.decode(std.sys.Fs.read(".maestro/baselines/blood-miku.png")?, image.Caps.default())?
-    let expected = image.resize(baseline, 110, 110)?
-    let pixels: Vec<u8> = Vec.with_capacity(220 * 220 * 4)
-    for row in 156u64..376u64 {
-        let start = (row * picker.w.to_u64() + 180) * 4
-        pixels.push_bytes(picker.pixels.view_of()[start..(start + 220 * 4)])
-    }
-    let actual = image.resize(image.Image { w: 220, h: 220, pixels }, 110, 110)?
-    let matches = 0u64
-    for p in 0..(110u64 * 110) {
-        let equal = true
-        for c in 0..3u64 {
-            let i = p * 4 + c
-            let diff = actual.pixels[i].to_i32() - expected.pixels[i].to_i32()
-            if diff < -40 || diff > 40 { equal = false }
-        }
-        if equal { matches += 1 }
-    }
-    matches
-}
-
 // Accessibility text stays intact when the renderer cuts off the bottom of a
 // glyph. Measure the baseline and descenders in the actual 2x Linux image.
 priv fn check_descenders(frame: image.Image, lang: str) fails { Failure } {
@@ -335,14 +312,16 @@ priv fn parity(d: Desktop) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
     fails { std.sys.IoError, image.Error, Failure } {
     let before = std.sys.Fs.read(d.prefs)?
     study(d.dir, 12)?
-    for (lang, width, height, x, y, viewport, w, h) in [
-        ("en", 321u32, 120u32, 208u64, 366u64, "830x635", 830u32, 635u32),
-        ("ru", 318, 166, 72, 280, "390x844", 390, 844)
+    for (lang, width, height, x, y, viewport, w, h, page_flag) in [
+        ("en", 321u32, 120u32, 208u64, 366u64, "830x635", 830u32, 635u32, "--widget-page"),
+        ("ru", 318, 166, 72, 280, "390x844", 390, 844, "--widget-page"),
+        // A 212-point target fills the copy editor at native scale.
+        ("en", 380, 212, 518, 252, "830x635", 830, 635, "--remix")
     ] {
         let prefs = "{\"pinned\":true,\"language\":\"$lang\",\"compactWidth\":$width,\"compactHeight\":$height,\"animate\":\"off\"}"
         std.sys.Fs.write_atomic(d.prefs, std.bytes.of_str(prefs))?
-        let widget = capture(d, "layer-$lang", width, height, "--widget")?
-        let page = capture(d, "editor-$lang", w, h, "--widget-page", viewport)?
+        let widget = capture(d, "layer-$lang$page_flag", width, height, "--widget")?
+        let page = capture(d, "editor-$lang$page_flag", w, h, page_flag, viewport)?
         let matched = 0u64
         let mismatched = 0u64
         for row in 0..widget.h.to_u64() {
@@ -355,8 +334,8 @@ priv fn parity(d: Desktop) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
                 } else { mismatched += 1 }
             }
         }
-        std.sys.Stdio.write_out("Widget $lang at ${widget.w}x${widget.h}, $matched opaque pixels identical, $mismatched different.\n")?
-        verify(matched > width.to_u64() * height.to_u64() * 3 && mismatched == 0, "Preview differs from the $lang placement")?
+        std.sys.Stdio.write_out("Widget $lang $page_flag at ${widget.w}x${widget.h}, $matched opaque pixels identical, $mismatched different.\n")?
+        verify(matched > width.to_u64() * height.to_u64() * 3 && mismatched == 0, "Preview $page_flag differs from the $lang placement")?
     }
     std.sys.Fs.write_atomic(d.prefs, before.view_of())?
 }
@@ -425,11 +404,6 @@ priv fn journey(d: Desktop, wayland: bool)
     study(dir, 43)?
     append_wal(dir)?
     let _ = render(d, "widget", 380, 165, 43, "--widget")?
-    let picker = render(d, "characters", 830, 635, 43, "--characters")?
-    let matched = miku_match(picker)?
-    std.sys.Stdio.write_out("Miku matches $matched of 12100 Android reference pixels.\n")?
-    verify(matched * 100 >= 99 * 12100, "Miku portrait match below 99%")?
-
     notification_delivery(d)?
     offline_caption(d)?
     narrow_layouts(d)?
@@ -443,7 +417,7 @@ priv fn journey(d: Desktop, wayland: bool)
     }
 }
 
-test "Linux desktop renders the dashboard, widget and selected portrait" {
+test "Linux desktop renders the dashboard, widget and style copy preview" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         // A failed assertion exits without unwinding. Release live children first.
         exercise() catch {

@@ -13,6 +13,9 @@ import android.view.View;
 
 import androidx.core.content.FileProvider;
 
+import com.google.mlkit.vision.barcode.common.Barcode;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
 import org.bloodlang.ui.BloodView;
 
 import java.io.File;
@@ -20,6 +23,7 @@ import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
     private Platform host;
+    Studio studio;
     private BloodView surface;
     private boolean inAnki;
     private boolean awaitingInstallPermission;
@@ -38,6 +42,7 @@ public final class MainActivity extends Activity {
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
             View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         host = new Platform(this);
+        studio = new Studio(this);
         Updates updates = new Updates(getApplicationContext());
         updates.schedule();
         Updates.tasks.execute(() -> {
@@ -64,11 +69,35 @@ public final class MainActivity extends Activity {
         if (!Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) return;
         String link = intent.getDataString();
         intent.setData(null);
-        if (link.length() <= 2048) host.event("invite", link);
+        if (link.startsWith("ankistreak://pair/")) deviceLink(link);
+        else if (link.length() <= 2048) host.event("invite", link);
+    }
+
+    byte[] incoming(long id, boolean file) {
+        return file ? studio.peek(id) : host.peekDevice(id);
+    }
+
+    private void deviceLink(String link) {
+        if (!isFinishing() && !isDestroyed()) host.event("deviceLink", DeviceLink.valid(link) ? link : "");
+    }
+
+    private void scanDevice() {
+        var options = new GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build();
+        GmsBarcodeScanning.getClient(this, options).startScan()
+            .addOnSuccessListener(barcode -> deviceLink(barcode.getRawValue()))
+            .addOnFailureListener(error -> host.event("deviceLink", "scanner"));
+    }
+
+    private void pasteDevice() {
+        ClipData clip = getSystemService(ClipboardManager.class).getPrimaryClip();
+        CharSequence value = clip != null && clip.getItemCount() == 1 ? clip.getItemAt(0).getText() : null;
+        deviceLink(value != null && value.length() <= 128 ? value.toString() : "");
     }
 
     @Override protected void onResume() {
         super.onResume();
+        studio.resumed = true;
         if (surface.isAttachedToWindow()) host.event("resume");
         if (awaitingInstallPermission) {
             awaitingInstallPermission = false;
@@ -82,15 +111,22 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        studio.resumed = false;
         surface.removeCallbacks(tick);
         surface.removeCallbacks(afterReview);
         host.event("pause");
         super.onPause();
     }
 
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (!studio.result(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data);
+    }
+
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
         host.event("resume");
+        if (code == 3 && results.length == 1 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED)
+            host.event("deviceGranted");
     }
 
     boolean deliver(byte[] data) { return surface.postEvent(0, data); }
@@ -138,6 +174,11 @@ public final class MainActivity extends Activity {
             if (isFinishing() || isDestroyed()) return;
             try {
                 switch (op) {
+                    case "devicePermission" -> {
+                        if (Build.VERSION.SDK_INT >= 37) requestPermissions(new String[]{Manifest.permission.ACCESS_LOCAL_NETWORK}, 3);
+                    }
+                    case "scanDevice" -> scanDevice();
+                    case "pasteDevice" -> pasteDevice();
                     case "open" -> {
                         switch (body) {
                             case "permission" -> requestPermissions(new String[]{Provider.PERMISSION}, 1);
@@ -165,7 +206,8 @@ public final class MainActivity extends Activity {
                         .setType("text/plain").putExtra(Intent.EXTRA_TEXT, body), null));
                 }
             } catch (RuntimeException unavailable) {
-                host.actionError(op);
+                if (op.equals("scanDevice")) host.event("deviceLink", "scanner");
+                else host.actionError(op);
             }
         });
     }

@@ -1,0 +1,256 @@
+namespace streak
+
+@derive(Copy, Eq)
+pub enum StudioMsg {
+    Images, Designs, Choose(Picture), Size(Format), Duration(i64), Personal, Link, Remix, Alt(bool), Review,
+    CopyImage, SaveImage, PostX, SendImage, CopyText, CopyCode, CheckCode, SaveDesign, SendDesign,
+    OpenDesign, Next(u64), Adapt(u64), Apply(u64), Cancel
+}
+
+@derive(Copy, Eq)
+enum StudioPage { Images, Review, Designs, Import }
+
+struct Studio {
+    page: StudioPage = .Images
+    picture: Picture = .Widget
+    format: Format = .Wide
+    challenge: i64 = 7
+    figures: Option<Figures> = .None
+    source: str = ""
+    include_link: bool = true
+    remix: bool = false
+    alt: bool = false
+    id: u64 = 0
+    operation: str = ""
+    incoming: Option<PendingStyle> = .None
+    document: u64 = 0
+    local: str = ""
+    dirty: bool = false
+    // Record which design the user consented to. A simultaneous editor
+    // change invalidates a personal preview or a prepared post.
+    reference: Option<SharedStyle> = .None
+}
+
+fn studio_clear(mut s: Model) {
+    // A confirmed change must still receive its durable-save acknowledgement
+    // even if the user switches tabs. Discard all unconfirmed work.
+    if s.studio.operation == "saving" { return }
+    if s.studio.document != 0 { emit(mut s, "dropDocument", "${s.studio.document}") }
+    else if s.studio.operation == "openDesign" || s.studio.operation == "reading" {
+        emit(mut s, "dropDocument", "${s.studio.id}")
+    }
+    s.studio = Studio {}
+    sync_portraits(mut s)
+}
+
+fn reset_figures(mut s: Model) {
+    s.studio.figures = .None
+    s.studio.source = ""
+    s.studio.reference = .None
+    s.studio.alt = false
+    if s.studio.page is .Review { s.studio.page = .Images }
+}
+
+fn studio_expire(mut s: Model) {
+    if s.studio.page is .Images || s.studio.page is .Review {
+        if s.studio.reference is .Some(style) && style != shared_style(s) {
+            return reset_figures(mut s)
+        }
+    }
+    if s.studio.figures.is_some() && (s.activity.is_none() || s.access != "ready"
+        || s.background || s.prefs.profile != s.studio.source) { reset_figures(mut s) }
+}
+
+fn studio_back(mut s: Model) -> bool {
+    if !(s.page is .Studio) { return false }
+    if s.studio.operation == "saving" { return true }
+    if s.studio.page is .Review {
+        s.studio.alt = false
+        if s.studio.figures.is_none() { s.studio.reference = .None }
+        s.studio.page = .Images
+        return true
+    }
+    if s.studio.page is .Import {
+        studio_clear(mut s)
+        s.studio.page = .Designs
+        set_field(mut s, "")
+        return true
+    }
+    false
+}
+
+fn studio_issue(mut s: Model, move call: StudioRequest) {
+    s.studio.operation = call.action.clone()
+    let id = request(mut s, "studio", std.json.encode(call))
+    s.studio.id = id
+}
+
+fn studio_failure(mut s: Model, error: str) {
+    s.notice = match error {
+        "cancelled" => ""
+        "invalid" => tr(s, "Invalid or unsupported design. Ask for a new file or code.", "Неверный или неизвестный формат. Попросите новый файл или код.")
+        "library" => tr(s, "Not enough space or a conflicting design. Check your saved layouts and characters.",
+            "Недостаточно места или конфликт макетов. Проверьте сохранённые макеты и персонажей.")
+        "changed" => tr(s, "Your setup changed. Open the design again.", "Настройки изменились. Откройте макет ещё раз.")
+        "artwork" => tr(s, "Artwork unavailable. Choose a different design.", "Рисунок недоступен. Выберите другой дизайн.")
+        "exists" => tr(s, "That file exists. Choose a new name.", "Такой файл уже есть. Укажите другое имя.")
+        "clipboard" => tr(s, "Install wl-clipboard or xclip to copy images.", "Для копирования нужен wl-clipboard или xclip.")
+        "picker" => tr(s, "Install KDialog or Zenity to choose a file.", "Для выбора файла нужен KDialog или Zenity.")
+        "copied" => tr(s, "Image copied. Open X and paste it.", "Картинка скопирована. Откройте X и вставьте её.")
+        _ => tr(s, "Couldn’t finish. Try again or save a file.", "Не удалось выполнить действие. Повторите или сохраните файл.")
+    }
+}
+
+fn discard_import(mut s: Model, error: str) {
+    studio_clear(mut s)
+    s.studio.page = .Designs
+    studio_failure(mut s, error)
+}
+
+fn preview_design(mut s: Model, move doc: WidgetDocument, digest: str = "") {
+    let prefs = s.prefs
+    // A file has no consent to change goals, appearance or notifications.
+    doc.setup.appearance = prefs.appearance.clone()
+    doc.setup.reviewTarget = prefs.reviewTarget
+    doc.setup.newTarget = prefs.newTarget
+    doc.setup.streakTarget = prefs.streakTarget
+    doc.setup.milestone = prefs.milestone.clone()
+    doc.setup.animate = prefs.animate.clone()
+    let .Some(next) = prepare_import(prefs, doc.setup) else { return discard_import(mut s, "library") }
+    s.serial += 1
+    s.studio.page = .Import
+    s.studio.local = setup_text(s)
+    let pending = PendingStyle { prefs: move next, media: move doc.media, ticket: s.serial, digest: digest.clone() }
+    pending.open_mode(s, .Collection)
+    s.studio.incoming = .Some(move pending)
+    set_field(mut s, "")
+    sync_portraits(mut s)
+}
+
+fn studio_do_image(mut s: Model, action: str) {
+    let print = studio_frame(s)
+    if !studio_art_ready(s, print) { return studio_failure(mut s, "artwork") }
+    let (width, height) = print_size(print)
+    let text = if action == "saveImage" { tr(s, "Save picture", "Сохранить картинку") }
+        else if action == "copyImage" { "" } else { caption(s, print) }
+    studio_issue(mut s, StudioRequest { action: action.clone(), text, frame: std.json.encode(print), widget: print.picture is .Widget, width, height })
+}
+
+fn studio_action(mut s: Model, msg: StudioMsg) {
+    if !(s.page is .Studio) || s.platform is .Web || s.widget_only || s.background || s.studio.id != 0 { return }
+    // The host can report a new scale or allocation between the last draw
+    // and this click. Do not send an expired draft to the platform.
+    let had_reference = s.studio.reference.is_some()
+    studio_expire(mut s)
+    if had_reference && s.studio.reference.is_none() { return }
+    dismiss(mut s)
+    let page = s.studio.page
+    if page is .Import {
+        if msg is .Cancel { let _ = studio_back(mut s) }
+        if msg is .Adapt(id) { return copy_choice(mut s, id, true) }
+        if msg is .Next(id) && s.studio.incoming is .Some(pending) && pending.extra.is_none() && id == pending.ticket {
+            next_preview(mut s, true)
+        }
+        if msg is .Apply(id) && s.studio.incoming is .Some(pending) && id == pending.ticket
+            && pending.ready(s) && studio_art_ready(s, design_frame(s)) { confirm_design(mut s) }
+        return
+    }
+    if page is .Review {
+        match msg {
+            .Cancel => { let _ = studio_back(mut s) }
+            .Alt(on) => s.studio.alt = on
+            .Link => s.studio.include_link = !s.studio.include_link
+            .Remix => if !remix_code(studio_frame(s)).is_empty() { s.studio.remix = !s.studio.remix }
+            .CopyText => {
+                let p = studio_frame(s)
+                let text = if s.studio.alt { alt_text(s, p) } else { caption(s, p) }
+                studio_issue(mut s, StudioRequest { action: "copyText", text })
+            }
+            .PostX => if !s.studio.alt { studio_do_image(mut s, "postX") }
+            .SendImage => if !s.studio.alt && s.platform is .Android { studio_do_image(mut s, "sendImage") }
+            _ => {}
+        }
+        return
+    }
+    if msg is .Images || msg is .Designs {
+        if (msg is .Images && page is .Images) || (msg is .Designs && page is .Designs) { return }
+        studio_clear(mut s)
+        if msg is .Designs {
+            s.studio.page = .Designs
+            s.editor.placeholder = "AS1-00000000-…"
+        }
+        set_field(mut s, "")
+        return
+    }
+    if page is .Designs {
+        match msg {
+            .OpenDesign => studio_issue(mut s, StudioRequest { action: "openDesign", text: tr(s, "Open widget design", "Открыть оформление") })
+            .SaveDesign | .SendDesign => {
+                if msg is .SendDesign && !(s.platform is .Android) { return }
+                if !studio_art_ready(s, design_frame(s)) { return studio_failure(mut s, "artwork") }
+                let action = if msg is .SendDesign { "sendDesign" } else { "saveDesign" }
+                let style = std.json.encode(export_style(portable_selection(s)))
+                let text = tr(s, "Save widget design", "Сохранить оформление")
+                studio_issue(mut s, StudioRequest { action, style, text })
+            }
+            .CopyCode => if builtin(s.prefs.character) {
+                let text = remix_code(studio_frame(s))
+                if !text.is_empty() { studio_issue(mut s, StudioRequest { action: "copyText", text }) }
+            }
+            .CheckCode => {
+                let .Some(d) = read_remix(s.editor.value) else { return studio_failure(mut s, "invalid") }
+                preview_design(mut s, legacy_document(move d))
+            }
+            _ => {}
+        }
+        return
+    }
+    match msg {
+        .Choose(kind) => if s.studio.picture != kind {
+            reset_figures(mut s)
+            s.studio.picture = kind
+        }
+        .Size(format) => s.studio.format = format
+        .Duration(n) => if n == 7 || n == 14 || n == 30 { s.studio.challenge = n }
+        .Personal => {
+            if s.studio.figures.is_some() { reset_figures(mut s) }
+            else if personal_figures(s) is .Some(data) {
+                s.studio.figures = .Some(data.clone())
+                s.studio.source = s.prefs.profile.clone()
+                s.studio.reference = .Some(shared_style(s))
+            }
+        }
+        .CopyImage => studio_do_image(mut s, "copyImage")
+        .SaveImage => studio_do_image(mut s, "saveImage")
+        .Review => {
+            s.studio.alt = false
+            s.studio.reference = .Some(shared_style(s))
+            s.studio.page = .Review
+        }
+        _ => {}
+    }
+}
+
+fn studio_reply(mut s: Model, data: std.json.Value) {
+    let ticket = s.studio.id
+    let action = std.mem.replace(mut s.studio.operation, "")
+    s.studio.id = 0
+    let ok = integer(data, "status", 0) == 200 && string(data, "error").is_empty()
+    if action == "saving" { return studio_saved(mut s, ok) }
+    if !(s.page is .Studio) { return }
+    if !ok { return studio_failure(mut s, string(data, "error")) }
+    if action == "openDesign" && s.studio.page is .Designs {
+        if string(data, "body") != "document" { return studio_failure(mut s, "invalid") }
+        s.studio.id = ticket
+        s.studio.operation = "reading"
+        return
+    }
+    s.notice = match action {
+        "copyImage" => tr(s, "Image copied", "Картинка скопирована")
+        "copyText" => tr(s, "Copied", "Скопировано")
+        "saveDesign" => tr(s, "Design saved", "Оформление сохранено")
+        "saveImage" => tr(s, "PNG saved", "PNG сохранён")
+        "postX" => if s.platform is .Linux { tr(s, "Paste the image in X before posting.", "Вставьте картинку в X перед публикацией.") } else { "" }
+        _ => ""
+    }
+}

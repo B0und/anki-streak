@@ -76,5 +76,9 @@ pub fn Staging.promote(mut staging: Staging, config: str, waiting: str, happy: s
         return .None
     }
     staging.assets.retain(|image: PortraitAsset| -> bool { image.key != waiting && image.key != happy })
+    if !staging.session.is_empty() {
+        let receipt = portrait_receipt(config, id)
+        return .Some("{\"id\":\"$id\",\"receipt\":\"$receipt\"}")
+    }
     .Some("{\"id\":\"$id\"}")
 }

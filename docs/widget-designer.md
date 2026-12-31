@@ -4,32 +4,26 @@ Open **Widget**. The first card shows the layout at the selected size. Tap the d
 
 [Edit a design](#edit-one-thing-or-start-over) · [MCP workflow](#mcp-workflow) · [JSON format](#portable-document-v1) · [Renderer comparisons](#compare-the-native-renderers) · [Reproduce the checks](#reproduce-the-checks)
 
-| Previous desktop controls | A 321 × 120 desktop widget |
-|---|---|
-| ![The previous Widget screen with Compact and Tall controls](../blood/verification/screenshots/linux-widget.png) | ![The new Widget screen with the current dimensions, layout and global settings](screenshots/widget-designer/desktop.png) |
-
-On [the earlier Android screen](../blood/verification/screenshots/android-widget.png) the two layout categories stood in for size. The current selector lists actual pins first and keeps unplaced dimensions separate.
-
 ## What changes where
+
+A style contains a drawing, its character or palette, and its background transparency. The app looks for a style assigned to this widget first. Then it checks the exact dimensions, a matching size range, and the default, in that order. Without a matching style it uses the appropriate built-in layout.
 
 | Control | Effect |
 |---|---|
-| **Layout** | Opens the gallery at the selected dimensions. Tap a design to try it. Cancel leaves all assignments alone. |
-| **Apply to 360 × 120** | Every widget at precisely that logical size uses the selected layout. A size that is only being previewed gets a rule for later. |
-| **Use as default** | Applies here and to every size without its own layout. Clears only this size’s previous override. |
-| **Use default layout** | Removes the override for this size. The saved design remains in the gallery. |
-| **Reset default layout** | Restores automatic selection for sizes with no override. Previous installations keep their earlier layout choices. |
-| **Widget defaults** | Choose a shared character and background transparency. A hint explains when a layout uses its own artwork, follows only the character’s colors or has its own transparency. |
-| **Flip preview mood** | Temporarily shows the other portrait. Restore the current mood before applying. The switch is hidden for layouts with only static art. |
-| **Agent mode** | Opens a device-approved session to edit the current design or make a new one. It can also be opened from Settings. |
+| **Widget style** | Opens the gallery. Tap a style to try it at the selected dimensions. **Cancel** leaves every assignment alone. |
+| **Make a copy** | Use **Previous artwork** or **Next artwork** and adjust **Background transparency** where available. **Save copy** assigns the new style to the selected widget or the exact preview size. The original stays available. |
+| **Use on this widget** | Assigns a style to one placed widget. Other widgets at the same size keep their own styles. |
+| **Apply to 220 × 100** | Creates an exact size rule when these dimensions have no placed widget. |
+| **Set a size range** | Choose inclusive minimum and maximum dimensions around the preview, then **Use for this range**. The target must be free of a widget or exact size override. Ranges may be updated in place and cannot overlap a different range. |
+| **Use as default** | Changes the fallback. Widget assignments, exact sizes and ranges still take precedence. |
+| **Follow size rules** | Removes the assignment on this widget or the exact rule on an unplaced preview. The saved style stays in the gallery. |
+| **Reset default style** | Restores automatic selection from the size picker. More specific rules remain. |
+| **Flip preview mood** | Temporarily switches between the waiting and happy portraits when the style uses them. |
+| **Preview with sample numbers** | Shows a sample when study data is unavailable. The placed widget keeps its Anki connection status. |
+| **Agent mode** | Lets a connected agent inspect, copy and edit styles directly. |
+| **Device sync** and **Share widget** | [Send a style or setup](portable-widget-designs.md) to another device. The recipient chooses what to import. Placement stays local. |
 
-On Android, the launcher sets the final dimensions. Selecting a different preview size does not resize a pin. Android 12 and newer can report several exact sizes. They can differ by just one dp. The widget follows the selected launcher ID across resizes. Equal dimensions share one rule, including when several pins use it. On Linux, unlock the desktop position and drag a corner or choose **Use this size**. The minimum placed size is 140 × 70. There is no cross-device synchronization in this feature.
-
-| Android size picker | Saved and built-in layouts | Trying a saved design | An unassigned size using the default |
-|---|---|---|---|
-| ![Launcher dimensions and unpinned presets in the Android size picker](screenshots/widget-designer/android-sizes.png) | ![Night sky in the gallery above Daily Progress](screenshots/widget-designer/android-saved-gallery.png) | ![Exact and default buttons while trying Night sky at 220 by 100](screenshots/widget-designer/android-trial.png) | ![Daily Focus inherited at 140 by 70](screenshots/widget-designer/android-fallback.png) |
-
-The interaction separates the saved design from its placement, a useful distinction in the [Widgetsmith FAQ](https://widgetsmith.app/widgetsmith-faq). [Kustom’s widget guidance](https://docs.kustom.rocks/docs/faq/faq_kwgt/) also distinguishes launcher scaling from the design itself. Android’s [exact widget layouts](https://developer.android.com/develop/ui/views/appwidgets/layouts) inform how we match launcher sizes, including the fallback when exact dimensions are missing.
+On Android, the launcher sets the final dimensions. Selecting a preview size leaves the pin on the home screen unchanged. **Widget 1** and **Widget 2** can have identical dimensions. Select the intended widget before editing it. The app follows that widget through resizes and alternate orientations. On Linux, unlock the desktop position and drag a corner or choose **Use this size**. The minimum placed size is 140 × 70.
 
 ## Edit one thing or start over
 
@@ -53,32 +47,36 @@ The images above are PNGs returned through the MCP SDK. The portrait uses an exi
 | **220 × 100** | **140 × 70** |
 | ![Short layout at a medium width](screenshots/widget-designer/daybreak-220x100.png) | ![The smallest desktop placement](screenshots/widget-designer/daybreak-140x70.png) |
 
-### Review in the app
+### Connect an agent
 
-Open **Agent mode**, sign in and pair your MCP client using the URL shown in the app. Enter the code on the authorization page. Keep the app open and approve only the client you recognize. Tell the agent which size to use, which part to change and whether to change just that size or the default.
+**A connected agent can save edits immediately.** Give access only to a client you trust. To see options without changing the widget, ask the agent to stop after preview or to save a copy in the gallery.
 
-> Start with my current 360 × 224 layout. Change only the review count to coral. Show me the preview and wait before changing that size.
+- **Linux, local** — In **Agent mode**, copy `anki-streak-blood --mcp` into a [local MCP client](local-mcp.md). This works offline without signing in. Disconnect in the client to end access.
+- **Android or Linux, remote** — Open **Agent mode**, sign in and enable a session. Add the displayed MCP URL to your client. Enter the pairing code on the authorization page and allow the recognized client in the app. Keep the app open. **End session** stops remote access. The app also ends access on backgrounding, sign-out, revocation or 15 minutes of inactivity. Pairing codes last five minutes.
 
-> Make a new widget with a sunrise and a progress bar. At 360 × 140 put the count on the left. At 220 × 240 place it below the sun. Show both previews before requesting a new default.
+Example requests
 
-The agent receives sample values. The phone renders the proposal locally with current study data when available. It labels a sample explicitly when live values are unavailable. A pending proposal changes nothing. Back hides it and **Review layout** returns to it. **Decline** leaves the current layout in place. **Apply layout** saves an immutable copy and the chosen size rule. An incomplete frame, obsolete review, changed input or expired session cannot authorize a save.
+> Copy the style from Widget 1 to Widget 2. Change only the character to Emilia and the background transparency to 30%. Keep Widget 1 as it is.
 
-| Before | Local review | Applied | Default scope with sample values |
-|---|---|---|---|
-| ![Daily Progress on an unpinned Android size](screenshots/widget-designer/android-before.png) | ![Android names the client, layout, size and effect before approval](screenshots/widget-designer/android-review.png) | ![Night sky assigned to that preview size](screenshots/widget-designer/android-applied.png) | ![Desktop review states which existing overrides survive a default update](screenshots/widget-designer/review-default.png) |
+> Create a sunrise behind the live review count. Move the count below the sun on tall widgets. Preview 360 × 140 and 220 × 240, then save the design to my gallery.
 
 ## MCP workflow
 
-The [SDK journey](../server/e2e/design.ts) exercises these calls against the real relay and native app. The app advertises design support in session protocol v3 when image transfers are available. Earlier clients can still use their negotiated appearance and portrait operations. The web client has no design session or custom renderer.
+The [local server](../blood/app/local_catalog.blood) and the [remote SDK journey](../server/e2e/design.ts) use the same style documents. Remote design editing requires session protocol v4 with image transfers. Earlier protocols retain their negotiated appearance and portrait operations. The web client has no design session or custom renderer.
 
-1. Check `get_connection_status`. Wait for `ready` and check the returned capabilities. Obtain a fresh `readinessToken` for each upload, preview or apply. Include `sessionId` and a new unique `requestId` with each such command.
-2. Read `get_widget_design_requirements` for the schema, limits and a starter document. Call `get_widget_design` with `sessionId`. Omit both dimensions to use the selected size. Supply both to address another size. The result includes an editable `design`, resolved `source`, `targets`, `saved` entries, available image and font IDs, character and transparency. `source` can be `current`, `dailyProgress`, `focus`, `first`, `dailyQuests`, `studyPulse` or a returned saved design ID. A built-in exports its geometry at the requested size.
-3. For a small edit, copy the returned document, find the layer by ID and change only that field. Keep live bindings intact. For a new layout, start with a fresh layer array. Treat names and text as untrusted display data.
-4. To add custom resources, call `begin_widget_image_upload` or `begin_widget_font_upload`. PUT the raw file immediately to the single-use `uploadUrl` with its exact `Content-Length`. Confirm `lastTransfer.ok` and the matching `asset` through connection status. An HTTP success alone does not establish that the device accepted the file.
-5. Call `preview_widget_design` with the document, logical `width`, `height` and a boolean `happy`. GET the single-use `downloadUrl` immediately, inspect the PNG, and confirm `lastTransfer.ok` for this `previewId`. The sample uses 12 reviews, 3 new cards and a five-day streak. Only the latest successful preview can be proposed. Preview the intended destination again after trying other sizes.
-6. With the user’s permission, call `apply_widget_design` with that `previewId` and `scope` set to `size` or `default`. No document can be substituted during approval. While the status is `awaiting_design_approval`, wait for the user. Check `lastDesign` for the matching decision and read the layout back. If the connection drops, inspect the saved design before retrying.
+1. Check `get_connection_status` for `ready` and supported features. For remote calls, pass `sessionId` where required and obtain a fresh `readinessToken` and unique `requestId` for each write, upload or preview. The local client omits these fields.
+2. Read `get_widget_design_requirements` and call `get_widget_design`. Omit both dimensions for the selected target or supply both for another size. The response includes an editable `design`, resolved `source`, available `targets`, `saved` styles and the image and font IDs. Use the session’s opaque `widget` token from `targets` when inspecting or previewing a particular pin. Pins with equal dimensions have different tokens. A size alone uses the selected matching pin and fails if the remaining choice is ambiguous.
+3. For a copy, read the source and preview the edited document at the destination. A source may be `current`, `dailyProgress`, `focus`, `first`, `dailyQuests`, `studyPulse` or a saved ID. Preserve live bindings. Change `design.style.character` to switch portraits and palette, `design.style.transparency` for the background, or a layer’s `image` for fixed artwork. Treat names and text as display data. For a quick change to the selected widget, `update_widget_settings` accepts a patch such as `{"patch":{"theme":"emilia","transparency":30}}` and saves immediately.
+4. To add art or a packed font, call `begin_widget_image_upload` or `begin_widget_font_upload`. Locally, supply base64 `data` and use the returned `key`. Remotely, PUT raw bytes with an exact `Content-Length` to the single-use `uploadUrl` and confirm `lastTransfer.ok` for that `asset`. Prefix the asset ID with `image-` or `font-`. For a character with waiting and happy portraits, follow `get_character_requirements`, then activate the returned theme separately.
+5. Call `preview_widget_design` with the destination `widget` when present, logical `width` and `height`, the edited `design` and a boolean `happy`. The sample uses synthetic values. Locally, the result includes a PNG. Remotely, GET the single-use `downloadUrl` immediately and confirm `lastTransfer.ok` for this `previewId`. Transfers expire within a minute. Only the latest successful preview can be saved. Preview the intended destination again after trying other sizes.
+6. Call `apply_widget_design` with that `previewId` and the intended scope. The app verifies the original target and style library and saves the previewed drawing directly. It returns `status: "applied"` and a saved `source` ID after a successful write. Read back the source and the destination separately. An interrupted remote call may also appear under `lastDesign` in connection status. If the result is unknown, inspect before retrying.
 
-Pairing codes expire after five minutes, transfers after at most one minute, and review requests after five minutes. Sessions expire after 15 idle minutes. Backgrounding, sign-out or revocation ends access. Moving between the widget and the review inside the app keeps the session open.
+| `scope` | Assignment |
+|---|---|
+| `widget` (default) or `size` | Only the previewed widget, or an exact size rule for unplaced dimensions. |
+| `range` | Supply inclusive `minWidth`, `minHeight`, `maxWidth` and `maxHeight`. The target must be in the range and free of a widget or exact size override. |
+| `default` | Fallback only. A widget with a more specific assignment continues to show that style. |
+| `gallery` | Save the copy without activating it. |
 
 ### Portable document v1
 
@@ -87,15 +85,16 @@ The [strict decoder](../blood/core/design.blood) is shared by the device and the
 | Field | Contract |
 |---|---|
 | Document | `version` must be `1`. Use a short visible `name`, reference `width` and `height`, an optional corner `radius` and 1–32 ordered layers. Both the supplied and expanded JSON must fit 16,384 bytes. |
+| Style | An optional `style` object carries a known `character` ID and `transparency` from 0 to 100. When omitted, the target supplies both values. Inspection includes them so a copy can travel independently. |
 | Bounds | Width 80–4096 and height 50–4096 in logical units. All numeric design fields are integers. Each layer has a unique 1–32 character `id` using letters, digits, underscore or hyphen. |
 | Position | `x` and `w` are ten-thousandths of width. `y` and `h` are ten-thousandths of height. Each frame stays within 0–10,000. Size and radius scale by the smaller reference-to-target ratio. Inclusive `minWidth`, `maxWidth`, `minHeight` and `maxHeight` select alternate arrangements. |
-| Paint | Layers draw from back to front. Use `rect`, `circle`, `ellipse`, `image`, `text`, `bar`, `week` or `quests`. A circle stays centered and round. An ellipse fills its frame. Colors accept `#RRGGBB` or palette names such as `ink` and `card`. Opacity is 0–100. Mark surfaces that should follow global transparency with `background: true`. |
+| Paint | Layers draw from back to front. Use `rect`, `circle`, `ellipse`, `image`, `text`, `bar`, `week` or `quests`. A circle stays centered and round. An ellipse fills its frame. Colors accept `#RRGGBB` or palette names such as `ink` and `card`. Opacity is 0–100. Mark surfaces that should follow the style’s transparency with `background: true`. |
 | Type | Supply one plain `text` line or a symbolic `binding`. Names and text are limited to 48 and 128 UTF-16 units respectively. Text size is 4–512 and weight is 400 through 900 in steps of 100. Use `align`, a shared absolute `baseline` or `after` a preceding text ID. Text fits its box. The app permits deliberate layer overlap. Review extreme values and every intended size. |
 | Data | Examples include `today`, `newToday`, `streak`, `dailyReviewed`, `dailyLearned`, `cardsLabel`, `streakLabel`, `reviewGoal` and `newGoal`. The last two also drive progress bars. The app supplies current values and localized labels. |
 | Pictures | Use `character`, a bundled portrait key, an existing `custom-…` character, or `image-` followed by an uploaded ID. Choose `contain`, `cover`, `height` or `stretch` with vertical alignment. A document can reference four private images and two private fonts. |
 | Local resources | Upload at most six design assets per session. PNG, JPEG and WebP files must be ≤2 MiB with each edge 64–2048 pixels. The device normalizes art to RGBA at a maximum edge of 384 pixels. Fonts use [offline-packed glyph atlases](../tools/font/README.md), limited to 512 glyphs and 2 MiB in both packed and expanded form. The app never executes a supplied font program. Use a separate atlas for each actual style. Missing glyphs use bundled Roboto. Contextual shaping and color emoji are outside v1. |
 
-`design-` IDs use the first 16 bytes of SHA-256 over the canonical document. An edit creates a new saved design. There are up to 12 saved designs, 32 size rules and 24 asset IDs of each type in a library. Remove an unused design from the gallery to free a slot. The document carries no study history, path, launcher ID or embedded asset bytes. Private IDs only resolve on the owning device. Reusing an asset-backed design elsewhere requires separate authorized asset uploads and rebinding the references. The format has no script, markup, URL fetch or file access.
+`design-` IDs use the first 16 bytes of SHA-256 over the canonical document. An edit creates a new saved design. There are up to 12 saved designs, 32 size rules and 24 asset IDs of each type in a library. Remove an unused design from the gallery to free a slot. The document carries no study history, path, launcher ID or embedded asset bytes. Private IDs only resolve on the owning device. A raw drawing sent through the Agent needs separate authorized asset uploads and rebound references on another device. [Direct sync and AnkiStyle](portable-widget-designs.md) carry the required pixels and glyph masks with the drawing. The format has no script, markup, URL fetch or file access.
 
 ### Privacy and storage
 
@@ -111,12 +110,14 @@ The app’s [preview cache](../blood/shared/widget_cache.blood), [Android snapsh
 
 ### Android launcher
 
+The source-frame check also passed with independent widget styles. The screenshots and fitted comparisons below show the earlier controls. See the [current Android examples](portable-widget-designs.md#android-examples) for the copy editor, size rules and transfer options.
+
 | Widget page | Home screen |
 |---|---|
 | ![Daily Progress with a 360 × 224 Android pin selected](screenshots/widget-designer/android-pinned-preview.png) | ![The same Daily Progress pin on the launcher](screenshots/widget-designer/android-pinned-launcher.png) |
 | ![Night sky in the Widget page with the custom artwork hint](screenshots/widget-designer/android-night-preview.png) | ![Night sky on the launcher with a circular moon and progress bar](screenshots/widget-designer/android-night-launcher.png) |
 
-At 360 × 120 the design uses a smaller portrait next to the study count. At 360 × 224 it enlarges the portrait, adds two stars and puts the review progress below the streak. The moon stays round in both arrangements. The character row describes what Miku controls and the mood button disappears for the fixed uploaded illustration.
+At 360 × 120 the design uses a smaller portrait next to the study count. At 360 × 224 it enlarges the portrait, adds two stars and puts the review progress below the streak. The moon stays round in both arrangements. The fixed uploaded illustration has no mood button.
 
 **Before compositing**, both layouts matched in the debug diagnostic at 360 × 224 dp, density 2.625, bitmap 926 × 575. The check compares a process-salted digest of the complete frame plus logical and pixel dimensions. Only an explicit debug journey enables it. The test runner reports the dimensions and equality without exposing the digest.
 
@@ -128,7 +129,7 @@ Android keeps the launcher’s fractional sizes as the RemoteViews keys and roun
 
 The opt-in fixture sends the same synthetic counts, English captions, Miku palette, uploaded WebP and Roboto Bold atlas to both clients. Each sample targets 360 × 224 logical units. The remote preview limit produces a 636 × 396 PNG at both test densities. The SDK checks the SHA-256 of every byte against the reference files below. This includes the transparent corners. The independent launcher test above uses the larger native allocation and local study values.
 
-On the Android 16 AVD, the two design journeys completed 176 Maestro operations. The two PNGs matched the Linux references on both passes, before declining the first request and before approving the second one. The separate debug launcher journey passed with the built-in layout.
+The Android journey exercises direct assignment after connection. The separate debug launcher journey compares the selected pin’s preview against its launcher frame, even when another widget has the same dimensions.
 
 | Daily Progress | Night sky |
 |---|---|
@@ -167,7 +168,9 @@ On Hyprland the transparent parent surface spans the work area. Use `--desktop-b
 
 A separate KWin run moved the widget and resized each corner, including across the old size cutoffs. All 14 gestures kept the same surface. The held and released screenshots matched the expected bounds even after a one-pixel movement between grabs and a simulated GPU timeout. These checks cover the Hyprland compositor used by Omarchy and the KDE compositor under controlled settings. They do not cover a personal theme, per-monitor color management or every launcher’s padding policy.
 
-### Responsive page review
+### Earlier responsive layout references
+
+These captures record the layout measurements before the introduction of independent styles. For the current controls, see [What changes where](#what-changes-where).
 
 | 320 × 640, Russian trial | 390 × 844, Russian built-in | 390 × 844, Russian custom layout |
 |---|---|---|
@@ -177,12 +180,12 @@ A separate KWin run moved the widget and resized each corner, including across t
 |---|---|
 | ![The five selectable starting designs share the same target dimensions](screenshots/widget-designer/layouts.png) | ![Two-column desktop Widget page with the navigation rail](screenshots/widget-designer/desktop-ru.png) |
 
-Native screenshot guides were measured in logical points. The existing navigation rail, full-screen review and centered images retain their own alignments. Long panels scroll vertically. The gallery leaves its final cell empty so the last two designs keep the same width.
+Native screenshot guides were measured in logical points. The navigation rail and centered images have their own alignments. Long panels scroll vertically. The gallery leaves its final cell empty so the last two designs keep the same width.
 
 | Surface | Previous reference | Reviewed alignment |
 |---|---|---|
 | 830 desktop | Panel insets of 17 and 16 | Panel edges at 88–441 and 457–810, content at 104–425 and 473–794 |
-| 390 phone | One stack of controls | Panels at 20–370, content at 36–354. The review uses Settings margins of 18–372 and 34–356. |
+| 390 phone | One stack of controls | Panels at 20–370, content at 36–354. |
 | 320 phone | Narrow stress case | Panels at 14–306, content at 30–290 |
 | 1440 desktop and gallery | Wide stress case | Content centered at 274–1234. Two panel starts at 274 and 762, three gallery starts at 274, 598 and 922. Each has a 16-point inset. |
 
@@ -199,14 +202,14 @@ blood/linux/build.sh
 mkdir -p target/blood
 out=$(mktemp -d "$PWD/target/blood/widget-review-XXXXXXXX")
 ANKI_STREAK_TEST_WIDGET_PARITY=1 bun server/e2e/desktop-design.ts \
-  --evidence "$out/sdk" --placement "$out/approved"
-blood/linux/widget-showcase.sh "$out/desktop" --placement "$out/approved"
+  --evidence "$out/sdk" --placement "$out/placement"
+blood/linux/widget-showcase.sh "$out/desktop" --placement "$out/placement"
 blood build streak.screenshot.main --frozen -o "$out/compare"
 "$out/compare" compare "$out/sdk/widget-night-sky.png" "$out/desktop/custom-source.png" \
   --exact --output "$out/sdk-comparison.png"
 ```
 
-The opt-in cross-platform fixture expects English, 0% transparency, the default Miku portrait and the bundled Roboto Bold atlas. Leave `ANKI_STREAK_TEST_FONT` unset. The SDK journey uses loopback services and a temporary HOME. It exercises sign-in, pairing, refusal, approval, restart, exact and default assignments, replay and truncated upload rejection, revocation and storage checks. `--placement` exports just the synthetic settings and referenced private assets for replay.
+The opt-in cross-platform fixture expects English, 0% transparency, the default Miku portrait and the bundled Roboto Bold atlas. Leave `ANKI_STREAK_TEST_FONT` unset. The SDK journey uses loopback services and a temporary HOME. It exercises sign-in, pairing, direct saves, restart, independent copies, gallery, range and default assignments, replay and truncated upload rejection, revocation and storage checks. `--placement` exports just the synthetic settings and referenced private assets for replay.
 
 To reproduce the italic edition, pack a local licensed font and run the SDK journey again with separate output paths. The atlas and source font stay out of version control.
 
@@ -252,6 +255,8 @@ Each Hyprland option works independently. `--small` starts at 240 × 152, `--sta
 
 ### Disposable Android fixture
 
+Run `java -version`, `javac -version` and `maestro --version` on the emulator host. The Android 16 checks used JDK 21 and Maestro 2.14.0. If Maestro reports a driver timeout and logcat says `UiAutomationService … already registered`, finish your interactive inspection session before starting Maestro.
+
 Build both variants with Android SDK 37 and NDK 27.1. Install the two test APKs in the project’s disposable English emulator with its study fixture and a pin for each variant. Keep `ANDROID_SERIAL` set to that emulator. The design flow clears the isolated E2E app’s data. Run the two design flows together, in order, so the second can reopen the first flow’s saved design. The debug launcher flow uses the regular debug app.
 
 ```bash
@@ -263,7 +268,14 @@ ANKI_STREAK_TEST_WIDGET_PARITY=1 .maestro/run.sh \
   .maestro/blood-design.yaml .maestro/blood-design-pixels.yaml
 ```
 
-The [debug runner](../.maestro/run.sh) writes `widget-pixels.txt` and `widget-design-pixels.txt` under `target/blood/android/journey/` on success. A changed pin or study value during a comparison requires a fresh run. The older [image journey](../.maestro/blood-images.yaml) separately covers appearance updates, portrait imports and the two moods.
+The [debug runner](../.maestro/run.sh) writes `widget-pixels.txt` and `widget-design-pixels.txt` under `target/blood/android/journey/` on success. A changed pin or study value during a comparison requires a fresh run. The [image journey](../.maestro/blood-images.yaml) separately covers appearance updates, portrait imports and the two moods.
+
+The [full Android journey](../.maestro/blood-android.yaml) uses a clean debug profile, a pinned widget and the AnkiDroid fixture with **Included** and **Excluded** decks. Supply the actual study counts when reusing the collection. For example, one review of a previously learned card counts toward the review goal and contributes zero new cards.
+
+```bash
+MAESTRO_REVIEWED=1 MAESTRO_NEW=0 MAESTRO_YESTERDAY=12 MAESTRO_STREAK=2 \
+  .maestro/run.sh .maestro/blood-android.yaml
+```
 
 ### Automated coverage
 
@@ -279,4 +291,4 @@ BLOOD_TEST_TIMEOUT_MS=240000 blood test --frozen blood/core/design_tests.blood \
   blood/server/design_tests.blood --guard --seeds 2048
 ```
 
-The [review model](../blood/verification/design_tests.blood) explores 64 states and 174 edges for one proposal in an approved foreground session. Five deliberately broken variants must yield counterexamples. The [publication model](../blood/verification/widget_tests.blood) separately checks freshness across 623,635 states. These models bound event orderings. Native tests, the SDK and the device journeys cover actual rendering, storage and authentication.
+The [direct save model](../blood/verification/design_tests.blood) explores 31 states and 72 edges for one preview in an authorized foreground session. Six deliberately broken variants must yield counterexamples. The [publication model](../blood/verification/widget_tests.blood) separately checks freshness across 623,635 states. These models bound event orderings. Native tests, the SDK and the device journeys cover actual rendering, storage and authentication.

@@ -9,26 +9,17 @@ fn layout_name(s: Model, index: u64) -> str {
         _ => tr(s, "Daily Progress", "Прогресс за день")
     }
 }
-fn character_row(mut v: ui.View<Msg>, s: Model, p: Colors) {
-    let current = selected_character(s)
-    let happy = if s.activity is .Some(a) { a.today > 0 } else { false }
-    let title = page_title(s, .Characters)
-    v.row("character", ui.Box { min_h: 58.0, align: .Center, gap: 12.0 }) { mut v =>
-        let bg = surface(mut v, p.hero, 10.0)
-        v.row("tile", ui.Box { style: bg, w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center }) { mut v =>
-            portrait(mut v, s, current, happy, 36.0, 36.0)
-        }
-        v.col("text", ui.Box { gap: 3.0 }) { mut v =>
-            label(mut v, "title", title, p.muted, 14.0)
-            label(mut v, "name", current.name, p.text, 18.0, true)
-        }
-        icon(mut v, "chevron", .Next, p.muted, 20.0)
+
+fn transparency(s: Model) -> i64 {
+    if s.drag_alpha is .Some(n) { return n }
+    if s.designer.copy is .Some(copy) { return copy.style.transparency }
+    let b = target_bounds(s)
+    if !s.designer.trial.is_empty() && resolve_design(s.prefs, b, s.designer.trial) is .Some(d) {
+        return (d.style ?? legacy_style(s.prefs)).transparency
     }
-    v.on_click(.Go(.Characters))
-    v.describe_click_label(title)
-    v.describe(0, title)
+    style_of(s.prefs, b).transparency
 }
-fn transparency(s: Model) -> i64 { s.drag_alpha ?? s.prefs.transparency }
+
 /// Keep pointer motion local. Persist once on release so moving a thumb never
 /// causes a series of remote widget publications or disk writes.
 fn alpha_control(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
@@ -74,50 +65,4 @@ fn picker_box(mut v: ui.View<Msg>, p: Colors, selected: bool) -> ui.StyleId {
     v.style(ui.Style { radius: 16.0, bg: .Some(rgb(if selected { p.subtle } else { p.surface })),
         border_w: if selected { 2.0 } else { 1.0 }, border: .Some(rgb(if selected { p.accent } else { p.line })),
         hover_bg: .Some(rgb(p.hero)), clip_children: true })
-}
-fn character_picker(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
-    let columns = if width >= 820.0 { 3u64 } else if width >= 560.0 { 2u64 } else { 1u64 }
-    let art = if width < 310.0 { 82.0f32 } else { 112.0f32 }
-    let crop = v.style(ui.Style { clip_children: true })
-    let total = art_count(s) / 2
-    let page = picker_page(s)
-    let start = page * CHARACTERS_PER_PAGE
-    let count = std.num.min<u64>(total - start, CHARACTERS_PER_PAGE)
-    if total > CHARACTERS_PER_PAGE {
-        v.row("pages", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            if page > 0 { button(mut v, p, "prev", tr(s, "Previous", "Назад"), .PortraitPage(page - 1)) }
-            label(mut v, "range", "${start + 1}–${start + count} / $total", p.muted, 14.0, false, .Center, .Hug)
-            if start + count < total { button(mut v, p, "next", tr(s, "Next", "Далее"), .PortraitPage(page + 1)) }
-        }
-    }
-    for row in 0..((count + columns - 1) / columns) {
-        v.row_ix(row, ui.Box { gap: 12.0 }) { mut v =>
-            for col in 0..columns {
-                let slot = row * columns + col
-                if slot < count {
-                    let i = picker_index(s, start + slot)
-                    let c = character_at(s, i)
-                    let active = c.key == s.prefs.character
-                    let tile = picker_box(mut v, p, active)
-                    v.row_ix(col, ui.Box { style: tile, align: .Center, min_h: 120.0, gap: 12.0, pad: ui.Insets { right: 12.0 } }) { mut v =>
-                        // Wide portraits need the same headroom as the rest of the cast.
-                        // Crop the sides of built-in art, keeping uploaded images intact.
-                        let span = if i < CHARACTERS.len() { std.num.max(art, 112.0 * c.happy_ratio) } else { art }
-                        v.col("art", ui.Box { style: crop, w: .Fixed(art), h: .Fixed(120.0), align: .Center, justify: .End }) { mut v =>
-                            portrait(mut v, s, c, true, span, 120.0)
-                        }
-                        v.col("description", ui.Box { gap: 4.0 }) { mut v =>
-                            label(mut v, "name", c.name, if active { p.accent } else { p.text }, 18.0, true)
-                            label(mut v, "series", c.source, p.muted, 14.0)
-                        }
-                        if active { icon(mut v, "check", .Check, p.accent, 18.0) }
-                    }
-                    v.on_click(.Set(.Character(i)))
-                    v.describe_click_label(c.name)
-                    v.describe(0, c.name)
-                    v.describe_radio(active)
-                } else { v.space() }
-            }
-        }
-    }
 }

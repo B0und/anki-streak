@@ -16,7 +16,6 @@ enum Transfer {
     DesignPreview(Proposal)
     Preview
     Create(CustomCharacter, u64, u64)
-    Saving(str, str)
 }
 
 @derive(std.Json)
@@ -133,24 +132,23 @@ fn agent_transfer(mut s: Model, kind: str, data: std.json.Value) {
     s.agent.call = .Media
 }
 
+// Only a receipt issued by our media worker can release a newly promoted pair.
+// Never pass a client-supplied path, asset key or pre-existing character to cleanup.
+fn undo_new_character(mut s: Model, id: str, receipt: str) {
+    if !custom_id(id) || known_character(s.prefs, id) || receipt.len() != 64 || !url_token(receipt) { return }
+    let keys: Vec<str> = ["rollback:$id:$receipt"]
+    emit(mut s, "removeAssets", std.json.encode(keys))
+}
+
 fn finish_transfer(mut s: Model, ok: bool, body: str) {
     let operation = std.mem.replace(mut s.agent.transfer, .Idle)
-    if operation is .Saving(id, previous) {
-        if !ok {
-            let n = s.prefs.custom.len()
-            if n > 0 && s.prefs.custom[n - 1].id == id {
-                if s.prefs.character == id { s.prefs.character = previous.clone() }
-                s.prefs.custom.truncate(n - 1)
-                sync_portraits(mut s)
-            }
-            s.storage_error = true
-            return media_failure(mut s)
-        }
-        s.agent.recent = .Created
-        return agent_result(mut s, "{\"status\":\"applied\",\"theme\":${std.json.encode(id)}}")
-    }
     if ok && operation is .Asset(key) { s.agent.assets.push(key.clone()) }
-    if !ok || s.background || s.clock.at >= s.agent.deadline { return media_failure(mut s) }
+    if !ok || s.background || s.clock.at >= s.agent.deadline {
+        if ok && operation is .Create(_, _, _) && (try std.json.Value.parse(body)) is .Ok(reply) {
+            undo_new_character(mut s, string(reply, "id"), string(reply, "receipt"))
+        }
+        return media_failure(mut s)
+    }
     if operation is .Asset(_) {
         s.agent.recent = .Received
         return agent_result(mut s, "{\"status\":\"ok\"}")
@@ -180,12 +178,6 @@ fn finish_transfer(mut s: Model, ok: bool, body: str) {
     s.agent.staged[j].consumed = true
     let item = info.clone()
     item.id = id.clone()
-    s.prefs.custom.push(move item)
-    sync_portraits(mut s)
-    s.portrait_page = 0
-    s.agent.transfer = .Saving(move id, s.prefs.character.clone())
-    let settings = std.json.encode(s.prefs)
-    let ticket = request(mut s, "save", settings)
-    s.agent.call = .Media
-    s.agent.id = ticket
+    let next = s.prefs.library.clone()
+    save_agent_change(mut s, move next, .Character(move item, string(reply, "receipt")))
 }

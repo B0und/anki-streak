@@ -1,0 +1,525 @@
+namespace streak
+
+const LAYER_ART: str = "image-LOCAL123456789012345678901234567"
+const MASK_FONT: str = "font-LOCAL123456789012345678901234567"
+const LAYER_POSE: str = "custom-00112233445566778899001122334455"
+
+fn portable_face() -> Vec<u8> {
+    let glyph: Vec<u8> = [1,0,144,1, 65,0,0,0, 0,1, 255,255, 2,0, 2,0, 2,0, 255,64,0,128]
+    let data: Vec<u8> = [65,83,70,84,1]
+    data.append_copy(std.compress.deflate.deflate_zlib(glyph.view_of()))
+    move data
+}
+
+fn portable_theme() -> CustomCharacter {
+    CustomCharacter {
+        id: LAYER_POSE.clone(), name: "Private Portrait", palette: "roxy"
+        waitingWidth: 1, waitingHeight: 1, happyWidth: 1, happyHeight: 1
+    }
+}
+
+fn portable_settings() -> Prefs {
+    let p = Prefs {
+        profile: "PRIVATE_PROFILE", snapshot: "PRIVATE_HISTORY", reviewTarget: 9173, excluded: ["818181"]
+        character: "roxy", transparency: 12, pinned: true, positionLocked: true, custom: [portable_theme()]
+        compactLayout: "focus", tallLayout: "dailyQuests"
+    }
+    for i in 0..3u64 {
+        let design = streak.core.WidgetDesign {
+            name: "Private layout $i", width: 380, height: 165, radius: 11
+            layers: [
+                streak.core.WidgetLayer { id: "PRIVATE_layer", kind: "rect", color: if i == 0 { "#AA1177" } else { "#092144" }, background: true }
+                streak.core.WidgetLayer { id: "photo", kind: "image", w: 4000, image: LAYER_ART.clone(), fit: "cover" }
+                streak.core.WidgetLayer { id: "pose", kind: "image", x: 7000, w: 3000, image: LAYER_POSE.clone() }
+                streak.core.WidgetLayer { id: "glyph", kind: "text", x: 4000, w: 1500, text: "A", size: 96, color: "#FFFFFF", font: MASK_FONT.clone() }
+                streak.core.WidgetLayer { id: "value", kind: "text", x: 4000, w: 3000, after: "glyph", binding: "today", size: 22 }
+            ]
+        }
+        let id = design_id(design)
+        if i == 0 { p.library.fallback = id.clone() }
+        if i == 1 { p.library.sizes.push(Assignment { width: 350, height: 212, source: id.clone() }) }
+        p.library.saved.push(SavedDesign { id, design })
+    }
+    p.library.sizes.push(Assignment { width: 280, height: 94, source: "studyPulse" })
+    move p
+}
+
+fn portable_store(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$root/characters/$LAYER_POSE"
+    std.sys.Fs.make_dir_all(path)?
+    std.sys.Fs.make_dir_all("$root/widget-assets")?
+    std.sys.Fs.write("$path/waiting.rgba", [1,0,0,0,1,0,0,0,11,45,68,255])?
+    std.sys.Fs.write("$path/happy.rgba", [1,0,0,0,1,0,0,0,233,200,101,255])?
+    std.sys.Fs.write("$root/widget-assets/$LAYER_ART", [2,0,0,0,1,0,0,0,11,22,33,255,12,22,90,0])?
+    std.sys.Fs.write("$root/widget-assets/$MASK_FONT", portable_face())?
+}
+
+test "v1 stays byte compatible and expanded setups carry only active placements and dependencies" {
+    let v1 = device_setup(Prefs {})
+    let text = std.json.encode(v1)
+    assert !text.contains("library") && text.starts_with("{\"version\":1,")
+    assert parse_device_setup(text) == .Some(v1)
+    let s = create(.Linux)
+    s.prefs = portable_settings()
+    s.device.other_themes = .Some(false)
+    let outgoing = outgoing_setup(s)
+    let wire = std.json.encode(outgoing)
+    assert outgoing.version == 2 && outgoing.custom.len() == 1 && outgoing.custom[0].id == LAYER_POSE
+    assert !wire.contains("PRIVATE_PROFILE") && !wire.contains("PRIVATE_HISTORY") && !wire.contains("Private layout 2")
+    let .Some(setup) = parse_device_setup(wire) else { return std.r#test.fail_msg("portable manifest refused") }
+    assert setup == outgoing && setup.asset_keys() == [LAYER_ART.clone(), MASK_FONT.clone()]
+    let receiver = Prefs { pinned: true, left: 634, tall: true, language: "ru", profile: "local", tallWidth: 341 }
+    assert merge_device_setup(mut receiver, setup)
+    assert receiver.library.saved.len() == 2 && receiver.library.sizes == s.prefs.library.sizes
+    assert receiver.library.fallback == s.prefs.library.fallback && receiver.tallWidth == 341 && receiver.left == 634
+    assert receiver.pinned && receiver.tall && receiver.language == "ru" && receiver.profile == "local"
+    assert std.json.encode(load_prefs("", std.json.encode(receiver))) == std.json.encode(receiver)
+    assert merge_device_setup(mut receiver, device_setup(Prefs {}))
+    assert receiver.library.saved.len() == 2 && receiver.library.sizes.is_empty() && receiver.library.fallback.is_empty()
+}
+
+test "portable file strips unselected data, names and identifiers, installs and re-exports byte exactly" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        portable_store("/source")?
+        let prefs = portable_settings()
+        let .Some(raw) = export_document(prefs, "/source", linux_kind) else { return std.r#test.fail_msg("export") }
+        assert std.bytes.starts_with(raw.view_of(), STYLE_PREFIX)
+        let end = 14 + std.bytes.load_u32_le(raw.view_of(), 10).to_u64()
+        let text = std.text.from_utf8_slice(raw[14..end])?
+        for key in ["Private", "PRIVATE", "profile", "snapshot", "reviewTarget", "9173", "818181", LAYER_ART, MASK_FONT, LAYER_POSE] {
+            assert !text.contains(key)
+        }
+        let .Some(doc) = parse_document(raw.view_of()) else { return std.r#test.fail_msg("import") }
+        assert doc.setup.custom.len() == 1 && doc.media.items.len() == 4 && doc.setup.character == "roxy"
+        assert doc.media.items[2].data == [2,0,0,0,1,0,0,0,11,22,33,255,0,0,0,0]
+        assert doc.media.items[3].data == portable_face()
+        let digest = document_digest(raw.view_of())
+        std.sys.Fs.create_dir("/target")?
+        assert install_document("/target", "wrong", raw.view_of(), linux_kind).is_none()
+        assert std.sys.Fs.list("/target")?.is_empty()
+        let .Some(first) = install_document("/target", digest, raw.view_of(), linux_kind) else { fail NotFound {} }
+        DeviceFiles.rollback(move first)
+        assert std.sys.Fs.list("/target/characters")?.is_empty() && std.sys.Fs.list("/target/widget-assets")?.is_empty()
+        assert install_document("/target", digest, raw.view_of(), linux_kind).is_some()
+        let again = Prefs {}
+        assert merge_device_setup(mut again, doc.setup)
+        assert export_document(again, "/target", linux_kind) == .Some(raw.clone())
+        let .Some(retry) = install_document("/target", digest, raw.view_of(), linux_kind) else { fail NotFound {} }
+        DeviceFiles.rollback(move retry)
+        assert export_document(again, "/target", linux_kind) == .Some(raw.clone())
+        assert export_document(Prefs {}, "/target", linux_kind) == .Some(std.bytes.of_str("ANKISTYLE1000000000000000000000000D19F934F"))
+    }
+}
+
+priv fn sealed(data: [u8]) -> Vec<u8> {
+    let bytes = std.bytes.Bytes.with_capacity(data.len() + 4)
+    bytes.push_bytes(data)
+    bytes.push_u32_le(std.hash.crc32(data))
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+priv fn replace_header(raw: [u8], start: u64, header: str) -> Vec<u8> {
+    let data = std.bytes.Bytes.new()
+    data.push_str(STYLE_PREFIX)
+    data.push_u32_le(header.len().to_u32())
+    data.push_str(header)
+    data.push_bytes(raw[start..(raw.len() - 4)])
+    sealed(data.view_of())
+}
+
+test "file and peer reject bad checksums, malformed masks, hidden bytes and extensions even under a new checksum" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        portable_store("/a")?
+        std.sys.Fs.create_dir("/b")?
+        let prefs = portable_settings()
+        let manifest = std.json.encode(device_setup(prefs))
+        let .Some(file) = export_document(prefs, "/a", linux_kind) else { fail NotFound {} }
+        let .Some(packet) = device_frame("/a", manifest, linux_kind) else { fail NotFound {} }
+        for kind in [0u64, 1u64] {
+            let from_file = kind == 0
+            let raw = if from_file { file.view_of() } else { packet.view_of() }
+            let start = if from_file { 14 + std.bytes.load_u32_le(raw, 10).to_u64() } else { 5 + manifest.len() }
+            let end = raw.len() - 4
+            let photo = start + 24
+            let face = photo + 4 + 16
+            assert face + 4 + portable_face().len() == end
+            for cut in [0u64, 1, 4, 10, 14, start - 1, start, photo, photo + 1, face, face + 4, end - 1, end, end + 3] {
+                assert !valid_document(raw[0..cut])
+                assert receive_device_frame("/b", manifest, document_digest(raw[0..cut]), raw[0..cut], linux_kind, || -> bool { true }).is_none()
+            }
+            for at in [0u64, start, start + 12, photo, photo + 4, face, face + 4, face + 9, end - 1] {
+                let bytes = raw[0..end].to_vec()
+                bytes[at] = bytes[at] ^ 255u8
+                let corrupted = sealed(bytes.view_of())
+                assert !valid_document(corrupted.view_of())
+                assert receive_device_frame("/b", manifest, document_digest(corrupted.view_of()), corrupted.view_of(), linux_kind, || -> bool { true }).is_none()
+            }
+            let extra = raw[0..end].to_vec()
+            extra.push(0)
+            let extended = sealed(extra.view_of())
+            assert !valid_document(extended.view_of())
+            assert receive_device_frame("/b", manifest, document_digest(extended.view_of()), extended.view_of(), linux_kind, || -> bool { true }).is_none()
+            let bad = raw.to_vec()
+            bad[end] = bad[end] ^ 1u8
+            assert !valid_document(bad.view_of())
+            assert receive_device_frame("/b", manifest, document_digest(bad.view_of()), bad.view_of(), linux_kind, || -> bool { true }).is_none()
+            if from_file {
+                let text = std.text.from_utf8_slice(raw[14..start])?
+                for header in [text.replace("Layout 1", "PRIVATE_NAME"), text.replace("Artwork 1", "Alice"),
+                    text.replace("layer1", "Hidden"), text.replace("\"compact\":", "\"stats\":123,\"compact\":"),
+                    text.replace("\"compact\":", "\"compact\":\"focus\",\"compact\":"),
+                    text.replace("font-", ".././"), text.replace("image-", "https:"), text.replace("today", "script"),
+                    text.replace("\"version\":1", "\"version\":2"), "[]", "{\"deep\":[[[[[[[42]]]]]]]}"] {
+                    assert header != text && !valid_document(replace_header(raw, start, header).view_of())
+                }
+                let hidden = raw[0..end].to_vec()
+                hidden[photo + 4 + 12] = 9
+                assert !valid_document(sealed(hidden.view_of()).view_of())
+            }
+        }
+        for digest in ["", "0".repeat(64), document_digest(file.view_of())] {
+            assert receive_device_frame("/b", manifest, digest, packet.view_of(), linux_kind, || -> bool { true }).is_none()
+        }
+        let wrong = manifest.replace("Private layout 0", "Private layout X")
+        assert receive_device_frame("/b", wrong, document_digest(packet.view_of()), packet.view_of(), linux_kind, || -> bool { true }).is_none()
+        assert std.sys.Fs.list("/b")?.is_empty()
+    }
+}
+
+test "strict assignments reject orphan layouts, unsupported versions, mismatched IDs, missing characters and overflow" {
+    let prefs = portable_settings()
+    let wire = std.json.encode(device_setup(prefs))
+    for bad in [wire.replace("\"version\":2", "\"version\":1"), wire.replace("\"version\":2", "\"version\":3"),
+        wire.replace("\"version\":2", "\"version\":2,\"account\":\"x\""), wire.replace("\"saved\":", "\"saved\":[],\"saved\":"),
+        wire.replace("Private layout 1", "Private layout X"), wire.replace("image-LOCAL", "file:/LOCAL"), wire.replace("font-LOCAL", "http:LOCAL"),
+        wire.replace("\"width\":280", "\"width\":0"), wire.replace("\"height\":94", "\"height\":90000")] {
+        assert bad != wire && parse_device_setup(bad).is_none()
+    }
+    let missing = device_setup(prefs)
+    missing.custom.clear()
+    assert parse_device_setup(std.json.encode(missing)).is_none()
+    let orphan = device_setup(prefs)
+    orphan.library = .Some(prefs.library.clone())
+    assert parse_device_setup(std.json.encode(orphan)).is_none()
+    let double = prefs.library.clone()
+    double.sizes.push(double.sizes[0].clone())
+    assert parse_device_setup(std.json.encode(device_setup(Prefs { library: double, ..prefs.clone() }))).is_none()
+    let empty = device_setup(Prefs {})
+    empty.version = 2
+    assert parse_device_setup(std.json.encode(empty)).is_none()
+    assert !valid_document(Vec.filled<u8>(DOCUMENT_LIMIT + 1, 0).view_of())
+    assert parse_device_setup("x".repeat(STYLE_MANIFEST_BYTES + 1)).is_none()
+    let local = Prefs {}
+    for i in 0..MAX_DESIGNS {
+        let design = prefs.library.saved[0].design.clone()
+        design.name = "Mine $i"
+        local.library.saved.push(SavedDesign { id: design_id(design), design })
+    }
+    let before = std.json.encode(local)
+    assert !merge_device_setup(mut local, device_setup(prefs))
+    assert std.json.encode(local) == before
+}
+
+test "a single-style import installs only that style's assets from a verified file or peer" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        portable_store("/source")?
+        let prefs = portable_settings()
+        let art = prefs.library.saved[0].design.clone()
+        art.layers.retain({ item => item.kind == "rect" || item.id == "photo" })
+        let id = design_id(art)
+        prefs.library.fallback = id.clone()
+        prefs.library.saved[0] = SavedDesign { id, design: move art }
+        let dest = WidgetBounds { id: 33, width: 380, height: 165 }
+        for file in [true, false] {
+            let root = if file { "/file" } else { "/peer" }
+            std.sys.Fs.create_dir(root)?
+            let setup = device_setup(prefs)
+            let manifest = std.json.encode(setup)
+            let .Some(raw) = if file { export_document(prefs, "/source", linux_kind) }
+                else { device_frame("/source", manifest, linux_kind) } else { fail NotFound {} }
+            if file {
+                let .Some(doc) = parse_document(raw.view_of()) else { fail NotFound {} }
+                setup = move doc.setup
+            }
+            let incoming = Prefs {}
+            assert merge_device_setup(mut incoming, setup)
+            let .Some(next) = scoped_import(Prefs {}, incoming, .Widget, dest, incoming.library.fallback) else { fail NotFound {} }
+            assert next.custom.is_empty() && next.library.saved.len() == 1
+            let settings = std.json.encode(next)
+            let digest = document_digest(raw.view_of())
+            let installed = if file { install_document(root, digest, raw.view_of(), linux_kind, settings) }
+                else { receive_device_frame(root, manifest, digest, raw.view_of(), linux_kind, || -> bool { true }, settings) }
+            assert installed.is_some()
+            assert !std.sys.Fs.exists("$root/characters")?
+            let image = next.library.assets(false)[0]
+            assert std.sys.Fs.list("$root/widget-assets")?.len() == 1 && std.sys.Fs.exists("$root/widget-assets/$image")?
+        }
+    }
+}
+
+test "missing assets refuse export, collisions preserve private files, cancellation and rollback preserve prior installs" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let prefs = portable_settings()
+        let manifest = std.json.encode(device_setup(prefs))
+        portable_store("/a")?
+        let .Some(raw) = device_frame("/a", manifest, linux_kind) else { fail NotFound {} }
+        for key in [LAYER_ART, MASK_FONT] {
+            let source = "/a/widget-assets/$key"
+            let prior = std.sys.Fs.read(source)?
+            std.sys.Fs.remove(source)?
+            assert export_document(prefs, "/a", linux_kind).is_none() && device_frame("/a", manifest, linux_kind).is_none()
+            std.sys.Fs.write(source, [1,2,3])?
+            assert export_document(prefs, "/a", linux_kind).is_none() && device_frame("/a", manifest, linux_kind).is_none()
+            std.sys.Fs.write(source, prior)?
+        }
+        std.sys.Fs.make_dir_all("/b/widget-assets")?
+        std.sys.Fs.write("/b/widget-assets/$MASK_FONT", [1,2,3])?
+        assert receive_device_frame("/b", manifest, document_digest(raw.view_of()), raw.view_of(), linux_kind, || -> bool { true }).is_none()
+        assert !std.sys.Fs.exists("/b/characters")? && !std.sys.Fs.exists("/b/widget-assets/$LAYER_ART")?
+        assert std.sys.Fs.read("/b/widget-assets/$MASK_FONT")? == [1,2,3]
+        std.sys.Fs.write("/b/widget-assets/$MASK_FONT", portable_face())?
+        assert receive_device_frame("/b", manifest, document_digest(raw.view_of()), raw.view_of(), linux_kind, || -> bool {
+            !(std.sys.Fs.exists("/b/widget-assets/$LAYER_ART") ?? true)
+        }).is_none()
+        assert !std.sys.Fs.exists("/b/characters/$LAYER_POSE")? && !std.sys.Fs.exists("/b/widget-assets/$LAYER_ART")?
+        let .Some(files) = receive_device_frame("/b", manifest, document_digest(raw.view_of()), raw.view_of(), linux_kind, || -> bool { true }) else { fail NotFound {} }
+        assert device_frame("/b", manifest, linux_kind) == .Some(raw.clone())
+        DeviceFiles.rollback(move files)
+        assert !std.sys.Fs.exists("/b/characters/$LAYER_POSE")? && !std.sys.Fs.exists("/b/widget-assets/$LAYER_ART")?
+        assert std.sys.Fs.read("/b/widget-assets/$MASK_FONT")? == portable_face()
+    }
+}
+
+test "the whole media budget applies to both an Agent collection and a portable design" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/assets/widget-assets")?
+        let pixels: Vec<u8> = [128,1,0,0,128,1,0,0]
+        pixels.append_copy(Vec.filled<u8>(384 * 384 * 4, 255))
+        let p = Prefs {}
+        // Six active layouts fill the 24-key bitmap budget.
+        for i in 0..6u64 {
+            let d = streak.core.WidgetDesign { name: "Gallery $i", width: 280, height: 110, layers: [] }
+            for j in 0..4u64 {
+                let key = "image-${"0".repeat(30)}$i$j"
+                std.sys.Fs.write("/assets/widget-assets/$key", pixels)?
+                d.layers.push(streak.core.WidgetLayer { id: "art$j", kind: "image", image: key })
+            }
+            let id = design_id(d)
+            p.library.sizes.push(Assignment { width: 280 + i, height: 110, source: id.clone() })
+            p.library.saved.push(SavedDesign { id, design: d })
+        }
+        let d = streak.core.WidgetDesign { name: "Poses", width: 280, height: 110, layers: [] }
+        for i in 0..3u64 {
+            let key = "custom-${"0".repeat(31)}$i"
+            let path = "/assets/characters/$key"
+            std.sys.Fs.make_dir_all(path)?
+            for pose in ["waiting", "happy"] { std.sys.Fs.write("$path/$pose.rgba", pixels)? }
+            p.custom.push(CustomCharacter {
+                id: key.clone(), name: "Pose $i", palette: "miku"
+                waitingWidth: 384, waitingHeight: 384, happyWidth: 384, happyHeight: 384
+            })
+            d.layers.push(streak.core.WidgetLayer { id: "pose$i", kind: "image", image: key })
+            if i == 0 { continue }
+            let id = design_id(d)
+            p.library.fallback = id.clone()
+            p.library.saved.push(SavedDesign { id, design: d.clone() })
+            let manifest = std.json.encode(device_setup(p))
+            assert parse_device_setup(manifest).is_some()
+            let packet = device_frame("/assets", manifest, linux_kind)
+            let file = export_document(p, "/assets", linux_kind)
+            if i == 1 {
+                // 28 full-size bitmaps are just under the whole-frame cap.
+                let .Some(raw) = file else { fail NotFound {} }
+                let .Some(frame) = packet else { fail NotFound {} }
+                assert raw.len() > 16_500_000 && raw.len() <= DOCUMENT_LIMIT && valid_document(raw.view_of())
+                assert frame.len() > 16_500_000 && frame.len() <= DEVICE_PACKET_BYTES + 1
+                assert device_media(frame.view_of(), manifest, device_setup(p)).is_some()
+                p.library.saved.truncate(6)
+            } else {
+                // Valid individual keys, count, header and dimensions, but
+                // two more poses take both complete envelopes over 16 MiB.
+                assert packet.is_none() && file.is_none()
+            }
+        }
+    }
+}
+
+priv fn palette_layout(layers: Vec<streak.core.WidgetLayer>) -> Prefs {
+    let d = streak.core.WidgetDesign { name: "Custom palette", width: 380, height: 165, layers: layers.clone() }
+    let id = design_id(d)
+    Prefs {
+        character: LAYER_POSE.clone(), custom: [portable_theme()]
+        library: DesignLibrary { fallback: id.clone(), saved: [SavedDesign { id, design: d }] }
+    }
+}
+
+test "a custom palette without a pose layer or automatic size transfers no character files or names" {
+    let s = create(.Linux)
+    s.prefs = palette_layout([streak.core.WidgetLayer { id: "background", kind: "rect", color: "card" }])
+    sync_portraits(mut s)
+    let selected = active_style(s.prefs)
+    let offer = outgoing_setup(s)
+    let manifest = std.json.encode(offer)
+    assert !send_gallery(s) && offer.version == 2 && offer.custom.is_empty() && offer.character == "roxy"
+    assert !manifest.contains(LAYER_POSE) && !manifest.contains("Private Portrait")
+    assert selected.custom.is_empty() && selected.character == "roxy" && selected.library == s.prefs.library
+    assert portrait_notice(s, selected.library, selected.character, selected.custom).contains("No portrait files")
+    // Even a missing selected pair must not block a self-contained layout.
+    set_image(mut s, ART_COUNT, ui.ImageId.none())
+    app_step(mut s, .Go(.Widget))
+    app_step(mut s, .Go(.Studio))
+    app_step(mut s, .Studio(.Designs))
+    let print = design_frame(s)
+    assert print.portrait.is_none() && print.character == "roxy" && studio_art_ready(s, print)
+    app_step(mut s, .Studio(.SaveDesign))
+    let req = std.json.decode<StudioRequest>(s.requests[0].body)?
+    assert !req.style.contains(LAYER_POSE) && !req.style.contains("Private Portrait")
+    host_response(mut s, s.studio.id)
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/palette")?
+        let .Some(packet) = device_frame("/palette", manifest, linux_kind) else { fail NotFound {} }
+        let .Some(media) = device_media(packet.view_of(), manifest, offer) else { fail NotFound {} }
+        assert media.items.is_empty() && packet.len() == manifest.len() + 9
+        let .Some(file) = export_document(s.prefs, "/palette", linux_kind) else { fail NotFound {} }
+        let .Some(doc) = parse_document(file.view_of()) else { fail NotFound {} }
+        assert doc.setup.character == "roxy" && doc.setup.custom.is_empty() && doc.media.items.is_empty()
+        let receiver = create(.Android)
+        assert merge_device_setup(mut receiver.prefs, doc.setup)
+        let size = WidgetBounds { width: 318, height: 122, density: 2625 }
+        // AnkiStyle replaces the private gallery title and layer IDs.
+        // The palette-bound pixels themselves must be identical.
+        let resources = WidgetResources {}
+        let .Some(before) = render_widget(mut resources, publication_scene(s, size), |_: str| -> Vec<u8> { [] }) else { fail NotFound {} }
+        let .Some(after) = render_widget(mut resources, publication_scene(receiver, size), |_: str| -> Vec<u8> { [] }) else { fail NotFound {} }
+        assert before.visible() && !before.missing && before.pixels == after.pixels
+        assert !std.sys.Fs.exists("/palette/characters")?
+    }
+    // A user may deliberately send the extra gallery over a paired link.
+    // The local AnkiStyle file always stays restricted to the design.
+    s.page = .Devices
+    s.device.phase = .Ready
+    app_step(mut s, .Device(.OtherThemes))
+    assert send_gallery(s) && outgoing_setup(s).custom == s.prefs.custom
+    assert export_style(s.prefs).custom.is_empty()
+    let extra = outgoing_setup(s)
+    assert portrait_notice(s, s.prefs.library, extra.character, extra.custom).contains("Extra theme")
+    device_ready(mut s, .Received)
+    assert !send_gallery(s) && outgoing_setup(s).custom.is_empty()
+}
+
+test "a palette-only file cannot install surplus portraits even with a valid checksum" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        portable_store("/source")?
+        std.sys.Fs.make_dir_all("/receiver")?
+        let art = palette_layout([streak.core.WidgetLayer { id: "pose", kind: "image", image: LAYER_POSE.clone() }])
+        let plain = palette_layout([streak.core.WidgetLayer { id: "fill", kind: "rect", color: "card" }])
+        let .Some(file) = export_document(art, "/source", linux_kind) else { fail NotFound {} }
+        let .Some(colors) = export_document(plain, "/source", linux_kind) else { fail NotFound {} }
+        let start = 14 + std.bytes.load_u32_le(file.view_of(), 10).to_u64()
+        let end = 14 + std.bytes.load_u32_le(colors.view_of(), 10).to_u64()
+        let header = std.json.decode<StyleHeader>(std.text.from_utf8_slice(file[14..start])?)?
+        let palette = std.json.decode<StyleHeader>(std.text.from_utf8_slice(colors[14..end])?)?
+        assert header.custom.len() == 1 && palette.custom.is_empty()
+        assert valid_document(file.view_of()) && valid_document(colors.view_of())
+
+        // Early v2 exports retained the selected character even when no layout drew it.
+        header.library = palette.library.clone()
+        let surplus = replace_header(file.view_of(), start, std.json.encode(header))
+        assert !valid_document(surplus.view_of())
+        assert install_document("/receiver", document_digest(surplus.view_of()), surplus.view_of(), linux_kind).is_none()
+        assert std.sys.Fs.list("/receiver")?.is_empty()
+    }
+}
+
+test "responsive coverage includes even a one-cell automatic fallback and accounts for exact overrides" {
+    let p = palette_layout([
+        streak.core.WidgetLayer { id: "left", kind: "rect", maxWidth: 431 }
+        streak.core.WidgetLayer { id: "right", kind: "rect", minWidth: 434 }
+        streak.core.WidgetLayer { id: "above", kind: "rect", maxHeight: 122 }
+        streak.core.WidgetLayer { id: "below", kind: "rect", minHeight: 124 }
+        streak.core.WidgetLayer { id: "hidden", kind: "rect", opacity: 0 }
+    ])
+    let fill = palette_layout([streak.core.WidgetLayer { id: "fill", kind: "rect" }])
+    p.library.saved.push(fill.library.saved[0].clone())
+    for i in 0..2u64 {
+        // The only holes are (432, 123) and (433, 123).
+        assert p.library.builtin_sizes() && export_style(p).custom.len() == 1
+        assert p.library.assign(432 + i, 123, fill.library.fallback, false)
+    }
+    assert !p.library.builtin_sizes() && active_style(p).custom.is_empty()
+    assert p.library.assign(433, 123, "dailyProgress", false)
+    assert p.library.builtin_sizes() && active_style(p).custom.len() == 1
+    assert portrait_notice(create(.Linux), p.library, p.character, p.custom).contains("Built-in layouts")
+    // Two adjacent responsive ranges can cover the entire grid together.
+    let split = palette_layout([
+        streak.core.WidgetLayer { id: "short", kind: "rect", maxHeight: 120 }
+        streak.core.WidgetLayer { id: "tall", kind: "rect", minHeight: 121 }
+    ])
+    assert !split.library.builtin_sizes() && active_style(split).custom.is_empty()
+}
+
+test "both original poses travel for selected and named character layers as well as exact-only layouts" {
+    provide { std.sys.MemFs } {
+        portable_store("/a")?
+        for key in ["character", LAYER_POSE, ""] {
+            let item = if key.is_empty() { streak.core.WidgetLayer { id: "base", kind: "rect" } }
+                else { streak.core.WidgetLayer { id: "avatar", kind: "image", image: key.clone() } }
+            let s = create(.Android)
+            s.prefs = palette_layout([item])
+            if key.is_empty() {
+                let name = s.prefs.library.fallback.clone()
+                assert s.prefs.library.assign(380, 165, name, false)
+                s.prefs.library.fallback = ""
+            }
+            let setup = outgoing_setup(s)
+            let note = portrait_notice(s, s.prefs.library, setup.character, setup.custom)
+            assert note.contains("Private Portrait") && note.contains("Both original poses")
+            assert note.contains(if key.is_empty() { "Built-in layouts" } else { "Character layers" })
+            assert !send_gallery(s) && setup.custom == s.prefs.custom && setup.character == LAYER_POSE
+            let manifest = std.json.encode(setup)
+            let .Some(frame) = device_frame("/a", manifest, linux_kind) else { fail NotFound {} }
+            let .Some(media) = device_media(frame.view_of(), manifest, setup) else { fail NotFound {} }
+            assert media.items.len() == 2 && media.items[0].data != media.items[1].data
+            let .Some(file) = export_document(s.prefs, "/a", linux_kind) else { fail NotFound {} }
+            let .Some(doc) = parse_document(file.view_of()) else { fail NotFound {} }
+            assert doc.setup.custom.len() == 1 && doc.media.items.len() == 2
+            assert doc.setup.custom[0].name == "Artwork 1" && doc.setup.custom[0].id != LAYER_POSE
+            for i in 0..2u64 { assert doc.media.items[i].data == media.items[i].data }
+        }
+    }
+}
+
+test "generated portrait requirements match the placement resolver across responsive gaps and overrides" (seed: u64, mut tape: std.Tape) {
+    // All sizes outside a 6 x 5 window are covered. Vary that window from
+    // the smallest cell to the far corner of the launcher's legal space.
+    let x = match seed % 3 { 0 => 80u64, 1 => 4091u64, _ => 800 + tape.pick(3292) }
+    let y = match (seed / 3) % 3 { 0 => 50u64, 1 => 4092u64, _ => 50 + tape.pick(4043) }
+    let tiles: Vec<streak.core.WidgetLayer> = []
+    if x > 80 { tiles.push(streak.core.WidgetLayer { id: "l", kind: "rect", maxWidth: x - 1 }) }
+    if x < 4091 { tiles.push(streak.core.WidgetLayer { id: "r", kind: "rect", minWidth: x + 6 }) }
+    if y > 50 { tiles.push(streak.core.WidgetLayer { id: "t", kind: "rect", maxHeight: y - 1 }) }
+    if y < 4092 { tiles.push(streak.core.WidgetLayer { id: "b", kind: "rect", minHeight: y + 5 }) }
+    for i in 0..tape.pick(16) {
+        let w = x + tape.pick(6)
+        let h = y + tape.pick(5)
+        tiles.push(streak.core.WidgetLayer {
+            id: "cell$i", kind: "rect", opacity: if tape.pick(4) == 0 { 0 } else { 100 }
+            minWidth: w, maxWidth: w + tape.pick(x + 6 - w)
+            minHeight: h, maxHeight: h + tape.pick(y + 5 - h)
+        })
+    }
+    let p = palette_layout(tiles)
+    let fill = palette_layout([streak.core.WidgetLayer { id: "fill", kind: "rect" }])
+    p.library.saved.push(fill.library.saved[0].clone())
+    let chance = tape.pick(9)
+    let required = false
+    for w in x..(x + 6) {
+        for h in y..(y + 5) {
+            if tape.pick(8) < chance { assert p.library.assign(w, h, fill.library.fallback, false) }
+            if built_in_design(design_source(p, WidgetBounds { width: w, height: h })) { required = true }
+        }
+    }
+    let style = active_style(p)
+    assert style.custom.is_empty() == !required
+    assert style.character == if required { LAYER_POSE } else { "roxy" }
+}

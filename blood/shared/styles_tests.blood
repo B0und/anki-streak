@@ -1,0 +1,218 @@
+namespace streak
+
+priv fn example_style(art: str = "emilia", opacity: i64 = 13) -> streak.core.WidgetDesign {
+    streak.core.WidgetDesign {
+        name: "Evening", width: 280, height: 140
+        style: .Some(streak.core.WidgetStyle { character: art.clone(), transparency: opacity })
+        layers: [
+            streak.core.WidgetLayer { id: "bg", kind: "rect", color: "card", background: true }
+            streak.core.WidgetLayer { id: "art", kind: "image", image: "character" }
+        ]
+    }
+}
+
+priv fn style_pin(id: u64) -> WidgetBounds { WidgetBounds { id, width: 280, height: 140 } }
+
+test "style edits fork only the chosen pin, even after restart, rotation and removing its override" {
+    let a = style_pin(71)
+    let b = style_pin(72)
+    let rotated = WidgetBounds { id: a.id, width: 539, height: 110, alternate: true }
+    let s = create(.Android)
+    s.widgets = [a, b, rotated]
+    s.selected_widget = a.id
+    let original = example_style()
+    let old = design_id(original)
+    assert save_style(mut s.prefs.library, a, original, "widget")
+    assert s.prefs.library.assign_target(b, old)
+    let prior = publication_scene(s, b)
+    app_step(mut s, .Go(.Widget))
+    app_step(mut s, .Go(.Remix))
+    app_step(mut s, .Set(.Character(0)))
+    app_step(mut s, .Set(.Transparency(29)))
+    assert s.prefs.library.saved.len() == 1
+    assert publication_scene(s, b) == prior && style_of(s.prefs, a).character == "emilia"
+    let preview = visible_scenes(s, .None)
+    assert preview.len() == 1
+    app_step(mut s, .Designer(.SaveCopy))
+    let copy = design_source(s.prefs, a)
+    assert copy != old && design_source(s.prefs, b) == old && s.prefs.library.saved.len() == 2
+    assert s.prefs.library.saved[0].design == original && s.prefs.library.saved[1].design.layers == original.layers
+    assert style_of(s.prefs, rotated) == streak.core.WidgetStyle { character: "miku", transparency: 29 }
+    assert publication_scene(s, a) == preview[0] && publication_scene(s, b) == prior
+    assert s.prefs.transparency == 0 && s.prefs.library.sizes.is_empty()
+    s.prefs = load_prefs("", std.json.encode(s.prefs))
+    assert design_source(s.prefs, rotated) == copy && publication_scene(s, b) == prior
+    app_step(mut s, .Designer(.Inherit))
+    assert s.prefs.library.pin(a.id).is_empty() && s.prefs.library.pin(b.id) == old
+    assert !s.prefs.library.in_use(copy) && s.prefs.library.in_use(old) && publication_scene(s, b) == prior
+}
+
+test "all equal size typed matches pick one real widget and cannot create an accidental shared rule" {
+    let s = create(.Android)
+    s.widgets = [style_pin(23), style_pin(24), WidgetBounds { id: 25, width: 310, height: 158 }]
+    s.selected_widget = 25
+    app_step(mut s, .Go(.Widget))
+    app_step(mut s, .Designer(.Preview(280, 140)))
+    assert target_bounds(s).id == 23
+    app_step(mut s, .Go(.Layouts))
+    app_step(mut s, .Designer(.Try(1)))
+    app_step(mut s, .Designer(.Apply(false)))
+    assert s.prefs.library.sizes.is_empty() && s.prefs.library.pin(23) == "focus"
+    assert design_source(s.prefs, style_pin(24)) == "dailyProgress"
+    app_step(mut s, .ChooseWidget(24))
+    app_step(mut s, .Designer(.Preview(280, 140)))
+    assert target_bounds(s).id == 24
+}
+
+test "launcher remaps preserve identity, reject collisions and clear deleted pins before reuse" {
+    let s = create(.Android)
+    s.widgets = [style_pin(3), style_pin(8)]
+    s.selected_widget = 8
+    assert s.prefs.library.assign_target(style_pin(3), "focus")
+    assert s.prefs.library.assign_target(style_pin(8), "studyPulse")
+    let before = s.prefs.library.clone()
+    for message in [
+        r#"{"old":[3],"new":[8]}"#, r#"{"old":[3,8],"new":[1,1]}"#,
+        r#"{"old":[3,8],"new":[1]}"#, r#"{"old":[8,8],"new":[]}"#, r#"{"old":[3],"new":[0]}"#,
+        r#"{"pin":8,"source":"first"}"#, r#"{"pin":5,"source":"unknown"}"#
+    ] {
+        assert !remap_pins(mut s.prefs.library, message) && s.prefs.library == before
+    }
+    app_step(mut s, .Host(r#"{"event":"widgets","trigger":"{\"old\":[3,8],\"new\":[8,3]}","widgets":[{"id":8,"width":280,"height":140},{"id":3,"width":280,"height":140}]}"#))
+    assert target_bounds(s).id == 3 && s.prefs.library.pin(3) == "studyPulse" && s.prefs.library.pin(8) == "focus"
+    assert remap_pins(mut s.prefs.library, r#"{"old":[8],"new":[]}"#)
+    assert !remap_pins(mut s.prefs.library, r#"{"old":[8],"new":[]}"#)
+    assert design_source(s.prefs, style_pin(8)) == "dailyProgress"
+    assert remap_pins(mut s.prefs.library, r#"{"pin":8,"source":"dailyQuests"}"#)
+    assert s.prefs.library.pin(8) == "dailyQuests"
+}
+
+test "size range endpoints are inclusive with stable pin, exact, range and fallback priority" (seed: u64, mut tape: std.Tape) {
+    let x = 81 + tape.pick(3990)
+    let y = 51 + tape.pick(3990)
+    let w = 1 + tape.pick(4096 - x)
+    let h = 1 + tape.pick(4096 - y)
+    let area = StyleRange { minWidth: x, maxWidth: x + w, minHeight: y, maxHeight: y + h }
+    let p = Prefs {}
+    p.library.fallback = "dailyQuests"
+    assert p.library.assign_range(area, "studyPulse")
+    let b = WidgetBounds { id: seed % 400 + 1, width: x + tape.pick(w + 1), height: y + tape.pick(h + 1) }
+    assert design_source(p, b) == "studyPulse"
+    assert design_source(p, WidgetBounds { width: x, height: y }) == "studyPulse"
+    assert design_source(p, WidgetBounds { width: x + w, height: y + h }) == "studyPulse"
+    assert design_source(p, WidgetBounds { width: x - 1, height: y }) == "dailyQuests"
+    assert design_source(p, WidgetBounds { width: x, height: y - 1 }) == "dailyQuests"
+    assert !p.library.assign_range(StyleRange { minWidth: x - 1, maxWidth: x, minHeight: y, maxHeight: y + h }, "focus")
+    assert p.library.assign(b.width, b.height, "first", false)
+    assert design_source(p, b) == "first"
+    assert p.library.assign_target(b, "focus")
+    assert design_source(p, b) == "focus"
+    assert design_source(p, WidgetBounds { id: b.id + 1, width: b.width, height: b.height }) == "first"
+    assert p.library.assign_range(area, "dailyProgress") && p.library.ranges.len() == 1
+    assert design_source(p, b) == "focus"
+}
+
+test "a range must cover every size and failed saves roll back before publication" {
+    let .Some(area) = typed_range("280×140 – 350×220") else { fail NotFound {} }
+    for text in ["280x140 - 280x140", "279x100 - 80x140", "78x100 - 180x150", "100x100 - 350x4097"] {
+        assert typed_range(text).is_none()
+    }
+    let p = Prefs {}
+    let b = style_pin(42)
+    let d = example_style()
+    d.layers[0].maxWidth = 301
+    d.layers[1].minWidth = 303
+    assert !area.visible_throughout(d)
+    assert !save_style(mut p.library, b, d, "range", .Some(area))
+    assert p.library == DesignLibrary {}
+    d.layers[1].minWidth = 302
+    assert save_style(mut p.library, b, d, "range", .Some(area))
+    let current = p.library.clone()
+    let next = example_style("roxy")
+    assert !save_style(mut p.library, b, next, "range", typed_range("281x140 - 355x230"))
+    assert p.library == current && load_prefs("", std.json.encode(p)).library == current
+    assert save_style(mut p.library, b, next, "widget")
+    assert !save_style(mut p.library, b, d, "range", .Some(area))
+    assert p.library.ranges.len() == 1 && p.library.saved.len() == 2
+}
+
+test "sharing a selected pin exports one self-contained drawing, never another pin or launcher ID" {
+    let s = create(.Android)
+    let a = style_pin(124360)
+    let b = style_pin(124361)
+    s.widgets = [a, b]
+    s.selected_widget = b.id
+    assert save_style(mut s.prefs.library, a, example_style("roxy", 43), "widget")
+    let other = s.prefs.library.pin(a.id)
+    assert save_style(mut s.prefs.library, b, example_style("emilia", 28), "widget")
+    assert s.prefs.library.assign(280, 140, "dailyProgress", false)
+    let packet = outgoing_setup(s)
+    let .Some(lib) = packet.library else { fail NotFound {} }
+    assert lib.saved.len() == 1 && lib.sizes.is_empty() && lib.pins.is_empty() && lib.ranges.is_empty()
+    assert lib.fallback == s.prefs.library.pin(b.id)
+    let text = std.json.encode(packet)
+    assert !text.contains("pins") && !text.contains(other) && !text.contains("roxy")
+    assert parse_device_setup(text) == .Some(packet.clone())
+    let leaked = packet.clone()
+    leaked.library = .Some(s.prefs.library.clone())
+    assert parse_device_setup(std.json.encode(leaked)).is_none()
+    let local = s.prefs.clone()
+    local.library = DesignLibrary {}
+    assert merge_device_setup(mut local, packet)
+    assert style_of(local, style_pin(99)) == style_of(s.prefs, b)
+}
+
+test "hiding the desktop widget preserves the edit target and repeatedly copying replaces the artwork suffix" {
+    let s = create(.Linux)
+    s.prefs.pinned = true
+    app_step(mut s, .Go(.Widget))
+    let desktop = target_bounds(s)
+    assert desktop.id == 1
+    assert save_style(mut s.prefs.library, desktop, example_style(), "widget")
+    app_step(mut s, .Pin)
+    assert !s.prefs.pinned && target_bounds(s).id == 1
+    for (i, artwork) in [(0u64, "Miku"), (2, "Emilia"), (1, "2B")] {
+        app_step(mut s, .Go(.Remix))
+        app_step(mut s, .Set(.Character(i)))
+        app_step(mut s, .Designer(.SaveCopy))
+        assert source_name(s, design_source(s.prefs, desktop)) == "Evening · $artwork"
+    }
+    app_step(mut s, .Pin)
+    assert s.prefs.pinned && style_of(s.prefs, target_bounds(s)).character == "2b"
+    assert s.prefs.library.sizes.is_empty()
+}
+
+test "late artwork messages and outdated legacy drafts cannot change the active widget" {
+    let s = create(.Android)
+    s.widgets = [style_pin(1), style_pin(2)]
+    s.selected_widget = 2
+    app_step(mut s, .Go(.Widget))
+    app_step(mut s, .Go(.Remix))
+    app_step(mut s, .Set(.Character(2)))
+    s.prefs.character = "roxy"
+    app_step(mut s, .Designer(.SaveCopy))
+    assert s.prefs.library.saved.is_empty()
+    app_step(mut s, .Back)
+    app_step(mut s, .Set(.Transparency(36)))
+    app_step(mut s, .Set(.Character(1)))
+    assert s.prefs.library.saved.is_empty() && s.prefs.character == "roxy"
+}
+
+test "a quick agent edit and a manual copy use the same style name and keep the original drawing" {
+    let s = create(.Android)
+    let target = style_pin(12)
+    s.widgets = [target, style_pin(13)]
+    s.selected_widget = target.id
+    let d = example_style()
+    d.name = "Evening · Emilia"
+    assert save_style(mut s.prefs.library, target, d, "widget")
+    assert s.prefs.library.assign_target(style_pin(13), design_id(d))
+    let copy = begin_copy(s)
+    copy.style.character = "miku"
+    let .Some(draft) = copy.drawing(s) else { fail NotFound {} }
+    let patch = std.json.Value.parse(r#"{"patch":{"theme":"miku"}}"#)?
+    let .Some((library, _)) = agent_settings(s, patch) else { fail NotFound {} }
+    assert library.pin(12) == design_id(draft)
+    assert draft.name == "Evening · Miku" && draft.layers == d.layers
+    assert library.pin(13) == design_id(d) && library.saved[0].design == d
+}

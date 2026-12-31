@@ -17,10 +17,6 @@ fn status_request(mut d: Device, r: Request, mut out: Vec<Answer>, now: i64)
         }
         return reply_to(mut out, r.id, 200, WAIT)
     }
-    if d.job.kind is .DesignApply {
-        let id = quote(d.job.preview_id)
-        return reply_to(mut out, r.id, 200, "{\"status\":\"awaiting_design_approval\",\"previewId\":$id,\"deadline\":${d.job.deadline}}")
-    }
     if d.job.kind is .Probe {
         if d.job.callers.len() >= 128 { return reply_to(mut out, r.id, 200, BUSY) }
         d.job.callers.push(r.id)
@@ -39,7 +35,7 @@ fn replay(d: Device, record: Record, kind: Operation, fields: str, r: Request, m
     if kind != record.kind || digest(fields) != record.fingerprint {
         return reject(mut out, r, "request_id_conflict", "Request ID was reused with different content.")
     }
-    if record.done || kind is .DesignApply || (transferring(kind) && d.job.key == record.key && !d.transfer.asset.is_empty()
+    if record.done || (transferring(kind) && d.job.key == record.key && !d.transfer.asset.is_empty()
         && (if previewing(kind) { d.transfer.get == 0 } else { d.transfer.put == 0 })) {
         return reply_to(mut out, r.id, 200, record.result)
     }
@@ -81,7 +77,7 @@ fn device_tool(mut d: Device, r: Request, mut out: Vec<Answer>, now: i64, origin
     if kind is .None { return reject(mut out, r, "unknown_tool", "Unknown tool.") }
     if text_field(args, "sessionId") != d.id { return reply_to(mut out, r.id, 200, UNAVAILABLE) }
     if d.grant != r.grant { return reply_to(mut out, r.id, 200, WAIT) }
-    if design_operation(kind) && d.version != 3 {
+    if design_operation(kind) && d.version != streak.core.DESIGN_PROTOCOL {
         return reject(mut out, r, "unsupported", "Update Anki Streak to edit widget designs on this device.")
     }
     if !d.images && !(kind is .Update || kind is .Read) {
@@ -125,13 +121,9 @@ fn device_tool(mut d: Device, r: Request, mut out: Vec<Answer>, now: i64, origin
             if text_field(args, "previewId") != d.preview_id {
                 return reject(mut out, r, "preview_required", "Preview this design and download the sample before applying it.")
             }
-            // The MCP POST must finish before the user decides on the device.
-            // A repeated request can only retrieve the decision, never reapply.
-            d.job = start_job(kind, key, fields, now + DESIGN_REVIEW_MS, 0)
+            d.job = start_job(kind, key, fields, now + 10_000, r.id)
             d.job.preview_id = std.mem.replace(mut d.preview_id, "")
-            d.job.scope = text_field(args, "scope")
-            result = "{\"status\":\"pending\",\"previewId\":${quote(d.job.preview_id)}}"
-            reply_to(mut out, r.id, 200, result)
+            d.job.scope = streak.core.design_scope(args)
         } else {
             d.job = start_job(kind, key, fields, now + 10_000, r.id)
             if kind is .Update { d.preview_id = "" }

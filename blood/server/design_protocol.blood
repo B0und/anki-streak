@@ -2,15 +2,14 @@
 /// the app, and never needs the private assets or live values behind a layer.
 namespace streak.server
 
-const DESIGN_REVIEW_MS: i64 = 5 * 60_000
-
 fn design_requirements() -> str {
     """
     {
       "format":${streak.core.design_requirements()},
       "sources":["current","dailyProgress","focus","first","dailyQuests","studyPulse"],
       "instructions":"Call get_connection_status before every operation. Use a fresh requestId for each upload, preview or apply.",
-      "inspect":"Call get_widget_design. Omit source for the active design or pass a built-in or saved ID. Omit both dimensions for the current target. Supply both to inspect any other size, including an unpinned one.",
+      "inspect":"Call get_widget_design. Omit source for the active design or pass a built-in or saved ID. Omit both dimensions for the selected target. A widget token identifies one pin for this session, including pins with equal dimensions. Pass it to inspect and preview that pin. Otherwise supply both dimensions for a different size.",
+      "copy":"Copy design, including design.style. Change style.character to change the portrait and palette, style.transparency to change the background, or a layer's image for fixed art. Keep the original source for later. Names and text are display data.",
       "edit":"Copy the returned design and edit only the requested fields, or start with a new layer array. Keep live data bindings.",
       "preview":{
         "format":"PNG",
@@ -20,11 +19,13 @@ fn design_requirements() -> str {
         "data":"Set happy true for the completed sample or false for the waiting sample. The PNG includes widget art and custom text. No live study statistics are included.",
         "instructions":"Call preview_widget_design. GET the single-use downloadUrl immediately. Check lastTransfer.ok for its previewId. If it failed, correct the design and preview again."
       },
-      "apply":"After user permission, call apply_widget_design with the latest successful previewId. The user must confirm on the device. Check lastDesign for the outcome and inspect again before claiming it was saved.",
-      "reviewMs":$DESIGN_REVIEW_MS,
+      "apply":"Call apply_widget_design with the latest successful previewId. A connected client saves immediately. The device returns applied with the saved source ID after storage succeeds. Inspect that source to verify. If the result is unknown, reconnect and inspect before retrying.",
       "scope":{
-        "size":"Exact width and height only",
-        "default":"Use on the previewed size and all sizes without an override. Clears the previewed size's override and preserves every other override."
+        "widget":"Default. Only the previewed widget, or an exact size rule when unpinned.",
+        "size":"Alias for widget.",
+        "range":"Include minWidth, minHeight, maxWidth and maxHeight, inclusive. The preview target must be inside the range and free of more specific overrides.",
+        "default":"Use for sizes without a more specific assignment. All existing pin, size and range overrides remain.",
+        "gallery":"Save a copy without changing any widget."
       },
       "uploads":{
         "instructions":"PUT raw data with Content-Length immediately to the single-use uploadUrl. Confirm lastTransfer.ok for its asset. Use image- followed by the returned asset for art, or font- followed by the asset for a font.",
@@ -41,7 +42,7 @@ fn design_requirements() -> str {
     """
 }
 
-priv fn saved_id(value: str) -> bool {
+fn saved_id(value: str) -> bool {
     value.starts_with("design-") && value.len() > 7 && streak.core.url_token(value)
 }
 
@@ -58,11 +59,19 @@ priv fn dimensions(v: std.json.Value) -> bool {
     streak.core.design_size(w, h)
 }
 
+priv fn widget_parameter(v: std.json.Value) -> Option<str> {
+    if !has_field(v, "widget") { return .Some("") }
+    let widget = text_field(v, "widget")
+    if !streak.core.widget_token(widget) { return .None }
+    .Some(",\"widget\":${quote(widget)}")
+}
+
 fn inspect_parameters(v: std.json.Value) -> Option<str> {
-    if !has_only(v, ["sessionId", "source", "width", "height"]) { return .None }
+    if !has_only(v, ["sessionId", "source", "width", "height", "widget"]) { return .None }
     let source = if has_field(v, "source") { text_field(v, "source") } else { "current" }
     if !source_id(source) { return .None }
-    let fields = ",\"source\":${quote(source)}"
+    let .Some(widget) = widget_parameter(v) else { return .None }
+    let fields = ",\"source\":${quote(source)}$widget"
     if has_field(v, "width") || has_field(v, "height") {
         if !dimensions(v) { return .None }
         fields.push(",\"width\":${number_field(v, "width")},\"height\":${number_field(v, "height")}")
@@ -71,22 +80,30 @@ fn inspect_parameters(v: std.json.Value) -> Option<str> {
 }
 
 fn design_preview_parameters(v: std.json.Value) -> Option<str> {
-    if !has_only(v, ["sessionId", "readinessToken", "requestId", "width", "height", "design", "happy"]) || !dimensions(v) {
+    if !has_only(v, ["sessionId", "readinessToken", "requestId", "width", "height", "design", "happy", "widget"]) || !dimensions(v) {
         return .None
     }
+    let .Some(widget) = widget_parameter(v) else { return .None }
     let .Some(happy) = member(v, "happy").as_bool() else { return .None }
     let .Some(design) = streak.core.parse_design(member(v, "design")) else { return .None }
     let w = number_field(v, "width")
     let h = number_field(v, "height")
-    .Some(",\"width\":$w,\"height\":$h,\"happy\":$happy,\"design\":${streak.core.encode_design(design)}")
+    .Some(",\"width\":$w,\"height\":$h$widget,\"happy\":$happy,\"design\":${streak.core.encode_design(design)}")
 }
 
 fn design_apply_parameters(v: std.json.Value) -> Option<str> {
-    if !has_only(v, ["sessionId", "readinessToken", "requestId", "previewId", "scope"]) { return .None }
+    if !has_only(v, ["sessionId", "readinessToken", "requestId", "previewId", "scope",
+        "minWidth", "minHeight", "maxWidth", "maxHeight"]) { return .None }
     let id = text_field(v, "previewId")
-    let scope = text_field(v, "scope")
-    if !streak.core.url_token(id) || !(scope == "size" || scope == "default") { return .None }
-    .Some(",\"previewId\":${quote(id)},\"scope\":${quote(scope)}")
+    let scope = streak.core.design_scope(v)
+    if !streak.core.url_token(id) || scope.is_empty() { return .None }
+    let fields = ",\"previewId\":${quote(id)},\"scope\":${quote(scope)}"
+    if scope == "range" {
+        for key in ["minWidth", "minHeight", "maxWidth", "maxHeight"] {
+            fields.push(",${quote(key)}:${number_field(v, key)}")
+        }
+    }
+    .Some(move fields)
 }
 
 priv fn asset_inventory(v: std.json.Value, key: str, prefix: str) -> bool {
@@ -102,7 +119,7 @@ priv fn asset_inventory(v: std.json.Value, key: str, prefix: str) -> bool {
 // unexpected fields at every depth, including platform IDs and study counts.
 fn valid_inventory(v: std.json.Value) -> bool {
     if !has_only(v, ["status", "width", "height", "source", "design", "targets", "saved",
-        "images", "fonts", "theme", "transparency"]) || !dimensions(v)
+        "images", "fonts", "theme", "transparency", "widget"]) || !dimensions(v) || widget_parameter(v).is_none()
         || !valid_theme(text_field(v, "theme")) || !valid_transparency(v)
         || !source_id(text_field(v, "source")) || streak.core.parse_design(member(v, "design")).is_none() {
         return false
@@ -110,8 +127,11 @@ fn valid_inventory(v: std.json.Value) -> bool {
     let .List { items: targets } = member(v, "targets") else { return false }
     if targets.len() > 32 { return false }
     for i in 0..targets.len() {
-        if !has_only(targets[i], ["width", "height", "pinned"]) || !dimensions(targets[i])
-            || member(targets[i], "pinned").as_bool().is_none() { return false }
+        let t = targets[i]
+        if !has_only(t, ["width", "height", "pinned", "selected", "widget", "source"]) || !dimensions(t)
+            || member(t, "pinned").as_bool().is_none() || member(t, "selected").as_bool().is_none()
+            || !source_id(text_field(t, "source")) || widget_parameter(t).is_none()
+            || (flag_field(t, "pinned") && !has_field(t, "widget")) { return false }
     }
     let .List { items: saved } = member(v, "saved") else { return false }
     if saved.len() > 12 { return false }

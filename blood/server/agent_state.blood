@@ -102,7 +102,7 @@ fn ready(device: Device) -> str {
         tools.push("create_character")
         tools.push("preview_widget")
     }
-    if device.version == 3 {
+    if device.version == streak.core.DESIGN_PROTOCOL {
         tools.push("get_widget_design_requirements")
         tools.push("get_widget_design")
         tools.push("begin_widget_image_upload")
@@ -145,17 +145,6 @@ fn remember(mut device: Device, body: str) {
     }
 }
 
-fn finish_design(mut device: Device, status: str, now: i64) {
-    let id = quote(device.job.preview_id)
-    let scope = quote(device.job.scope)
-    let body = "{\"status\":${quote(status)},\"previewId\":$id,\"scope\":$scope}"
-    remember(mut device, body)
-    device.last_design = move body
-    device.job = Job {}
-    device.seen = now
-    if status != "expired" { device.active = now }
-}
-
 fn finish_media(mut device: Device, mut out: Vec<Answer>, ok: bool, message: str) {
     let what = match device.job.kind {
         .Preview => "preview"
@@ -186,12 +175,7 @@ fn expire(mut device: Device, mut out: Vec<Answer>, now: i64) {
         finish_media(mut device, mut out, false, "The device did not finish the transfer in time.")
         device.seen = now
     }
-    // Review can outlast the normal poll timeout. Close this proposal at its
-    // deadline without ending the session or authorizing a late acceptance.
-    if device.job.kind is .DesignApply && now >= device.job.deadline {
-        finish_design(mut device, "expired", now)
-    }
-    let deciding = (device.job.kind is .Approval || device.job.kind is .DesignApply) && device.job.delivered
+    let deciding = device.job.kind is .Approval && device.job.delivered
     if (!(device.job.kind is .None) && now >= device.job.deadline)
         || now - device.active >= streak.core.AGENT_IDLE_MS || now < device.active
         || (now - device.seen > 45_000 && !deciding) {

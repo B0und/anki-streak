@@ -1,0 +1,863 @@
+namespace streak
+
+priv const SEEDLING: str = "ANKISTYLE1040403250001000100020001FF4500FF01020380000000001AD3F36A"
+
+priv fn sharing(platform: Platform) -> Model {
+    let m = create(platform)
+    m.prefs = Prefs {
+        profile: "PRIVATE_PROFILE", sharedProfile: "PRIVATE_PROFILE", pinned: true, excluded: ["921543"]
+        revision: "PRIVATE_REVISION", snapshot: "PRIVATE_HISTORY", reviewTarget: 433, newTarget: 51
+        left: 222, top: 333, character: "roxy", compactLayout: "studyPulse", tallLayout: "current"
+    }
+    let history = Vec.filled<i64>(119, 999)
+    for i in 0..7u64 { history[112 + i] = 100 + i.to_i64() }
+    m.activity = .Some(streak.core.Snapshot {
+        kind: "ready", today: 106, new_today: 11, due_reviews: 132, streak: 21
+        clock: m.clock.study(), history: streak.core.History { counts: move history, today_row: 2 }
+        active_exclusions: ["919119"], configured_exclusions: m.prefs.excluded.clone(), older_days: .None
+        reward_day: "", expires_at: 1, queue_cleared: false, daily_reviewed: 92, daily_learned: 13, celebrate: false
+    })
+    m.status = .Ready
+    recalculate(mut m)
+    app_step(mut m, .Go(.Widget))
+    app_step(mut m, .Go(.Studio))
+    move m
+}
+
+priv fn open_style(mut s: Model, raw: str) {
+    app_step(mut s, .Studio(.Designs))
+    app_step(mut s, .Studio(.OpenDesign))
+    let _ = take_requests(mut s)
+    let id = s.studio.id
+    host_response(mut s, id, "document")
+    supply_bytes(mut s, IncomingBytes { id, file: true }, std.bytes.of_str(raw).view_of())
+}
+
+fn mount_transfer(mut s: Model) -> bool needs { std.sys.Fs } {
+    let cache = WidgetCache {}
+    for upload in cache.prepare(s, .None, studio_asset) {
+        let .Some(frame) = upload.frame else { return false }
+        if !frame.visible() || frame.missing { return false }
+        cache.uploaded(upload.slot, ui.ImageId { raw: 7 })
+    }
+    cache.attach(mut s)
+    if s.studio.incoming is .Some(pending) { return pending.ready(s) }
+    if s.device.incoming is .Some(pending) { return pending.ready(s) }
+    false
+}
+
+fn accept_import(mut s: Model) {
+    let ticket = transfer_ticket(s)
+    app_step(mut s, .Studio(.Apply(ticket)))
+}
+
+test "sample by default, post only from a reviewed caption, and no clipboard reads" {
+    for platform in [Platform.Android, .Linux] {
+        let s = sharing(platform)
+        assert s.requests.is_empty()
+        app_step(mut s, .Studio(.PostX))
+        app_step(mut s, .Studio(.SendImage))
+        app_step(mut s, .Studio(.Apply(0)))
+        app_step(mut s, .Studio(.Review))
+        assert s.studio.page is .Review && s.requests.is_empty()
+        app_step(mut s, .Studio(.Remix))
+        let p = studio_frame(s)
+        assert !p.personal && p.figures.today == 37
+        let post = caption(s, p)
+        assert post.contains(GET_APP) && post.contains(remix_code(p)) && post.contains("Sample stats")
+        app_step(mut s, .Studio(.Alt(true)))
+        app_step(mut s, .Studio(.Alt(true)))
+        app_step(mut s, .Studio(.PostX))
+        app_step(mut s, .Studio(.SendImage))
+        assert s.requests.is_empty()
+        app_step(mut s, .Studio(.CopyText))
+        let copy = take_requests(mut s)
+        assert copy.len() == 1 && copy[0].op == "studio"
+        let text = std.json.decode<StudioRequest>(copy[0].body)?
+        assert text.action == "copyText" && text.frame.is_empty() && text.text == alt_text(s, p)
+        assert text.text.contains("37 cards today") && !text.text.contains("http")
+        host_response(mut s, copy[0].id)
+        app_step(mut s, .Studio(.Alt(false)))
+        app_step(mut s, .Studio(.Link))
+        app_step(mut s, .Studio(.PostX))
+        app_step(mut s, .Studio(.PostX))
+        let jobs = take_requests(mut s)
+        assert jobs.len() == 1 && jobs[0].op == "studio" && jobs[0].id != 0
+        let req = std.json.decode<StudioRequest>(jobs[0].body)?
+        assert req.action == "postX" && req.text == caption(s, p) && !req.text.contains("http")
+        assert req.width == 380 && req.height == 165 && req.style.is_empty()
+        assert print_model(platform, req.frame).is_some()
+        for value in ["PRIVATE", "921543", "919119", "999", "433", "106", "132"] { assert !jobs[0].body.contains(value) }
+        host_response(mut s, jobs[0].id)
+        app_step(mut s, .Studio(.SendImage))
+        assert (s.requests.len() == 1) == (platform is .Android)
+        if platform is .Android {
+            let other = std.json.decode<StudioRequest>(s.requests[0].body)?
+            assert other.action == "sendImage" && other.text == req.text && other.frame == req.frame
+        }
+    }
+}
+
+test "personal numbers are scoped to one preview, frozen across reads, and expire on access change" {
+    for platform in [Platform.Android, .Linux] {
+        let m = sharing(platform)
+        app_step(mut m, .Studio(.Personal))
+        let before = studio_frame(m)
+        assert before.personal && before.figures.today == 106 && before.figures.reviews == 92
+        assert before.figures.streak == 21 && before.figures.new_cards == 0
+        assert before.figures.days == Vec.filled<i64>(7, 0)
+        if m.activity is .Some(a) {
+            let changed = a.clone()
+            changed.today = 333
+            m.activity = .Some(move changed)
+        }
+        app_step(mut m, .Studio(.Review))
+        assert studio_frame(m).figures.today == 106
+        let persisted = session(m)
+        assert !persisted.contains("PRIVATE") && !persisted.contains("106") && !persisted.contains("studio")
+        let restored = create(platform)
+        restore_session(mut restored, persisted)
+        assert restored.page is .Studio && restored.studio.page is .Images && !studio_frame(restored).personal
+        app_step(mut m, .Back)
+        assert studio_frame(m).personal
+        app_step(mut m, .Studio(.Choose(.Week)))
+        assert !studio_frame(m).personal
+        app_step(mut m, .Studio(.Personal))
+        let week = studio_frame(m)
+        assert week.personal && week.figures.days == [100, 101, 102, 103, 104, 105, 106]
+        assert week.figures.row == 2 && week_total(week.figures) == 721 && week.figures.streak == 0
+        assert alt_text(m, week).contains("thu 100.") && alt_text(m, week).contains("wed 106.")
+        app_step(mut m, .Studio(.Choose(.Streak)))
+        app_step(mut m, .Studio(.Personal))
+        let streak = studio_frame(m)
+        assert streak.personal && streak.figures.streak == 21 && week_total(streak.figures) == 0
+        app_step(mut m, .Studio(.Review))
+        app_step(mut m, .Host(r#"{"event":"pause"}"#))
+        assert !studio_frame(m).personal && m.studio.page is .Images
+        app_step(mut m, .Studio(.CopyImage))
+        assert m.requests.is_empty()
+        m.background = false
+        app_step(mut m, .Studio(.Personal))
+        app_step(mut m, .Host(r#"{"event":"tick","access":"permission"}"#))
+        assert !studio_frame(m).personal
+        app_step(mut m, .Studio(.Personal))
+        assert !studio_frame(m).personal
+    }
+}
+
+test "changing the widget, profile or selected picture invalidates consent and prepared social actions" {
+    for action in 0..5 {
+        let s = sharing(.Linux)
+        app_step(mut s, .Studio(.Personal))
+        app_step(mut s, .Studio(.Review))
+        match action {
+            0 => {
+                s.prefs.character = "2b"
+                app_step(mut s, .Host(r#"{"event":"changed"}"#))
+            }
+            1 => app_step(mut s, .Place(0, 0, 320, 260))
+            2 => {
+                s.prefs.transparency = 43
+                app_step(mut s, .Host(r#"{"event":"changed"}"#))
+            }
+            3 => {
+                s.prefs.profile = "a different profile"
+                app_step(mut s, .Host(r#"{"event":"changed"}"#))
+            }
+            _ => {
+                app_step(mut s, .Go(.Widget))
+                app_step(mut s, .Go(.Studio))
+            }
+        }
+        let _ = take_requests(mut s)
+        app_step(mut s, .Studio(.PostX))
+        assert !studio_frame(s).personal && s.studio.page is .Images && s.requests.is_empty()
+    }
+    for kind in [Picture.Moods, .Sizes, .Challenge] {
+        let s = sharing(.Android)
+        app_step(mut s, .Studio(.Choose(kind)))
+        app_step(mut s, .Studio(.Personal))
+        assert !studio_frame(s).personal
+    }
+}
+
+test "an actual screenshot inherits launcher bounds and goals only where visible" {
+    let s = sharing(.Android)
+    s.widgets = [WidgetBounds { id: 8, width: 340, height: 223 }, WidgetBounds { id: 9, width: 350, height: 244 }]
+    s.selected_widget = 9
+    s.prefs.tall = true
+    app_step(mut s, .Studio(.Personal))
+    let current = studio_frame(s)
+    assert current.tall && current.width == 350 && current.height == 244
+    assert current.figures.days == [1,1,1,0,0,0,0] && current.figures.review_goal != 433
+    s.prefs.tallLayout = "dailyQuests"
+    app_step(mut s, .Host(r#"{"event":"tick"}"#))
+    assert !studio_frame(s).personal
+    app_step(mut s, .Studio(.Personal))
+    let goals = studio_frame(s)
+    assert goals.figures.review_goal == 433 && goals.figures.new_goal == 51 && goals.figures.new_cards == 11
+    assert goals.figures.streak == 0 && week_total(goals.figures) == 0
+    assert describe_widget(s, goals).contains("106/433")
+    app_step(mut s, .Studio(.Personal))
+    assert !describe_widget(s, studio_frame(s)).contains("433")
+}
+
+test "remix codes accept only complete built-in designs and preserve local settings until apply" {
+    for c in CHARACTERS {
+        for compact in LAYOUTS {
+            for tall in LAYOUTS {
+                if !valid_layout(tall, true) { continue }
+                let p = Print { character: c.key.clone(), compact: compact.clone(), large: tall.clone(), transparency: 71 }
+                let code = remix_code(p)
+                assert code.len() == 21
+                assert read_remix(code) == .Some(Design { palette: c.key.clone(), compact: compact.clone(),
+                    tall: tall.clone(), transparency: 71 })
+            }
+        }
+    }
+    for bad in ["AS1-00000000-D19F934", "AS1-00000000-D19F934F ", "AS1-00000000-d19f934f", "AS1-00000000-019F934F",
+        "AS1-0000000ЯD19F934F", "AS1-../hello-D19F934F", "https://example.test/"] {
+        assert read_remix(bad).is_none()
+    }
+    let m = sharing(.Android)
+    app_step(mut m, .Studio(.Designs))
+    app_step(mut m, .Text("AS1-00000000-D19F934F"))
+    assert !session(m).contains("AS1")
+    app_step(mut m, .Submit)
+    assert m.studio.page is .Import && m.requests.is_empty() && m.prefs.character == "roxy"
+    accept_import(mut m)
+    assert m.requests.is_empty()
+    provide { std.sys.SystemFs } { assert mount_transfer(mut m) }
+    accept_import(mut m)
+    assert m.requests.len() == 1 && m.requests[0].op == "save"
+    assert m.prefs.character == "roxy" && m.prefs.pinned && m.prefs.left == 222 && m.prefs.reviewTarget == 433
+    let save_id = m.studio.id
+    app_step(mut m, .Go(.Widget))
+    app_step(mut m, .Set(.Transparency(28)))
+    host_response(mut m, save_id, "", 500)
+    assert m.storage_error && m.prefs.character == "roxy" && m.prefs.transparency == 0
+}
+
+test "import has temporary slots, does not commit on back, and rejects late and malformed replies" {
+    for platform in [Platform.Android, .Linux] {
+        let s = sharing(platform)
+        let before = std.json.encode(s.prefs)
+        open_style(mut s, "${SEEDLING}00")
+        assert s.studio.incoming.is_none() && std.json.encode(s.prefs) == before
+        let discarded = take_requests(mut s)
+        assert discarded.len() == 1 && discarded[0].op == "dropDocument"
+        app_step(mut s, .Studio(.OpenDesign))
+        let first = s.studio.id
+        app_step(mut s, .Go(.Widget))
+        app_step(mut s, .Go(.Studio))
+        host_response(mut s, first, SEEDLING)
+        assert s.studio.incoming.is_none()
+        open_style(mut s, SEEDLING)
+        assert s.studio.page is .Import && custom_preview(s) && s.requests.is_empty()
+        assert std.json.encode(s.prefs) == before && !session(s).contains("ANKISTYLE")
+        assert art_count(s) == ART_COUNT + 2 && art_name(s, ART_COUNT).starts_with("preview-")
+        assert art_needed(s, ART_COUNT) && !art_active(s, ART_COUNT)
+        assert studio_pixels(s, ART_COUNT) == [1,0,0,0,1,0,0,0,255,69,0,255]
+        assert studio_pixels(s, ART_COUNT + 1).len() == 16 && studio_pixels(s, 0).is_empty()
+        let frame = design_frame(s)
+        let preview = studio_preview(s, frame)
+        assert preview.prefs.custom.len() == 1 && preview.prefs.custom[0].happyWidth == 2
+        assert !frame.personal && frame.transparency == 37 && frame.large == "dailyQuests"
+        app_step(mut s, .Back)
+        assert !custom_preview(s) && art_count(s) == ART_COUNT && s.studio.page is .Designs
+        assert s.requests.len() == 1 && s.requests[0].op == "dropDocument" && std.json.encode(s.prefs) == before
+    }
+}
+
+test "Android update and document replies stay independent across picker pause and resume" {
+    let s = create(.Android)
+    app_step(mut s, .Host(r#"{"event":"start","clock":{"at":1000}}"#))
+    let check = s.updates.id
+    app_step(mut s, .Go(.Widget))
+    app_step(mut s, .Go(.Studio))
+    app_step(mut s, .Studio(.Designs))
+    app_step(mut s, .Studio(.OpenDesign))
+    let open = s.studio.id
+    assert check != 0 && open != 0 && check != open
+    let _ = take_requests(mut s)
+    app_step(mut s, .Host(r#"{"event":"pause"}"#))
+    host_response(mut s, open, "document")
+    let .Some(source) = pending_bytes(s) else { fail NotFound {} }
+    assert source.id == open && source.file
+    supply_bytes(mut s, source, std.bytes.of_str(SEEDLING).view_of())
+    assert s.studio.page is .Import && custom_preview(s) && s.updates.id == check
+    provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+    accept_import(mut s)
+    assert s.requests.is_empty() && s.prefs.custom.is_empty()
+    app_step(mut s, .Host(r#"{"event":"resume","clock":{"at":2000}}"#))
+    host_response(mut s, check, r#"{"version":"1.16.0","size":30000000,"digest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","auto":false}"#)
+    assert update_prompt_open(s) && custom_preview(s)
+    app_step(mut s, .Back)
+    assert !update_prompt_open(s) && s.studio.page is .Import && custom_preview(s)
+    app_step(mut s, .Back)
+    assert s.studio.page is .Designs && !custom_preview(s) && s.prefs.custom.is_empty()
+    assert s.updates.phase is .Available && s.updates.version == "1.16.0"
+}
+
+test "custom import binds the approved file, applies once, and re-exports neither history nor local display names" {
+    for platform in [Platform.Android, .Linux] {
+        let s = sharing(platform)
+        open_style(mut s, SEEDLING)
+        app_step(mut s, .ImportMode(transfer_ticket(s), .Setup))
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        let image = s.images[ART_COUNT]
+        set_image(mut s, ART_COUNT, ui.ImageId.none())
+        accept_import(mut s)
+        assert s.requests.is_empty()
+        set_image(mut s, ART_COUNT, image)
+        let approved = s.studio.document
+        accept_import(mut s)
+        accept_import(mut s)
+        let pending = take_requests(mut s)
+        assert pending.len() == 1 && pending[0].op == "saveImport" && s.prefs.custom.is_empty()
+        let install = std.json.decode<StyleCommit>(pending[0].body)?
+        assert install.id == approved && install.digest == document_digest(std.bytes.of_str(SEEDLING).view_of())
+        assert !pending[0].body.contains("ANKISTYLE")
+        host_response(mut s, pending[0].id)
+        assert s.prefs.custom.len() == 1 && custom_id(s.prefs.character) && s.prefs.snapshot == "PRIVATE_HISTORY"
+        assert s.prefs.custom[0].happyWidth == 2 && s.prefs.custom[0].palette == "roxy"
+        assert s.page is .Widget && !s.storage_error
+        let _ = take_requests(mut s)
+        s.prefs.custom[0].name = "PRIVATE_NAME"
+        app_step(mut s, .Go(.Studio))
+        app_step(mut s, .Studio(.Designs))
+        app_step(mut s, .Studio(.CopyCode))
+        assert s.requests.is_empty()
+        app_step(mut s, .Studio(.SaveDesign))
+        let jobs = take_requests(mut s)
+        assert jobs.len() == 1 && !jobs[0].body.contains("PRIVATE") && !jobs[0].body.contains("921543")
+        let req = std.json.decode<StudioRequest>(jobs[0].body)?
+        assert req.action == "saveDesign" && req.frame.is_empty()
+        let style = std.json.decode<Prefs>(req.style)?
+        assert style.custom.len() == 1 && style.profile.is_empty() && style.snapshot.is_empty()
+    }
+}
+
+test "print envelopes have fixed formats, bounded metrics and no public deserializer crossover" {
+    for platform in [Platform.Android, .Linux] {
+        let s = sharing(platform)
+        for kind in [Picture.Widget, .Moods, .Sizes, .Week, .Streak, .Challenge] {
+            app_step(mut s, .Studio(.Choose(kind)))
+            for format in [Format.Wide, .Square, .Story] {
+                app_step(mut s, .Studio(.Size(format)))
+                for duration in [7i64, 14, 30, -1, 200] {
+                    app_step(mut s, .Studio(.Duration(duration)))
+                    for language in ["ru", "en"] {
+                        s.prefs.language = language.clone()
+                        let p = studio_frame(s)
+                        assert p.challenge == if duration < 1 || duration > 30 { 30 } else { duration }
+                        assert !caption(s, p).is_empty() && !alt_text(s, p).is_empty()
+                        let (w, h) = print_size(p)
+                        assert w * h <= 1_000_000 && w <= 1000 && h <= 1000
+                        let .Some(m) = print_model(platform, std.json.encode(p)) else { fail NotFound {} }
+                        assert m.prefs.profile.is_empty() && m.activity.is_none() && m.prefs.snapshot.is_empty()
+                        assert decode_design(std.json.encode(p)).is_none()
+                    }
+                }
+            }
+        }
+        assert print_model(platform, SEEDLING).is_none()
+        let p = Print {}
+        p.figures.row = 7
+        assert print_model(platform, std.json.encode(p)).is_none()
+        p.figures.row = 0
+        p.width = 4096
+        p.height = 4096
+        assert print_size(p) == (1000u64, 1000u64)
+        p.width = 4097
+        assert print_model(platform, std.json.encode(p)).is_none()
+        p.width = 80
+        p.character = "../../"
+        assert print_model(platform, std.json.encode(p)).is_none()
+    }
+}
+
+test "native widget PNG exports match the live launcher renderer for both languages and all original layouts" {
+    provide { std.sys.SystemFs } {
+        for tall in [false, true] {
+            for layout in LAYOUTS {
+                if !valid_layout(layout, tall) { continue }
+                for language in ["ru", "en"] {
+                    let s = sharing(.Android)
+                    s.prefs.language = language.clone()
+                    s.prefs.transparency = 45
+                    let b = WidgetBounds { id: 8, width: 323, height: if tall { 228 } else { 107 }, density: 2750, budget: 240_100 }
+                    s.widgets = [b]
+                    if tall { s.prefs.tallLayout = layout.clone() } else { s.prefs.compactLayout = layout.clone() }
+                    app_step(mut s, .Studio(.Personal))
+                    app_step(mut s, .Studio(.CopyImage))
+                    let request = std.json.decode<StudioRequest>(s.requests[0].body)?
+                    let .Some(image) = print_model(.Android, request.frame) else { fail NotFound {} }
+                    let resources = WidgetResources {}
+                    let .Some(actual) = render_widget(mut resources, publication_scene(s, b), studio_asset) else { fail NotFound {} }
+                    assert request.widget && !actual.missing && actual.visible()
+                    assert print_widget_png(image, studio_asset) == actual.png()?
+                }
+            }
+        }
+    }
+}
+
+fn studio_asset(key: str) -> Vec<u8> needs { std.sys.Fs } {
+    if key.starts_with("Roboto-") { return std.sys.Fs.read("tools/font/$key") ?? [] }
+    if key.starts_with("image-") || key.starts_with("custom-") || key.starts_with("font-") { return [] }
+    [1,0,0,0,1,0,0,0,111,200,30,255]
+}
+
+test "both maximum-size poses fit the native reply and confirmation envelopes" {
+    let pose: Vec<u8> = [128, 1, 0, 0, 128, 1, 0, 0]
+    pose.append_copy(Vec.filled<u8>(384 * 384 * 4, 255))
+    let source = Design { palette: "miku", compact: "current", tall: "first", transparency: 12,
+        waiting: pose.clone(), happy: move pose }
+    let .Some(raw) = encode_design(source) else { fail NotFound {} }
+    let file = std.text.from_utf8(raw)?
+    let m = sharing(.Android)
+    open_style(mut m, file)
+    assert m.studio.page is .Import && studio_pixels(m, ART_COUNT) == source.waiting && studio_pixels(m, ART_COUNT + 1) == source.happy
+    assert m.prefs.custom.is_empty() && session(m).len() < 1024
+    provide { std.sys.SystemFs } { assert mount_transfer(mut m) }
+    accept_import(mut m)
+    let req = std.json.decode<StyleCommit>(m.requests[0].body)?
+    assert req.digest == document_digest(raw.view_of()) && !m.requests[0].body.contains("ANKISTYLE")
+    assert raw.len() == DESIGN_LIMIT && m.requests[0].body.len() < 8192
+}
+
+priv fn choose_document(mut s: Model, raw: [u8]) {
+    app_step(mut s, .Studio(.Designs))
+    app_step(mut s, .Studio(.OpenDesign))
+    let _ = take_requests(mut s)
+    let id = s.studio.id
+    host_response(mut s, id, "document")
+    supply_bytes(mut s, IncomingBytes { id, file: true }, raw)
+}
+
+test "a v2 file preserves the selected Android pin and local update preference in either reply order" {
+    let raw = provide { std.sys.MemFs } {
+        portable_store("/a")?
+        export_document(portable_settings(), "/a", linux_kind) ?? []
+    }
+    let selected = WidgetBounds { id: 9, width: 350, height: 212, density: 2750, budget: 400_000 }
+    for update_first in [true, false] {
+        let s = sharing(.Android)
+        s.widgets = [WidgetBounds { id: 7, width: 360, height: 120 }, selected]
+        s.prefs.autoDownload = "off"
+        app_step(mut s, .Go(.Widget))
+        app_step(mut s, .ChooseWidget(selected.id))
+        app_step(mut s, .Go(.Studio))
+        app_step(mut s, .Update(.Check))
+        let check = s.updates.id
+        choose_document(mut s, raw.view_of())
+        app_step(mut s, .ImportMode(transfer_ticket(s), .Setup))
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        assert s.designer.visuals[0].bounds == .Some(selected)
+        accept_import(mut s)
+        let jobs = take_requests(mut s)
+        assert jobs.len() == 1 && jobs[0].op == "saveImport" && check != 0 && check != jobs[0].id
+        let commit = std.json.decode<StyleCommit>(jobs[0].body)?
+        let saved = load_prefs("", commit.settings)
+        assert saved.autoDownload == "off" && !saved.library.exact(350, 212).is_empty()
+        if update_first {
+            host_response(mut s, check, "current")
+            assert s.prefs.library.saved.is_empty() && s.studio.id == jobs[0].id
+        }
+        host_response(mut s, jobs[0].id)
+        if !update_first {
+            assert s.updates.id == check && s.updates.phase is .Checking
+            host_response(mut s, check, "current")
+        }
+        assert s.page is .Widget && target_bounds(s) == selected && s.prefs.library == saved.library
+        assert s.prefs.autoDownload == "off" && s.updates.phase is .Idle && s.updates.id == 0
+    }
+}
+
+test "file review cannot save a stale ticket, a different size or anything before durable confirmation" {
+    let raw = provide { std.sys.MemFs } {
+        portable_store("/a")?
+        let p = portable_settings()
+        p.library.fallback = ""
+        export_document(p, "/a", linux_kind) ?? []
+    }
+    assert !raw.is_empty()
+    for platform in [Platform.Android, .Linux] {
+        let s = sharing(platform)
+        let before = std.json.encode(s.prefs)
+        choose_document(mut s, raw.view_of())
+        app_step(mut s, .ImportMode(transfer_ticket(s), .Setup))
+        assert s.studio.page is .Import && !session(s).contains("Layout 1")
+        let ticket = transfer_ticket(s)
+        accept_import(mut s)
+        assert s.requests.is_empty()
+        app_step(mut s, .Studio(.Next(ticket)))
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        let alternate = transfer_ticket(s)
+        app_step(mut s, .Studio(.Apply(ticket)))
+        app_step(mut s, .Studio(.Adapt(alternate)))
+        assert transfer_ticket(s) != alternate
+        accept_import(mut s)
+        assert s.requests.is_empty()
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        let adapt = transfer_ticket(s)
+        app_step(mut s, .Studio(.Adapt(adapt)))
+        assert transfer_ticket(s) != adapt
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        let current = transfer_ticket(s)
+        app_step(mut s, .Studio(.Next(current)))
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        accept_import(mut s)
+        let jobs = take_requests(mut s)
+        assert jobs.len() == 1 && jobs[0].op == "saveImport"
+        let commit = std.json.decode<StyleCommit>(jobs[0].body)?
+        assert commit.digest == document_digest(raw.view_of()) && !jobs[0].body.contains("ANKISTYLE")
+        let after = load_prefs("", commit.settings)
+        assert after.library.sizes.len() == 2 && after.library.fallback.is_empty()
+        assert after.reviewTarget == 433 && after.newTarget == 51 && after.profile == "PRIVATE_PROFILE"
+        assert std.json.encode(s.prefs) == before
+        host_response(mut s, jobs[0].id, "", 500)
+        assert s.storage_error && s.studio.incoming.is_none() && std.json.encode(s.prefs) == before
+        choose_document(mut s, raw.view_of())
+        app_step(mut s, .ImportMode(transfer_ticket(s), .Setup))
+        app_step(mut s, .Studio(.Apply(current)))
+        assert s.requests.is_empty()
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        s.prefs.transparency = 26
+        accept_import(mut s)
+        assert s.requests.len() == 1 && s.requests[0].op == "dropDocument"
+        assert s.prefs.transparency == 26 && s.prefs.library.sizes.is_empty()
+    }
+}
+
+test "active layouts cannot leak a stock remix code and expire a previous personal post when assignments change" {
+    let s = sharing(.Linux)
+    s.prefs.library = portable_settings().library.clone()
+    s.prefs.custom = [portable_theme()]
+    sync_portraits(mut s)
+    app_step(mut s, .Studio(.Designs))
+    app_step(mut s, .Studio(.CopyCode))
+    assert s.requests.is_empty() && remix_code(studio_frame(s)).is_empty()
+    app_step(mut s, .Studio(.SaveDesign))
+    let jobs = take_requests(mut s)
+    let req = std.json.decode<StudioRequest>(jobs[0].body)?
+    let projected = std.json.decode<Prefs>(req.style)?
+    assert !req.style.contains("PRIVATE_PROFILE") && !req.style.contains("PRIVATE_HISTORY") && !req.style.contains("Private layout 2")
+    assert projected.library.saved.len() == 2 && projected.custom.len() == 1
+    host_response(mut s, jobs[0].id)
+    app_step(mut s, .Studio(.Images))
+    app_step(mut s, .Studio(.Personal))
+    app_step(mut s, .Studio(.Review))
+    app_step(mut s, .Studio(.Remix))
+    assert studio_frame(s).personal && !s.studio.remix && !caption(s, studio_frame(s)).contains("AS1-")
+    s.prefs.library.fallback = ""
+    app_step(mut s, .Host(r#"{"event":"tick"}"#))
+    assert !studio_frame(s).personal && s.studio.page is .Images
+    app_step(mut s, .Studio(.PostX))
+    assert s.requests.is_empty()
+}
+
+test "a saved layout can show marked examples without ever publishing sample study data" {
+    for platform in [Platform.Android, .Linux] {
+        let s = create(platform)
+        s.prefs = portable_settings()
+        s.widgets = [WidgetBounds { id: 8, width: 350, height: 212 }]
+        s.pixel_check = "check"
+        sync_portraits(mut s)
+        app_step(mut s, .Go(.Widget))
+        let b = target_bounds(s)
+        let live = publication_scene(s, b)
+        let prefs = std.json.encode(s.prefs)
+        assert offers_example(s) && !s.designer.example && visible_scenes(s, .None) == [live.clone()]
+        app_step(mut s, .Designer(.Example))
+        let sample = visible_scenes(s, .None)
+        assert s.designer.example && sample.len() == 1 && sample[0] != live && sample[0].description.contains("12")
+        assert preview_check(s).is_none() && visible_scenes(s, .Some(b)) == [live.clone()]
+        assert std.json.encode(s.prefs) == prefs && s.requests.is_empty()
+        app_step(mut s, .Go(.Studio))
+        assert !s.designer.example && publication_scene(s, b) == live
+        app_step(mut s, .Back)
+        assert visible_scenes(s, .None) == [live.clone()]
+        app_step(mut s, .Designer(.Example))
+        s.activity = sharing(platform).activity.clone()
+        app_step(mut s, .Dismiss)
+        assert !s.designer.example && !offers_example(s)
+        assert visible_scenes(s, .None) == [publication_scene(s, b)]
+    }
+}
+
+priv fn styled_pixels(key: str) -> Vec<u8> needs { std.sys.Fs } {
+    if key == LAYER_ART { return [1,0,0,0,1,0,0,0,34,65,123,255] }
+    if key == MASK_FONT { return portable_face() }
+    if key.starts_with("$LAYER_POSE/") { return [1,0,0,0,1,0,0,0,77,122,5,255] }
+    studio_asset(key)
+}
+
+test "personal widget PNG uses the placement renderer for a custom image, named portrait and glyph masks" {
+    provide { std.sys.SystemFs } {
+        for platform in [Platform.Linux, .Android] {
+            for b in [WidgetBounds { id: 8, width: 350, height: 212, density: 2625, budget: 240_100 },
+                WidgetBounds { id: 11, width: 301, height: 125, density: 1875, budget: 420_000 }] {
+                let s = sharing(platform)
+                s.prefs = portable_settings()
+                s.widgets = [b]
+                sync_portraits(mut s)
+                app_step(mut s, .Studio(.Personal))
+                app_step(mut s, .Studio(.CopyImage))
+                let request = std.json.decode<StudioRequest>(s.requests[0].body)?
+                assert request.widget && !request.frame.contains("PRIVATE_PROFILE") && !request.frame.contains("Private layout 2")
+                let .Some(image) = print_model(platform, request.frame) else { fail NotFound {} }
+                let scene = publication_scene(s, b)
+                let resources = WidgetResources {}
+                let .Some(frame) = render_widget(mut resources, scene, styled_pixels) else { fail NotFound {} }
+                assert scene.description.contains("106") && !frame.missing && frame.visible()
+                assert print_widget_png(image, styled_pixels) == frame.png()?
+                for missing in [LAYER_ART, MASK_FONT, "$LAYER_POSE/happy"] {
+                    assert print_widget_png(image, |key: str| -> Vec<u8> {
+                        if key == missing { return [] }
+                        styled_pixels(key)
+                    }).is_empty()
+                }
+            }
+        }
+    }
+}
+
+priv fn cached_style(mut cache: WidgetCache, mut s: Model, placed: Option<WidgetBounds>) -> Vec<u8> needs { std.sys.Fs } {
+    let uploads = cache.prepare(s, placed, styled_pixels)
+    if uploads.len() != 1 { return [] }
+    let .Some(frame) = uploads[0].frame else { return [] }
+    if !frame.visible() || frame.missing { return [] }
+    cache.uploaded(0, ui.ImageId { raw: 7 })
+    cache.attach(mut s)
+    frame.png() ?? []
+}
+
+test "unconfirmed media with a colliding key cannot reuse or poison a cached live bitmap" {
+    provide { std.sys.SystemFs } {
+        let s = sharing(.Linux)
+        s.prefs = portable_settings()
+        s.page = .Widget
+        let b = target_bounds(s)
+        let cache = WidgetCache {}
+        let live = cached_style(mut cache, mut s, .None)
+        assert !live.is_empty()
+        let media = WidgetMedia {}
+        assert media.add(LAYER_ART, [1,0,0,0,1,0,0,0,255,1,2,255])
+        assert media.add(MASK_FONT, portable_face())
+        assert media.add("$LAYER_POSE/happy", styled_pixels("$LAYER_POSE/happy"))
+        s.page = .Devices
+        s.device.phase = .Preview
+        s.device.incoming = .Some(PendingStyle { prefs: s.prefs.clone(), media, ticket: 89, digest: "" })
+        let review = cached_style(mut cache, mut s, .None)
+        assert !review.is_empty() && review != live
+        // A placed widget never reads the pending package, even at matching
+        // size, before the device has finished processing the review.
+        assert cached_style(mut cache, mut s, .Some(b)) == live
+        assert cached_style(mut cache, mut s, .None) == review
+        s.device = Device {}
+        s.page = .Widget
+        assert cached_style(mut cache, mut s, .None) == live
+    }
+}
+
+test "the review summary counts active media and excludes the recipient's inactive gallery" {
+    let s = sharing(.Linux)
+    let library = portable_settings().library
+    library.saved[2].design.layers[1].image = "image-DRAFT123456789012345678901234567"
+    library.saved[2].design.layers[3].font = "font-DRAFT123456789012345678901234567"
+    library.saved[2].id = design_id(library.saved[2].design)
+    let .Some(active) = active_library(library) else { fail NotFound {} }
+    for ru in [false, true] {
+        s.ru = ru
+        assert library.assets(false).len() == 2 && library.assets(true).len() == 2
+        assert layout_summary(s, active).contains(tr(s, "Images · 1   Fonts · 1", "Рисунки · 1   Шрифты · 1"))
+        assert layout_summary(s, library) == layout_summary(s, active)
+    }
+}
+
+test "copied custom descriptions omit gallery names, hidden text and unrelated stock characters" {
+    for platform in [Platform.Android, .Linux] {
+        for kind in [Picture.Widget, .Moods, .Sizes] {
+            let s = sharing(platform)
+            s.prefs = portable_settings()
+            s.prefs.library.sizes.clear()
+            let original = studio_frame(s)
+            assert alt_text(s, original).contains("A 37")
+            let d = s.prefs.library.saved[0].design.clone()
+            d.layers.truncate(4)
+            d.layers[3].text = "PRIVATE_HIDDEN"
+            d.layers[3].opacity = 0
+            let id = design_id(d)
+            s.prefs.library.saved = [SavedDesign { id: id.clone(), design: d }]
+            s.prefs.library.fallback = id
+            app_step(mut s, .Studio(.Choose(kind)))
+            app_step(mut s, .Studio(.Review))
+            app_step(mut s, .Studio(.Alt(true)))
+            app_step(mut s, .Studio(.CopyText))
+            let req = std.json.decode<StudioRequest>(s.requests[0].body)?
+            assert req.action == "copyText" && req.text.contains("Custom layout")
+            assert !req.text.contains("Private layout") && !req.text.contains("PRIVATE_HIDDEN")
+            assert !req.text.contains("Roxy") && !req.text.contains("37")
+        }
+    }
+}
+
+test "opening a file adds self-contained styles without changing the displayed widget or local study settings" {
+    for platform in [Platform.Android, .Linux] {
+        let s = sharing(platform)
+        let a = WidgetBounds { id: 8, width: 360, height: 190 }
+        let b = WidgetBounds { id: 9, width: 360, height: 190 }
+        if platform is .Android { s.widgets = [a, b]; s.selected_widget = b.id }
+        let before = target_bounds(s)
+        assert s.prefs.library.assign_target(before, "focus")
+        assert s.prefs.library.assign(360, 190, "dailyQuests", false)
+        s.prefs.library.fallback = "studyPulse"
+        let current = publication_scene(s, before)
+        let neighbor = publication_scene(s, a)
+        let initial = s.prefs.clone()
+        open_style(mut s, SEEDLING)
+        assert s.studio.incoming is .Some(pending) && pending.mode is .Collection
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        accept_import(mut s)
+        let save = take_requests(mut s)
+        assert save.len() == 1 && save[0].op == "saveImport"
+        let commit = std.json.decode<StyleCommit>(save[0].body)?
+        let next = load_prefs("", commit.settings)
+        assert next.library.saved.len() == 2 && next.custom.len() == 1
+        for saved in next.library.saved {
+            assert saved.design.style is .Some(style) && style.character == next.custom[0].id && style.transparency == 37
+        }
+        assert s.prefs.library == initial.library && s.prefs.custom.is_empty()
+        host_response(mut s, save[0].id)
+        assert s.page is .Layouts && s.prefs.library == next.library
+        assert s.prefs.library.fallback == initial.library.fallback && s.prefs.library.pins == initial.library.pins
+        assert s.prefs.library.sizes == initial.library.sizes && policy(s.prefs).entries == policy(initial).entries
+        assert s.prefs.character == initial.character && s.prefs.transparency == initial.transparency
+        assert publication_scene(s, before) == current && publication_scene(s, a) == neighbor
+    }
+}
+
+test "file import chooses between same-sized pins, revokes old previews and never loses a concurrent deletion" {
+    let a = WidgetBounds { id: 31, width: 350, height: 212 }
+    let b = WidgetBounds { id: 32, width: 350, height: 212 }
+    for delete in [false, true] {
+        let s = sharing(.Android)
+        s.widgets = [a, b]
+        s.selected_widget = a.id
+        assert s.prefs.library.assign_target(a, "focus")
+        assert s.prefs.library.assign(350, 212, "studyPulse", false)
+        let current = publication_scene(s, a)
+        open_style(mut s, SEEDLING)
+        let first = transfer_ticket(s)
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        app_step(mut s, .ImportMode(first, .Widget))
+        let second = transfer_ticket(s)
+        assert second != first && s.studio.incoming is .Some(copy) && copy.destination == .Some(a)
+        app_step(mut s, .Studio(.Apply(first)))
+        accept_import(mut s)
+        assert s.requests.is_empty()
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        app_step(mut s, .ImportTarget(second))
+        app_step(mut s, .Studio(.Apply(second)))
+        accept_import(mut s)
+        assert s.requests.is_empty() && s.studio.incoming is .Some(review) && review.destination == .Some(b)
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        assert s.designer.visuals[0].bounds == .Some(b)
+        accept_import(mut s)
+        let save = take_requests(mut s)
+        assert save.len() == 1 && save[0].op == "saveImport"
+        if delete {
+            app_step(mut s, .Host(r#"{"event":"widgets","trigger":"{\"old\":[32],\"new\":[]}","widgets":[{"id":31,"width":350,"height":212}]}"#))
+        }
+        host_response(mut s, save[0].id)
+        assert publication_scene(s, a) == current && s.prefs.library.pin(a.id) == "focus"
+        assert s.prefs.library.exact(350, 212) == "studyPulse"
+        if delete {
+            assert s.prefs.library.pin(b.id).is_empty() && target_bounds(s).id == a.id
+            let jobs = take_requests(mut s)
+            assert jobs.len() == 1 && jobs[0].op == "save" && load_prefs("", jobs[0].body).library == s.prefs.library
+        } else {
+            assert target_bounds(s).id == b.id && style_of(s.prefs, b).transparency == 37
+            assert custom_id(style_of(s.prefs, b).character) && s.prefs.library.saved.len() == 1
+        }
+    }
+}
+
+test "file and peer round trips carry responsive rules with only the artwork the style uses" {
+    provide { std.sys.MemFs } {
+        portable_store("/a")?
+        let p = Prefs { character: "roxy", custom: [portable_theme()] }
+        let b = WidgetBounds { width: 280, height: 140 }
+        let art = streak.core.WidgetDesign { name: "Private caption", width: 280, height: 140,
+            style: .Some(streak.core.WidgetStyle { character: LAYER_POSE.clone(), transparency: 42 }),
+            layers: [streak.core.WidgetLayer { id: "art", kind: "image", image: "character" }] }
+        let .Some(area) = typed_range("280x130 - 310x150") else { fail NotFound {} }
+        assert save_style(mut p.library, b, art, "range", .Some(area))
+        p.library.fallback = "focus"
+        let .Some(raw) = export_document(p, "/a", linux_kind) else { fail NotFound {} }
+        let .Some(doc) = parse_document(raw.view_of()) else { fail NotFound {} }
+        let json = std.json.encode(doc.setup)
+        assert !json.contains("Private") && !json.contains(LAYER_POSE)
+        assert doc.setup.custom.len() == 1 && doc.media.items.len() == 2
+        let phone = Prefs {}
+        assert merge_device_setup(mut phone, doc.setup)
+        let style = style_of(phone, b)
+        assert style.character == phone.custom[0].id && style.transparency == 42 && phone.library.ranges[0].area == area
+        assert design_source(phone, WidgetBounds { width: 311, height: 150 }) == "focus"
+        let manifest = std.json.encode(device_setup(active_style(p)))
+        let .Some(packet) = device_frame("/a", manifest, linux_kind) else { fail NotFound {} }
+        let .Some(setup) = parse_device_setup(manifest) else { fail NotFound {} }
+        let .Some(media) = device_media(packet.view_of(), manifest, setup) else { fail NotFound {} }
+        assert media.items.len() == 2 && setup.library == .Some(p.library.clone())
+        art.layers = [streak.core.WidgetLayer { id: "tint", kind: "rect", color: "card" }]
+        p.library = DesignLibrary {}
+        assert save_style(mut p.library, b, art, "default")
+        let .Some(colors) = export_document(p, "/missing", linux_kind) else { fail NotFound {} }
+        let .Some(palette) = parse_document(colors.view_of()) else { fail NotFound {} }
+        assert palette.media.items.is_empty() && palette.setup.custom.is_empty()
+        let .Some(lib) = palette.setup.library else { fail NotFound {} }
+        assert lib.saved[0].design.style is .Some(tint) && tint.character == "roxy" && tint.transparency == 42
+        assert p.library.saved[0].design == art
+    }
+}
+
+test "a receiver with one slot left can preview a whole package and save just one widget" {
+    let raw = provide { std.sys.MemFs } {
+        portable_store("/a")?
+        export_document(portable_settings(), "/a", linux_kind) ?? []
+    }
+    let b = WidgetBounds { id: 2, width: 350, height: 212 }
+    for slots in [1u64, 2u64] {
+        let s = sharing(.Android)
+        s.widgets = [b]
+        for i in 0..(MAX_DESIGNS - slots) {
+            let d = template("first", b.width, b.height, true)
+            d.name = "Mine $i"
+            assert save_style(mut s.prefs.library, b, d, "gallery")
+        }
+        let before = s.prefs.library.clone()
+        choose_document(mut s, raw.view_of())
+        assert s.studio.incoming is .Some(p) && p.mode is .Collection
+        provide { std.sys.SystemFs } { assert !mount_transfer(mut s) }
+        accept_import(mut s)
+        assert s.requests.is_empty() && s.prefs.library == before
+        app_step(mut s, .ImportMode(transfer_ticket(s), .Setup))
+        provide { std.sys.SystemFs } { assert mount_transfer(mut s) == (slots == 2) }
+        if slots == 1 {
+            accept_import(mut s)
+            assert s.requests.is_empty() && s.prefs.library == before
+            app_step(mut s, .ImportMode(transfer_ticket(s), .Widget))
+            provide { std.sys.SystemFs } { assert mount_transfer(mut s) }
+        }
+        accept_import(mut s)
+        let save = take_requests(mut s)
+        assert save.len() == 1 && save[0].op == "saveImport"
+        host_response(mut s, save[0].id)
+        assert s.prefs.library.saved.len() == MAX_DESIGNS
+        for saved in before.saved { assert s.prefs.library.saved.contains(saved) }
+        assert s.prefs.library.pin(b.id).is_empty() == (slots == 2)
+        assert s.prefs.library.has_rules() == (slots == 2)
+    }
+}

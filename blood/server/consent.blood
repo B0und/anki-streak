@@ -98,8 +98,8 @@ fn consent(r: Request) -> Answer {
         }
         if scopes.contains("widget:write") {
             let edit = tr(ru,
-                "Change the character and transparency, import images and fonts, and propose new designs.",
-                "Менять персонажа и прозрачность, загружать изображения и шрифты, предлагать новые макеты.")
+                "Change the character and transparency, import images and fonts, and save widget designs.",
+                "Менять персонажа и прозрачность, загружать изображения и шрифты, сохранять макеты виджетов.")
             access.push("<li>$edit <span>(widget:write)</span></li>")
         }
         if scopes.contains("offline_access") {
@@ -108,7 +108,7 @@ fn consent(r: Request) -> Answer {
         }
         let confirm = tr(ru, "Confirm this agent in Anki Streak.", "Подтвердите доступ в Anki Streak.")
         if scopes.contains("widget:write") {
-            confirm.push(tr(ru, " You’ll approve each design separately.", " Каждый макет нужно одобрить отдельно."))
+            confirm.push(tr(ru, " Once connected, this agent can save edits immediately.", " После подключения агент сможет сразу сохранять изменения."))
         }
         confirm.push(tr(ru, " Turn off Agent mode to end the session.", " Чтобы завершить сеанс, выключите режим агента."))
         let label = tr(ru, "Pairing code", "Код подключения")

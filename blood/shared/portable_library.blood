@@ -1,0 +1,198 @@
+/// Portable styles include the entire activation table and only the
+/// documents it uses. Hidden gallery drafts never accompany a transfer.
+namespace streak
+
+fn active_library(library: DesignLibrary) -> Option<DesignLibrary> {
+    if !library.has_rules() { return .None }
+    let active = DesignLibrary { sizes: library.sizes.clone(), ranges: library.ranges.clone(), fallback: library.fallback.clone() }
+    for saved in library.saved {
+        if active.in_use(saved.id) { active.saved.push(saved.clone()) }
+    }
+    .Some(move active)
+}
+
+fn DesignLibrary.has_rules(library: DesignLibrary) -> bool {
+    !library.fallback.is_empty() || !library.sizes.is_empty() || !library.ranges.is_empty()
+}
+
+// Pin IDs belong to one launcher. When the selected widget has its own
+// override, send that style as a standalone default. Never include a
+// neighboring widget's private drawing just because it has the same size.
+fn portable_selection(s: Model) -> Prefs {
+    let b = target_bounds(s)
+    let p = s.prefs.clone()
+    let source = p.library.pin(b.id)
+    p.library.pins.clear()
+    if !source.is_empty() && design_source(s.prefs, b) == source {
+        p.library.fallback = source
+        p.library.sizes.clear()
+        p.library.ranges.clear()
+        let style = style_of(s.prefs, b)
+        p.character = move style.character
+        p.transparency = style.transparency
+    }
+    move p
+}
+
+fn DesignLibrary.characters(library: DesignLibrary) -> Vec<str> {
+    let ids: Vec<str> = []
+    for saved in library.saved {
+        if saved.design.style is .Some(style) && custom_id(style.character) && !ids.contains(style.character) {
+            ids.push(style.character.clone())
+        }
+        for layer in saved.design.layers {
+            if custom_id(layer.image) && !ids.contains(layer.image) { ids.push(layer.image.clone()) }
+        }
+    }
+    move ids
+}
+
+// Find an uncovered logical size without enumerating the entire launcher
+// grid. The first uncovered cell in each dimension is either the minimum
+// or one step past a visible layer's edge or an exact assignment.
+priv fn leaves_gap(library: DesignLibrary, d: streak.core.WidgetDesign) -> bool {
+    let widths: Vec<u64> = [80]
+    let heights: Vec<u64> = [50]
+    for layer in d.layers {
+        if layer.opacity == 0 { continue }
+        if streak.core.layer_visible(layer, 80, 50) && streak.core.layer_visible(layer, 4096, 4096) { return false }
+        if layer.maxWidth < 4096 && !widths.contains(layer.maxWidth + 1) { widths.push(layer.maxWidth + 1) }
+        if layer.maxHeight < 4096 && !heights.contains(layer.maxHeight + 1) { heights.push(layer.maxHeight + 1) }
+    }
+    for rule in library.sizes {
+        if rule.width < 4096 && !widths.contains(rule.width + 1) { widths.push(rule.width + 1) }
+        if rule.height < 4096 && !heights.contains(rule.height + 1) { heights.push(rule.height + 1) }
+    }
+    for rule in library.ranges {
+        let a = rule.area
+        if a.maxWidth < 4096 && !widths.contains(a.maxWidth + 1) { widths.push(a.maxWidth + 1) }
+        if a.maxHeight < 4096 && !heights.contains(a.maxHeight + 1) { heights.push(a.maxHeight + 1) }
+    }
+    for w in widths {
+        for h in heights {
+            let b = WidgetBounds { width: w, height: h }
+            if !design_visible(d, b) && library.exact(w, h).is_empty() && library.matching_range(b).is_empty() { return true }
+        }
+    }
+    false
+}
+
+// All built-in layouts use the selected character. So do automatic sizes
+// where the default has no visible layer and no exact rule takes over.
+fn DesignLibrary.builtin_sizes(library: DesignLibrary) -> bool {
+    if built_in_design(library.fallback) { return true }
+    for rule in library.ranges { if built_in_design(rule.source) { return true } }
+    for rule in library.sizes { if built_in_design(rule.source) { return true } }
+    for saved in library.saved { if saved.id == library.fallback { return leaves_gap(library, saved.design) } }
+    library.ranges.is_empty() || leaves_gap(library, streak.core.WidgetDesign { name: "", layers: [] })
+}
+
+fn DesignLibrary.character_layers(library: DesignLibrary) -> bool {
+    for saved in library.saved {
+        if !library.in_use(saved.id) || saved.design.style.is_some() { continue }
+        for layer in saved.design.layers { if layer.opacity > 0 && layer.image == "character" { return true } }
+    }
+    false
+}
+
+// Use the same projection for local files and normal v2 offers. A custom
+// character inherits all its ink colors from its built-in palette. Carry
+// the palette alone when no assignment needs either of its portrait files.
+fn active_style(p: Prefs) -> Prefs {
+    let library = active_library(p.library) ?? DesignLibrary {}
+    strip_unused_portraits(mut library, p.custom)
+    let names = library.characters()
+    let selected = !custom_id(p.character) || names.contains(p.character)
+        || library.character_layers() || library.builtin_sizes()
+    let style = Prefs {
+        character: p.character.clone(), transparency: p.transparency
+        compactLayout: p.compactLayout.clone(), tallLayout: p.tallLayout.clone()
+        library: move library
+    }
+    for item in p.custom {
+        if item.id == p.character && !selected { style.character = item.palette.clone() }
+        else if item.id == p.character || names.contains(item.id) { style.custom.push(item.clone()) }
+    }
+    move style
+}
+
+fn valid_active_library(library: DesignLibrary, characters: [str]) -> bool {
+    if !library.within_limits() || !library.has_rules() || !library.pins.is_empty() { return false }
+    // Local recovery may salvage valid entries. At an interchange boundary
+    // require the canonical parser to preserve every document and rule.
+    let .Ok(raw) = try std.json.Value.parse(std.json.encode(library)) else { return false }
+    if read_library(raw) != library { return false }
+    for saved in library.saved {
+        if !library.in_use(saved.id) { return false }
+        for rule in library.sizes {
+            if rule.source == saved.id && !design_visible(saved.design, WidgetBounds { width: rule.width, height: rule.height }) {
+                return false
+            }
+        }
+    }
+    for id in library.characters() {
+        if !(for key in characters { if key == id { break true } } else { false }) { return false }
+    }
+    true
+}
+
+// Both formats replace the active choices, including an empty v1 table.
+// Preserve the local gallery. Never replace a different immutable document.
+fn merged_library(local: DesignLibrary, incoming: Option<DesignLibrary>) -> Option<DesignLibrary> {
+    let next = DesignLibrary { saved: local.saved.clone() }
+    if incoming is .Some(active) {
+        next.fallback = active.fallback.clone()
+        next.sizes = active.sizes.clone()
+        next.ranges = active.ranges.clone()
+        for saved in active.saved {
+            if next.saved.contains(saved) { continue }
+            if next.known(saved.id) { return .None }
+            next.saved.push(saved.clone())
+        }
+    }
+    if !next.within_limits() { return .None }
+    .Some(move next)
+}
+
+fn DeviceSetup.referenced(s: DeviceSetup, key: str) -> bool {
+    if s.library is .Some(active) {
+        return active.characters().contains(key) || (key == s.character && (active.character_layers() || active.builtin_sizes()))
+    }
+    key == s.character
+}
+
+fn DeviceSetup.asset_keys(s: DeviceSetup) -> Vec<str> {
+    let .Some(library) = s.library else { return [] }
+    let keys = library.assets(false)
+    for key in library.assets(true) { keys.push(key.clone()) }
+    move keys
+}
+
+fn palette_only(d: streak.core.WidgetDesign, custom: Vec<CustomCharacter>) -> Option<streak.core.WidgetStyle> {
+    let .Some(style) = d.style else { return .None }
+    if !custom_id(style.character) { return .None }
+    for layer in d.layers { if layer.image == "character" && layer.opacity > 0 { return .None } }
+    for item in custom {
+        if item.id == style.character {
+            return .Some(streak.core.WidgetStyle { character: item.palette.clone(), transparency: style.transparency })
+        }
+    }
+    .None
+}
+
+// A drawing using the colors of a custom portrait can travel without
+// exposing the original photos. Re-key the copy and every matching rule.
+fn strip_unused_portraits(mut library: DesignLibrary, custom: Vec<CustomCharacter>) {
+    for entry in mut library.saved {
+        let .Some(palette) = palette_only(entry.design, custom) else { continue }
+        entry.design.style = .Some(move palette)
+        let key = design_id(entry.design)
+        if library.fallback == entry.id { library.fallback = key.clone() }
+        for rule in mut library.sizes { if rule.source == entry.id { rule.source = key.clone() } }
+        for rule in mut library.ranges { if rule.source == entry.id { rule.source = key.clone() } }
+        entry.id = move key
+    }
+    let unique: Vec<SavedDesign> = []
+    for entry in library.saved { if !unique.contains(entry) { unique.push(entry.clone()) } }
+    library.saved = move unique
+}

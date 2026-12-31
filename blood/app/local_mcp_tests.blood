@@ -1,0 +1,133 @@
+namespace streak.app
+
+priv const LOCAL_ID: str = "f0123456789012345678901234567890"
+priv const SAMPLE_DRAWING: str = r##"{"width":380,"height":165,"happy":true,"design":{"version":1,"name":"Night","style":{"character":"roxy","transparency":11},"layers":[{"id":"sky","kind":"rect","color":"#342245"}]}}"##
+
+priv fn local_result(reply: mcp.Tool.Result) -> str {
+    if reply.content.len() > 0 && reply.content[0] is .Text { text } { return text.clone() }
+    ""
+}
+
+test "local MCP serves a complete catalog and sample requirements without network negotiation" {
+    let session = local_session()?
+    let _ = session.feed(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"client","version":"1"}}}"#)
+    assert session.take_outbound().len() == 1
+    let _ = session.feed(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+    let _ = session.feed(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
+    let out = session.take_outbound()
+    assert out.len() == 1
+    let body = std.bytes.to_str(out[0].bytes.view_of())?
+    for tool in ["get_widget_settings", "update_widget_settings", "get_widget_design", "preview_widget_design",
+        "apply_widget_design", "begin_widget_image_upload", "begin_widget_font_upload", "create_character"] {
+        assert body.contains("\"name\":\"$tool\"")
+    }
+    for key in ["sessionId", "readinessToken", "uploadUrl", "authorization"] { assert !body.contains(key) }
+    let _ = std.json.Value.parse(local_design_requirements())?
+    let _ = std.json.Value.parse(local_character_requirements())?
+}
+
+test "local MCP preserves unrelated preferences, invalidates a stale preview and requires a durable save" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new_in("/tmp", "streak-local")?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = std.r#test.TempDir.path(temp)
+        let path = "$dir/desktop-blood.json"
+        let seed = streak.Prefs { pinned: true, profile: "PRIVATE", snapshot: "PRIVATE", reviewTarget: 79, left: 37 }
+        std.sys.write_text(path, std.json.encode(seed))?
+        let c = LocalClient { dir: dir.clone(), art: "target/blood/art", session: LOCAL_ID, staged: streak.local_folder(dir, LOCAL_ID) }
+        let status = c.call("get_connection_status", "{}")
+        assert !status.is_error() && local_result(status).contains("ready")
+        let current = c.call("get_widget_design", "{}")
+        assert !current.is_error() && !local_result(current).contains("PRIVATE")
+        let preview = c.call("preview_widget_design", SAMPLE_DRAWING)
+        assert !preview.is_error() && preview.content.len() == 2 && preview.content[1] is .Image { .. }
+        let id = media_field(std.json.Value.parse(local_result(preview))?, "previewId")
+        assert !id.is_empty() && std.sys.Fs.read_text(path)? == std.json.encode(seed)
+        let edited = c.call("update_widget_settings", r#"{"patch":{"transparency":46}}"#)
+        assert !edited.is_error()
+        assert c.call("apply_widget_design", "{\"previewId\":\"$id\"}").is_error()
+        let next = c.call("preview_widget_design", SAMPLE_DRAWING)
+        let id2 = media_field(std.json.Value.parse(local_result(next))?, "previewId")
+        let args = "{\"previewId\":\"$id2\"}"
+        assert !c.call("apply_widget_design", args).is_error()
+        assert c.call("apply_widget_design", args).is_error()
+        let read = c.call("get_widget_settings", "{}")
+        assert local_result(read).contains("\"theme\":\"roxy\"") && local_result(read).contains("\"transparency\":11")
+        let saved = std.json.decode<streak.Prefs>(std.sys.Fs.read_text(path)?)?
+        assert saved.profile == seed.profile && saved.snapshot == seed.snapshot && saved.reviewTarget == 79 && saved.left == 37
+        assert saved.pinned && saved.library.pins.len() == 1
+        assert (std.sys.Fs.lstat(path)?.mode & 0o777u16) == 0o600u16
+        let live = streak.local_model("", std.json.encode(saved), false)
+        let call = streak.LocalCall { name: "update_widget_settings", args: r#"{"patch":{"theme":"emilia"}}"#, session: LOCAL_ID }
+        let denied = streak.local_command(mut live, call, dir, file_kind, |_: str| -> bool { false })
+        assert !denied.saved && !denied.error.is_empty() && live.prefs.library == saved.library
+    }
+}
+
+test "local MCP rejects unrelated fields and refuses to replace unreadable settings" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new_in("/tmp", "streak-local")?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = std.r#test.TempDir.path(temp)
+        let path = "$dir/desktop-blood.json"
+        let c = LocalClient { dir: dir.clone(), art: "", session: LOCAL_ID, staged: streak.local_folder(dir, LOCAL_ID) }
+        for args in [r#"{"patch":{"theme":"roxy"},"profile":"x"}"#, r#"{"patch":{"theme":"roxy","theme":"miku"}}"#,
+            r#"{"patch":{"theme":"roxy","reviewTarget":100}}"#, r#"{"patch":{"transparency":101}}"#] {
+            assert c.call("update_widget_settings", args).is_error()
+        }
+        assert !std.sys.Fs.exists(path)?
+        for raw in ["", "broken", "[]", "{\"library\":false}"] {
+            std.sys.write_text(path, raw)?
+            assert c.call("update_widget_settings", r#"{"patch":{"theme":"roxy"}}"#).is_error()
+            assert std.sys.Fs.read_text(path)? == raw
+        }
+    }
+}
+
+test "a locked desktop without a local listener cannot be overwritten by fallback" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new_in("/tmp", "streak-busy")?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = std.r#test.TempDir.path(temp)
+        let .Some(guard) = desktop_lock(dir)? else { assert false; return }
+        defer std.sys.Fs.Lock.release(move guard)
+        let path = "$dir/desktop-blood.json"
+        std.sys.write_text(path, "{}")?
+        let command = streak.LocalCall { name: "update_widget_settings", args: r#"{"patch":{"transparency":51}}"#, session: LOCAL_ID }
+        let reply = local_edit(dir, command)
+        assert !reply.saved && reply.error.contains("busy")
+        assert std.sys.Fs.read_text(path)? == "{}"
+    }
+}
+
+test "the running desktop commits forwarded MCP edits against live preferences" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new_in("/tmp", "streak-owner")?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = std.r#test.TempDir.path(temp)
+        let d = Desktop { config: dir.clone(), art: "", dark: false, ru: false }
+        let .Some(guard) = desktop_lock(dir)? else { assert false; return }
+        defer std.sys.Fs.Lock.release(move guard)
+        let listener = local_listen(dir)
+        defer local_close(move listener, dir)
+        let path = "$dir/.mcp.sock"
+        assert std.sys.Fs.lstat(path)?.mode & 0o777u16 == 0o600u16
+        std.sys.write_text("$dir/desktop-blood.json", "{}")?
+        d.model.prefs.reviewTarget = 37
+        d.model.prefs.left = 47
+        d.model.prefs.profile = "PRIVATE"
+        let fd = std.sys.Unix.connect(path)?
+        defer std.sys.Net.close_quiet(move fd)
+        let command = streak.LocalCall { name: "update_widget_settings", args: r#"{"patch":{"transparency":51}}"#, session: LOCAL_ID }
+        std.sys.Net.send(fd, std.json.encode(command))?
+        std.sys.Net.shutdown_write(fd)?
+        d.local_poll(listener)
+        let bytes = std.bytes.Bytes.new()
+        assert std.sys.Net.recv(fd, mut bytes)? > 0
+        let result = std.json.decode<streak.LocalReply>(bytes.to_str()?)?
+        assert result.saved && result.value.contains("51") && !result.value.contains("PRIVATE")
+        let saved = std.json.decode<streak.Prefs>(std.sys.Fs.read_text("$dir/desktop-blood.json")?)?
+        assert saved.left == 47 && saved.reviewTarget == 37 && saved.profile == "PRIVATE"
+        assert d.model.prefs.library == saved.library && !saved.library.saved.is_empty()
+    }
+}

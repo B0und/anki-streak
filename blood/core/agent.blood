@@ -1,6 +1,8 @@
 /// Protocol constraints shared by devices and the relay.
 namespace streak.core
 
+// v4 binds a preview to one target and returns the durable write result.
+pub const DESIGN_PROTOCOL: i64 = 4
 pub const PAIRING_MS: i64 = 5 * 60_000
 pub const AGENT_IDLE_MS: i64 = 15 * 60_000
 pub const TRANSFER_MS: i64 = 60_000
@@ -60,4 +62,32 @@ pub fn custom_name(value: str) -> bool {
             || (c >= 0x1d173 && c <= 0x1d17a) || c == 0xe0001 || (c >= 0xe0020 && c <= 0xe007f) { return false }
     }
     true
+}
+
+pub fn widget_token(value: str) -> bool {
+    if !value.starts_with("widget-") || value.len() != 23 { return false }
+    for i in 7..value.len() {
+        let c = value.byte(i)
+        if !std.text.is_ascii_digit(c) && !(c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+// Validate the same scope at both ends of a session. A missing scope only
+// updates the preview target. A malformed scope must never widen an edit.
+pub fn design_scope(v: std.json.Value) -> str {
+    let scope = if v.get_view("scope").is_some() { (v.get("scope") ?? .Null).as_str() ?? "" } else { "widget" }
+    if scope == "range" {
+        let w = (v.get("minWidth") ?? .Null).as_u64() ?? 0
+        let h = (v.get("minHeight") ?? .Null).as_u64() ?? 0
+        let max_w = (v.get("maxWidth") ?? .Null).as_u64() ?? 0
+        let max_h = (v.get("maxHeight") ?? .Null).as_u64() ?? 0
+        if !design_size(w, h) || !design_size(max_w, max_h) || w > max_w || h > max_h || (w == max_w && h == max_h) { return "" }
+    } else {
+        if scope != "widget" && scope != "size" && scope != "default" && scope != "gallery" { return "" }
+        for key in ["minWidth", "minHeight", "maxWidth", "maxHeight"] {
+            if v.get_view(key).is_some() { return "" }
+        }
+    }
+    move scope
 }

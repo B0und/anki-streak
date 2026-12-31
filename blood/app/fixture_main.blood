@@ -2,7 +2,10 @@ namespace streak.app.fixture
 
 pub fn main() -> u8 {
     provide {
-        std.sys.Host, ui.WindowHost, std.tasks.PoolTasks, http.DnsLookup,
+        std.sys.Host, ui.WindowHost, streak.app.SampleFrame, streak.app.Link, std.tasks.PoolTasks, http.DnsLookup,
         http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
-    } { streak.app.agent_fixture() }
+    } {
+        if std.sys.Env.arg(0) == .Some("--local") { return streak.app.local_fixture() }
+        streak.app.agent_fixture()
+    }
 }

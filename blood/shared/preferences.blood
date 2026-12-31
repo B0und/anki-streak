@@ -49,10 +49,21 @@ fn apply_preference(mut s: Model, pref: Preference) {
     match pref {
         .Language(i) => if i < 3 { s.prefs.language = LANGUAGES[i].clone() }
         .Appearance(i) => if i < 3 { s.prefs.appearance = APPEARANCES[i].clone() }
-        .Character(i) => if i < art_count(s) / 2 { s.prefs.character = character_at(s, i).key.clone() }
+        .Character(i) => {
+            if i >= CHARACTERS.len() + s.prefs.custom.len() { return }
+            if !(s.page is .Remix) { return }
+            let .Some(copy) = s.designer.copy.clone() else { return }
+            copy.style.character = character_at(s, i).key.clone()
+            s.designer.copy = .Some(move copy)
+            return
+        }
         .Transparency(n) => {
             s.drag_alpha = .None
-            s.prefs.transparency = std.num.clamp<i64>(n, 0, 100)
+            if !(s.page is .Remix) { return }
+            let .Some(copy) = s.designer.copy.clone() else { return }
+            copy.style.transparency = std.num.clamp<i64>(n, 0, 100)
+            s.designer.copy = .Some(move copy)
+            return
         }
         .Lock => s.prefs.positionLocked = !s.prefs.positionLocked
         .ResetPosition => {

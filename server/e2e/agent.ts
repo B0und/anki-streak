@@ -50,7 +50,7 @@ export async function connectHarness(origin: string, pairingCode: string) {
   equal(consent.status, 200);
   const html = await consent.text();
   ok(html.includes('Maestro MCP'));
-  ok(html.includes('lang="en"') && html.includes('sample statistics') && html.includes('each design separately'));
+  ok(html.includes('lang="en"') && html.includes('sample statistics') && html.includes('save edits immediately'));
   const body = new URLSearchParams();
   new HTMLRewriter().on('input[name="oauth_query"]', {
     element(node) {
@@ -75,7 +75,7 @@ export async function connectHarness(origin: string, pairingCode: string) {
   equal(noCode.status, 400);
   const errorPage = await noCode.text();
   ok(errorPage.includes('lang="ru"') && errorPage.includes('aria-invalid="true"'));
-  ok(errorPage.includes('Код неверный') && errorPage.includes('Каждый макет нужно одобрить отдельно'));
+  ok(errorPage.includes('Код неверный') && errorPage.includes('сразу сохранять изменения'));
   body.set('decision', 'approve');
   body.set('pairing_code', pairingCode);
   const redirect = await fetch(endpoint, { method: 'POST', body, redirect: 'manual' });

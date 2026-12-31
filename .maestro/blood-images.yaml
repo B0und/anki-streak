@@ -26,10 +26,13 @@ appId: com.ankistreak.blood.e2e
       ACTION: edit
 - assertTrue: ${output.agentStatus === 'applied'}
 - tapOn: Widget
-- assertVisible: Emilia
 - scrollUntilVisible:
-    element: "50%"
+    element: Make a copy
     direction: DOWN
+- tapOn: Make a copy
+- assertVisible: Emilia
+- assertVisible: "50%"
+- tapOn: Cancel
 # The harness rejects an invalid portrait, uploads both WebP moods, creates
 # a library entry, validates two distinct PNG previews, then activates it.
 - runScript:
@@ -37,8 +40,14 @@ appId: com.ankistreak.blood.e2e
     env:
       ACTION: portrait
 - assertTrue: ${output.agentStatus === 'applied'}
+- scrollUntilVisible:
+    element: Make a copy
+    direction: DOWN
+- tapOn: Make a copy
 - assertVisible: Maestro portrait
+- assertVisible: "50%"
 - takeScreenshot: blood-images-active
+- tapOn: Cancel
 - runScript:
     file: friends/agent.js
     env:
@@ -56,39 +65,50 @@ appId: com.ankistreak.blood.e2e
     timeout: 30000
 - takeScreenshot: blood-images-home
 - tapOn: Widget
-- assertVisible: Maestro portrait
-- scrollUntilVisible:
-    element: "50%"
-    direction: DOWN
-- scrollUntilVisible:
-    element: Flip preview mood
-    direction: UP
 - tapOn: Flip preview mood
 - assertVisible: "Mood changed in preview only[.]"
 - takeScreenshot: blood-images-other-mood
 - tapOn: Flip preview mood
-- tapOn: Character
+- scrollUntilVisible:
+    element: Make a copy
+    direction: DOWN
+- tapOn: Make a copy
 - assertVisible: Maestro portrait
+- assertVisible: "50%"
 - takeScreenshot: blood-images-library
-- tapOn: Miku
-- tapOn: Back
+- tapOn: Next artwork
 - assertVisible: Miku
-# A cold opener that did not preload an active custom texture must still
-# display its thumbnail on the first frame of the library.
-- launchApp
+- tapOn: Save copy
+# Reopen the local copy. The imported character is still available.
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: Cards today
+    timeout: 30000
 - tapOn: Widget
+- scrollUntilVisible:
+    element: Make a copy
+    direction: DOWN
+- tapOn: Make a copy
 - assertVisible: Miku
-- tapOn: Character
+- tapOn: Previous artwork
 - assertVisible: Maestro portrait
 - takeScreenshot: blood-images-cold-library
-- tapOn: Maestro portrait
-- tapOn: Back
-- assertVisible: Maestro portrait
+- tapOn: Save copy
+- scrollUntilVisible:
+    element: "[0-9]+ × [0-9]+|Choose size"
+    direction: UP
 - tapOn: "[0-9]+ × [0-9]+|Choose size"
-- tapOn: "360 × 220"
-- assertVisible: "360 × 220"
-- assertVisible: Maestro portrait
+- tapOn: "140 × 70"
+- assertVisible: "140 × 70"
+- scrollUntilVisible:
+    element: Make a copy
+    direction: DOWN
+- tapOn: Make a copy
+- assertVisible: Miku
+- assertVisible: "0%"
 - takeScreenshot: blood-images-restored
+- tapOn: Cancel
 # Reuse an existing fixture widget. The launcher can place it on the next
 # page and choose different bounds. Match the isolated APK's own ImageView.
 - pressKey: Home

@@ -67,10 +67,11 @@ test "MCP publishes the bounded design format offline and rejects extra data bef
         assert number_field(member(requirements, "preview"), "maxBytes") == streak.core.PREVIEW_BYTES.to_i64()
         assert number_field(member(requirements, "preview"), "maxPixels") == streak.core.DESIGN_PREVIEW_PIXELS.to_i64()
         assert number_field(member(requirements, "uploads"), "maxPerSession") == streak.core.MAX_DESIGN_UPLOADS.to_i64()
-        assert number_field(requirements, "reviewMs") == DESIGN_REVIEW_MS
+        assert text_field(requirements, "apply").contains("saves immediately")
+        assert text_field(member(requirements, "scope"), "range").contains("minWidth")
         let example = member(member(requirements, "format"), "example").encode()
         relay.devices.push(Device {
-            id: "s", account: "alice", login: "login", name: "Linux", version: 3, images: true,
+            id: "s", account: "alice", login: "login", name: "Linux", version: streak.core.DESIGN_PROTOCOL, images: true,
             seen: 1, active: 1, pairing: "", pair_until: 0, grant: "grant", poll: 91, ready: "token"
         })
         let prefix = r#"{"jsonrpc":"2.0","id":"preview","method":"tools/call","params":{"name":"preview_widget_design","arguments":{"sessionId":"s","requestId":"one","readinessToken":"token","width":300,"height":120,"happy":true,"design":"#
@@ -99,7 +100,7 @@ test "Widget consent localizes the requested access and escapes client-provided 
         let page = consent(Request { id: 1, body: "{\"languages\":\"$languages\",$fields}" })
         assert page.status == 200 && page.body.contains("<html lang=\"$language\">")
         assert page.body.contains("widget:read") && !page.body.contains("widget:write") && !page.body.contains("offline_access")
-        assert !page.body.contains("each design separately") && !page.body.contains("Каждый макет")
+        assert !page.body.contains("save edits immediately") && !page.body.contains("сразу сохранять изменения")
         assert !page.body.contains("<b>") && !page.body.contains("onfocus=\"x")
         assert page.body.contains("formnovalidate") && page.body.contains("aria-describedby=\"hint\"")
     }

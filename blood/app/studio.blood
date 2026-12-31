@@ -1,0 +1,55 @@
+namespace streak.app
+
+struct StudioJob {
+    request: streak.Request
+    png: Vec<u8>
+}
+
+// The renderer is owned by the UI thread. Only the resulting PNG crosses
+// to the document worker, never a scene handle or a path from another app.
+fn studio_image(art: str, config: str, req: streak.StudioRequest) -> Vec<u8>
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, ui.WindowHost, SampleFrame }
+{
+    let .Some(model) = streak.print_model(.Linux, req.frame) else { return [] }
+    if req.widget {
+        return streak.print_widget_png(model, |key: str| -> Vec<u8> { read_widget_asset(art, config, key) })
+    }
+    let suffix = streak.random_suffix()
+    if suffix.is_empty() { return [] }
+    let dir = std.path.join(config, ".export-$suffix")
+    std.sys.Fs.create_dir_mode(dir, 0o700u32) catch { std.sys.IoError { .. } => return [] }
+    defer { std.sys.Fs.remove_tree(dir) ?? () }
+    let path = std.path.join(dir, "picture.png")
+    std.sys.Fs.write_atomic(path, []) catch { std.sys.IoError { .. } => return [] }
+    if !render_frame(art, config, mut model, path, req.width, req.height) { return [] }
+    let .Ok(data) = try std.sys.Fs.read_regular_bounded_nofollow(path, 16 * 1024 * 1024) else { return [] }
+    std.bytes.Bytes.into_vec(move data)
+}
+
+fn Desktop.studio_request(mut d: Desktop, r: streak.Request, studio: std.sync.Channel<StudioJob>)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, ui.WindowHost, SampleFrame }
+{
+    let fail_reply = ResultBody { id: r.id, error: "unavailable" }
+    let .Ok(req) = try std.json.decode<streak.StudioRequest>(r.body) else { return d.reply(move fail_reply) }
+    if req.action == "copyText" {
+        if !d.main.window.clipboard_write(req.text) { return d.reply(move fail_reply) }
+        return d.reply(ResultBody { id: r.id, status: 200 })
+    }
+    let png: Vec<u8> = if req.action == "saveImage" || req.action == "copyImage" || req.action == "postX" {
+        studio_image(d.art, d.config, req)
+    } else { [] }
+    if studio.try_send(StudioJob { request: r.clone(), png: move png }).is_ok() { d.pending += 1 }
+    else { d.reply(move fail_reply) }
+}
+
+// Dialogs can remain open for a while. A dedicated queue keeps card reads,
+// native input and widget refresh independent from a pending file choice.
+fn studio_worker(jobs: std.sync.Channel<StudioJob>, results: std.sync.Channel<ResultBody>, dir: str, tools: StudioTools)
+    needs { std.sys.Process, std.sys.Fs }
+{
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed {} => return }
+        let reply = studio_io(job.request, job.png.view_of(), dir, tools)
+        let _ = results.try_send(move reply)
+    }
+}

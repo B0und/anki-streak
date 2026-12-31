@@ -41,7 +41,7 @@ test "both clients keep new reads authoritative after an edit, discard or undo" 
     }
 }
 
-test "both clients render the character picker at full portrait height" {
+test "both clients preview a full style copy, cancel locally and publish only on save" {
     for platform in NATIVE_PLATFORMS {
         let app = create(platform)
         let phone = platform is .Android
@@ -52,19 +52,28 @@ test "both clients render the character picker at full portrait height" {
         scene.prefer(.Instant)
         ui.dispatch(mut scene, mut app, Msg.Go(.Widget))
         let _ = scene.step(app, mut window, ui.OutlineText {})
-        ui.dispatch(mut scene, mut app, Msg.Go(.Characters))
-        let _ = scene.step(app, mut window, ui.OutlineText {})
-        assert app.page is .Characters
-        let images = window.core.fb.images
-        assert images.len() >= 2
-        let miku = std.simd.f32x4.to_array(images[0].rect)
-        let next = std.simd.f32x4.to_array(images[1].rect)
-        assert miku[3] >= 111.9 && miku[3] <= 120.1
-        assert std.f32.abs(miku[3] - next[3]) <= 8.1
-        ui.dispatch(mut scene, mut app, Msg.Set(.Character(2)))
-        assert app.prefs.character == "emilia"
-        ui.dispatch(mut scene, mut app, Msg.Set(.Character(0)))
-        assert app.prefs.character == "miku"
+        let before = std.json.encode(app.prefs)
+        let target = target_bounds(app)
+        for commit in [false, true] {
+            ui.dispatch(mut scene, mut app, Msg.Go(.Remix))
+            let _ = scene.step(app, mut window, ui.OutlineText {})
+            assert app.page is .Remix
+            ui.dispatch(mut scene, mut app, Msg.Set(.Character(2)))
+            ui.dispatch(mut scene, mut app, Msg.Set(.Transparency(28)))
+            let _ = scene.step(app, mut window, ui.OutlineText {})
+            let previews = visible_scenes(app, .None)
+            assert previews.len() == 1 && previews[0].bounds == target
+            assert std.json.encode(app.prefs) == before
+            if !commit {
+                ui.dispatch(mut scene, mut app, Msg.Back)
+                assert app.page is .Widget && std.json.encode(app.prefs) == before
+            } else {
+                ui.dispatch(mut scene, mut app, Msg.Designer(.SaveCopy))
+                assert app.page is .Widget && app.prefs.library.saved.len() == 1
+                assert style_of(app.prefs, target) == streak.core.WidgetStyle { character: "emilia", transparency: 28 }
+                assert app.prefs.character == "miku" && app.prefs.transparency == 0
+            }
+        }
     }
 }
 

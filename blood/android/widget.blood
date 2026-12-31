@@ -9,13 +9,15 @@ extern service Snapshot {
 // Only the explicitly requested debug journey supplies a random per-launch
 // salt. No text, artwork, persistent fingerprint or study values are logged.
 fn pixel_report(surface: str, salt: str, b: streak.WidgetBounds, frame: streak.WidgetFrame) needs { Android } {
-    if salt.len() != 36 { return }
+    if salt.len() != 36 || b.id == 0 { return }
     let content = std.crypto.sha256(frame.pixels.view_of())
     let stamp = std.bytes.of_str(salt)
     stamp.push_bytes(content[0..32])
     let fingerprint = std.crypto.sha256(stamp.view_of())
     let dims = "${b.width}x${b.height} @${b.density} ${frame.width}x${frame.height}"
-    let text = "$surface $dims ${std.enc.hex_str(fingerprint[0..32])}"
+    // Distinguish same-sized pins for this comparison only.
+    let tag = std.crypto.sha256(std.bytes.of_str("$salt/${b.id}").view_of())
+    let text = "$surface $dims ${std.enc.hex_str(fingerprint[0..32])} ${std.enc.hex_str(tag[0..8])}"
     Android.pixel_report(std.bytes.of_str(text).view_of())
 }
 
@@ -25,20 +27,26 @@ priv fn draw_snapshot(target: u64, scene: streak.WidgetScene) -> Option<streak.W
     streak.render_widget(mut resources, scene, |key: str| -> Vec<u8> { read_widget_asset(target, true, key) })
 }
 
+fn launcher_scene(state: streak.WidgetState, id: i32, width: u32, height: u32, density: u32, budget: u32)
+    -> Option<streak.WidgetScene> {
+    if id < 0 { return .None }
+    let bounds = streak.WidgetBounds {
+        id: id.to_u64(), width: width.to_u64(), height: height.to_u64(), density: density.to_u64(), budget: budget.to_u64()
+    }
+    if bounds.pixels() == (0u64, 0u64) { return .None }
+    .Some(streak.publication_scene(streak.restore_widget(.Android, state), bounds))
+}
+
 @export("Java_com_ankistreak_blood_Snapshot_paint")
-pub fn paint(_env: u64, target: u64, raw: u64, width: u32, height: u32, density: u32, budget: u32) -> bool {
+pub fn paint(_env: u64, target: u64, raw: u64, id: i32, width: u32, height: u32, density: u32, budget: u32) -> bool {
     provide { Android, Artwork, Snapshot, std.sys.SystemFs } {
         let payload = java_bytes(raw)
         let .Ok(init) = try std.json.decode_bytes<streak.WidgetState>(payload.view_of()) else { return false }
-        let bounds = streak.WidgetBounds {
-            id: 1, width: width.to_u64(), height: height.to_u64(), density: density.to_u64(), budget: budget.to_u64()
-        }
-        if bounds.pixels() == (0u64, 0u64) { return false }
-        let scene = streak.publication_scene(streak.restore_widget(.Android, init), bounds)
+        let .Some(scene) = launcher_scene(init, id, width, height, density, budget) else { return false }
         let .Some(frame) = draw_snapshot(target, scene) else { return false }
         let drawn = Snapshot.pixels(target, frame.width.to_u32(), frame.height.to_u32(), frame.pixels.view_of(),
             std.bytes.of_str(scene.description).view_of())
-        if drawn { pixel_report("launcher", init.pixelCheck, bounds, frame) }
+        if drawn { pixel_report("launcher", init.pixelCheck, scene.bounds, frame) }
         drawn
     }
 }

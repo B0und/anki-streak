@@ -1,0 +1,160 @@
+namespace streak
+
+// Built-in designs can ride in plain text alongside a post. The short form
+// elides the four zero dimensions. Checks and IDs still use the file codec.
+fn remix_code(p: Print) -> str {
+    if !builtin(p.character) || p.library.has_rules() { return "" }
+    let d = Design { palette: p.character.clone(), compact: p.compact.clone(), tall: p.large.clone(), transparency: p.transparency }
+    let .Some(raw) = encode_design(d) else { return "" }
+    let text = std.text.from_utf8(raw) ?? ""
+    if text.len() != 42 { return "" }
+    "AS1-${text[10..18]}-${text[34..42]}"
+}
+
+fn read_remix(code: str) -> Option<Design> {
+    if code.len() != 21 || !code.starts_with("AS1-") || code.byte(12) != '-' { return .None }
+    // Slice bytes, never potentially invalid UTF-8 character boundaries.
+    let bytes = std.bytes.of_str(code)
+    let file = std.bytes.Bytes.with_capacity(42)
+    file.push_str("ANKISTYLE1")
+    file.push_bytes(bytes[4..12])
+    file.push_str("0000000000000000")
+    file.push_bytes(bytes[13..21])
+    decode_design(file.view_of())
+}
+
+fn custom_preview(s: Model) -> bool {
+    if s.page is .Studio && s.studio.incoming is .Some(d) { return custom_id(d.prefs.character) }
+    false
+}
+
+fn preview_slot(s: Model, index: u64) -> bool {
+    index >= ART_COUNT + 2 * s.prefs.custom.len() && index < art_count(s)
+}
+
+/// Temporary textures live only for the incoming preview. No imported
+/// identifier or filename ever reaches the filesystem or the art loader.
+pub fn studio_pixels(s: Model, index: u64) -> Vec<u8> {
+    if preview_slot(s, index) && s.studio.incoming is .Some(d) {
+        let pose = if index % 2 == 0 { "waiting" } else { "happy" }
+        return d.media.read("${d.prefs.character}/$pose")
+    }
+    []
+}
+
+fn design_frame(s: Model) -> Print {
+    let .Some(d) = s.studio.incoming else {
+        let p = studio_frame(s)
+        if s.studio.page is .Designs {
+            p.picture = .Sizes
+            let style = active_style(portable_selection(s))
+            if style.character != p.character {
+                p.character = move style.character
+                p.portrait = .None
+            }
+        }
+        return move p
+    }
+    let p = Print {
+        character: d.prefs.character.clone(), compact: d.prefs.compactLayout.clone(), large: d.prefs.tallLayout.clone()
+        transparency: d.prefs.transparency, ru: russian(s)
+        library: active_library(d.prefs.library) ?? DesignLibrary {}
+    }
+    for item in d.prefs.custom {
+        if item.id == p.character { p.portrait = .Some(item.clone()) }
+    }
+    move p
+}
+
+fn preview_start(s: Model, p: Print) -> u64 {
+    if custom_preview(s) { art_count(s) - 2 }
+    else if p.portrait.is_some() { character_for(s, p.character).first } else { character_index(p.character) * 2 }
+}
+
+fn studio_art_ready(s: Model, p: Print) -> bool {
+    // The renderer validates the actual image layers. An unused selected
+    // portrait texture must not prevent a design-only transfer.
+    if (s.studio.page is .Designs || s.studio.page is .Import) && p.portrait.is_none()
+        && !p.library.character_layers() && !p.library.builtin_sizes() { return true }
+    let first = preview_start(s, p)
+    first + 1 < s.images.len() && !s.images[first].is_none() && !s.images[first + 1].is_none()
+}
+
+fn studio_preview(s: Model, p: Print) -> Model {
+    let m = isolated_print(s.platform, p)
+    m.designer.visuals = s.designer.visuals.clone()
+    let src = preview_start(s, p)
+    let dest = selected_character(m).first
+    for i in 0..2u64 { set_image(mut m, dest + i, s.images[src + i]) }
+    move m
+}
+
+@derive(Eq)
+struct SharedStyle {
+    style: str
+    bounds: WidgetBounds
+    ru: bool
+}
+
+fn shared_style(s: Model) -> SharedStyle {
+    SharedStyle { style: std.json.encode(export_style(portable_selection(s))), bounds: target_bounds(s), ru: russian(s) }
+}
+
+@derive(std.Json)
+pub struct StyleCommit {
+    pub id: u64
+    pub digest: str
+    pub settings: str
+}
+
+fn apply_style(mut p: Prefs, incoming: Prefs) {
+    p.character = incoming.character.clone()
+    p.custom = incoming.custom.clone()
+    p.compactLayout = incoming.compactLayout.clone()
+    p.tallLayout = incoming.tallLayout.clone()
+    p.transparency = incoming.transparency
+    p.library = incoming.library.clone()
+}
+
+fn confirm_design(mut s: Model) {
+    if s.studio.local != setup_text(s) || agent_is_writing(s) || s.device.phase is .Saving {
+        return discard_import(mut s, "changed")
+    }
+    let .Some(pending) = s.studio.incoming else { return }
+    if staged_conflict(s, pending.prefs.library) { return discard_import(mut s, "changed") }
+    let .Some(next) = pending.install(s) else { return studio_failure(mut s, "library") }
+    let id = s.studio.document
+    let settings = std.json.encode(next)
+    let body = if id == 0 { settings.clone() } else { std.json.encode(StyleCommit { id, digest: pending.digest.clone(), settings }) }
+    if std.mem.replace(mut s.studio.incoming, .None) is .Some(saving) {
+        saving.prefs = move next
+        s.studio.incoming = .Some(move saving)
+    }
+    let ticket = request(mut s, if id == 0 { "save" } else { "saveImport" }, body)
+    s.studio.operation = "saving"
+    s.studio.id = ticket
+}
+
+fn studio_saved(mut s: Model, ok: bool) {
+    let state = std.mem.replace(mut s.studio, Studio {})
+    if ok && state.incoming is .Some(pending) {
+        apply_style(mut s.prefs, pending.prefs)
+        s.storage_error = false
+        s.designer.trial = ""
+        s.flip = false
+        s.drag_alpha = .None
+        if s.page is .Studio {
+            enter(mut s, .Widget)
+            if pending.mode is .Collection { enter(mut s, .Layouts) }
+            else if pending.destination is .Some(b) && b.id != 0 { choose_widget(mut s, b.id) }
+        }
+        s.notice = if pending.mode is .Collection { tr(s, "Saved to collection", "Добавлено в коллекцию") }
+            else { tr(s, "Style applied", "Стиль применён") }
+    } else {
+        s.studio.page = .Designs
+        s.storage_error = true
+        studio_failure(mut s, "save")
+    }
+    sync_portraits(mut s)
+    if state.dirty { save(mut s) }
+}

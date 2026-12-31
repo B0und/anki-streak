@@ -1,0 +1,183 @@
+/// Only explicit studio actions reach these local adapters. The design file
+/// supplies neither paths nor commands, and its bytes never enter a URL.
+namespace streak.app
+
+fn x_draft(caption: str) -> str {
+    let url = "https://x.com/intent/tweet?text="
+    std.enc.push_percent(mut url, caption, .Component)
+    move url
+}
+
+fn pipe_png(cmd: std.sys.Command, png: [u8]) -> bool needs { std.sys.Process } {
+    let pipe = std.sys.spawn_stdin(cmd) catch { std.sys.IoError { .. } => return false }
+    pipe.write_all(png) catch { std.sys.IoError { .. } => {
+        std.sys.PipeChild.abort(move pipe)
+        return false
+    } }
+    let status = std.sys.PipeChild.close_exit(move pipe) catch { std.sys.IoError { .. } => return false }
+    status is .Code(0)
+}
+
+struct StudioTools {
+    clipboard: str = ""
+    dialog: str = ""
+    browser: str = ""
+}
+
+// Resolve helpers once on the main thread. A worker cannot access the
+// process environment, and an imported design cannot select an executable.
+fn studio_tools() -> StudioTools needs { std.sys.Env, std.sys.Fs } {
+    let tools = StudioTools { browser: std.sys.which("xdg-open", .BinaryOnly) ?? "" }
+    if std.sys.Env.var_non_empty("WAYLAND_DISPLAY").is_some() {
+        tools.clipboard = std.sys.which("wl-copy", .BinaryOnly) ?? ""
+    }
+    if tools.clipboard.is_empty() && std.sys.Env.var_non_empty("DISPLAY").is_some() {
+        tools.clipboard = std.sys.which("xclip", .BinaryOnly) ?? ""
+    }
+    let kde = (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains("KDE")
+    let order = if kde { ["kdialog", "zenity"] } else { ["zenity", "kdialog"] }
+    for name in order {
+        if std.sys.which(name, .BinaryOnly) is .Some(path) { tools.dialog = path.clone(); break }
+    }
+    move tools
+}
+
+fn copy_png(path: str, png: [u8]) -> bool needs { std.sys.Process } {
+    if path.is_empty() { return false }
+    let cmd = std.sys.command(path)
+    if path.ends_with("/wl-copy") {
+        cmd.args = ["--type", "image/png", "--sensitive"]
+    } else {
+        cmd.args = ["-selection", "clipboard", "-target", "image/png", "-in"]
+    }
+    // Both helpers fork a background selection owner. Waiting for EOF on
+    // captured output would block until someone replaces the clipboard.
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    cmd.timeout_ns = 5_000_000_000
+    pipe_png(cmd, png)
+}
+
+fn picker_command(path: str, title: str, ext: str, save: bool) -> std.sys.Command {
+    let cmd = std.sys.command(path)
+    cmd.timeout_ns = 120_000_000_000
+    cmd.stderr = .Null
+    let name = "Anki-Streak.$ext"
+    if path.ends_with("/kdialog") {
+        cmd.args = ["--title", title.clone(), if save { "--getsavefilename" } else { "--getopenfilename" },
+            if save { name.clone() } else { "" }, "*.$ext"]
+    } else {
+        cmd.args = ["--file-selection", "--title=$title", "--file-filter=*.$ext"]
+        if save {
+            cmd.args.push("--save")
+            cmd.args.push("--filename=$name")
+        }
+    }
+    move cmd
+}
+
+// Accept exactly one absolute local filename, stripping the dialog's newline
+// without trimming spaces that might point to a different file.
+fn picked_file(output: str, ext: str, save: bool) -> Option<str> {
+    if !output.starts_with("/") { return .None }
+    let path = if output.ends_with("\n") { output[0..(output.len() - 1)].clone() } else { output.clone() }
+    if path.ends_with("/") || std.path.normalize(path) != path { return .None }
+    for i in 0..path.len() { if path.byte(i) < 32 || path.byte(i) == 127 { return .None } }
+    let leaf = std.path.file_name(path) ?? ""
+    if leaf.is_empty() || leaf.starts_with(".") { return .None }
+    if save && !leaf.contains(".") { path.push(".$ext") }
+    if !path.ends_with(".$ext") { return .None }
+    .Some(move path)
+}
+
+fn choose_file(path: str, title: str, ext: str, save: bool) -> Result<str, str> needs { std.sys.Process, std.sys.Fs } {
+    if path.is_empty() { return .Err("picker") }
+    let cmd = picker_command(path, title, ext, save)
+    let .Ok(reply) = try std.sys.run_bytes(cmd, 4096) else { return .Err("unavailable") }
+    if reply.truncated || reply.timed_out { return .Err("unavailable") }
+    if reply.status is .Code(1) { return .Err("cancelled") }
+    if !(reply.status is .Code(0)) { return .Err("unavailable") }
+    let .Ok(output) = try std.text.from_utf8(reply.stdout) else { return .Err("invalid") }
+    let .Some(selected) = picked_file(output, ext, save) else { return .Err("invalid") }
+    if (std.sys.Fs.resolve(selected) ?? "") != selected { return .Err("invalid") }
+    .Ok(move selected)
+}
+
+// Publish only a complete private file. The exclusive link also protects a
+// destination created between picking the name and finishing the write.
+fn publish_export(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stage = std.sys.AtomicFile.create(path, 0o600u32)?
+    let (temp, fd) = std.sys.AtomicFile.into_parts(move stage)
+    defer { std.sys.Fs.remove_os(temp) ?? () }
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.write_all(fd, bytes)?
+    std.sys.Fs.sync(fd, .Stable)?
+    std.sys.Fs.link_os(temp, std.path.OsPath.from_str(path))?
+}
+
+fn save_export(dialog: str, id: u64, title: str, ext: str, bytes: [u8]) -> ResultBody needs { std.sys.Fs, std.sys.Process } {
+    let choice = choose_file(dialog, title, ext, true)
+    if choice is .Err(error) { return ResultBody { id, error: error.clone() } }
+    let .Ok(path) = choice else { return ResultBody { id, error: "unavailable" } }
+    publish_export(path, bytes) catch { std.sys.IoError { kind, .. } => {
+        return ResultBody { id, error: if kind is .Exists { "exists" } else { "unavailable" } }
+    } }
+    ResultBody { id, status: 200 }
+}
+
+fn read_design_file(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(path, streak.DOCUMENT_LIMIT) else { return .None }
+    if !streak.valid_document(bytes.view_of()) { return .None }
+    .Some(std.bytes.Bytes.into_vec(move bytes))
+}
+
+fn Desktop.commit_document(mut d: Desktop, body: str) -> bool needs { std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let raw = std.mem.replace(mut d.document, [])
+    let id = std.mem.replace(mut d.document_id, 0)
+    let .Ok(commit) = try std.json.decode<streak.StyleCommit>(body) else { return false }
+    if id == 0 || id != commit.id { return false }
+    let .Some(files) = streak.install_document(d.config, commit.digest, raw.view_of(), studio_kind, commit.settings) else { return false }
+    if write(std.path.join(d.config, "desktop-blood.json"), commit.settings, true) { return true }
+    streak.DeviceFiles.rollback(move files)
+    false
+}
+
+fn studio_kind(path: str) -> std.sys.FileKind needs { std.sys.Fs } {
+    let .Ok(info) = try std.sys.Fs.lstat(path) else { return .Other }
+    info.kind
+}
+
+fn studio_io(r: streak.Request, png: [u8], config: str, tools: StudioTools = StudioTools {}) -> ResultBody
+    needs { std.sys.Process, std.sys.Fs }
+{
+    let id = r.id
+    let invalid = ResultBody { id, error: "invalid" }
+    if r.op != "studio" || id == 0 { return move invalid }
+    let .Ok(req) = try std.json.decode<streak.StudioRequest>(r.body) else { return move invalid }
+    match req.action {
+        "copyImage" | "postX" | "saveImage" => {
+            if png.is_empty() { return ResultBody { id, error: "unavailable" } }
+            if req.action == "saveImage" { return save_export(tools.dialog, id, req.text, "png", png) }
+            if !copy_png(tools.clipboard, png) { return ResultBody { id, error: "clipboard" } }
+            if req.action == "postX" {
+                if tools.browser.is_empty() || !launch_external(tools.browser, [x_draft(req.text)]) {
+                    return ResultBody { id, error: "copied" }
+                }
+            }
+            ResultBody { id, status: 200 }
+        }
+        "saveDesign" => {
+            let .Ok(p) = try std.json.decode<streak.Prefs>(req.style) else { return move invalid }
+            let .Some(bytes) = streak.export_document(p, config, studio_kind) else { return move invalid }
+            save_export(tools.dialog, id, req.text, "ankistyle", bytes.view_of())
+        }
+        "openDesign" => match choose_file(tools.dialog, req.text, "ankistyle", false) {
+            .Err(error) => ResultBody { id, error }
+            .Ok(path) => {
+                let .Some(document) = read_design_file(path) else { return move invalid }
+                ResultBody { id, status: 200, body: "document", document }
+            }
+        }
+        _ => move invalid
+    }
+}

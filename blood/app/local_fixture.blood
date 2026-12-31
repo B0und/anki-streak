@@ -1,0 +1,39 @@
+/// Test-only profile owner for blood/linux/test-local-mcp.ts. The installed
+/// entrypoint never runs this loop or reads its synthetic preferences.
+namespace streak.app
+
+pub fn local_fixture() -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Unix, std.sys.Net, ui.WindowHost }
+{
+    let dir = config_dir()
+    let home = std.sys.Env.var("HOME") ?? ""
+    if (std.sys.Env.var("ANKI_STREAK_DESKTOP_FIXTURE") ?? "") != "1" || !home.starts_with("/")
+        || dir != "$home/.config/AnkiStreak" { return 2 }
+    let .Ok(lock) = try desktop_lock(dir) else { return 1 }
+    let .Some(guard) = move lock else { return 1 }
+    defer std.sys.Fs.Lock.release(move guard)
+    let raw = std.sys.Fs.read_text("$dir/desktop-blood.json") ?? ""
+    if raw.is_empty() { return 1 }
+    let d = Desktop { config: dir.clone(), art: art_dir(), dark: false, ru: false }
+    d.main.window = ui.Window.open(390.0, 844.0, "local-editor-test", .Light, .Headless {})
+    if !d.main.window.is_open() { return 1 }
+    defer d.main.window.close()
+    d.main.load_art(d.art)
+    d.main.scene.input(mut d.model, .Resize { width: 390.0, height: 844.0 })
+    d.send(Event { event: "start", social: false, settings: raw })
+    d.dispatch(.Go(.Widget))
+    // The test checks that a forwarded edit preserves this unsaved value.
+    d.model.prefs.reviewTarget = 87
+    let listener = local_listen(dir)
+    defer local_close(move listener, dir)
+    if listener.is_none() { return 1 }
+    let start = std.sys.Clock.now()
+    while std.sys.Clock.now() - start < 30_000_000_000 {
+        d.local_poll(listener)
+        d.main.bind(mut d.model, d.config)
+        d.main.frame(d.model)
+        if (std.sys.Fs.read_text("$dir/.blood-command") ?? "") == "quit" { return 0 }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    1
+}

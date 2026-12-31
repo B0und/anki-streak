@@ -1,0 +1,279 @@
+namespace streak
+
+// Inject the reply from a fixture Agent. The real platform save must finish
+// before the desktop is allowed to send the modified setup.
+pub fn agent_edit(mut s: Model) {
+    let deadline = s.clock.at + 60_000
+    s.agent = Agent { phase: .Active, images: true, session: "desktop-agent", activity: s.clock.at }
+    let theme = s.prefs.custom[0].id
+    agent_command(mut s, "{\"kind\":\"update\",\"requestId\":\"edit\",\"deadline\":$deadline,\"patch\":{\"theme\":\"$theme\",\"transparency\":30}}", 1)
+}
+
+fn advance(mut s: Model, move action: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    ui.App.on(mut s, action, mut cmds)
+}
+
+pub fn phone_step(mut s: Model, action: str, value: str) -> str {
+    let id = s.device.id
+    match action {
+        "open" => {
+            s.widgets = [
+                WidgetBounds { id: 21, width: 360, height: 140 }
+                WidgetBounds { id: 22, width: 360, height: 140 }
+            ]
+            s.selected_widget = 22
+            device_link(mut s, value)
+            advance(mut s, .Device(.Join))
+        }
+        "confirm" => advance(mut s, .Device(.Confirm(id)))
+        "apply" => {
+            if s.device.phase is .Review && s.device.proposed is .Some(packet) && packet.version == 1 {
+                advance(mut s, .ImportMode(s.device.review, .Setup))
+            }
+            let ticket = s.device.review
+            advance(mut s, .Device(.Apply(ticket)))
+        }
+        "saved" | "failed" => {
+            let save = s.device.save_id
+            let status: i64 = if action == "saved" { 200 } else { 500 }
+            advance(mut s, .Host("{\"event\":\"reply\",\"id\":$save,\"status\":$status}"))
+        }
+        "edit" => {
+            if !s.prefs.library.pins.is_empty() {
+                let b = target_bounds(s)
+                if b.id != 22 || style_of(s.prefs, b).transparency != 30 && style_of(s.prefs, b).transparency != 43
+                    || !s.prefs.library.pin(21).is_empty() { return "other pin edited" }
+                advance(mut s, .Go(.Widget))
+                advance(mut s, .Go(.Remix))
+                advance(mut s, .Set(.Character(0)))
+                advance(mut s, .Set(.Transparency(43)))
+                advance(mut s, .Designer(.SaveCopy))
+                advance(mut s, .Go(.Devices))
+                if style_of(s.prefs, b).transparency != 43 || s.prefs.library.pins.len() != 1
+                    || s.prefs.transparency != 0 { return "copy failed" }
+            } else {
+                // Older clients send these top-level fields, without pins.
+                s.prefs.character = "miku"
+                s.prefs.transparency = 43
+            }
+            advance(mut s, .Device(.Send))
+        }
+        "stop" => advance(mut s, .Device(.Stop))
+        _ => advance(mut s, .Host("{\"event\":\"device\",\"id\":$id,\"op\":\"$action\",\"body\":${std.json.encode(value)}}"))
+    }
+    for r in take_requests(mut s) {
+        if device_request(r.op) { return "${r.op}\n${r.id}\n${r.body}" }
+        if r.op == "saveDevice" {
+            let .Ok(commit) = try std.json.decode<DeviceCommit>(r.body) else { return "error" }
+            return "saveDevice\n${commit.manifest}\n${commit.settings}"
+        }
+    }
+    match s.device.phase {
+        .Check => s.device.code.clone()
+        .Ready => if s.device.note is .Sent { "sent" } else { "ready" }
+        .Review => "review"
+        .Inspect => "inspect"
+        _ => "error"
+    }
+}
+
+pub fn phase_check(s: Model) -> str {
+    match s.device.phase {
+        .Off => "off"
+        .Invite => "invite"
+        .Check => "check"
+        .Ready => if s.device.note is .RemoteSaveFailed { "retry" } else if s.device.note is .Received { "received" }
+            else if s.device.note is .Sent { "sent" } else { "ready" }
+        .Review => "review"
+        .Preview => "preview"
+        _ => "wait"
+    }
+}
+pub fn pair_code(s: Model) -> str { s.device.code.clone() }
+
+pub fn approve(s: Model) -> Msg {
+    if s.device.phase is .Check { return .Device(.Confirm(s.device.id)) }
+    .Device(.Apply(s.device.review))
+}
+
+pub fn replace_setup(mut s: Model) {
+    advance(mut s, .ImportMode(if s.page is .Studio { transfer_ticket(s) } else { s.device.review }, .Setup))
+}
+
+pub fn current_alpha(s: Model) -> i64 { style_of(s.prefs, target_bounds(s)).transparency }
+
+// Exercise both documents saved by the desktop SDK journey. The
+// applications still choose their own coordinates, density and pixel budget.
+pub fn seed_trial(mut s: Model, root: str) -> bool needs { std.sys.Fs } {
+    let source = load_prefs("", std.sys.Fs.read_text("$root/placement.json") ?? "")
+    let lib = source.library
+    if lib.sizes.len() != 1 || lib.saved.len() != 2 || lib.fallback.is_empty() ||
+        lib.assets(false).len() != 1 || lib.assets(true).len() != 1 ||
+        lib.sizes[0].source == lib.fallback { return false }
+    s.prefs.library = lib.clone()
+    true
+}
+
+pub fn trial_saved(p: Prefs, root: str, file: str) -> bool needs { std.sys.Fs } {
+    let from_disk = load_prefs("", std.sys.Fs.read_text("$root/$file") ?? "")
+    p.library.saved.len() == 2 && device_setup(p) == device_setup(from_disk)
+}
+
+pub fn sample_after_import(s: Model) -> bool {
+    !s.storage_error && s.designer.example && s.designer.visuals.len() == 1 && usable_frame(s.designer.visuals[0])
+}
+
+pub fn reviewed_file(s: Model, retry: bool) -> u64 {
+    if s.storage_error != retry { return 0 }
+    if s.studio.incoming is .Some(style) && style.ready(s) && studio_art_ready(s, design_frame(s)) {
+        return style.ticket
+    }
+    0
+}
+
+pub fn preview_complete(s: Model) -> bool {
+    if s.device.incoming is .Some(style) { return style.ready(s) }
+    false
+}
+
+fn trial_kind(path: str) -> std.sys.FileKind needs { std.sys.Fs } {
+    let .Ok(info) = try std.sys.Fs.lstat(path) else { return .Other }
+    info.kind
+}
+
+fn bundled(art: str, key: str) -> Vec<u8> needs { std.sys.Fs } {
+    if !key.starts_with("Roboto-") { return [] }
+    std.sys.Fs.read("$art/$key") ?? []
+}
+
+fn trial_mount(mut s: Model, mut cache: WidgetCache, art: str) -> Vec<u8> needs { std.sys.Fs } {
+    for upload in cache.prepare(s, .None, |key: str| -> Vec<u8> { bundled(art, key) }) {
+        let .Some(frame) = upload.frame else { return [] }
+        if frame.missing || !frame.visible() { return [] }
+        cache.uploaded(upload.slot, ui.ImageId { raw: 7 })
+        cache.attach(mut s)
+        return frame.png() ?? []
+    }
+    []
+}
+
+pub fn trial_review(mut s: Model, data: [u8], root: str, art: str) -> str needs { std.sys.Fs } {
+    let .Some(source) = pending_bytes(s) else { return "" }
+    supply_bytes(mut s, source, data)
+    if !(s.device.phase is .Preview) || !s.prefs.library.saved.is_empty() { return "" }
+    if s.device.proposed is .Some(packet) && !packet.custom.is_empty() {
+        let .Some(one) = s.device.incoming else { return "" }
+        if !(one.mode is .Widget) || one.destination != .Some(s.widgets[1]) || packet.custom.len() != 1 { return "" }
+        let digest = one.digest.clone()
+        let cache = WidgetCache {}
+        let png = trial_mount(mut s, mut cache, art)
+        let before = trial_pixels(s.prefs, s.widgets[0], root, art)
+        if png.is_empty() || !preview_complete(s) || before.is_empty()
+            || before != trial_pixels(s.prefs, s.widgets[1], root, art)
+            || !(try std.sys.Fs.write("$root/widget-original.png", before)).is_ok()
+            || !(try std.sys.Fs.write("$root/widget-preview.png", png)).is_ok() { return "" }
+        return digest
+    }
+    replace_setup(mut s)
+    let .Some(pending) = s.device.incoming else { return "" }
+    if !(try std.sys.Fs.write("$root/trial.packet", data.to_vec())).is_ok() { return "" }
+    let digest = pending.digest.clone()
+    let exact = pending.prefs.library.sizes[0]
+    s.widgets = [
+        WidgetBounds { id: 8, width: exact.width, height: exact.height, density: 2750, budget: 790_000 }
+        WidgetBounds { id: 11, width: 281, height: 193, density: 2250, budget: 400_000 }
+    ]
+    let cache = WidgetCache {}
+    for i in 0..2u64 {
+        let png = trial_mount(mut s, mut cache, art)
+        if png.is_empty() || !preview_complete(s) || !(try std.sys.Fs.write("$root/preview-$i.png", png)).is_ok() { return "" }
+        if i == 0 {
+            let ticket = s.device.review
+            advance(mut s, .Device(.Next(ticket)))
+            advance(mut s, .Device(.Apply(ticket)))
+            if !s.requests.is_empty() || preview_complete(s) { return "" }
+        }
+    }
+    move digest
+}
+
+fn trial_pixels(p: Prefs, b: WidgetBounds, root: str, art: str) -> Vec<u8> needs { std.sys.Fs } {
+    let restored = create(.Android)
+    restored.prefs = p.clone()
+    // Both reviews used sample numbers. Bind those same numbers on restart.
+    restored.preview_face = .Some(true)
+    let resources = WidgetResources {}
+    let .Some(frame) = render_widget(mut resources, publication_scene(restored, b), |key: str| -> Vec<u8> {
+        if key.starts_with("Roboto-") { return bundled(art, key) }
+        if key.starts_with("custom-") { return read_stored_character(root, key, trial_kind) }
+        for i in 0..ART_COUNT {
+            if asset(i) == key { return std.sys.Fs.read("$art/$key.rgba") ?? [] }
+        }
+        read_design_asset(root, key, trial_kind)
+    }) else { return [] }
+    if frame.missing || !frame.visible() { return [] }
+    frame.png() ?? []
+}
+
+pub fn trial_restart(s: Model, root: str, art: str) -> bool needs { std.sys.Fs, std.sys.Random } {
+    if s.widgets.len() != 2 { return false }
+    let first = load_prefs("", std.sys.Fs.read_text("$root/state.json") ?? "")
+    if !s.prefs.library.pins.is_empty() {
+        // A successful settings write must leave the other equal-sized pin
+        // byte-identical and reproduce the new style at its own destination.
+        let .Ok(original) = try std.sys.Fs.read("$root/widget-original.png") else { return false }
+        let .Ok(preview) = try std.sys.Fs.read("$root/widget-preview.png") else { return false }
+        let left = trial_pixels(first, s.widgets[0], root, art)
+        let right = trial_pixels(first, s.widgets[1], root, art)
+        return left == original && right == preview && left != right
+            && (try std.sys.Fs.write("$root/widget-1.png", left)).is_ok()
+            && (try std.sys.Fs.write("$root/widget-2.png", right)).is_ok()
+    }
+    if !trial_saved(s.prefs, root, "state.json") { return false }
+    let .Some(bytes) = export_document(first, root, trial_kind) else { return false }
+    if !(try std.sys.Fs.write("$root/trial.ankistyle", bytes)).is_ok() { return false }
+    let .Ok(file) = try std.sys.Fs.read("$root/trial.ankistyle") else { return false }
+    let friend = create(.Linux)
+    friend.widgets = s.widgets.clone()
+    friend.prefs.language = "en"
+    friend.prefs.profile = "friend-only"
+    friend.prefs.reviewTarget = 131
+    advance(mut friend, .Go(.Widget))
+    advance(mut friend, .Go(.Studio))
+    advance(mut friend, .Studio(.Designs))
+    advance(mut friend, .Studio(.OpenDesign))
+    let open = friend.studio.id
+    let _ = take_requests(mut friend)
+    advance(mut friend, .Host("{\"event\":\"reply\",\"id\":$open,\"status\":200,\"body\":\"document\"}"))
+    supply_bytes(mut friend, IncomingBytes { id: open, file: true }, file.view_of())
+    replace_setup(mut friend)
+    let cache = WidgetCache {}
+    for i in 0..2u64 {
+        let .Ok(png) = try std.sys.Fs.read("$root/preview-$i.png") else { return false }
+        if trial_pixels(first, s.widgets[i], root, art) != png || trial_mount(mut friend, mut cache, art) != png { return false }
+        if i == 0 {
+            let ticket = transfer_ticket(friend)
+            advance(mut friend, .Studio(.Next(ticket)))
+        }
+    }
+    let ticket = transfer_ticket(friend)
+    advance(mut friend, .Studio(.Apply(ticket)))
+    let jobs = take_requests(mut friend)
+    if jobs.len() != 1 || jobs[0].op != "saveImport" || !friend.prefs.library.saved.is_empty() { return false }
+    let .Ok(save) = try std.json.decode<StyleCommit>(jobs[0].body) else { return false }
+    let dir = "$root/recipient"
+    if !(try std.sys.Fs.create_dir(dir)).is_ok() || install_document(dir, save.digest, file.view_of(), trial_kind).is_none() {
+        return false
+    }
+    if !(try std.sys.write_text("$dir/settings.json", save.settings)).is_ok() { return false }
+    advance(mut friend, .Host("{\"event\":\"reply\",\"id\":${jobs[0].id},\"status\":200}"))
+    let recipient = load_prefs("", std.sys.Fs.read_text("$dir/settings.json") ?? "")
+    if recipient.profile != "friend-only" || recipient.reviewTarget != 131 || recipient.library.saved.len() != 2
+        || friend.prefs.library != recipient.library { return false }
+    for i in 0..2u64 {
+        let .Ok(png) = try std.sys.Fs.read("$root/preview-$i.png") else { return false }
+        if trial_pixels(recipient, s.widgets[i], dir, art) != png { return false }
+    }
+    export_document(recipient, dir, trial_kind) == .Some(file.clone())
+}

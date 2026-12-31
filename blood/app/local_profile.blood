@@ -1,0 +1,158 @@
+/// A single desktop owns the profile for its lifetime. A disconnected MCP
+/// client borrows it for one call only. Serialize acquisition so a GUI launch
+/// cannot be mistaken for a second desktop while an offline edit is saving.
+namespace streak.app
+
+fn desktop_lock(dir: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let gate = std.sys.Fs.lock_path_within(std.path.join(dir, "mcp-access"), std.time.millis(6000))?
+    defer std.sys.Fs.Lock.release(move gate)
+    std.sys.Fs.try_lock_path(std.path.join(dir, "desktop-blood"))?
+}
+
+// Only a socket in this configuration directory, owned by this user. The
+// fd path keeps long XDG paths within Linux's sockaddr_un length limit.
+priv fn socket_path(dir: std.os.Fd) -> str { "/proc/self/fd/${dir.borrow().raw_fd()}/.mcp.sock" }
+
+fn local_listen(dir: str) -> Option<std.os.Fd> needs { std.sys.Fs, std.sys.Net, std.sys.Unix } {
+    let .Ok(root) = try std.sys.Fs.open(dir, .Read) else { return .None }
+    defer std.sys.Fs.close_quiet(move root)
+    let path = socket_path(root)
+    if (try std.sys.Fs.lstat(path)) is .Ok(info) && (info.mode & 0o170000u16) == 0o140000u16 {
+        std.sys.Fs.remove(path) ?? ()
+    }
+    let .Ok(fd) = try std.sys.Unix.listen_with_mode(path, 8, 0o600u32) else { return .None }
+    if !(try std.sys.Net.set_nonblocking(fd, true)).is_ok() {
+        std.sys.Net.close_quiet(move fd)
+        std.sys.Fs.remove(path) ?? ()
+        return .None
+    }
+    .Some(move fd)
+}
+
+fn local_close(move listener: Option<std.os.Fd>, dir: str) needs { std.sys.Net, std.sys.Fs } {
+    if move listener is .Some(fd) {
+        std.sys.Net.close_quiet(move fd)
+        std.sys.Fs.remove(std.path.join(dir, ".mcp.sock")) ?? ()
+    }
+}
+
+priv fn same_user(fd: std.os.Fd) -> bool needs { std.sys.Unix } {
+    let .Ok(peer) = try std.sys.Unix.peer(fd) else { return false }
+    std.os.current_euid() == .Some(peer.uid())
+}
+
+// One bounded command per socket. Artwork never travels over this connection.
+// Both sides close their write half after a complete frame.
+priv const IPC_BYTES: u64 = 65_536
+
+priv fn read_command(fd: std.os.Fd, wait_ms: u64) -> Option<str> needs { std.sys.Net, std.sys.Clock } {
+    let until = std.sys.Clock.now() + wait_ms * 1_000_000
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() <= IPC_BYTES {
+        let n = std.sys.Net.recv_upto(fd, mut bytes, IPC_BYTES + 1 - bytes.len()) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => {
+                if std.sys.Clock.now() >= until { return .None }
+                std.sys.Clock.sleep(std.time.millis(1))
+                continue
+            }
+            std.sys.IoError { .. } => return .None
+        }
+        if n == 0 { return (try bytes.to_str()).ok() }
+    }
+    .None
+}
+
+// The open desktop saves its live model. When editing offline, keep fields
+// unknown to this binary and leave unrelated legacy values as they were.
+priv fn merged_profile(raw: str, body: str) -> Option<str> {
+    if raw.is_empty() { return .Some(body.clone()) }
+    let .Ok(.Object { keys, values }) = try std.json.Value.parse(raw) else { return .None }
+    let .Ok(next) = try std.json.Value.parse(body) else { return .None }
+    let result = std.json.object()
+    for i in 0..keys.len() {
+        let key = keys[i]
+        if key != "library" && key != "custom" { result.push(key, values[i]) }
+    }
+    for key in ["library", "custom"] {
+        let .Ok(value) = try next.get(key) else { return .None }
+        result.push(key, value)
+    }
+    .Some(std.json.ObjectBuilder.finish(move result).encode())
+}
+
+priv fn execute_local(mut model: streak.Model, dir: str, call: streak.LocalCall, prior: str = "") -> streak.LocalReply
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Random }
+{
+    let path = std.path.join(dir, "desktop-blood.json")
+    streak.local_command(mut model, call, dir, file_kind, |body: str| -> bool {
+        let .Some(snapshot) = merged_profile(prior, body) else { return false }
+        write(path, snapshot, true)
+    })
+}
+
+fn Desktop.local_poll(mut d: Desktop, listener: Option<std.os.Fd>)
+    needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock }
+{
+    let .Some(server) = listener else { return }
+    let .Ok(fd) = try std.sys.Net.accept_nonblocking(server) else { return }
+    defer std.sys.Net.close_quiet(move fd)
+    if !same_user(fd) { return }
+    let .Some(raw) = read_command(fd, 4) else { return }
+    let .Ok(call) = try std.json.decode<streak.LocalCall>(raw) else { return }
+    let reply = execute_local(mut d.model, d.config, call)
+    if reply.saved {
+        d.main.scene.invalidate()
+        d.widget.surface.scene.invalidate()
+    }
+    let body = std.json.encode(reply)
+    std.sys.Net.send(fd, body) ?? ()
+}
+
+priv fn forward_call(dir: str, call: streak.LocalCall) -> streak.LocalReply
+    needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Clock }
+{
+    let unavailable = streak.LocalReply { error: "Desktop profile is busy. Check that the open app supports local MCP." }
+    let .Ok(root) = try std.sys.Fs.open(dir, .Read) else { return unavailable }
+    defer std.sys.Fs.close_quiet(move root)
+    let .Ok(fd) = try std.sys.Unix.connect(socket_path(root)) else { return unavailable }
+    defer std.sys.Net.close_quiet(move fd)
+    if !same_user(fd) || !(try std.sys.Net.set_nonblocking(fd, true)).is_ok() { return unavailable }
+    let raw = std.json.encode(call)
+    if raw.len() > IPC_BYTES { return streak.LocalReply { error: "Command too large." } }
+    let uncertain = streak.LocalReply { error: "No desktop acknowledgement. Read the widget back before retrying." }
+    if !(try std.sys.Net.send(fd, raw)).is_ok() || !(try std.sys.Net.shutdown_write(fd)).is_ok() { return uncertain }
+    let .Some(body) = read_command(fd, 5000) else { return uncertain }
+    std.json.decode<streak.LocalReply>(body) ?? uncertain
+}
+
+priv fn profile_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) ?? true) { return .Some("") }
+    if !(file_kind(path) is .File) { return .None }
+    let content: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(raw) = move content else { return .None }
+    if (try std.json.Value.parse(raw)) is .Ok(.Object { .. }) { return .Some(raw) }
+    .None
+}
+
+fn local_edit(dir: str, call: streak.LocalCall) -> streak.LocalReply
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Random, std.sys.Stdio }
+{
+    let busy = streak.LocalReply { error: "Could not lock the desktop profile." }
+    let .Ok(gate) = try std.sys.Fs.lock_path_within(std.path.join(dir, "mcp-access"), std.time.millis(6000)) else { return busy }
+    defer std.sys.Fs.Lock.release(move gate)
+    let .Ok(lock) = try std.sys.Fs.try_lock_path(std.path.join(dir, "desktop-blood")) else { return busy }
+    let .Some(guard) = move lock else { return forward_call(dir, call) }
+    defer std.sys.Fs.Lock.release(move guard)
+    let bad = streak.LocalReply { error: "Unreadable desktop settings. The profile was left unchanged." }
+    let .Some(raw) = profile_text(std.path.join(dir, "desktop-blood.json")) else { return bad }
+    let .Some(legacy) = profile_text(std.path.join(dir, "desktop.json")) else { return bad }
+    let settings = if legacy.is_empty() { raw.clone() } else { streak.import_linux(legacy, dir, raw) }
+    let model = streak.local_model(legacy, settings, russian())
+    if !settings.is_empty() {
+        let .Ok(saved) = try std.json.decode<streak.Prefs>(settings) else { return bad }
+        let .Ok(data) = try std.json.Value.parse(settings) else { return bad }
+        if (data.get_view("library").is_some() && saved.library != model.prefs.library)
+            || saved.custom != model.prefs.custom { return bad }
+    }
+    execute_local(mut model, dir, call, raw)
+}

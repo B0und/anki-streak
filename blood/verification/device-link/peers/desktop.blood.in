@@ -1,0 +1,168 @@
+namespace streak.app
+
+// Capture the actual connected app. Never include invitations or check codes.
+fn capture_peer(mut d: Desktop, name: str) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    d.main.bind(mut d.model, d.config)
+    d.main.scene.invalidate()
+    d.main.frame(d.model)
+    d.main.window.screenshot("${d.config}/linux-$name.png")
+}
+
+// Open the file produced by the phone on a fresh native desktop. Force
+// the settings write to fail once, then retry with a newly reviewed input.
+fn trial_file(root: str) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, ui.WindowHost } {
+    let source = "$root/../android/trial.ankistyle"
+    let dir = "$root/recipient"
+    let settings = "$dir/desktop-blood.json"
+    if !(try std.sys.Fs.make_dir_all(settings)).is_ok() { return 20 }
+    let d = Desktop { config: dir.clone(), art: art_dir(), dark: false, ru: false }
+    d.main.window = ui.Window.open(WIDTH, HEIGHT, "anki-streak-file-test", .Light, .Headless {})
+    defer d.main.window.close()
+    if !d.main.window.is_open() { return 21 }
+    d.main.scene.prefer(.Instant)
+    d.main.load_art(d.art)
+    d.model.prefs.reviewTarget = 131
+    d.model.prefs.profile = "friend-only"
+    d.dispatch(.Go(.Widget))
+    d.dispatch(.Go(.Studio))
+    d.dispatch(.Studio(.Designs))
+    let _ = streak.take_requests(mut d.model)
+    for i in 0..2u64 {
+        d.dispatch(.Studio(.OpenDesign))
+        let open = streak.take_requests(mut d.model)
+        if open.len() != 1 || open[0].op != "studio" { return 22 }
+        let .Some(raw) = read_design_file(source) else { return 23 }
+        d.reply(ResultBody { id: open[0].id, body: "document", status: 200, document: move raw })
+        if i == 0 && !capture_peer(mut d, "file-collection") { return 37 }
+        streak.replace_setup(mut d.model)
+        // Keep the clean review separate from retrying a failed write.
+        if !capture_peer(mut d, if i == 0 { "file-review" } else { "file-retry" }) { return 24 }
+        let ticket = streak.reviewed_file(d.model, i == 1)
+        if ticket == 0 || !d.model.prefs.library.saved.is_empty() { return 25 }
+        d.dispatch(.Studio(.Apply(ticket)))
+        let save = streak.take_requests(mut d.model)
+        if save.len() != 1 || save[0].op != "saveImport" || !d.model.prefs.library.saved.is_empty() { return 26 }
+        let ok = d.commit_document(save[0].body)
+        if ok != (i == 1) || d.document_id != 0 || !d.document.is_empty() { return 27 }
+        d.reply(ResultBody { id: save[0].id, status: if ok { 200 } else { 500 } })
+        if i == 0 {
+            if !capture_peer(mut d, "file-failed") { return 36 }
+            if !d.model.prefs.library.saved.is_empty() || !d.model.prefs.custom.is_empty() { return 28 }
+            let .Ok(entries) = try std.sys.Fs.list("$dir/widget-assets") else { return 29 }
+            if !entries.is_empty() || (std.sys.Fs.exists("$dir/characters") ?? true) { return 30 }
+            if !(try std.sys.Fs.remove_tree(settings)).is_ok() { return 31 }
+            d.main.bind(mut d.model, dir)
+        }
+    }
+    let loaded = streak.load_prefs("", std.sys.Fs.read_text(settings) ?? "")
+    if loaded.profile != "friend-only" || loaded.reviewTarget != 131 ||
+        loaded.library.saved.len() != 2 || loaded.library != d.model.prefs.library ||
+        !loaded.custom.is_empty() || loaded.character != "roxy" { return 32 }
+    let .Some(file) = read_design_file(source) else { return 33 }
+    if streak.export_document(loaded, dir, studio_kind) != .Some(file.clone()) { return 34 }
+    d.dispatch(.Designer(.Example))
+    if !capture_peer(mut d, "file-saved") || !streak.sample_after_import(d.model) { return 35 }
+    std.sys.Stdio.eprintln("PASS: file reviewed on Linux, failed settings write rolled back, approved retry and exact re-export.")
+    0
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, Link, std.sys.Host } {
+        let root = config_dir()
+        let d = Desktop { config: root.clone(), art: art_dir(), dark: false, ru: false }
+        defer d.device.close()
+        defer d.main.window.close()
+        let initial = std.sys.Fs.read_text("$root/setup.json") ?? ""
+        d.send(Event { event: "start", settings: initial, social: false })
+        d.model.prefs.pinned = true
+        d.model.prefs.left = 523
+        d.model.prefs.profile = "desktop-only"
+        d.main.window = ui.Window.open(WIDTH, HEIGHT, "anki-streak-blood-test", .Light, .Headless {})
+        let expected = d.model.prefs.custom.len()
+        if !d.main.window.is_open() || expected == 0 { return 2 }
+        d.main.scene.prefer(.Instant)
+        d.main.load_art(d.art)
+        if expected == 2 && !streak.seed_trial(mut d.model, root) { return 16 }
+        if expected == 3 { streak.agent_edit(mut d.model) }
+        d.dispatch(.Go(.Settings))
+        d.dispatch(.Go(.Devices))
+        let started = false
+        let deadline = std.sys.Clock.now() + 30_000_000_000
+        let sent = 0u64
+        let confirmed = false
+        let changed = false
+        let reviewed = 0u64
+        let committed = false
+        let captured = false
+        let url = ""
+        while std.sys.Clock.now() < deadline {
+            for r in streak.take_requests(mut d.model) {
+                if streak.device_request(r.op) { d.device_request(r) }
+                else if r.op == "saveDevice" {
+                    if reviewed != 2 || d.model.prefs.transparency != 17 { return 3 }
+                    let ok = d.device.commit(root, r.body)
+                    d.reply(ResultBody { id: r.id, status: if ok { 200 } else { 500 } })
+                    committed = ok
+                } else if r.op == "save" {
+                    if !write("$root/desktop-blood.json", r.body, true) { return 4 }
+                    if r.id != 0 { d.reply(ResultBody { id: r.id, status: 200 }) }
+                }
+            }
+            if !started {
+                let alpha = if expected == 3 { streak.current_alpha(d.model) } else { d.model.prefs.transparency }
+                if alpha != 30 || !capture_peer(mut d, "start") { return 10 }
+                d.dispatch(.Device(.Start))
+                started = true
+                continue
+            }
+            let state = streak.phase_check(d.model)
+            if state == "invite" && url.is_empty() {
+                url = streak.device_qr(d.model)
+                if !url.starts_with("ankistreak://pair/v1/127.0.0.1/") || !write("$root/invite", url) { return 5 }
+            } else if !confirmed && state == "check" {
+                if !write("$root/check", streak.pair_code(d.model)) { return 6 }
+                let msg = streak.approve(d.model)
+                d.dispatch(msg)
+                confirmed = true
+            } else if (state == "ready" && sent == 0) || (state == "retry" && sent == 1) {
+                if !capture_peer(mut d, state) { return 11 }
+                d.dispatch(.Device(.Send))
+                sent += 1
+            } else if state == "review" {
+                reviewed += 1
+                if reviewed > 2 || sent != 2 || (reviewed == 2 && d.model.prefs.transparency != 17) { return 7 }
+                if expected != 3 { streak.replace_setup(mut d.model) }
+                if !capture_peer(mut d, "review-$reviewed") { return 12 }
+                let msg = streak.approve(d.model)
+                d.dispatch(msg)
+                if !changed {
+                    // Simulate a user edit while Android is sending the approved images.
+                    d.model.prefs.transparency = 17
+                    changed = true
+                }
+            } else if state == "preview" {
+                if expected != 3 { streak.replace_setup(mut d.model) }
+                if !capture_peer(mut d, "preview-$reviewed") || !streak.preview_complete(d.model) { return 17 }
+                let msg = streak.approve(d.model)
+                d.dispatch(msg)
+            } else if state == "received" && !captured {
+                if !capture_peer(mut d, "received") { return 13 }
+                captured = true
+            } else if state == "off" {
+                let p = d.model.prefs
+                let alpha = if expected == 3 { streak.current_alpha(d.model) } else { p.transparency }
+                if !committed || !captured || !p.pinned || p.left != 523 || p.profile != "desktop-only" ||
+                   alpha != 43 || p.character != "miku" || p.custom.len() != expected { return 8 }
+                if expected == 3 && (p.transparency != 17 || p.library.pins.len() != 1 || p.library.saved.len() != 2) { return 19 }
+                if expected == 2 {
+                    if !streak.trial_saved(p, root, "desktop-blood.json") { return 18 }
+                    return trial_file(root)
+                }
+                return 0
+            }
+            if d.device.handle != 0 { d.device_poll() }
+            std.sys.Clock.sleep(std.time.millis(2))
+        }
+        9
+    }
+}

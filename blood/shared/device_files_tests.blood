@@ -1,0 +1,164 @@
+namespace streak
+
+priv fn put_pair(root: str, id: str, color: u8) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$root/characters/$id"
+    std.sys.Fs.make_dir_all(dir)?
+    let waiting: Vec<u8> = [1,0,0,0,2,0,0,0,color,1,2,255,3,4,5,255]
+    let happy: Vec<u8> = [3,0,0,0,1,0,0,0,6,7,8,255,9,10,11,255,12,13,color,255]
+    std.sys.Fs.write("$dir/waiting.rgba", waiting)?
+    std.sys.Fs.write("$dir/happy.rgba", happy)?
+}
+
+priv fn encode_files(root: str, text: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    device_frame(root, text, |path: str| -> std.sys.FileKind { linux_kind(path) })
+}
+
+priv fn decode_files(root: str, text: str, data: [u8]) -> Option<DeviceFiles> needs { std.sys.Fs, std.sys.Random } {
+    receive_device_frame(root, text, "", data, |path: str| -> std.sys.FileKind { linux_kind(path) }, || -> bool { true })
+}
+
+priv fn swap_devices() needs { std.sys.Fs, std.sys.Random, std.r#test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let tmp = std.r#test.TempDir.new_in("/tmp", "streak-sync")?
+    defer std.r#test.TempDir.close(move tmp)?
+    let root = std.r#test.TempDir.path(tmp)
+    let desktop = "$root/desktop"
+    let phone = "$root/phone"
+    put_pair(desktop, DESKTOP_THEME, 200)?
+    put_pair(phone, PHONE_THEME, 100)?
+    std.sys.write_text("$desktop/characters/$DESKTOP_THEME/info.json", "not transferable")?
+    let a = Prefs { character: DESKTOP_THEME.clone(), custom: [sync_theme(DESKTOP_THEME)], snapshot: "desktop" }
+    let b = Prefs { character: PHONE_THEME.clone(), custom: [sync_theme(PHONE_THEME)], snapshot: "phone" }
+    let offered = device_setup(a)
+    let text = std.json.encode(offered)
+    let .Some(packet) = encode_files(desktop, text) else { return std.r#test.fail_msg("desktop read") }
+    assert packet.len() == 5 + text.len() + 16 + 20
+    assert decode_files(phone, text, packet.view_of()).is_some()
+    assert merge_device_setup(mut b, offered)
+    assert b.custom.len() == 2 && b.character == DESKTOP_THEME && b.snapshot == "phone"
+    assert std.sys.Fs.list("$phone/characters/$DESKTOP_THEME")?.len() == 2
+
+    // Send back a phone edit and both characters. A failed preference save
+    // removes only what this receive added, then retry can safely publish it.
+    b.character = PHONE_THEME.clone()
+    b.transparency = 29
+    let response = device_setup(b)
+    let reverse = std.json.encode(response)
+    let .Some(reply) = encode_files(phone, reverse) else { return std.r#test.fail_msg("phone read") }
+    let .Some(files) = decode_files(desktop, reverse, reply.view_of()) else { return std.r#test.fail_msg("return") }
+    DeviceFiles.rollback(move files)
+    assert !std.sys.Fs.exists("$desktop/characters/$PHONE_THEME")?
+    assert std.sys.Fs.read_text("$desktop/characters/$DESKTOP_THEME/info.json")? == "not transferable"
+    assert decode_files(desktop, reverse, reply.view_of()).is_some()
+    assert merge_device_setup(mut a, response)
+    assert a.custom.len() == 2 && a.character == PHONE_THEME && a.snapshot == "desktop" && a.transparency == 29
+    let .Some(retry) = decode_files(desktop, reverse, reply.view_of()) else { return std.r#test.fail_msg("idempotent receive") }
+    DeviceFiles.rollback(move retry)
+    for id in [DESKTOP_THEME, PHONE_THEME] {
+        for pose in ["waiting", "happy"] {
+            let path = "characters/$id/$pose.rgba"
+            assert std.sys.Fs.read("$desktop/$path")? == std.sys.Fs.read("$phone/$path")?
+        }
+    }
+}
+
+test "device sync sends both poses each way between isolated private roots with rollback and retry" {
+    provide { std.sys.SystemFs, std.sys.Random.Fixed } { swap_devices()? }
+}
+
+test "device sync checks every frame boundary and pose before creating files" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        put_pair("/a", DESKTOP_THEME, 10)?
+        put_pair("/a", PHONE_THEME, 11)?
+        std.sys.Fs.create_dir("/b")?
+        let text = std.json.encode(device_setup(Prefs { custom: [sync_theme(DESKTOP_THEME), sync_theme(PHONE_THEME)] }))
+        let .Some(data) = encode_files("/a", text) else { return std.r#test.fail_msg("source") }
+        for n in 0..data.len() {
+            assert decode_files("/b", text, data[0..n]).is_none()
+        }
+        let start = 5 + text.len()
+        for i in [0u64, 1, 5, start, start + 16, start + 36, start + 52] {
+            let bad = data.clone()
+            bad[i] = 0xffu8
+            assert decode_files("/b", text, bad.view_of()).is_none()
+        }
+        // An equally sized but different offer was approved.
+        assert decode_files("/b", text.replace("roxy", "miku"), data.view_of()).is_none()
+        let extra = data.clone()
+        extra.push(0)
+        assert decode_files("/b", text, extra.view_of()).is_none()
+        let huge = Vec.filled<u8>(DEVICE_PACKET_BYTES + 1, 0)
+        assert decode_files("/b", text, huge.view_of()).is_none()
+        assert std.sys.Fs.list("/b")?.is_empty()
+    }
+}
+
+test "a repeated ID with different pixels refuses the full library without touching the old files" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        put_pair("/a", DESKTOP_THEME, 10)?
+        put_pair("/a", PHONE_THEME, 11)?
+        put_pair("/b", PHONE_THEME, 12)?
+        let text = std.json.encode(device_setup(Prefs { custom: [sync_theme(DESKTOP_THEME), sync_theme(PHONE_THEME)] }))
+        let .Some(data) = encode_files("/a", text) else { return std.r#test.fail_msg("source") }
+        let old = std.sys.Fs.read("/b/characters/$PHONE_THEME/happy.rgba")?
+        assert decode_files("/b", text, data.view_of()).is_none()
+        assert std.sys.Fs.read("/b/characters/$PHONE_THEME/happy.rgba")? == old
+        assert std.sys.Fs.list("/b/characters")?.len() == 1
+        assert !std.sys.Fs.exists("/b/characters/$DESKTOP_THEME")?
+    }
+}
+
+test "revocation after a directory rename rolls back the complete transfer and leaves a safe retry" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        put_pair("/a", DESKTOP_THEME, 10)?
+        put_pair("/a", PHONE_THEME, 11)?
+        std.sys.Fs.create_dir("/b")?
+        let text = std.json.encode(device_setup(Prefs { custom: [sync_theme(DESKTOP_THEME), sync_theme(PHONE_THEME)] }))
+        let .Some(data) = encode_files("/a", text) else { return std.r#test.fail_msg("source") }
+        for stop in [DESKTOP_THEME, PHONE_THEME] {
+            let revoked = receive_device_frame("/b", text, "", data.view_of(), |path: str| -> std.sys.FileKind { linux_kind(path) },
+                || -> bool { !(std.sys.Fs.exists("/b/characters/$stop") ?? true) })
+            assert revoked.is_none()
+            assert std.sys.Fs.list("/b/characters")?.is_empty()
+        }
+        assert decode_files("/b", text, data.view_of()).is_some()
+        assert std.sys.Fs.list("/b/characters")?.len() == 2
+    }
+}
+
+test "a symlink at any private directory or pose cannot export or replace a file" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        put_pair("/a", DESKTOP_THEME, 10)?
+        let text = std.json.encode(device_setup(Prefs { custom: [sync_theme(DESKTOP_THEME)] }))
+        let .Some(data) = encode_files("/a", text) else { return std.r#test.fail_msg("source") }
+        let tree = "characters/$DESKTOP_THEME"
+        for path in ["", "/characters", "/$tree", "/$tree/waiting.rgba", "/$tree/happy.rgba"] {
+            put_pair("/b", DESKTOP_THEME, 10)?
+            std.sys.Fs.remove_tree("/b$path")?
+            std.sys.Fs.symlink("/a$path", "/b$path")?
+            assert encode_files("/b", text).is_none()
+            assert decode_files("/b", text, data.view_of()).is_none()
+            std.sys.Fs.remove_tree("/b")?
+        }
+        assert encode_files("/a", text) == .Some(data.clone())
+        let source = "/a/$tree/waiting.rgba"
+        let bad = std.sys.Fs.read(source)?
+        bad[0] = 2
+        std.sys.Fs.write(source, bad)?
+        assert encode_files("/a", text).is_none()
+        bad.push(0)
+        std.sys.Fs.write(source, bad)?
+        assert encode_files("/a", text).is_none()
+        std.sys.Fs.remove(source)?
+        assert encode_files("/a", text).is_none()
+    }
+}
+
+test "a setup using only built-ins needs no existing portrait directory" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let text = std.json.encode(device_setup(Prefs { character: "roxy" }))
+        let .Some(packet) = encode_files("/a", text) else { return std.r#test.fail_msg("source") }
+        assert packet.len() == 5 + text.len()
+        assert decode_files("/b", text, packet.view_of()).is_some()
+        assert !std.sys.Fs.exists("/b")?
+    }
+}

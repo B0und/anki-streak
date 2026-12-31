@@ -1,0 +1,71 @@
+namespace streak.android
+
+// Solid layers need no APK assets or Anki provider. The center pixel and
+// accessibility description identify which layout reached the launcher.
+priv fn solid(name: str, color: str) -> streak.SavedDesign fails { std.json.Bad } {
+    let drawing = r#"{"version":1,"name":"NAME","width":360,"height":120,"radius":20,"layers":[{"id":"surface","kind":"rect","color":"COLOR"}]}"#
+        .replace("NAME", name).replace("COLOR", color)
+    let hash = std.crypto.sha256(std.bytes.of_str(drawing).view_of())
+    let id = "design-${std.enc.hex_str(hash[0..16])}"
+    std.json.decode<streak.SavedDesign>("{\"id\":\"$id\",\"design\":$drawing}")?
+}
+
+priv fn mock_state(settings: str) -> streak.WidgetState {
+    streak.WidgetState { settings: settings.clone(), dark: false, ru: false, clock: streak.Clock {} }
+}
+
+test "matching Android pins and every orientation draw their own stored design" {
+    let red = solid("Red", "#ff0000")?
+    let blue = solid("Blue", "#0000ff")?
+    let green = solid("Green", "#00ff00")?
+    let confirmed = "{\"pin\":22,\"source\":\"${blue.id}\"}"
+    let library = streak.DesignLibrary {
+        fallback: green.id.clone()
+        pins: [streak.WidgetPin { id: 21, source: red.id.clone() }]
+        saved: [move red, move blue, move green]
+    }
+    let state = mock_state(remapped_settings(std.json.encode(streak.Prefs { library }), confirmed)?)
+    let cache = streak.WidgetResources {}
+    for (width, height) in [(96u32, 54u32), (130, 50)] {
+        for (id, name, channel) in [(21i32, "Red", 0u64), (22, "Blue", 2), (0, "Green", 1)] {
+            let .Some(scene) = launcher_scene(state, id, width, height, 1000, 10000) else { fail NotFound {} }
+            assert scene.bounds.id == id.to_u64() && scene.description == name
+            let .Some(frame) = streak.render_widget(mut cache, scene, |_: str| -> Vec<u8> { [] }) else { fail NotFound {} }
+            assert frame.width == width.to_u64() && frame.height == height.to_u64()
+            let center = 4 * (frame.width * (frame.height / 2) + frame.width / 2)
+            for i in 0..4u64 {
+                assert frame.pixels[center + i] == if i == channel || i == 3 { 255 } else { 0 }
+            }
+        }
+    }
+    assert launcher_scene(state, -1, 96, 54, 1000, 10000).is_none()
+}
+
+test "closed Android app applies a confirmed pin once, restores it, and clears a deleted ID" {
+    let original = r#"{"future":"Привет","library":{ "fallback":"first","more":[1,2] },"history":1.230e5}"#
+    let pinned = remapped_settings(original, r#"{"pin":24,"source":"studyPulse"}"#)?
+    let first = r#""pins":[{"id":24,"source":"studyPulse"}],"#
+    assert pinned == original.replace(r#"{ "fallback""#, "{${first} \"fallback\"")
+    assert remapped_settings(pinned, r#"{"pin":24,"source":"focus"}"#)?.is_empty()
+    let both = remapped_settings(pinned, r#"{"pin":27,"source":"focus"}"#)?
+    let restored = remapped_settings(both, r#"{"old":[24,27],"new":[31,32]}"#)?
+    let deleted = remapped_settings(restored, r#"{"old":[31],"new":[]}"#)?
+    let saved = streak.restore_widget(.Android, mock_state(deleted))
+    assert saved.prefs.library.pins == [streak.WidgetPin { id: 32, source: "focus" }]
+    assert saved.prefs.library.fallback == "first"
+    assert remapped_settings(deleted, r#"{"old":[31],"new":[]}"#)?.is_empty()
+    let reused = remapped_settings(deleted, r#"{"pin":31,"source":"dailyQuests"}"#)?
+    assert !reused.contains("studyPulse") && reused.contains("dailyQuests")
+    assert reused.contains(r#""more":[1,2]"#) && reused.ends_with(r#""history":1.230e5}"#)
+}
+
+test "invalid widget callbacks and unreadable preferences do not schedule a storage write" {
+    let settings = r#"{"library":{"pins":[{"id":5,"source":"first"}]}}"#
+    for change in ["", "{}", r#"{"pin":0,"source":"focus"}"#, r#"{"pin":8,"source":"unknown"}"#,
+        r#"{"old":[5],"new":[7,8]}"#, r#"{"old":[4],"new":[]}"#] {
+        assert remapped_settings(settings, change)?.is_empty()
+    }
+    for broken in ["", "{}", "$settings{}", r#"{"library":{"pins":"bad"}}"#, r#"{"library":{},"#] {
+        assert (remapped_settings(broken, r#"{"pin":8,"source":"focus"}"#) ?? "").is_empty()
+    }
+}

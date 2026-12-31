@@ -48,14 +48,16 @@ priv fn reported_size(item: std.json.Value, parent: std.json.Value, alternate: b
 }
 
 fn read_widgets(mut s: Model, event: std.json.Value, first: bool) {
-    if !(s.platform is .Android) || s.background || s.widget_only { return }
+    if !(s.platform is .Android) || s.widget_only { return }
     let .List { items } = field(event, "widgets") else { return }
     let prior = target_bounds(s)
     s.widgets.clear()
     // Put actual pins before alternate orientations, even if a different
     // widget uses the same dimensions in landscape.
     for i in 0..std.num.min<u64>(items.len(), MAX_SIZES) {
-        if reported_size(items[i], items[i], false) is .Some(b) { s.widgets.push(b) }
+        if reported_size(items[i], items[i], false) is .Some(b) {
+            if !(for pin in s.widgets { if pin.id == b.id { break true } } else { false }) { s.widgets.push(b) }
+        }
     }
     let density = field(event, "widgetDensity").as_u64() ?? 0
     if density > 0 { s.designer.density = std.num.clamp<u64>(density, 100, 8000) }
@@ -65,7 +67,7 @@ fn read_widgets(mut s: Model, event: std.json.Value, first: bool) {
         for j in 0..std.num.min<u64>(variants.len(), 16) {
             if s.widgets.len() >= MAX_SIZES { break }
             let .Some(b) = reported_size(variants[j], items[i], true) else { continue }
-            let exists = for pin in s.widgets { if pin.same(b) { break true } } else { false }
+            let exists = for pin in s.widgets { if pin.id == b.id && pin.same(b) { break true } } else { false }
             if !exists { s.widgets.push(b) }
         }
     }
@@ -73,8 +75,20 @@ fn read_widgets(mut s: Model, event: std.json.Value, first: bool) {
     let selected = for pin in s.widgets {
         if pin.id == s.selected_widget && !pin.alternate { break true }
     } else { false }
-    if !selected { s.selected_widget = if s.widgets.is_empty() { 0 } else { s.widgets[0].id } }
-    if !target_bounds(s).same(prior) { s.designer.trial = ""; s.flip = false }
+    if !selected {
+        s.selected_widget = if s.widgets.is_empty() { 0 } else { s.widgets[0].id }
+        if s.designer.preview is .Some(b) && b.id != 0 { s.designer.preview = .None }
+    }
+    if s.designer.preview is .Some(b) && b.id != 0
+        && !(for pin in s.widgets { if pin.id == s.selected_widget && pin.same(b) { break true } } else { false }) {
+        s.designer.preview = .None
+    }
+    let current = target_bounds(s)
+    if current.id != prior.id || !current.same(prior) {
+        s.designer.trial = ""
+        s.designer.range = false
+        s.flip = false
+    }
 }
 
 // A draft without a launcher allocation still has a real display density.
@@ -90,38 +104,24 @@ fn local_bounds(s: Model) -> WidgetBounds {
     if s.platform is .Linux && s.prefs.pinned && s.designer.desktop is .Some(b) { return b }
     let (w, h) = widget_size(s.prefs)
     let b = unpinned_bounds(s, w.to_u64(), h.to_u64())
-    if s.platform is .Linux && s.prefs.pinned { b.id = 1 }
+    // Hiding the desktop widget keeps its override. Editing its preview
+    // should still target that widget when it is shown again.
+    if s.platform is .Linux && (s.prefs.pinned || !s.prefs.library.pin(1).is_empty()) { b.id = 1 }
     b
 }
 
 fn candidates(s: Model) -> Vec<WidgetBounds> {
-    let choices: Vec<WidgetBounds> = []
-    for pin in s.widgets {
-        let exists = for other in mut choices {
-            if other.same(pin) {
-                if pin.id == s.selected_widget && !pin.alternate { other = pin }
-                break true
-            }
-        } else { false }
-        if !exists { choices.push(pin) }
-    }
-    if choices.is_empty() { choices.push(local_bounds(s)) }
-    move choices
-}
-
-fn unpinned_assignments(s: Model) -> Vec<WidgetBounds> {
-    let placed = candidates(s)
-    let result: Vec<WidgetBounds> = []
-    for rule in s.prefs.library.sizes {
-        let item = WidgetBounds { width: rule.width, height: rule.height }
-        if for pin in placed { if pin.same(item) { break true } } else { false } { continue }
-        result.push(item)
-    }
-    move result
+    if s.widgets.is_empty() { return [local_bounds(s)] }
+    s.widgets.clone()
 }
 
 fn target_bounds(s: Model) -> WidgetBounds {
     if s.designer.preview is .Some(b) {
+        // Preserve the actual pin on rotation. An ambiguous typed size
+        // selects the current widget, never the first equal-sized neighbor.
+        for pin in s.widgets { if pin.id == s.selected_widget && pin.same(b) { return pin } }
+        // A typed size with multiple matches still targets a single pin.
+        // Never install a shared exact rule just because two pins match.
         for pin in s.widgets { if pin.same(b) { return pin } }
         if s.platform is .Linux && local_bounds(s).same(b) { return local_bounds(s) }
         return unpinned_bounds(s, b.width, b.height)
@@ -133,9 +133,9 @@ fn target_bounds(s: Model) -> WidgetBounds {
 
 pub fn preview_check(s: Model) -> Option<WidgetBounds> {
     if s.pixel_check.is_empty() || !(s.page is .Widget) || s.designer.choosing || s.flip ||
-        !s.designer.trial.is_empty() || s.drag_alpha.is_some() { return .None }
+        !s.designer.trial.is_empty() || s.designer.example || s.drag_alpha.is_some() { return .None }
     let b = target_bounds(s)
-    if b.pinned() { .Some(b) } else { .None }
+    if b.pinned() && (!(s.platform is .Linux) || s.prefs.pinned) { .Some(b) } else { .None }
 }
 
 fn choose_widget(mut s: Model, id: u64) {
@@ -153,7 +153,7 @@ pub fn desktop_bounds(mut s: Model, b: WidgetBounds) {
     if !(s.platform is .Linux) || !streak.core.design_size(b.width, b.height) { return }
     let prior = target_bounds(s)
     s.designer.desktop = .Some(b)
-    if !prior.same(target_bounds(s)) { s.designer.trial = "" }
+    if !prior.same(target_bounds(s)) { s.designer.trial = ""; s.designer.range = false }
 }
 
 pub fn editor_density(mut s: Model, density: u64) {
@@ -172,8 +172,9 @@ fn typed_size(raw: str) -> Option<WidgetBounds> {
 
 @derive(Copy, Eq)
 pub enum DesignerMsg {
-    Sizes, Preview(u64, u64), Custom, Resize, Try(u64), Apply(bool), Cancel,
-    Inherit, ClearDefault, Remove(u64), ConfirmRemove, Gallery(u64)
+    Sizes, Preview(u64, u64), Custom, Resize, Example, Try(u64), Apply(bool), Cancel,
+    Inherit, ClearDefault, Remove(u64), ConfirmRemove, Gallery(u64), Orientation(u64),
+    Range, SaveRange, DropRange(StyleRange), DropSize(u64, u64), SaveCopy
 }
 
 struct Designer {
@@ -181,6 +182,9 @@ struct Designer {
     preview: Option<WidgetBounds> = .None
     desktop: Option<WidgetBounds> = .None
     choosing: bool = false
+    range: bool = false
+    copy: Option<StyleCopy> = .None
+    example: bool = false
     trial: str = ""
     remove: str = ""
     gallery: u64 = 0
@@ -189,6 +193,7 @@ struct Designer {
 
 fn end_size_choice(mut s: Model) {
     s.designer.choosing = false
+    s.designer.range = false
     s.designer.trial = ""
     s.flip = false
     set_field(mut s, "")
@@ -204,11 +209,64 @@ fn gallery_source(s: Model, i: u64) -> str {
 
 const GALLERY_PAGE: u64 = 6
 
+// An unconnected device can inspect a saved design. The status card is
+// still the real publication, and a sample never enters preferences.
+fn offers_example(s: Model) -> bool {
+    if !(s.page is .Widget) || s.platform is .Web || s.designer.choosing || s.activity.is_some()
+        || s.preview_face.is_some() || !s.designer.trial.is_empty() { return false }
+    let b = target_bounds(s)
+    let name = design_source(s.prefs, b)
+    if !name.starts_with("design-") { return false }
+    let .Some(d) = resolve_design(s.prefs, b, name) else { return false }
+    needs_study_data(d, b)
+}
+
 fn designer_action(mut s: Model, action: DesignerMsg) {
-    if s.writing.is_some() && (action is .Apply(_) || action is .ConfirmRemove || action is .Inherit || action is .ClearDefault) { return }
+    if s.writing.is_some() && (action is .Apply(_) || action is .ConfirmRemove || action is .Inherit || action is .ClearDefault
+        || action is .DropSize(_, _) || action is .SaveRange || action is .DropRange(_)) { return }
     let b = target_bounds(s)
     match action {
+        .SaveCopy => if s.page is .Remix && s.designer.copy is .Some(copy) {
+            let draft = copy.clone()
+            if !s.designer.visuals.is_empty() && !usable_frame(s.designer.visuals[0]) { return }
+            if commit_copy(mut s, draft) { enter(mut s, .Widget) }
+        }
+        .Example => if offers_example(s) {
+            s.designer.example = !s.designer.example
+            s.flip = false
+        }
+        .Orientation(i) => {
+            if i >= s.widgets.len() || !s.widgets[i].alternate { return }
+            s.selected_widget = s.widgets[i].id
+            s.designer.preview = .Some(s.widgets[i])
+            end_size_choice(mut s)
+        }
+        .Range => {
+            if s.designer.trial.is_empty() { return }
+            s.designer.range = !s.designer.range
+            let text = if s.designer.range { suggested_range(s.prefs.library, b).label() } else { "" }
+            s.editor.set(text.clone(), 0, text.len())
+        }
+        .SaveRange => {
+            if !s.designer.range || s.designer.trial.is_empty() || s.flip { return }
+            let .Some(area) = typed_range(s.editor.value) else { return }
+            if !s.prefs.library.can_apply_range(area, b) { return }
+            if !s.designer.visuals.is_empty() && !usable_frame(s.designer.visuals[0]) { return }
+            let .Some(d) = resolve_design(s.prefs, b, s.designer.trial) else { return }
+            if !design_visible(d, b) || !s.prefs.library.assign_range(area, s.designer.trial) { return }
+            end_size_choice(mut s)
+            save(mut s)
+        }
+        .DropRange(area) => {
+            s.prefs.library.ranges.retain({ rule => rule.area != area })
+            save(mut s)
+        }
+        .DropSize(w, h) => {
+            let _ = s.prefs.library.assign(w, h, "", false)
+            save(mut s)
+        }
         .Sizes => {
+            s.designer.range = false
             s.designer.choosing = !s.designer.choosing
             if s.designer.choosing {
                 let text = "${b.width} x ${b.height}"
@@ -238,6 +296,7 @@ fn designer_action(mut s: Model, action: DesignerMsg) {
             enter(mut s, .Widget)
         }
         .Cancel => {
+            s.designer.range = false
             s.designer.trial = ""
             s.designer.remove = ""
             s.flip = false
@@ -268,7 +327,8 @@ fn designer_action(mut s: Model, action: DesignerMsg) {
             if !s.designer.visuals.is_empty() && !usable_frame(s.designer.visuals[0]) { return }
             let .Some(d) = resolve_design(s.prefs, b, source) else { return }
             if !design_visible(d, b) { return }
-            if !s.prefs.library.assign(b.width, b.height, source, all) {
+            if all { s.prefs.library.fallback = source.clone() }
+            else if !s.prefs.library.assign_target(b, source) {
                 s.notice = tr(s, "Remove a size override first.", "Сначала сбросьте один из размеров.")
                 return
             }
@@ -276,9 +336,35 @@ fn designer_action(mut s: Model, action: DesignerMsg) {
             save(mut s)
         }
         .Inherit => {
-            let _ = s.prefs.library.assign(b.width, b.height, "", false)
+            let _ = s.prefs.library.assign_target(b, "")
             s.designer.trial = ""
             save(mut s)
         }
     }
+}
+
+fn widget_update(mut s: Model, data: std.json.Value) {
+    let change = string(data, "trigger")
+    let changed = remap_pins(mut s.prefs.library, change)
+    if !change.is_empty() {
+        if (try std.json.decode<WidgetIds>(change)) is .Ok(ids) && ids.valid() {
+            s.selected_widget = ids.updated(s.selected_widget)
+        }
+        // A platform write may already own the next snapshot. Reconcile
+        // both sides so neither success nor rollback revives a removed pin.
+        if std.mem.replace(mut s.writing, .None) is .Some(write) {
+            if remap_pins(mut write.after, change) { changed = true }
+            s.writing = .Some(move write)
+        }
+        if s.studio.operation == "saving" && std.mem.replace(mut s.studio.incoming, .None) is .Some(pending) {
+            if remap_pins(mut pending.prefs.library, change) { changed = true }
+            s.studio.incoming = .Some(move pending)
+        }
+        if s.device.phase is .Saving && std.mem.replace(mut s.device.accepted, .None) is .Some(next) {
+            if remap_pins(mut next.library, change) { changed = true }
+            s.device.accepted = .Some(move next)
+        }
+    }
+    read_widgets(mut s, data, false)
+    if changed { save(mut s) }
 }

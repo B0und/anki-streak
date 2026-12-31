@@ -1,0 +1,100 @@
+/// The builder and the browser start with the same tree. Only this package
+/// crosses into WASM. The native app, study data and desktop hosts stay out.
+namespace streak_site
+
+pub struct State {
+    variant: str
+    step: u64 = 0
+    pick: u64 = 0
+    secret: bool = false
+    translated: bool = false
+    transparency: u64 = 30
+}
+
+@derive(Copy)
+pub enum Msg { Step(u64), Pick(u64), Secret, FlipCard, Transparency }
+
+pub fn initial(variant: str) -> State {
+    State { variant: variant.clone() }
+}
+
+priv fn update(mut s: State, move msg: Msg, ev: web.Event, mut _cmds: web.Cmds<Msg>) -> bool {
+    match msg {
+        .Step(n) => if n < CARDS.len() { s.step = n }
+        .Pick(n) => s.pick = n
+        .Secret => {
+            s.secret = !s.secret
+            s.translated = false
+        }
+        .FlipCard => s.translated = !s.translated
+        .Transparency => {
+            let n = std.num.parse_u64(ev.value) ?? s.transparency
+            if n <= 100 && n % 10 == 0 { s.transparency = n }
+        }
+    }
+    true
+}
+
+pub fn draw(s: State, mut v: web.View<Msg>) {
+    match s.variant {
+        "pocket" => pocket_draw(s, mut v)
+        "press" => press_draw(s, mut v)
+        "orbit" => orbit_draw(s, mut v)
+        "desk" => desk_draw(s, mut v)
+        _ => journey_draw(s, mut v)
+    }
+}
+
+pub fn after(variant: str, mut v: web.View<web.NoMsg>) {
+    match variant {
+        "pocket" => pocket_after(mut v)
+        "press" => press_after(mut v)
+        "orbit" => orbit_after(mut v)
+        "desk" => desk_after(mut v)
+        _ => journey_after(mut v)
+    }
+}
+
+// The zero-import bridge follows blood-web's counter example. A frame that
+// outgrows the host's first buffer is flushed without handling the event twice.
+@export("bw_open")
+pub fn open(init: [u8]) -> u64 {
+    let state = initial(std.text.from_utf8_lossy(init))
+    std.hot.box_new(web.IslandHost.new<State, Msg>(move state))
+}
+
+@export("bw_close")
+pub fn close(handle: u64) -> u32 {
+    if std.hot.try_box_drop<web.IslandHost<State, Msg>>(handle) { 1 } else { 0 }
+}
+
+priv fn start(handle: u64, resume: bool, mut out: [u8]) -> u32 {
+    let .Some(host) = std.hot.try_box_take<web.IslandHost<State, Msg>>(handle) else { return 0 }
+    let v = web.View.new<Msg>()
+    draw(host.state, mut v)
+    let n = if resume { host.resume(move v, mut out) } else { host.mount(move v, mut out) }
+    let _ = std.hot.try_box_put<web.IslandHost<State, Msg>>(handle, move host)
+    n
+}
+
+@export("bw_resume")
+pub fn resume(handle: u64, mut out: [u8]) -> u32 { start(handle, true, mut out) }
+
+@export("bw_mount")
+pub fn mount(handle: u64, mut out: [u8]) -> u32 { start(handle, false, mut out) }
+
+@export("bw_event")
+pub fn event(handle: u64, slot: u32, payload: [u8], mut out: [u8]) -> u32 {
+    let .Some(host) = std.hot.try_box_take<web.IslandHost<State, Msg>>(handle) else { return 0 }
+    let n = host.dispatch(slot, std.text.from_utf8_lossy(payload), update, draw, mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<State, Msg>>(handle, move host)
+    n
+}
+
+@export("bw_flush")
+pub fn flush(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(host) = std.hot.try_box_take<web.IslandHost<State, Msg>>(handle) else { return 0 }
+    let n = host.flush(mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<State, Msg>>(handle, move host)
+    n
+}

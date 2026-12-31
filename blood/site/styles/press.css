@@ -1,0 +1,585 @@
+@font-face {
+    font-family: "Schibsted Grotesk";
+    font-style: normal;
+    font-weight: 400 900;
+    font-display: swap;
+    src: url("./press/schibsted-grotesk.woff2") format("woff2");
+}
+
+html:has(.press) {
+    background: #f7f4e7;
+    scrollbar-color: #2a35c9 #f7f4e7;
+}
+.press {
+    --paper: #f7f4e7;
+    --ink: #171611;
+    --flower: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 160'%3E%3Cpath d='M80 0C93 0 96 14 96.8 17.2C99.1 14.8 108.7 4.2 120 10.7C131.3 17.2 126.9 30.8 126 34C129.2 33.1 142.8 28.7 149.3 40C155.8 51.3 145.2 60.9 142.8 63.2C146 64 160 67 160 80C160 93 146 96 142.8 96.8C145.2 99.1 155.8 108.7 149.3 120C142.8 131.3 129.2 126.9 126 126C126.9 129.2 131.3 142.8 120 149.3C108.7 155.8 99.1 145.2 96.8 142.8C96 146 93 160 80 160C67 160 64 146 63.2 142.8C60.9 145.2 51.3 155.8 40 149.3C28.7 142.8 33.1 129.2 34 126C30.8 126.9 17.2 131.3 10.7 120C4.2 108.7 14.8 99.1 17.2 96.8C14 96 0 93 0 80C0 67 14 64 17.2 63.2C14.8 60.9 4.2 51.3 10.7 40C17.2 28.7 30.8 33.1 34 34C33.1 30.8 28.7 17.2 40 10.7C51.3 4.2 60.9 14.8 63.2 17.2C64 14 67 0 80 0Z'/%3E%3C/svg%3E");
+    --spot: #e7371b;
+    --blue: #263dcb;
+    --stamp: #c53117;
+    --gutter: clamp(20px, 3.8vw, 88px);
+    --width: min(1580px, 100% - var(--gutter) * 2);
+    --ease: cubic-bezier(.15, .81, .21, 1);
+    color: var(--ink);
+    background-color: var(--paper);
+    font: 520 18px/1.35 "Schibsted Grotesk", sans-serif;
+    letter-spacing: -.025em;
+    text-underline-offset: .15em;
+    position: relative;
+    isolation: isolate;
+    overflow: clip;
+}
+.press:has([data-edition="second"]) {
+    --paper: #fcedc8;
+    --ink: #261631;
+    --spot: #7532c2;
+    --blue: #00684f;
+    --stamp: var(--spot);
+}
+.press ::selection { color: var(--paper); background: var(--ink) }
+.press :focus-visible { outline: 3px solid currentColor; outline-offset: 5px }
+.press button {
+    display: inline-flex;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+    letter-spacing: inherit;
+}
+.press a { display: inline-flex; align-items: center; gap: .45em; text-decoration: none }
+.press a:hover { text-decoration: underline; text-decoration-thickness: .09em }
+.press h2, .press h3 { font-weight: 850; line-height: .96; letter-spacing: -.04em; text-wrap: balance }
+.press p { text-wrap: pretty }
+.press .press-icon { width: 1.05em; height: 1.05em; stroke: currentColor; fill: none; stroke-width: 2.6 }
+.press-poster, .press-spread, .press-install, .press-footer > div { width: var(--width); margin-inline: auto }
+.press-header, .press-footer > div, .press-header nav {
+    display: flex;
+    align-items: center;
+    font-size: clamp(1rem, 1.22vw, 1.25rem);
+    font-weight: 670;
+    gap: clamp(22px, 2.7vw, 46px);
+}
+.press-header { justify-content: space-between; padding-block: clamp(16px, 1.55vw, 30px) }
+.press .press-brand { font-size: 1.35em; font-weight: 855; letter-spacing: -.035em; gap: .35em }
+.press-mark { width: 1.46em; fill: currentColor }
+.press .press-action {
+    padding: .8em 1.28em;
+    border-radius: 100px;
+    font-weight: 715;
+    gap: .9em;
+    line-height: 1.2;
+    background: var(--ink);
+    color: var(--paper);
+    transition: background-color .18s, transform .2s var(--ease);
+}
+.press .press-action:focus-visible { outline-color: var(--ink) }
+.press .press-action:hover { background: var(--blue); text-decoration: none; transform: translateY(-2px) }
+.press .press-action:active { transform: scale(.96) }
+
+.press-type {
+    position: relative;
+    margin-block: clamp(6px, .7vw, 12px) 0;
+    aspect-ratio: 1215 / 156;
+}
+.press-type h1 { width: 100%; height: 100% }
+.press-type h1 span {
+    display: block;
+    position: absolute;
+    top: 0;
+    height: 100%;
+    color: var(--spot);
+    font-size: 0;
+    line-height: 0;
+}
+.press-type h1 svg { width: 100%; height: 100%; fill: currentColor }
+.press-anki { left: 0; width: 32.0165% }
+.press-streak { right: 0; width: 52.9218% }
+.press .press-smile {
+    position: absolute;
+    top: 50%;
+    left: 39.55%;
+    width: 13.2%;
+    aspect-ratio: 1;
+    color: var(--paper);
+    transform: translate(-50%, -50%) rotate(-12deg);
+    transition: transform .48s var(--ease);
+    border-radius: 50%;
+}
+.press .press-smile::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    mask: var(--flower) center / contain no-repeat;
+    background: var(--blue);
+    transition: transform .78s var(--ease);
+}
+.press .press-smile:focus-visible { outline-color: var(--blue) }
+.press-smile svg { width: 100%; fill: currentColor; position: relative }
+.press-smile[aria-pressed="true"]::before { transform: rotate(225deg) }
+.press .press-smile[aria-pressed="true"] { transform: translate(-50%, -50%) rotate(18deg) }
+.press .press-smile:hover { transform: translate(-50%, -50%) rotate(8deg) scale(1.09) }
+
+.press-demo {
+    display: grid;
+    grid-template-columns: 24fr 54fr 22fr;
+    align-items: center;
+    margin-block: clamp(34px, 3.5vw, 70px) clamp(60px, 5.2vw, 94px);
+}
+.press-intro { z-index: 1; align-self: center }
+.press-intro h2 { font-size: clamp(40px, 4.25vw, 74px); max-width: 6em; margin-bottom: .35em }
+.press-intro p { font-size: clamp(17px, 1.51vw, 26px); max-width: 15em; line-height: 1.32 }
+.press-sample { position: relative; min-width: 0 }
+.press-fan {
+    container-type: inline-size;
+    width: min(59%, max(292px, 44svh));
+    margin-inline: auto;
+    position: relative;
+    aspect-ratio: 1.04;
+    display: grid;
+    place-items: center;
+}
+.press-leaves, .press-print { grid-area: 1 / 1; position: relative; width: 100% }
+.press-leaves { aspect-ratio: 380 / 188 }
+.press-leaves span {
+    position: absolute;
+    inset: -1%;
+    background: var(--blue);
+    border-radius: 5% / 10%;
+    border: clamp(1.5px, .15vw, 3px) solid var(--paper);
+    transform: rotate(calc((var(--sheet) - 5) * 12deg + var(--turn, 0deg)));
+    transition: transform .78s var(--ease);
+}
+.press-print {
+    z-index: 5;
+    transform: rotate(-6deg);
+    transition: transform .52s var(--ease);
+}
+.press-print .sample-widget { border-radius: 4.6% / 10.6%; background: var(--paper); outline: 3px solid var(--paper) }
+.press-poster[data-step="1"] { --turn: 22deg }
+.press-poster[data-step="2"] { --turn: 68deg }
+.press-poster[data-step="3"] { --turn: 114deg }
+.press-poster[data-step="1"] .press-print { transform: rotate(2deg) }
+.press-poster[data-step="2"] .press-print { transform: rotate(-3deg) }
+.press-poster[data-step="3"] .press-print { transform: rotate(0) }
+.press-sample figcaption {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding-top: 7%;
+    gap: .5em;
+    font-size: clamp(.95rem, 1.25vw, 1.25rem);
+    font-weight: 670;
+}
+.press-sample figcaption span { text-align: center; width: 8em }
+.press-sample figcaption button {
+    width: 44px;
+    height: 44px;
+    border: 1.5px solid var(--ink);
+    border-radius: 50%;
+    transition: color .18s, background-color .18s;
+}
+.press-sample figcaption button:focus-visible { outline-color: var(--ink) }
+.press-sample figcaption button:hover { color: var(--paper); background-color: var(--ink) }
+.press-simulation { justify-self: end; width: 100%; max-width: 345px }
+.press-stamps { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1.7% }
+.press-stamps span {
+    position: relative;
+    display: grid;
+    place-items: center;
+    color: var(--paper);
+    aspect-ratio: 1;
+    font-size: clamp(.875rem, 1.14vw, 1.25rem);
+    font-weight: 750;
+    isolation: isolate;
+}
+.press-stamps span::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background: var(--blue);
+    border-radius: 50%;
+}
+.press-stamps span:last-child::before { background: var(--stamp); mask: var(--flower) center / contain no-repeat }
+.press-poster[data-step="0"] .press-stamps span:last-child { color: var(--ink) }
+.press-poster[data-step="0"] .press-stamps span:last-child::before { background: transparent; border: 1px dashed var(--ink); mask: none }
+.press-simulation p {
+    font-size: clamp(1.25rem, 1.77vw, 1.95rem);
+    font-weight: 680;
+    line-height: 1.13;
+    min-height: 2.26em;
+    margin-block: .8em 1em;
+    text-wrap: balance;
+}
+.press .press-simulation button {
+    width: 100%;
+    justify-content: space-between;
+    font-size: clamp(1rem, 1.42vw, 1.5rem);
+    padding-block: 1em;
+    background: var(--blue);
+}
+.press .press-simulation button:hover { background: var(--ink) }
+.press-simulation button:focus-visible { outline-color: var(--ink) }
+.press-simulation small { display: block; margin-top: 12px; font-size: clamp(.8rem, 1vw, 1rem); text-align: center }
+
+.press-inside { background: var(--blue); color: var(--paper); overflow: clip }
+.press-spread {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    align-items: center;
+    row-gap: clamp(24px, 3.5vw, 60px);
+    padding-block: clamp(68px, 7.5vw, 130px);
+}
+.press-history { grid-column: 1 / 8; position: relative; z-index: 1 }
+.press-history h2, .press-release h2 { font-size: clamp(60px, 6.7vw, 96px) }
+.press-history p, .press-goals p, .press-install > p {
+    margin-top: 1.15em;
+    font-size: clamp(20px, 1.8vw, 29px);
+    max-width: 39ch;
+}
+.press-inside figure {
+    position: relative;
+    z-index: 5;
+    text-align: center;
+    font-size: clamp(14px, 1.25vw, 20px);
+}
+.press-inside img { width: 100%; height: auto; overflow: clip }
+.press-inside figcaption { margin-top: 1em }
+.press-phone { grid-column: 9 / 12; width: 84%; justify-self: center }
+.press-phone::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    width: 244%;
+    aspect-ratio: 1;
+    left: -72%;
+    top: -6%;
+    mask: var(--flower) center / contain no-repeat;
+    transform: rotate(10deg);
+    background-color: var(--spot);
+}
+.press-phone img { border-radius: 9% / 4% }
+.press-goals { grid-column: 8 / -1; grid-row: 2; padding-left: 1vw }
+.press h3 { font-size: clamp(44px, 4.7vw, 78px) }
+.press-desktop { grid-column: 1 / 7; grid-row: 2 }
+.press-desktop img { border-radius: 14px }
+.press-desktop::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    width: 115%;
+    height: 66%;
+    bottom: 17%;
+    left: -6%;
+    background: var(--spot);
+    transform: skewY(-22deg);
+}
+.press-install { padding-block: clamp(72px, 8.5vw, 150px) }
+.press-release { display: flex; align-items: center; justify-content: space-between; gap: 1em }
+.press-release h2 { color: var(--spot) }
+.press-release a { font-weight: 680 }
+.press-install > p { max-width: none }
+.press .downloads {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: clamp(24px, 4vw, 68px);
+    margin-top: clamp(36px, 4vw, 75px);
+}
+.press .downloads a {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    row-gap: .3em;
+    padding-block: 1.5em;
+    border-block: 2px solid currentColor;
+    transition: color .2s;
+}
+.press .downloads span {
+    font-weight: 805;
+    font-size: clamp(2.4rem, 3.9vw, 4.5rem);
+    line-height: 1;
+    letter-spacing: -.04em;
+}
+.press .downloads small { grid-column: 1; font-size: clamp(1rem, 1.45vw, 1.5rem); font-variant-numeric: tabular-nums }
+.press .downloads a::after, .press .setup summary::after {
+    content: "";
+    width: 1.3em;
+    aspect-ratio: 1;
+    background: currentColor;
+    clip-path: polygon(43% 0, 57% 0, 57% 73%, 88% 42%, 98% 52%, 50% 100%, 2% 52%, 12% 42%, 43% 73%);
+    transition: transform .3s var(--ease);
+}
+.press .downloads a::after { grid-area: 1 / 2 / span 2; width: clamp(2.5rem, 4.2vw, 4.5rem); color: var(--blue) }
+.press .downloads a:hover { color: var(--blue); text-decoration: none }
+.press .downloads a:hover::after { transform: translateY(12%) }
+.press-setup {
+    display: grid;
+    grid-template-columns: 1fr 2fr;
+    column-gap: clamp(24px, 4vw, 68px);
+    align-items: baseline;
+    margin-top: clamp(78px, 8vw, 154px);
+}
+.press .setup details { border-bottom: 1.5px solid }
+.press .setup summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1em;
+    font-size: clamp(24px, 2.45vw, 40px);
+    letter-spacing: -.035em;
+    font-weight: 710;
+    line-height: 1.1;
+    cursor: pointer;
+    padding-block: .9em;
+    list-style: none;
+}
+.press .setup summary::-webkit-details-marker { display: none }
+.press .setup summary::after {
+    width: .9em;
+    flex-shrink: 0;
+    clip-path: polygon(44% 0, 56% 0, 56% 44%, 100% 44%, 100% 56%, 56% 56%, 56% 100%, 44% 100%, 44% 56%, 0 56%, 0 44%, 44% 44%);
+}
+.press .setup summary:hover { color: var(--blue) }
+.press .setup [open] summary::after { transform: rotate(45deg) scale(.7) }
+.press .setup p {
+    padding-bottom: 1.5em;
+    max-width: 62ch;
+    line-height: 1.5;
+    font-size: clamp(1.05rem, 1.45vw, 1.6rem);
+    overflow-wrap: anywhere;
+}
+.press .setup code { font-size: .9em }
+.press .setup a { display: inline; text-decoration: underline; font-weight: 705; color: var(--blue) }
+.press-footer { background: var(--ink); color: var(--paper); padding-block: 44px max(106px, 7.5vw) }
+.press-footer .press-brand { margin-right: auto }
+
+@media (min-width: 951px) and (min-aspect-ratio: 81/50) {
+    .press-header { padding-block: clamp(12px, 1.8svh, 22px) }
+    .press-demo { margin-top: clamp(28px, 4.65svh, 46px) }
+    .press-fan { width: min(60%, max(270px, 41svh)) }
+    .press-sample figcaption { padding-top: min(6%, 5svh) }
+}
+@media (max-width: 1150px) {
+    .press-demo { grid-template-columns: 25fr 50fr 25fr }
+    .press-intro h2 { font-size: clamp(36px, 4.45vw, 52px) }
+    .press-simulation p { min-height: 3.39em }
+}
+@media (max-width: 950px) {
+    .press-demo { grid-template-columns: 43fr 57fr; gap: min(38px, 3.8svh) 0; margin-top: min(54px, 4.3svh) }
+    .press-sample { grid-column: 2; grid-row: 1 / span 2 }
+    .press-fan { width: min(82%, max(254px, 41svh)) }
+    .press-sample figcaption { padding-top: min(12%, 7svh) }
+    .press-intro { width: 90%; align-self: end }
+    .press-intro h2 { font-size: clamp(36px, 5.55vw, 50px) }
+    .press-simulation { width: 85%; justify-self: start; align-self: start }
+    .press-simulation p { min-height: 2.26em; font-size: clamp(18px, 2.25vw, 22px) }
+    .press-phone { width: 100% }
+    .press-history h2 { font-size: 6.7vw }
+    .press-history p, .press-goals p { font-size: clamp(17px, 2.04vw, 20px) }
+    .press-install h2 { font-size: 6.4vw }
+    .press h3 { font-size: 4.85vw }
+    .press .downloads span { font-size: 4vw }
+    .press .downloads a::after { width: 4vw }
+    .press .setup summary { font-size: 2.75vw }
+}
+@media (max-width: 680px) {
+    .press-header { padding-block: 14px; gap: 12px }
+    .press-header nav a:not([data-get]) { display: none }
+    .press .press-brand { font-size: 18px }
+    .press .press-header .press-action { font-size: 15px; padding: 12px 17px }
+    .press-type { aspect-ratio: 643 / 343; width: min(100%, 66svh - 208px); margin-inline: auto }
+    .press-type .press-anki { width: 72%; height: auto }
+    .press-type .press-streak { width: 100%; height: auto; top: auto; bottom: 0 }
+    .press .press-smile { width: 25.8%; left: 87%; top: 27% }
+    .press-demo {
+        grid-template-columns: 100%;
+        gap: 21px;
+        margin-block: 15px 56px;
+        text-align: center;
+    }
+    .press-intro { width: auto; padding-bottom: 10px }
+    .press-intro h2 { display: none }
+    .press-intro p { margin-inline: auto; font-size: clamp(16px, 4.3vw, 20px); max-width: 39ch; text-wrap: balance }
+    .press-sample { grid-column: 1; grid-row: auto }
+    .press-fan { width: min(79%, 31svh, 360px); aspect-ratio: 1.52 }
+    .press-leaves span { transform: rotate(calc((var(--sheet) - 5) * 3.8deg + var(--turn, 0deg))) }
+    .press-poster[data-step="1"] { --turn: -3deg }
+    .press-poster[data-step="2"] { --turn: 5deg }
+    .press-poster[data-step="3"] { --turn: 1deg }
+    .press-sample figcaption { padding-top: min(8.5%, 4.5svh); font-size: 15px }
+    .press-simulation {
+        width: 100%;
+        max-width: 410px;
+        justify-self: center;
+        display: grid;
+        align-items: center;
+        grid-template-columns: 40fr 60fr;
+        column-gap: 8px;
+    }
+    .press-stamps { grid-column: 2; grid-row: 1 }
+    .press-stamps span { font-size: clamp(12px, 3.5vw, 15px) }
+    .press-simulation p { text-align: left; margin: 0; font-size: clamp(14px, 4.35vw, 19px); min-height: 0 }
+    .press-simulation p span { display: none }
+    .press .press-simulation button { grid-column: 1 / -1; margin-top: 14px; font-size: 18px; padding-block: .85em }
+    .press-simulation small { grid-column: 1 / -1; margin-top: 8px }
+    .press-spread { display: block; padding-block: 52px }
+    .press-history h2, .press h3, .press-install h2 { font-size: clamp(38px, 11vw, 60px) }
+    .press-history p, .press-goals p, .press-install > p { font-size: clamp(17px, 4vw, 22px); margin-top: 1em }
+    .press-phone { width: min(65%, 260px); margin: 56px auto 70px }
+    .press-goals { padding-left: 0 }
+    .press-desktop { margin: 64px auto 32px }
+    .press-desktop img { border-radius: 9px }
+    .press-install { padding-block: 56px 66px }
+    .press-release { display: block }
+    .press-release a { font-size: 16px; margin-top: 16px }
+    .press .downloads { display: block }
+    .press .downloads a { padding-block: 18px; border-bottom: none }
+    .press .downloads a:last-child { border-bottom: 2px solid }
+    .press .downloads span { font-size: clamp(32px, 8vw, 42px) }
+    .press .downloads a::after { width: 40px }
+    .press-setup { display: block; margin-top: 54px }
+    .press .setup { margin-top: 12px }
+    .press .setup summary { font-size: clamp(19px, 5.25vw, 26px); padding-block: 1.2em }
+    .press-footer > div { flex-wrap: wrap; gap: 24px }
+    .press-footer .press-brand { width: 100% }
+}
+@media (max-width: 680px) and (max-height: 824px) {
+    .press-demo { gap: 14px; margin-top: 12px }
+    .press-header { padding-block: 10px }
+    .press-type { width: min(100%, 38svh) }
+    .press-intro p { font-size: 16px }
+    .press-intro { padding-bottom: 14px }
+}
+@media (max-width: 680px) and (max-height: 730px), (min-width: 480px) and (max-width: 680px) {
+    .press-type { aspect-ratio: 1215 / 156; width: 100% }
+    .press-type .press-anki { width: 32.0165% }
+    .press-type .press-streak { width: 52.9218% }
+    .press .press-smile { top: 50%; left: 39.55%; width: 13.2% }
+    .press-demo { gap: 17px; margin-top: 16px }
+}
+
+@media (min-width: 951px) and (max-height: 770px) {
+    .press-header { padding-block: 12px }
+    .press-demo { margin-top: 34px }
+    .press-fan { width: min(60%, max(245px, 40svh)) }
+    .press-sample figcaption { padding-top: 5svh }
+}
+@media (max-width: 680px) and (max-height: 600px) {
+    .press-header { padding-block: 7px }
+    .press-demo { margin-top: 10px; gap: 11px }
+    .press-intro { padding-bottom: 10px }
+    .press-fan { width: min(79%, max(178px, 32svh)) }
+    .press .press-simulation button { margin-top: 10px; font-size: 16px }
+}
+
+/* The whole card can turn over. Its control stays attached to the corner. */
+.press-print button { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 5% / 11% }
+.press-print button span {
+    display: grid;
+    place-items: center;
+    width: clamp(35px, 3.3vw, 52px);
+    aspect-ratio: 1;
+    color: var(--paper);
+    background-color: var(--ink);
+    border: 2px solid currentColor;
+    border-radius: 50%;
+    position: absolute;
+    top: 100%;
+    left: 100%;
+    transform: translate(-50%,-50%);
+    transition: transform .48s var(--ease), background-color .18s;
+}
+.press-print button:focus-visible { outline-color: var(--paper); outline-offset: -6px }
+.press-print button:hover span, .press-print button:focus-visible span {
+    background-color: var(--blue);
+    transform: translate(-50%, -50%) scale(1.13) rotate(110deg);
+}
+.press-print .press-icon { width: 50%; height: auto }
+.press-print[data-side="reverse"] .sample-widget { border-radius: 5.2% / 8.9%; animation: press-flip .48s var(--ease) }
+.press-print[data-side="front"] .sample-widget { animation: press-front .45s var(--ease) }
+.press-print[data-side="reverse"] button span { top: 90%; left: calc(100% + 9px) }
+.press .press-fan:has(.press-print button:active) .press-print { transform: scale(.96) }
+.press-seal {
+    position: absolute;
+    z-index: 6;
+    pointer-events: none;
+    right: -14%;
+    top: 3%;
+    width: 31%;
+    aspect-ratio: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    isolation: isolate;
+    color: var(--paper);
+    font-size: max(11px, 4.25cqw);
+    font-weight: 850;
+    line-height: 1;
+    text-transform: uppercase;
+    transform: rotate(var(--angle, 11deg));
+    animation: press-strike .65s var(--ease) both;
+}
+.press-seal::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--stamp);
+    mask: var(--flower) center / contain no-repeat;
+}
+.press-seal strong { font-size: 2.85em; font-weight: 900; letter-spacing: -.04em }
+.press-seal span { font-size: .86em; letter-spacing: .03em }
+.press-poster[data-step="0"] .press-seal { display: none }
+.press-poster[data-step="2"] .press-seal { --angle: -9deg; animation-name: press-strike-left }
+.press-poster[data-step="3"] .press-seal { --angle: 7deg }
+.press-poster:not([data-step="0"]) .press-stamps span:last-child { animation: press-strike .5s .13s var(--ease) backwards }
+.press-poster:not([data-step="0"]) .press-stamps span:last-child::before { transform: scale(1.16) }
+.press-poster[data-edition="second"] .press-smile svg { animation: press-wink .52s var(--ease) }
+.press-type h1 svg { animation: press-register .72s var(--ease) }
+.press-type .press-streak svg { animation-delay: .08s }
+.press-leaves span { animation: press-deal .7s var(--ease) }
+@keyframes press-strike {
+    from { transform: scale(1.9) rotate(-23deg); opacity: 0 }
+    30% { transform: scale(.87) rotate(14deg); opacity: 1 }
+    52% { transform: scale(1.1) rotate(5deg) }
+}
+@keyframes press-strike-left {
+    from { transform: scale(2.1) rotate(24deg); opacity: 0 }
+    30% { transform: scale(.88) rotate(-14deg); opacity: 1 }
+    55% { transform: scale(1.07) rotate(-8deg) }
+}
+@keyframes press-register {
+    from { transform: translateY(3%) scaleY(.95); clip-path: inset(0 0 7% 0) }
+    to { transform: none; clip-path: inset(0) }
+}
+@keyframes press-wink {
+    28% { transform: scaleY(.08) }
+    60% { transform: scaleY(1.15) }
+}
+@keyframes press-deal {
+    from { transform: rotate(-12deg) }
+}
+@keyframes press-flip {
+    from { transform: perspective(900px) rotateY(89deg) }
+    62% { transform: perspective(900px) rotateY(-7deg) }
+}
+@keyframes press-front {
+    from { transform: perspective(900px) rotateY(-72deg) }
+    60% { transform: perspective(900px) rotateY(5deg) }
+}
+@media (max-width: 680px) {
+    .press-seal { top: -4%; right: -17%; width: 28%; font-size: min(4.4cqw, 12px) }
+    .press-print button span { left: 102% }
+}
+.press::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    pointer-events: none;
+    opacity: .32;
+    background-image: url("./press/stock.svg");
+}

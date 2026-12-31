@@ -1,0 +1,121 @@
+/// Generate portable pages for a static host and a double-clickable archive.
+namespace streak_builder
+
+priv const SOURCE: str = "blood/site"
+priv const OUT: str = "target/site"
+priv const PAGES: [(str, str, str); 5] = [
+    ("journey", "Journey", "#008acc")
+    ("press", "Press", "#f7f4e7")
+    ("orbit", "Orbit", "#08182f")
+    ("pocket", "Pocket", "#e7d6ff")
+    ("desk", "Desk", "#dce6ab")
+]
+
+priv fn file(slug: str) -> str {
+    if slug == "journey" { "index.html" } else { "$slug.html" }
+}
+
+priv fn switcher(mut v: web.View<web.NoMsg>, selected: str) {
+    v.nav { v =>
+        v.class("editions")
+        v.aria_label("Website designs")
+        for i in 0..PAGES.len() {
+            let (slug, name, _) = PAGES[i]
+            v.a("./${file(slug)}") { v =>
+                v.aria_label("${i + 1} $name")
+                v.title_attr("View $name")
+                v.data("edition", slug)
+                if selected == slug { v.aria("current", "page") }
+                v.span { v => v.text("${i + 1}") }
+                v.text(" ")
+                v.strong { v => v.text(name) }
+            }
+        }
+    }
+}
+
+priv struct IslandAssets {
+    runtime: str
+    wasm: str
+}
+
+priv fn page(variant: (str, str, str), assets: IslandAssets, frames: str) -> web.Document {
+    let (slug, name, theme) = variant
+    let v = web.View.new<web.NoMsg>()
+    v.a("#main") { v => v.class("skip-link"); v.text("Skip to Anki Streak") }
+    switcher(mut v, slug)
+    let _ = v.open("noscript")
+    v.p { v =>
+        v.class("static-note")
+        v.text("The sample is a still preview. Enable JavaScript and WebAssembly to interact with it.")
+    }
+    v.close()
+    v.raw_html(web.SafeHtml.raw_trusted(frames.clone()))
+    v.main_el { v =>
+        v.id("main")
+        v.class(slug)
+        v.island_of<web.NoMsg, streak_site.State, streak_site.Msg>(
+            web.IslandSpec { name: slug.clone(), src: assets.wasm.clone(), trigger: .Load, state: slug.clone() },
+            streak_site.initial, streak_site.draw,
+        )
+        streak_site.after(slug, mut v)
+    }
+    let h = web.Head.new("Anki Streak · $name")
+    // Cross-document transitions can outlive rapid navigation in Firefox.
+    h.view_transitions = false
+    h.theme_color = theme.clone()
+    h.description = "See today’s Anki reviews and your study streak on an Android home screen or Linux desktop. Try a sample widget and download Anki Streak."
+    h.robots = "noindex"
+    h.favicon_svg("./mark.svg")
+    h.stylesheet("./base.css")
+    h.stylesheet("./$slug.css")
+    let doc = web.Document.from_view(move h, v)
+    doc.runtime_src = assets.runtime.clone()
+    move doc
+}
+
+// Browser module scripts and fetch(file://...) are restricted in local
+// files. A data URL preserves the unmodified upstream runtime in the ZIP.
+priv fn asset(mut site: web_build.Site, offline: bool, path: str, name: str, mime: str) -> str
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if offline {
+        let bytes = std.sys.Fs.read(path)?
+        return "data:$mime;base64,${std.enc.base64_str(bytes.view_of(), .Standard)}"
+    }
+    ".${site.add_asset(name, path)?}"
+}
+
+priv fn build(offline: bool, frames: str, desk: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let dir = if offline { "preview" } else { "web" }
+    let site = web_build.Site.for_subpath("$OUT/$dir", "")
+    site.runtime_file = ""
+    site.public_dir = "$SOURCE/public"
+    let runtime = asset(mut site, offline, "$OUT/blood-dom.min.js", "blood-dom.js", "text/javascript")?
+    let wasm = asset(mut site, offline, "$OUT/demo.wasm", "demo.wasm", "application/wasm")?
+    let assets = IslandAssets { runtime, wasm }
+    site.add_raw_file("base.css", "$SOURCE/styles/base.css")?
+    for image in ["android-home", "android-widget", "linux-today", "linux-progress"] {
+        site.add_raw_file("stills/$image.png", "blood/verification/screenshots/$image.png")?
+    }
+    for variant in PAGES {
+        let (slug, _, _) = variant
+        site.add_raw_file("$slug.css", "$SOURCE/styles/$slug.css")?
+        site.add_page("/${file(slug)}", page(variant, assets, if slug == "desk" { desk } else { frames }))
+    }
+    let report = site.build()?
+    for warning in report.warnings { std.sys.Stdio.write_out("Warning: $warning\n")? }
+    for result in report.pages {
+        if result.island_count != 1 { fail std.sys.io(.Invalid, "Expected a demo island in ${result.route}") }
+        std.sys.Stdio.write_out("  ${report.out_dir}/${result.out_rel} (${result.html_bytes} bytes)\n")?
+    }
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let runtime = std.sys.Fs.read("$OUT/blood-dom.min.js")?
+    let wasm = std.sys.Fs.read("$OUT/demo.wasm")?
+    std.sys.Stdio.write_out("blood-web runtime ${runtime.len()} bytes, Blood WASM ${wasm.len()} bytes\n")?
+    let frames = gallery(false)?
+    let desk = gallery(true)?
+    build(false, frames, desk)?
+    build(true, frames, desk)?
+}

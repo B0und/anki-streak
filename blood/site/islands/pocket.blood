@@ -1,0 +1,208 @@
+namespace streak_site
+
+priv fn pocket_sky(mut v: web.View<Msg>) {
+    v.div { v =>
+        v.class("pk-sky")
+        v.aria_hidden()
+        for part in ["stars", "cloud east", "cloud west", "cloud north", "cloud south", "mill", "village",
+                     "tree left", "tree right", "grass", "petals"] {
+            v.span { v => v.class("pk-$part") }
+        }
+    }
+}
+
+priv fn pocket_screen(s: State, mut v: web.View<Msg>) {
+    let pick = s.pick % 5
+    let layout = ["dailyQuests", "first", "current", "studyPulse", "focus"][pick]
+    let name = ["Daily quests", "Streak First", "Daily Progress", "Study Pulse", "Daily Focus"][pick]
+    let status = [
+        "One card extends your 6-day streak."
+        "One review. Seven days in a row!"
+        "12 of 20 reviews and 3 of 5 new cards."
+        "Both goals met and the queue is clear!"
+    ][s.step]
+    v.div { v =>
+        v.class("pk-screen")
+        v.div { v =>
+            v.class("pk-bezel")
+            v.span { v => v.text("Sample widget") }
+            v.span { v =>
+                v.aria("live", "polite")
+                v.text(name)
+            }
+        }
+        v.div { v =>
+            v.class("pk-glass")
+            widget(mut v, s.step, layout)
+        }
+        v.p { v =>
+            v.role("status")
+            v.text(status)
+        }
+    }
+}
+
+priv fn pocket_pad(s: State, mut v: web.View<Msg>) {
+    v.div { v =>
+        v.class("pk-pad")
+        v.role("group")
+        v.aria_label("Change widget layout")
+        v.div { v =>
+            v.class("pk-ring")
+            for dir in ["west", "east", "north", "south"] {
+                let next = dir == "east" || dir == "north"
+                v.button { v =>
+                    v.class(dir)
+                    v.aria_label(if next { "Next widget layout" } else { "Previous widget layout" })
+                    v.on_click(.Pick((s.pick + if next { 1 } else { 4 }) % 5))
+                }
+            }
+        }
+        v.span { v => v.text("Layout") }
+    }
+}
+
+priv fn pocket_keys(s: State, mut v: web.View<Msg>) {
+    let action = ["Try a review", "Review 11 more", "Review 8 more", "Replay day"][s.step]
+    v.div { v =>
+        v.class("pk-keys")
+        v.button { v =>
+            v.class("pk-primary")
+            v.attr("data-demo", "")
+            v.on_click(.Step((s.step + 1) % 4))
+            v.span { v =>
+                v.aria_hidden()
+                v.text("A")
+            }
+            v.strong { v => v.text(action) }
+        }
+        v.button { v =>
+            v.class("pk-secret")
+            v.attr("data-secret", "")
+            v.on_click(.Secret)
+            v.aria_label("Starlight mode")
+            v.aria("pressed", if s.secret { "true" } else { "false" })
+        }
+    }
+}
+
+priv fn pocket_console(s: State, mut v: web.View<Msg>) {
+    v.div { v =>
+        v.class("pk-console")
+        v.attr("data-day", "${s.step}")
+        v.div { v =>
+            v.class("pk-courier")
+            v.aria_hidden()
+        }
+        v.div { v =>
+            v.class("pk-shell")
+            pocket_screen(s, mut v)
+            pocket_pad(s, mut v)
+            pocket_keys(s, mut v)
+            v.div { v =>
+                v.class("pk-center")
+                v.button { v =>
+                    v.class("pk-reset")
+                    v.on_click(.Step(0))
+                    v.disabled(s.step == 0)
+                    v.text("Reset")
+                }
+            }
+        }
+    }
+}
+
+fn pocket_draw(s: State, mut v: web.View<Msg>) {
+    v.section { v =>
+        v.id("play")
+        v.class(if s.secret { "pk-hero pk-midnight" } else { "pk-hero" })
+        pocket_sky(mut v)
+        v.h1 { v =>
+            v.img("./pocket/title.png", "Anki Streak") { v =>
+                v.width_attr("90")
+                v.height_attr("16")
+            }
+        }
+        v.p { v =>
+            v.class("pk-intro")
+            v.text("See your Anki streak and today’s reviews on your Android home screen or Linux desktop.")
+        }
+        pocket_console(s, mut v)
+        v.a("#get") { v =>
+            v.class("pk-get")
+            v.attr("data-get", "")
+            v.svg("0 0 24 24") { v =>
+                v.aria_hidden()
+                v.svg_path("M10 1h4v10h2V9h2V7h3v4h-2v2h-2v2h-2v2h-2v2h-2v-2H9v-2H7v-2H5v-2H3V7h3v2h2v2h2zM2 17h3v3h14v-3h3v6H2z")
+            }
+            v.text("Get the widget")
+        }
+    }
+}
+
+priv fn pocket_devices(mut v: web.View<web.NoMsg>) {
+    v.figure { v =>
+        v.class("pk-devices")
+        v.div { v =>
+            v.class("pk-linux")
+            v.img("./stills/linux-today.png", "Linux Today view with 37 cards reviewed and a 17-week history grid") { v =>
+                v.width_attr("830")
+                v.height_attr("635")
+                v.attr("loading", "lazy")
+            }
+        }
+        v.div { v =>
+            v.class("pk-phone")
+            v.img("./stills/android-widget.png", "Android widget settings showing the tall Daily Progress layout") { v =>
+                v.width_attr("1080")
+                v.height_attr("2400")
+                v.attr("loading", "lazy")
+            }
+        }
+        v.figcaption { v => v.text("Anki Streak on Android and Linux") }
+    }
+}
+
+priv fn pocket_story(mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.class("pk-story")
+        v.div { v =>
+            v.class("pk-chapter")
+            v.h2 { v => v.text("Did I study today?") }
+            v.p { v => v.text("Your first review in Anki or AnkiDroid keeps your streak going. A glance at the widget tells you if you’ve studied today.") }
+            v.h3 { v => v.text("Pick your view") }
+            v.p { v =>
+                v.text("Choose one of five layouts and add your own portrait, like the cat in the demo. Try Daily quests to track your first review, both card goals and a clear queue.")
+            }
+            v.h3 { v => v.text("Look back at your week") }
+            v.p { v =>
+                v.text("Pick a day in Anki Streak’s review history to see how many cards you studied.")
+            }
+        }
+        pocket_devices(mut v)
+    }
+}
+
+fn pocket_after(mut v: web.View<web.NoMsg>) {
+    pocket_story(mut v)
+    v.section { v =>
+        v.id("get")
+        v.class("pk-install")
+        v.div { v =>
+            v.class("pk-station")
+            v.h2 { v => v.text("Get Anki Streak") }
+            v.p { v =>
+                v.text("For Android with AnkiDroid, or Linux with Anki on KDE Plasma Wayland or Hyprland.")
+            }
+            downloads(mut v)
+            v.h3 { v => v.text("Connect your collection") }
+            setup(mut v)
+        }
+    }
+    v.footer { v =>
+        v.class("pk-footer")
+        v.a("#play") { v => v.text("Back to the demo") }
+        v.a(RELEASE) { v => v.text("Latest release") }
+        v.a(REPO) { v => v.text("GitHub") }
+    }
+}

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 540" fill="none" stroke="#d7bb93">
+  <g transform="translate(320 270)">
+    <circle r="248" opacity=".22"/>
+    <circle r="238" pathLength="360" stroke-dasharray=".14 .86" stroke-width="4" opacity=".35"/>
+    <circle r="235" pathLength="360" stroke-dasharray=".2 4.8" stroke-width="10" opacity=".42"/>
+    <circle r="181" opacity=".4"/>
+    <g transform="rotate(-24)">
+      <ellipse rx="330" ry="142" opacity=".53"/>
+      <ellipse rx="302" ry="132" stroke-dasharray="2 7" opacity=".5"/>
+      <circle cx="257.7" cy="-88.8" r="9" stroke="none" fill="#f3ce8c"/>
+      <circle cx="257.7" cy="-88.8" r="17" opacity=".6"/>
+      <circle cx="-302" r="5" stroke="none" fill="#c6dcec"/>
+      <circle cx="-21" cy="142" r="6" stroke="none" fill="#fbdfaf"/>
+    </g>
+    <g transform="rotate(37)">
+      <ellipse rx="285" ry="184" opacity=".34"/>
+      <circle cx="-285" r="4" fill="#ffdda5"/>
+      <circle cx="128" cy="-164.4" r="5" fill="#ffdda5"/>
+    </g>
+    <path d="M0-269v538M-280 0h560" stroke-dasharray="1 4" opacity=".45"/>
+    <path d="M0-269l6 21-6 20-6-20ZM-260 0l12 4 12-4-12-4ZM260 0l-12 4-12-4 12-4Z" fill="#f9d99d" stroke="none"/>
+  </g>
+</svg>

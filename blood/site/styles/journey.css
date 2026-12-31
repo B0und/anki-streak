@@ -1,0 +1,463 @@
+@font-face {
+  font-family: Fugaz;
+  src: url("./journey/fugazone.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: Barlow;
+  src: url("./journey/barlow-500.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: Barlow;
+  src: url("./journey/barlow-700.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: Condensed;
+  src: url("./journey/barlowcondensed-700.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+html { scrollbar-color: #12578a #fff9e9 }
+.journey ::selection { background: var(--sun); color: var(--ink) }
+.journey {
+  --ink: #092d54;
+  --sea: #0063a4;
+  --red: #bd361e;
+  --cream: #fff9e9;
+  --sun: #ffda56;
+  color: var(--ink);
+  background: var(--cream);
+  font: 500 clamp(18px, 1.45vw, 22px)/1.5 Barlow, sans-serif;
+}
+.rail-width { width: min(86%, 1500px); margin-inline: auto }
+.journey h1, .journey h2, .journey h3, .rail-logo {
+  font: 400 clamp(44px, 5.2vw, 96px)/1.01 Fugaz, sans-serif;
+  letter-spacing: -.035em; word-spacing: .025em;
+  text-wrap: balance;
+}
+.journey p { text-wrap: pretty; max-width: 46ch }
+.journey button { border: 0; padding: 0; background: none }
+.rail-icon {
+  width: 1.3em;
+  height: 1.3em;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+  flex: none;
+}
+
+/* The poster is composed twice, in landscape and portrait. Only the gulls
+   and the shooting star travel. The drawing remains still. */
+.rail-hero {
+  --day: url("./journey/coast.webp");
+  --night: url("./journey/evening.webp");
+  --position: 49% 55%;
+  min-height: max(100svh, 720px);
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  background: #0397dc var(--day) var(--position) / cover;
+}
+.rail-sky, .rail-sky::before { position: absolute; inset: 0; pointer-events: none; z-index: -1 }
+.rail-sky::before {
+  content: "";
+  background: var(--night) var(--position) / cover;
+  opacity: 0;
+  transition: opacity .78s ease-in-out;
+}
+.rail-sky::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(168deg, #003a8240, transparent 37%);
+}
+.rail-birds {
+  position: absolute;
+  width: 11vw;
+  aspect-ratio: 17 / 8;
+  top: 16%;
+  left: 49%;
+  background: url("./journey/gulls.svg") center / contain no-repeat;
+  animation: gulls 18s ease-in-out infinite alternate;
+  transition: opacity .6s;
+}
+.rail-shooting-star {
+  position: absolute;
+  top: 14%;
+  left: 50%;
+  width: 18%;
+  height: 2px;
+  opacity: 0;
+  background: linear-gradient(to right, #fff, transparent);
+  transform-origin: left center;
+}
+.rail-hero[data-night=yes] .rail-sky::before { opacity: 1 }
+.rail-hero[data-night=yes] .rail-birds { opacity: 0 }
+.rail-hero[data-night=yes] .rail-shooting-star { animation: star-crossing 8s .65s ease-in-out infinite }
+@keyframes gulls {
+  from { transform: translate(-12%, 30%) rotate(5deg) }
+  to { transform: translate(35%, -20%) rotate(-7deg) }
+}
+@keyframes star-crossing {
+  0% { opacity: 0; transform: rotate(-26deg) translateX(100%) scaleX(.3) }
+  7% { opacity: 1; transform: rotate(-26deg) translateX(50%) }
+  18%, to { opacity: 0; transform: rotate(-26deg) translateX(-55%) scaleX(.3) }
+}
+.rail-nav, .rail-logo, .rail-nav nav, .rail-download, .rail-time,
+.rail-history a, .rail-terminus footer, .rail-terminus footer a {
+  display: flex;
+  align-items: center;
+  gap: .55em;
+  text-decoration: none;
+}
+.rail-nav {
+  padding-top: clamp(24px, 4.5vh, 58px);
+  justify-content: space-between;
+  color: var(--cream);
+  font-size: 17px;
+  font-weight: 700;
+}
+.rail-logo { white-space: nowrap; font-size: clamp(23px, 2.2vw, 38px); gap: .3em }
+.rail-logo .rail-icon { width: 1.25em; height: 1.25em; stroke-width: 1.9 }
+.rail-nav nav {
+  padding: 5px;
+  background: var(--cream);
+  color: var(--ink);
+  border-radius: 99px;
+  box-shadow: 0 4px 5px #092d544f, 0 8px 26px #00234322;
+}
+.rail-how { margin-inline: 1.15em .5em; text-decoration: none }
+.rail-how:hover { text-decoration: underline }
+.rail-download, .rail-history a {
+  padding: .8em 1.25em;
+  background: var(--ink);
+  color: var(--cream);
+  line-height: 1;
+  border-radius: 50px;
+  transition: background-color .18s;
+}
+.rail-download:hover, .rail-history a:hover { background: var(--sea) }
+.rail-nav .rail-time { width: 44px; height: 44px; border-radius: 50%; justify-content: center }
+.rail-time:hover, .rail-time[aria-pressed=true] { background: var(--sun) }
+.rail-time .rail-icon { transition: rotate .45s }
+.rail-time:hover .rail-icon { rotate: -25deg }
+.rail-nav nav :focus-visible { outline-color: var(--ink); outline-offset: 1px }
+.rail-window { padding-block: clamp(50px, 8svh, 125px) 118px }
+.journey h1 {
+  position: relative;
+  font-size: min(7.05vw, 11svh, 124px);
+  color: var(--cream);
+  text-shadow: 0 .052em 0 #0b4184, .024em .07em 0 #10356a, 0 .12em .26em #08347530;
+  line-height: .99;
+  margin-left: -.04em;
+}
+.journey h1 em { font-style: normal; color: var(--sun) }
+.rail-hero[data-night=no] h1::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset: -175% auto -18% -13vw;
+  width: 110vw;
+  background: linear-gradient(180deg, #003a7695 0 75%, #003a7687 84%, #003a766c 90%, #003a7637 95%, transparent 100%);
+  mask-image: radial-gradient(ellipse 75% 180% at left center, black 46%, transparent 96%);
+}
+.rail-window p {
+  margin-block: 1.35em 1.8em;
+  font: 700 clamp(19px, min(1.63vw, 2.7svh), 27px)/1.33 Barlow, sans-serif;
+  max-width: min(37vw, 37ch);
+  letter-spacing: -.014em;
+  transition: color .45s;
+}
+.rail-hero[data-night=yes] .rail-window p { color: var(--cream); text-shadow: 0 1px 5px #0e104e }
+
+/* The ticket has a real cutout on either side of the perforation. */
+.rail-ticket {
+  --stub: 34%;
+  position: relative;
+  width: clamp(440px, 37vw, 590px);
+  display: grid;
+  grid-template-columns: 1fr var(--stub);
+  transform: rotate(-2.2deg);
+  filter: drop-shadow(0 2px 1px #e6d5aa) drop-shadow(0 5px 4px #092d5480) drop-shadow(0 12px 10px #092d5459);
+}
+.rail-preview, .rail-stub {
+  background: var(--cream);
+  padding: clamp(11px, 1.15vw, 18px);
+}
+.rail-preview {
+  mask: radial-gradient(circle at 100% 0, transparent 8px, #000 9px) top / 100% 52% no-repeat,
+        radial-gradient(circle at 100% 100%, transparent 8px, #000 9px) bottom / 100% 52% no-repeat;
+  border-radius: 12px 0 0 12px;
+}
+.rail-stub {
+  mask: radial-gradient(circle at 0 0, transparent 8px, #000 9px) top / 100% 52% no-repeat,
+        radial-gradient(circle at 0 100%, transparent 8px, #000 9px) bottom / 100% 52% no-repeat;
+  border-left: 2px dashed #41627a66;
+  border-radius: 0 12px 12px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-evenly;
+  padding-inline: 10px;
+}
+.rail-fare, .rail-pass {
+  font: 700 clamp(14px, 1.17vw, 20px)/1.1 Condensed, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: .085em;
+}
+.rail-pass { color: #485e72; font-size: clamp(13px, 1vw, 16px) }
+.rail-stub .rail-punch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: row-reverse;
+  width: 100%;
+  gap: .3em;
+  font: 700 clamp(15px, 1.16vw, 20px)/1.1 Barlow, sans-serif;
+  letter-spacing: -.02em;
+  border-radius: 30px;
+  min-height: 44px;
+  color: white;
+  background: var(--red);
+  box-shadow: 0 3px 3px #6b291c55;
+  transition: transform .18s;
+}
+.rail-punch .rail-icon { width: 1.05em; stroke-width: 2.4 }
+.rail-punch:hover { transform: translateY(-2px) }
+.rail-punch:active { transform: translateY(3px); box-shadow: none }
+.rail-punch:focus-visible { outline: 3px solid var(--ink) }
+.rail-ticket[data-punched=yes] .rail-punch { background: var(--ink); box-shadow: 0 3px 3px #5c7e9f70 }
+.rail-ticket[data-punched=yes] .rail-pass {
+  animation: validate .36s ease-out;
+  color: var(--red);
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+  rotate: -4deg;
+}
+.rail-ticket[data-punched=yes] .rail-preview { animation: punch .42s ease-in-out }
+@keyframes validate {
+  from { opacity: 0; transform: scale(2.5) }
+  60% { transform: scale(.85); opacity: 1 }
+  to { transform: scale(1) }
+}
+@keyframes punch {
+  40% { transform: translateY(3px) }
+  70% { transform: translateY(-2px) }
+}
+
+/* Station stops, history and the departure board. */
+.rail-route, .rail-history, .rail-terminus { padding-block: clamp(80px, 8.5vw, 150px) }
+.rail-route, .rail-history .rail-width, .rail-terminus .rail-width { max-width: 1152px }
+.rail-route h2 { text-align: center }
+.rail-track {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  position: relative;
+  margin: clamp(40px, 5vw, 72px) 0;
+}
+.rail-track::before {
+  content: "";
+  position: absolute;
+  top: 16px;
+  inset-inline: 16.66666%;
+  height: 6px;
+  background: var(--sea);
+}
+.rail-track button {
+  display: grid;
+  position: relative;
+  justify-items: center;
+  gap: 12px;
+  height: 100%;
+  font-weight: 700;
+}
+.rail-track span {
+  width: 38px;
+  height: 38px;
+  background: var(--cream);
+  border-radius: 50%;
+  border: 6px solid var(--sea);
+  transition: background-color .18s, transform .2s;
+}
+.rail-track button:hover span { background: var(--sun); transform: scale(1.13) }
+.rail-track button[aria-pressed=true] { color: var(--red) }
+.rail-track button[aria-pressed=true] span {
+  background: var(--red);
+  box-shadow: inset 0 0 0 4px var(--cream);
+  border-color: var(--red);
+}
+.rail-station, .rail-history .rail-width {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: 7%;
+}
+.rail-station { min-height: 322px }
+.rail-station h3, .rail-history h2 { font-size: clamp(38px, 4.3vw, 72px) }
+.rail-station p, .rail-history p { margin-top: 20px }
+.rail-station figure { width: min(100%, 458px); justify-self: center }
+.rail-station .sample-widget { filter: drop-shadow(0 13px 10px #092d5426) }
+.rail-station[data-station="1"] figure { animation: station-in .35s ease-out }
+.rail-station[data-station="2"] figure { animation: station-back .35s ease-out }
+@keyframes station-in { from { opacity: .4; translate: 4% } }
+@keyframes station-back { from { opacity: .4; translate: 4% } }
+.journey figcaption {
+  font: 700 16px/1.2 Condensed, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  text-align: center;
+  margin-top: 20px;
+}
+.rail-history {
+  color: var(--ink);
+  background: #d3ecf2;
+  border-top: 7px solid var(--ink);
+  box-shadow: inset 0 8px var(--sun), inset 0 18px var(--red);
+}
+.rail-history figure { position: relative }
+.rail-history img { width: 100%; height: auto; border: 10px solid white; box-shadow: 0 4px 5px #092d542e, 0 20px 34px #30475c24 }
+.rail-history a { width: fit-content; margin-top: 1.6em; font-weight: 700 }
+.rail-history a:focus-visible { outline-color: var(--ink) }
+.rail-terminus { background: var(--ink); color: var(--cream); padding-bottom: max(115px, 10vw) }
+.rail-terminus .rail-width { max-width: 1000px }
+.rail-terminus h2 { color: var(--sun) }
+.rail-terminus h3 { font: 700 1.4em Barlow, sans-serif; letter-spacing: -.02em }
+.rail-terminus p { margin-top: 16px; max-width: 58ch }
+.rail-terminus .downloads {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin: 40px auto 65px;
+  border-block: 4px solid currentColor;
+  padding-block: 7px;
+}
+.rail-terminus .downloads a {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  text-decoration: none;
+  padding: 18px 26px;
+  font: 700 clamp(23px, 2.4vw, 36px)/1.2 Condensed, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: .02em;
+  transition: background-color .16s, color .16s;
+}
+.rail-terminus .downloads a + a { border-left: 2px dashed #fff9e987 }
+.rail-terminus .downloads a::after {
+  content: "";
+  width: .93em;
+  height: .93em;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linejoin='round' stroke-linecap='round' d='M12 3V15M6 9 12 15 18 9M4 16V20H20V16'/%3E%3C/svg%3E") center / contain no-repeat;
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  font: 500 1.25em/1 sans-serif;
+}
+.rail-terminus .downloads small { font: 500 .63em/1.5 Barlow, sans-serif; text-transform: none }
+.rail-terminus .downloads a:hover, .rail-terminus .downloads a:focus-visible { background: var(--sun); color: var(--ink) }
+.rail-terminus .downloads a:focus-visible { outline-color: var(--sun) }
+.rail-terminus .setup { margin-top: 20px }
+.rail-terminus details { border-top: 1px solid #fff9e97a }
+.rail-terminus code { font: inherit; font-weight: 700; color: var(--sun) }
+.rail-terminus summary::marker { color: var(--sun) }
+.rail-terminus details:last-child { border-bottom: 1px solid #fff9e97a }
+.rail-terminus summary { padding: .8em 0; font-weight: 700 }
+.rail-terminus details p { margin: 0 auto 1.5em 1.05em; max-width: 72ch; color: #def2fc }
+.rail-terminus footer { margin-top: 2.5em; font-size: .9em }
+.rail-terminus footer a:last-child { margin-left: auto }
+.rail-terminus summary:hover, .rail-terminus footer a:hover { color: var(--sun) }
+
+@media (max-height: 810px) and (min-width: 901px) {
+  .rail-window { padding-block: 6svh 100px }
+  .rail-nav { padding-top: 28px }
+  .rail-window p { margin-block: 1em 1.45em }
+  .rail-ticket { width: clamp(440px, 35vw, 520px) }
+}
+@media (min-width: 761px) and (max-width: 1100px) {
+  .rail-width { width: 90% }
+  .rail-window p { max-width: 41vw }
+  .rail-ticket { width: clamp(390px, 46vw, 460px) }
+  .rail-stub .rail-punch { font-size: 15px }
+  .rail-terminus .downloads a { padding-inline: 14px }
+}
+@media (max-width: 800px), (max-aspect-ratio: 4/5) {
+  .rail-hero {
+    --day: url("./journey/coast-tall.webp");
+    --night: url("./journey/evening-tall.webp");
+    --position: center 70%;
+    min-height: max(100svh, 162vw, 715px);
+  }
+  .rail-width { width: 89% }
+  .rail-nav { padding-top: clamp(18px, 3.5svh, 36px) }
+  .rail-how { display: none }
+  .rail-logo { font-size: clamp(21px, 5.3vw, 32px); gap: .22em }
+  .rail-nav nav { gap: 0; font-size: 15px; padding: 3px }
+  .rail-nav .rail-time { width: 42px; height: 42px }
+  .rail-download { padding: .75em .95em; gap: .4em }
+  .rail-hero[data-night=no] h1::before { display: none }
+  .rail-hero[data-night=no] .rail-sky::after { background: linear-gradient(#00367865 0 37%, transparent 53%) }
+  .rail-birds { top: 22%; left: 73%; width: 19vw }
+  .rail-window { padding-block: clamp(24px, 4.5svh, 50px) 0 }
+  .journey h1 { font-size: min(13.45vw, 88px); text-shadow: 0 .065em #0d3772 }
+  .rail-window p {
+    margin: 1.05em 0 1.38em;
+    font-size: clamp(16px, 4.55vw, 24px);
+    color: #fff;
+    text-shadow: 0 1px 5px #0039698f;
+    max-width: 37ch;
+    letter-spacing: -.012em;
+  }
+  .rail-ticket { width: min(100%, 510px); --stub: 36% }
+  .rail-preview { padding: clamp(9px, 2.4vw, 15px) }
+  .rail-stub { padding: 4px 7px; justify-content: center; gap: clamp(6px, 1.6vw, 10px) }
+  .rail-fare, .rail-pass { font-size: clamp(12px, 3.35vw, 16px); letter-spacing: .06em }
+  .rail-stub .rail-punch { font-size: clamp(14px, 3.5vw, 17px); min-height: 40px }
+  .rail-punch .rail-icon { display: none }
+  .rail-ticket[data-punched=yes] .rail-pass { outline-offset: 1px; outline-width: 1px }
+}
+@media (max-width: 760px) {
+  .rail-station, .rail-history .rail-width { grid-template-columns: 1fr; gap: 36px }
+  .rail-history figure { order: 2 }
+  .rail-track { margin-block: 32px }
+  .rail-track button { font-size: 16px; gap: 8px }
+  .journey h2 { font-size: clamp(37px, 9.1vw, 55px) }
+  .rail-station h3 { font-size: clamp(31px, 7.8vw, 42px) }
+  .rail-station figure { min-height: min(65vw, 306px); display: grid; align-content: center }
+  .rail-station p, .rail-history p { margin-top: 13px }
+  .rail-route, .rail-history { padding-block: 65px }
+  .rail-terminus .downloads { grid-template-columns: auto; margin: 32px 0 45px }
+  .rail-terminus .downloads a { padding: 12px 8px; font-size: 25px }
+  .rail-terminus .downloads a + a { border-left: none; border-top: 1px dashed #fff9e987 }
+  .rail-terminus footer { font-size: 15px }
+  .rail-terminus footer > .rail-icon { display: none }
+}
+@media (max-width: 378px) {
+  .rail-width { width: 91% }
+  .rail-nav { padding-top: 15px }
+  .rail-logo { font-size: 19px }
+  .rail-download .rail-icon { display: none }
+  .rail-nav nav { font-size: 14px }
+  .rail-ticket { --stub: 38% }
+  .rail-stub { padding: 4px; gap: 5px }
+  .rail-stub .rail-punch { font-size: 13px; min-height: 36px }
+  .rail-fare, .rail-pass { font-size: 11px }
+}
+
+@media (min-width: 460px) and (max-width: 800px), (min-width: 460px) and (max-aspect-ratio: 4/5) {
+  .rail-hero { --position: center 18%; min-height: max(100svh, 151vw, 840px) }
+  .rail-window { padding-top: 30px }
+  .rail-window p { font-size: clamp(19px, 3.9vw, 24px) }
+  .rail-ticket { width: min(81vw, 510px) }
+}
+@media (min-width: 801px) and (min-aspect-ratio: 4/5) and (max-aspect-ratio: 6/5) {
+  .rail-hero { --position: 60% center }
+  .rail-birds { top: 12%; left: 45% }
+  .rail-window { padding-top: 13svh }
+  .rail-window p { max-width: 42vw }
+}

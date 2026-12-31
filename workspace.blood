@@ -1,5 +1,5 @@
 Workspace {
-    members: ["blood/core", "blood/assets", "blood/cli", "blood/shared", "blood/app", "blood/android", "blood/web", "blood/linux", "tools/widget", "blood/server", "blood/fixture", "blood/journeys", "blood/pipe", "blood/verification"]
+    members: ["blood/core", "blood/assets", "blood/cli", "blood/shared", "blood/app", "blood/android", "blood/web", "blood/linux", "tools/widget", "blood/server", "blood/fixture", "blood/journeys", "blood/pipe", "blood/verification", "blood/site/islands", "blood/site/builder"]
     toolchain: "0.0.26"
     grants: [
         Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }

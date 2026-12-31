@@ -1,0 +1,188 @@
+namespace streak_site
+
+priv fn rail_icon<M>(mut v: web.View<M>, icon: str) {
+    let _ = v.open_svg("svg")
+    v.attr("viewBox", "0 0 24 24")
+    v.class("rail-icon")
+    v.aria_hidden()
+    v.svg_path(match icon {
+        "train" => "M5 17V6Q5 3 12 3T19 6V17Q19 19 17 19H7Q5 19 5 17ZM5 8H19M5 13H19M12 8V13M8 16H8.2M16 16H16.2M8 19 5 22M16 19 19 22"
+        "sun" => "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 1V3M12 21V23M1 12H3M21 12H23M4 4 5.5 5.5M18.5 18.5 20 20M4 20 5.5 18.5M18.5 5.5 20 4"
+        "moon" => "M21.5 14A9.8 9.8 0 1 1 10 2.5 8.5 8.5 0 0 0 21.5 14ZM17 3V9M14 6H20"
+        "arrow" => "M3 12H21M14 5L21 12 14 19"
+        "reset" => "M4 11A8.4 8.4 0 1 1 6 18M4 4V11H11"
+        "check" => "M3 12L9 18 21 5"
+        "up" => "M12 21V3M5 10 12 3 19 10"
+        _ => "M12 3V15M6 9 12 15 18 9M4 16V20H20V16"
+    })
+    v.close()
+}
+
+priv fn rail_nav(mut v: web.View<Msg>, night: bool) {
+    v.header { v =>
+        v.class("rail-nav rail-width")
+        v.a("#top") { v =>
+            v.class("rail-logo")
+            rail_icon(mut v, "train")
+            v.text("Anki Streak")
+        }
+        v.nav { v =>
+            v.aria_label("Main")
+            v.a("#stops") { v => v.class("rail-how"); v.text("How it works") }
+            v.button { v =>
+                v.class("rail-time")
+                v.data("secret", "")
+                v.on_click(.Secret)
+                v.aria_label(if night { "Catch the morning train" } else { "Take the night train" })
+                v.title_attr(if night { "Catch the morning train" } else { "Take the night train" })
+                v.aria("pressed", if night { "true" } else { "false" })
+                rail_icon(mut v, if night { "sun" } else { "moon" })
+            }
+            v.a("#get") { v =>
+                v.class("rail-download")
+                v.data("get", "")
+                v.text("Download")
+                rail_icon(mut v, "download")
+            }
+        }
+    }
+}
+
+priv fn rail_ticket(mut v: web.View<Msg>, punched: bool) {
+    v.div { v =>
+        v.class("rail-ticket")
+        v.data("punched", if punched { "yes" } else { "no" })
+        v.div { v =>
+            v.class("rail-preview")
+            widget(mut v, if punched { 1 } else { 0 }, "first")
+        }
+        v.div { v =>
+            v.class("rail-stub")
+            v.span { v => v.class("rail-fare"); v.text("Sample day") }
+            v.button { v =>
+                v.data("demo", "")
+                v.on_click(.Step(if punched { 0 } else { 1 }))
+                v.class("rail-punch")
+                rail_icon(mut v, if punched { "reset" } else { "arrow" })
+                v.text(if punched { "Start over" } else { "Try one review" })
+            }
+            v.span { v =>
+                v.class("rail-pass")
+                v.role("status")
+                v.text(if punched { "Day 7 complete" } else { "Day 7 awaits" })
+            }
+        }
+    }
+}
+
+priv fn rail_route(mut v: web.View<Msg>, pick: u64) {
+    let locations = ["Today", "Your week", "Daily goals"]
+    let examples = ["studyPulse", "week", "goals"]
+    let titles = ["A glance on the way out.", "Seven days, side by side.", "Give today a finish line."]
+    let stories = [
+        "Review in Anki or AnkiDroid as usual. Study Pulse puts today’s card count beside your streak and daily averages.",
+        "Switch to the tall Daily Progress widget. Each day you study fills a space in the row, so you can spot a missed day at a glance.",
+        "Choose separate targets for reviews and new cards. Daily quests shows both alongside your first review and the moment you clear the queue."
+    ]
+    v.section { v =>
+        v.id("stops")
+        v.class("rail-route rail-width")
+        v.h2 { v => v.text("What’s your next stop?") }
+        v.div { v =>
+            v.class("rail-track")
+            v.role("group")
+            v.aria_label("Choose a widget preview")
+            for i in 0..locations.len() {
+                v.button { v =>
+                    v.on_click(.Pick(i))
+                    v.aria("pressed", if pick == i { "true" } else { "false" })
+                    v.span { v => v.aria_hidden() }
+                    v.text(locations[i])
+                }
+            }
+        }
+        v.div { v =>
+            v.class("rail-station")
+            v.data("station", "${pick}")
+            v.div { v =>
+                v.aria("live", "polite")
+                v.h3 { v => v.text(titles[pick]) }
+                v.p { v => v.text(stories[pick]) }
+            }
+            v.figure { v =>
+                widget(mut v, 2, examples[pick])
+                v.figcaption { v => v.text("Sample widget with a custom portrait") }
+            }
+        }
+    }
+}
+
+fn journey_draw(s: State, mut v: web.View<Msg>) {
+    v.section { v =>
+        v.class("rail-hero")
+        v.id("top")
+        v.data("night", if s.secret { "yes" } else { "no" })
+        v.div { v =>
+            v.class("rail-sky")
+            v.aria_hidden()
+            v.span { v => v.class("rail-birds") }
+            v.span { v => v.class("rail-shooting-star") }
+        }
+        rail_nav(mut v, s.secret)
+        v.div { v =>
+            v.class("rail-window rail-width")
+            v.h1 { v =>
+                v.text("One more day")
+                v.br()
+                v.em { v => v.text("on track.") }
+            }
+            v.p { v =>
+                v.text("See your Anki streak and today’s reviews on your Android home screen or Linux desktop.")
+            }
+            rail_ticket(mut v, s.step > 0)
+        }
+    }
+    rail_route(mut v, s.pick)
+}
+
+fn journey_after(mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.class("rail-history")
+        v.div { v =>
+            v.class("rail-width")
+            v.figure { v =>
+                v.img("./stills/linux-today.png", "Anki Streak’s Today view on Linux, with 37 cards today and a 17-week review history.") { v =>
+                    v.width_attr("830")
+                    v.height_attr("635")
+                }
+                v.figcaption { v => v.text("Anki Streak on Linux") }
+            }
+            v.div { v =>
+                v.h2 { v => v.text("Look how far you’ve come.") }
+                v.p { v => v.text("A single card keeps the streak going. Open Anki Streak to see 17 weeks of activity, then pick any day to see how much you studied.") }
+                v.a("#get") { v => v.text("Get Anki Streak"); rail_icon(mut v, "arrow") }
+            }
+        }
+    }
+    v.section { v =>
+        v.class("rail-terminus")
+        v.id("get")
+        v.div { v =>
+            v.class("rail-width")
+            v.h2 { v => v.text("All aboard.") }
+            v.p { v =>
+                v.text("Download the ")
+                v.a(RELEASE) { v => v.text("latest release") }
+                v.text(" of Anki Streak for Android or Linux on KDE Plasma Wayland or Hyprland.")
+            }
+            downloads(mut v)
+            v.h3 { v => v.text("Connect your collection") }
+            setup(mut v)
+            v.footer { v =>
+                rail_icon(mut v, "train")
+                v.a(REPO) { v => v.text("Source on GitHub") }
+                v.a("#top") { v => v.text("Back to the train"); rail_icon(mut v, "up") }
+            }
+        }
+    }
+}

@@ -1,0 +1,80 @@
+namespace streak_site
+
+pub const REPO: str = "https://github.com/B0und/anki-streak"
+pub const RELEASE: str = "https://github.com/B0und/anki-streak/releases/latest"
+
+pub const CARDS: [i64; 4] = [0, 1, 12, 20]
+pub const NEW: [i64; 4] = [0, 0, 3, 5]
+pub const LAYOUTS: [str; 7] = ["current", "first", "focus", "dailyQuests", "studyPulse", "week", "goals"]
+
+pub fn height(layout: str) -> u64 {
+    if layout == "week" || layout == "goals" { 225 } else { 165 }
+}
+
+pub fn frame_id(layout: str, step: u64, transparency: u64 = 0) -> str {
+    if transparency == 0 { "sample-$layout-$step" } else { "sample-$layout-$step-$transparency" }
+}
+
+fn widget<M>(mut v: web.View<M>, step: u64, layout: str, transparency: u64 = 0) {
+    let h = height(layout)
+    let n = CARDS[step]
+    let days: i64 = if n == 0 { 6 } else { 7 }
+    let noun = if n == 1 { "card" } else { "cards" }
+    let _ = v.open_svg("svg")
+    v.attr("viewBox", "0 0 380 $h")
+    v.class("sample-widget")
+    v.role("img")
+    let detail = match layout {
+        "first" => "Streak First"
+        "week" => "Daily Progress, Monday through Saturday complete"
+        "focus" => "Daily Focus"
+        "studyPulse" => "Study Pulse, daily averages of 3 reviews and 1 new card"
+        "dailyQuests" => "${[0u64, 1, 1, 4][step]} of 4 daily quests"
+        "goals" => "${[0u64, 1, 1, 4][step]} of 4 daily quests, $n of 20 reviews, ${NEW[step]} of 5 new cards"
+        _ => "Daily Progress"
+    }
+    v.aria_label("Sample Anki Streak widget, $detail, $n $noun today, $days day streak")
+    let _ = v.open_svg("use")
+    v.href("#${frame_id(layout, step, transparency)}")
+    v.close()
+    v.close()
+}
+
+fn downloads(mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("downloads")
+        for (asset, platform, file) in [
+            ("Anki-Streak.apk", "Android", "ARM64 · APK")
+            ("anki-streak-blood-linux-x86_64.tar.gz", "Linux", "x86_64 · tar.gz")
+            ("anki-streak-blood-linux-arm64.tar.gz", "Linux", "ARM64 · tar.gz")
+        ] {
+            v.a("$RELEASE/download/$asset") { v =>
+                v.attr("download", "")
+                v.span { v => v.text(platform) }
+                v.small { v => v.text(file) }
+            }
+        }
+    }
+}
+
+fn setup(mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("setup")
+        v.details { v =>
+            v.summary { v => v.text("Android with AnkiDroid") }
+            v.p { v =>
+                v.text("On an ARM64 phone with Android 9 or later and Vulkan 1.1, open AnkiDroid first. Install the APK and open Anki Streak. Choose Connect AnkiDroid and allow access. In the Widget tab, tap Add widget and confirm it on your home screen.")
+            }
+        }
+        v.details { v =>
+            v.summary { v => v.text("Linux with AnkiConnect") }
+            v.p { v =>
+                v.text("On KDE Plasma Wayland or Hyprland, open Anki and install ")
+                v.a("https://ankiweb.net/shared/info/2055492159") { v => v.text("AnkiConnect") }
+                v.text(". Restart Anki and leave it open. Extract the archive for your processor, run ")
+                v.code { v => v.text("anki-streak-blood/bin/anki-streak-blood") }
+                v.text(" and turn on Show on desktop in the Widget tab.")
+            }
+        }
+    }
+}

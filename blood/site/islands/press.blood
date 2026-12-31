@@ -1,0 +1,294 @@
+namespace streak_site
+
+priv fn press_icon<M>(mut v: web.View<M>, icon: str) {
+    let _ = v.open_svg("svg")
+    v.attr("viewBox", "0 0 24 24")
+    v.aria_hidden()
+    v.class("press-icon")
+    v.svg_path(match icon {
+        "next" => "M2 12H21M13 4L21 12L13 20"
+        "back" => "M22 12H3M11 4L3 12L11 20"
+        "external" => "M4 20L20 4M5 4H20V19"
+        "down" => "M12 2V21M4 13L12 21L20 13"
+        "up" => "M12 22V3M4 11L12 3L20 11"
+        "flip" => "M2 10A10 10 0 0 1 20 6L22 9M15 9H22V2M22 14A10 10 0 0 1 4 18L2 15M9 15H2V22"
+        "reset" => "M3 9A9 9 0 1 1 3.5 16M3 2V10H11"
+        _ => "M12 3V21M3 12H21"
+    })
+    v.close()
+}
+
+priv fn press_mark<M>(mut v: web.View<M>) {
+    let _ = v.open_svg("svg")
+    v.attr("viewBox", "0 0 48 32")
+    v.class("press-mark")
+    v.aria_hidden()
+    v.svg_path("M0 31 12 1H22L10 31ZM13 31 25 1H35L23 31ZM26 31 38 1H48L36 31Z")
+    v.close()
+}
+
+priv fn press_navigation(mut v: web.View<Msg>) {
+    v.header { v =>
+        v.class("press-header")
+        v.a("#top") { v =>
+            v.class("press-brand")
+            press_mark(mut v)
+            v.text("Anki Streak")
+        }
+        v.nav { v =>
+            v.aria_label("Main")
+            v.a("#inside") { v => v.text("How it works") }
+            v.a(REPO) { v => v.text("GitHub"); press_icon(mut v, "external") }
+            v.a("#get") { v =>
+                v.data("get", "")
+                v.class("press-action")
+                v.text("Download")
+                press_icon(mut v, "down")
+            }
+        }
+    }
+}
+
+priv fn press_type(mut v: web.View<Msg>, secret: bool) {
+    v.div { v =>
+        v.class("press-type")
+        v.h1 { v =>
+            v.span { v =>
+                v.class("press-anki")
+                v.text("Anki ")
+                v.svg("0 0 389 156") { v =>
+                    v.aria_hidden()
+                    v.attr("fill-rule", "evenodd")
+                    v.svg_path("M0 154 27 2H89L116 154H71L68 131H47L44 154ZM50 99H66L58 33Z")
+                    v.svg_path("M119 154V2H162L190 73 187 38V2H226V154H184L155 82 158 120V154Z")
+                    v.svg_path("M232 154V2H276V60L298 2H342L311 69 343 154H296L279 102 276 109V154Z")
+                    v.svg_path("M346 154V2H389V154Z")
+                }
+            }
+            v.span { v =>
+                v.class("press-streak")
+                v.text("Streak")
+                v.svg("0 0 643 156") { v =>
+                    v.aria_hidden()
+                    v.attr("fill-rule", "evenodd")
+                    v.svg_path("M1 99H43V111Q43 124 54 124 64 124 64 114C64 105 60 102 38 90 12 76 2 65 2 43 2 16 21 0 54 0S105 16 105 46V51H64V44Q64 32 54 32 44 32 44 41C44 48 48 52 72 64 99 78 107 92 107 112 107 141 88 156 53 156S1 140 1 108Z")
+                    v.svg_path("M108 39V2H208V39H179V154H135V39Z")
+                    v.svg_path("M212 154V2H266Q318 2 318 44 318 70 297 77 316 82 316 107V128Q316 146 320 154H276Q273 149 273 132V111Q273 94 260 94H256V154ZM256 64H260Q274 64 274 49 274 34 260 34H256Z")
+                    v.svg_path("M323 154V2H412V38H367V60H408V94H367V118H412V154Z")
+                    v.svg_path("M415 154 441 2H503L529 154H486L483 131H460L457 154ZM463 99H480L472 33Z")
+                    v.svg_path("M532 154V2H576V60L598 2H642L611 69 643 154H596L579 102 576 109V154Z")
+                }
+            }
+        }
+        v.button { v =>
+            v.class("press-smile")
+            v.data("secret", "")
+            v.aria_label("Switch printing inks")
+            v.aria("pressed", if secret { "true" } else { "false" })
+            v.title_attr("Switch printing inks")
+            v.on_click(.Secret)
+            v.svg("0 0 160 160") { v =>
+                v.aria_hidden()
+                v.svg_path("M56 65a8 17 0 1 0 16 0 8 17 0 1 0-16 0M88 65a8 17 0 1 0 16 0 8 17 0 1 0-16 0")
+                v.svg_path_with("M41 88C57 127 103 127 119 88") { v =>
+                    v.attr("fill", "none")
+                    v.attr("stroke", "currentColor")
+                    v.attr("stroke-width", "8")
+                }
+            }
+        }
+    }
+}
+
+priv fn press_seal(mut v: web.View<Msg>, step: u64) {
+    let numbers = ["", "7", "12", "20"]
+    let units = ["", "Days", "Cards", "Cards"]
+    v.div { v =>
+        v.class("press-seal")
+        v.aria_hidden()
+        v.strong { v => v.text(numbers[step]) }
+        v.span { v => v.text(units[step]) }
+    }
+}
+
+priv fn press_deck(mut v: web.View<Msg>, s: State) {
+    let layouts = ["current", "first", "focus", "dailyQuests", "studyPulse"]
+    let names = ["Daily Progress", "Streak First", "Daily Focus", "Daily Quests", "Study Pulse"]
+    let choice = s.pick % layouts.len()
+    let turned = s.pick >= layouts.len()
+    let weekly = choice == 0 || choice == 1
+    let opposite = if weekly { "week" } else { "goals" }
+    let other_name = if weekly { "Week" } else { "Daily Goals" }
+    let hint = if turned { "Flip back to ${names[choice]}" } else { "Flip to $other_name" }
+    v.figure { v =>
+        v.class("press-sample")
+        v.div { v =>
+            v.class("press-fan")
+            v.div { v =>
+                v.class("press-leaves")
+                v.aria_hidden()
+                for i in 0..10 {
+                    v.span { v => v.style_attr("--sheet:$i") }
+                }
+            }
+            v.div { v =>
+                v.class("press-print")
+                v.data("side", if turned { "reverse" } else { "front" })
+                widget(mut v, s.step, if turned { opposite } else { layouts[choice] })
+                v.button { v =>
+                    v.aria_label(hint)
+                    v.title_attr(hint)
+                    v.on_click(.Pick(if turned { choice } else { choice + layouts.len() }))
+                    v.span { v => press_icon(mut v, "flip") }
+                }
+            }
+            press_seal(mut v, s.step)
+        }
+        v.figcaption { v =>
+            v.button { v =>
+                v.aria_label("Previous widget layout")
+                v.on_click(.Pick((choice + layouts.len() - 1) % layouts.len()))
+                press_icon(mut v, "back")
+            }
+            v.span { v =>
+                v.aria("live", "polite")
+                v.text(if turned { other_name } else { names[choice] })
+            }
+            v.button { v =>
+                v.aria_label("Next widget layout")
+                v.on_click(.Pick((choice + 1) % layouts.len()))
+                press_icon(mut v, "next")
+            }
+        }
+    }
+}
+
+priv fn press_week(mut v: web.View<Msg>, step: u64) {
+    let days = ["M", "T", "W", "T", "F", "S", "S"]
+    let captions = ["Six days in a row.", "A full week!", "12 cards today.", "Both goals met!"]
+    let details = [
+        " Will you make it seven?",
+        " Your first review did it.",
+        " Three of them are new.",
+        " 20 cards, 5 new."
+    ]
+    let actions = ["Try one review", "Review 11 more", "Review 8 more", "Start over"]
+    v.div { v =>
+        v.class("press-simulation")
+        v.div { v =>
+            v.class("press-stamps")
+            v.aria_hidden()
+            for day in days {
+                v.span { v => v.text(day) }
+            }
+        }
+        v.p { v =>
+            v.role("status")
+            v.text(captions[step])
+            v.span { v => v.text(details[step]) }
+        }
+        v.button { v =>
+            v.class("press-action")
+            v.data("demo", "")
+            v.on_click(.Step((step + 1) % 4))
+            v.text(actions[step])
+            press_icon(mut v, if step == 3 { "reset" } else { "plus" })
+        }
+        v.small { v => v.text("Sample day · 20-card goal") }
+    }
+}
+
+fn press_draw(s: State, mut v: web.View<Msg>) {
+    v.div { v =>
+        v.id("top")
+        v.class("press-poster")
+        v.data("step", "${s.step}")
+        v.data("edition", if s.secret { "second" } else { "first" })
+        press_navigation(mut v)
+        press_type(mut v, s.secret)
+        v.div { v =>
+            v.class("press-demo")
+            v.div { v =>
+                v.class("press-intro")
+                v.h2 { v => v.text("Did I study today?") }
+                v.p { v => v.text("See your Anki streak and card count on your Android home screen or Linux desktop.") }
+            }
+            press_deck(mut v, s)
+            press_week(mut v, s.step)
+        }
+    }
+}
+
+priv fn press_inside(mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.id("inside")
+        v.class("press-inside")
+        v.div { v =>
+            v.class("press-spread")
+            v.div { v =>
+                v.class("press-history")
+                v.h2 { v => v.text("One review marks the day.") }
+                v.p { v =>
+                    v.text("Study in Anki or AnkiDroid as usual. Your first review of the day keeps your streak going. Open Anki Streak to see your study days on a calendar.")
+                }
+            }
+            v.figure { v =>
+                v.class("press-phone")
+                v.img("./stills/android-home.png", "Android home view in Anki Streak with a one-day streak and 17 weeks of review history.") { v =>
+                    v.attr("loading", "lazy")
+                    v.width_attr("1080")
+                    v.height_attr("2400")
+                }
+                v.figcaption { v => v.text("Anki Streak on Android") }
+            }
+            v.div { v =>
+                v.class("press-goals")
+                v.h3 { v => v.text("Set your own pace.") }
+                v.p { v =>
+                    v.text("Choose separate goals for reviews and new cards. Track them in the widget, then check Progress for daily quests and milestones like your first full week.")
+                }
+            }
+            v.figure { v =>
+                v.class("press-desktop")
+                v.img("./stills/linux-progress.png", "Progress on Linux with daily quests and the One Full Week achievement unlocked.") { v =>
+                    v.attr("loading", "lazy")
+                    v.width_attr("830")
+                    v.height_attr("635")
+                }
+                v.figcaption { v => v.text("Anki Streak on Linux") }
+            }
+        }
+    }
+}
+
+priv fn press_install(mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.id("get")
+        v.class("press-install")
+        v.div { v =>
+            v.class("press-release")
+            v.h2 { v => v.text("Get Anki Streak.") }
+            v.a(RELEASE) { v => v.text("Latest release"); press_icon(mut v, "external") }
+        }
+        v.p { v => v.text("Choose Android for AnkiDroid or Linux for KDE Plasma Wayland and Hyprland.") }
+        downloads(mut v)
+        v.div { v =>
+            v.class("press-setup")
+            v.h3 { v => v.text("Set it up.") }
+            setup(mut v)
+        }
+    }
+}
+
+fn press_after(mut v: web.View<web.NoMsg>) {
+    press_inside(mut v)
+    press_install(mut v)
+    v.footer { v =>
+        v.class("press-footer")
+        v.div { v =>
+            v.a("#top") { v => v.class("press-brand"); press_mark(mut v); v.text("Anki Streak") }
+            v.a(REPO) { v => v.text("GitHub"); press_icon(mut v, "external") }
+            v.a("#top") { v => v.text("Back to top"); press_icon(mut v, "up") }
+        }
+    }
+}

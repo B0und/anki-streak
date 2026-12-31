@@ -302,7 +302,8 @@ test "English and Russian widget text fits every layout at compact and tall size
         let app = create(platform)
         app.widget_only = true
         app.preview_face = .Some(true)
-        for (w, h) in [(140.0f32, 70.0f32), (360.0f32, 104.0f32), (380.0f32, 165.0f32),
+        for (w, h) in [(120.0f32, 95.0f32), (180.0f32, 50.0f32), (140.0f32, 70.0f32),
+            (360.0f32, 104.0f32), (380.0f32, 165.0f32),
             (140.0f32, 150.0f32), (264.0f32, 166.0f32), (390.0f32, 230.0f32), (527.0f32, 333.0f32)] {
             let tall = tall_size(w, h)
             app.prefs.tall = tall
@@ -321,7 +322,12 @@ test "English and Russian widget text fits every layout at compact and tall size
                     let count = if layout == "studyPulse" && w >= 220.0 { 8u64 } else if layout == "current" && tall { 10u64 }
                         else if layout == "focus" { 2u64 } else if layout == "dailyQuests" { if tall { 4u64 } else { 2u64 } } else { 3u64 }
                     assert runs.len() == count
-                    for i in 0..runs.len() { let _ = check_widget_line(runs[i], bytes, w, h, i == 0) }
+                    for i in 0..runs.len() {
+                        let text = check_widget_line(runs[i], bytes, w, h, i == 0)
+                        if layout == "current" && i == 1 && w < 240.0 && h < 100.0 {
+                            assert text == tr(app, "cards", "карт")
+                        }
+                    }
                 }
             }
         }
@@ -351,39 +357,81 @@ test "Study Pulse uses the available height for the face on a narrow launcher ce
     }
 }
 
-test "offline and permission widgets keep the full message and saved streak readable" {
+priv fn check_widget_without_history(app: Model, layout: str, w: f32, h: f32) needs { std.r#test.Asserts } {
+    let saved = app.fallback.is_some()
+    let tall = app.prefs.tall
+    let scene = ui.Scene.open<Msg>(256, w, h)
+    scene.prefer(.Instant)
+    let window = ui.Window.headless(.Dark)
+    let _ = scene.step(app, mut window, ui.OutlineText {})
+    let fb = window.core.fb
+    assert fb.images.len() == 1 && fb.images[0].image.to_u64() == selected_character(app).first + 1
+    let art = std.simd.f32x4.to_array(fb.images[0].rect)
+    assert art[3] > h * 0.3
+    assert std.simd.f16x4.to_array(fb.quads[0].fill)[3].to_f32() == 0.5
+    let bytes = if fb.text.len() > 0 { fb.text } else { scene.slab.v.decl.bytes }
+    let lines: Vec<str> = []
+    for run in fb.runs {
+        lines.push(check_widget_line(run, bytes, w, h, lines.is_empty()))
+    }
+    let text = std.text.join(lines, " ")
+    assert !text.contains(last_streak_title(app)) && !text.contains("0/4")
+    assert !text.contains(cards_today(app, 0))
+    assert text.contains(tr(app, "Saved", "Сохранено")) == saved
+    if !saved || !(app.status is .Offline) {
+        if layout == "current" || layout == "first" {
+            assert lines[2] == if w < 240.0 { widget_hint(app) } else { status_label(app) }
+        } else { assert lines.contains(widget_hint(app)) }
+    }
+    if saved { assert text.contains("25") }
+    else { assert lines[0] == "37" }
+    // Text is drawn over the portrait even when the badge background is behind it.
+    let has_badge = (layout == "studyPulse" && (w >= 220.0 || saved)) || layout == "focus" || layout == "dailyQuests"
+    if has_badge && lines[lines.len() - 1] == widget_hint(app) {
+        let last = std.simd.f32x4.to_array(fb.runs[fb.runs.len() - 1].rect)
+        assert last[1] + last[3] <= art[1]
+    }
+    if layout == "studyPulse" {
+        assert std.simd.f32x4.to_array(fb.quads[1].rect)[1] > 0.0
+        if w >= 220.0 { assert lines[5] == "—" && lines[7] == "—" }
+        else { assert !lines.contains(tr(app, "avg. new", "ср. новых")) }
+        let count = std.simd.f32x4.to_array(fb.runs[0].rect)
+        let labels = if w >= 220.0 { 8u64 } else { 3u64 }
+        for i in labels..fb.runs.len() {
+            let badge = std.simd.f32x4.to_array(fb.runs[i].rect)
+            assert badge[0] + badge[2] < count[0]
+        }
+    } else if layout == "current" && tall {
+        for day in 0..7u64 { assert lines.contains(weekday(app, day, w < 240.0)) }
+    } else if layout == "dailyQuests" && tall {
+        assert text.contains("—/37") && text.contains("—/6")
+    }
+}
+
+test "widgets without review history keep every layout, portrait and real streak or target" {
     for platform in NATIVE_PLATFORMS {
         let app = create(platform)
         app.widget_only = true
-        for (w, h) in [(80.0f32, 50.0f32), (140.0f32, 68.0f32), (140.0f32, 70.0f32), (180.0f32, 84.0f32), (380.0f32, 165.0f32)] {
+        app.prefs.character = "2b"
+        app.prefs.reviewTarget = 37
+        app.prefs.newTarget = 6
+        app.prefs.transparency = 50
+        for (w, h) in [(80.0f32, 50.0f32), (140.0f32, 68.0f32), (180.0f32, 50.0f32),
+            (219.0f32, 84.0f32), (220.0f32, 68.0f32), (380.0f32, 165.0f32), (140.0f32, 150.0f32), (360.0f32, 213.0f32)] {
             if w < 140.0 && platform is .Linux { continue }
-            for locale in ["en", "ru"] {
-                app.prefs.language = locale.clone()
-                for state in [Status.Offline, .Missing, .Waiting, .Reading, .Permission, .ProfileChanged, .Unsupported] {
-                    app.status = state
-                    for saved in [false, true] {
-                        app.fallback = if saved { .Some(42) } else { .None }
-                        let scene = ui.Scene.open<Msg>(256, w, h)
-                        scene.prefer(.Instant)
-                        let window = ui.Window.headless(.Dark)
-                        let _ = scene.step(app, mut window, ui.OutlineText {})
-                        let fb = window.core.fb
-                        let bytes = if fb.text.len() > 0 { fb.text } else { scene.slab.v.decl.bytes }
-                        let actual = ""
-                        let bottom = 0.0f32
-                        for run in fb.runs {
-                            let text = check_widget_line(run, bytes, w, h)
-                            let r = std.simd.f32x4.to_array(run.rect)
-                            assert r[1] >= bottom - 0.1
-                            if !saved || !actual.is_empty() { assert run.size_milli <= 11 * 64 }
-                            if !actual.is_empty() { actual.push(" ") }
-                            actual.push(text)
-                            bottom = r[1] + r[3]
+            let tall = tall_size(w, h)
+            app.prefs.tall = tall
+            for layout in LAYOUTS {
+                if !valid_layout(layout, tall) { continue }
+                if tall { app.prefs.tallLayout = layout.clone() } else { app.prefs.compactLayout = layout.clone() }
+                for locale in ["en", "ru"] {
+                    app.prefs.language = locale.clone()
+                    for state in [Status.Offline, .Missing, .Waiting, .Reading, .Permission, .ProfileChanged, .Unsupported] {
+                        app.status = state
+                        for saved in [true, false] {
+                            app.fallback = if saved { .Some(25) } else { .None }
+                            check_widget_without_history(app, layout, w, h)
                         }
-                        let expected = if saved && state is .Offline {
-                            tr(app, "42 days Last known streak", "42 дня Последняя серия")
-                        } else if saved { "${streak_label(app, 42)} ${status_label(app)}" } else { status_label(app) }
-                        assert actual == expected
                     }
                 }
             }

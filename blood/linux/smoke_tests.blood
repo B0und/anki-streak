@@ -273,8 +273,8 @@ priv fn narrow_layouts(d: Desktop) needs { std.sys.Fs, std.sys.Process }
     }
 }
 
-// A failed AnkiConnect response should leave two compact lines beside the
-// portrait. Count the separated rows of ink at 2x, including a saved streak.
+// Even with no usable history, Daily Progress has a count, caption and
+// detail on the left. At 2x the portrait begins beyond the first 142 pixels.
 priv fn offline_caption(d: Desktop) needs { std.sys.Fs, std.sys.Process }
     fails { std.sys.IoError, image.Error, Failure } {
     std.sys.Fs.write_atomic("${d.dir}/study.json", std.bytes.of_str("{}"))?
@@ -288,13 +288,13 @@ priv fn offline_caption(d: Desktop) needs { std.sys.Fs, std.sys.Process }
         let previous = false
         for y in 0..140u64 {
             let ink = false
-            for x in 136..270u64 {
+            for x in 16..142u64 {
                 if frame.pixels[(y * 280 + x) * 4] >= 110 { ink = true; break }
             }
             if ink && !previous { lines += 1 }
             previous = ink
         }
-        verify(lines == 2, "Russian offline widget has $lines lines for saved=$saved, expected 2")?
+        verify(lines == 3, "Russian offline widget has $lines lines for saved=$saved, expected 3")?
     }
 }
 

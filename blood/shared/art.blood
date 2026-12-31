@@ -28,7 +28,6 @@ struct Character {
     dark: Colors
     card: u32
     ink: u32
-    shade: u32
     pulse_surface: u32
     pulse_footer: u32
 }
@@ -50,7 +49,7 @@ const CHARACTERS: [Character; 9] = [
             muted: 0xA6D1C7, accent: 0x8EF0DC, on_accent: 0x003129
             heat: [0x2B3936, 0x27574E, 0x2B7769, 0x3DA392, 0x7FDECB]
         }
-        card: 0x252B29, ink: 0xB8EFE3, shade: 0x1B2220
+        card: 0x252B29, ink: 0xB8EFE3
         pulse_surface: 0x2B3432, pulse_footer: 0x242B2A
     },
     Character {
@@ -69,7 +68,7 @@ const CHARACTERS: [Character; 9] = [
             muted: 0xD0C5B0, accent: 0xF0D7AB, on_accent: 0x312714
             heat: [0x39352E, 0x574C37, 0x776647, 0xA38C62, 0xDDC69C]
         }
-        card: 0x2B2926, ink: 0xEFE0C5, shade: 0x22201C
+        card: 0x2B2926, ink: 0xEFE0C5
         pulse_surface: 0x34312D, pulse_footer: 0x2B2926
     },
     Character {
@@ -88,7 +87,7 @@ const CHARACTERS: [Character; 9] = [
             muted: 0xCFBEDE, accent: 0xEBCBFF, on_accent: 0x30213D
             heat: [0x38333E, 0x564565, 0x755C8A, 0xA17FBD, 0xDBB9F9]
         }
-        card: 0x2B282D, ink: 0xEDD8FF, shade: 0x211F24
+        card: 0x2B282D, ink: 0xEDD8FF
         pulse_surface: 0x343037, pulse_footer: 0x2B282E
     },
     Character {
@@ -107,7 +106,7 @@ const CHARACTERS: [Character; 9] = [
             muted: 0xD6C4A4, accent: 0xFCD48F, on_accent: 0x362504
             heat: [0x3B352A, 0x5D4A29, 0x7F6331, 0xAF8945, 0xE9C381]
         }
-        card: 0x2C2924, ink: 0xF7DEB6, shade: 0x231F1A
+        card: 0x2C2924, ink: 0xF7DEB6
         pulse_surface: 0x35312A, pulse_footer: 0x2C2924
     },
     Character {
@@ -126,7 +125,7 @@ const CHARACTERS: [Character; 9] = [
             muted: 0xBDC4E6, accent: 0xCDD7FF, on_accent: 0x222643
             heat: [0x333540, 0x454B6B, 0x5C6494, 0x7F8ACB, 0xB8C5FF]
         }
-        card: 0x28292E, ink: 0xD7E0FF, shade: 0x1E2025
+        card: 0x28292E, ink: 0xD7E0FF
         pulse_surface: 0x303139, pulse_footer: 0x28292F
     },
     Character {
@@ -145,7 +144,7 @@ const CHARACTERS: [Character; 9] = [
             muted: 0xBFCCAB, accent: 0xCBE69F, on_accent: 0x222D0D
             heat: [0x33372C, 0x465331, 0x5E703E, 0x829A56, 0xBBD591]
         }
-        card: 0x282A25, ink: 0xD8E9BF, shade: 0x1F211B
+        card: 0x282A25, ink: 0xD8E9BF
         pulse_surface: 0x30332C, pulse_footer: 0x282B25
     },
     Character {
@@ -164,7 +163,7 @@ const CHARACTERS: [Character; 9] = [
             muted: 0xE3BBB5, accent: 0xFFC8BE, on_accent: 0x3F1D19
             heat: [0x3F3230, 0x68423C, 0x8F574F, 0xC4786D, 0xFFB2A6]
         }
-        card: 0x2E2827, ink: 0xFFD5CD, shade: 0x251E1D
+        card: 0x2E2827, ink: 0xFFD5CD
         pulse_surface: 0x382F2E, pulse_footer: 0x2F2827
     },
     Character {
@@ -183,7 +182,7 @@ const CHARACTERS: [Character; 9] = [
             muted: 0xACD0BC, accent: 0x9FEFC5, on_accent: 0x0A3120
             heat: [0x2D3932, 0x315744, 0x3C7659, 0x54A27C, 0x90DDB5]
         }
-        card: 0x262B28, ink: 0xC0EFD5, shade: 0x1C221E
+        card: 0x262B28, ink: 0xC0EFD5
         pulse_surface: 0x2C342F, pulse_footer: 0x252B28
     },
     Character {
@@ -202,7 +201,7 @@ const CHARACTERS: [Character; 9] = [
             muted: 0xE0BAC9, accent: 0xFFC3E0, on_accent: 0x3C1D2B
             heat: [0x3E3137, 0x654150, 0x8A556D, 0xBE7696, 0xFAB0CF]
         }
-        card: 0x2D282A, ink: 0xFFD2E6, shade: 0x241E20
+        card: 0x2D282A, ink: 0xFFD2E6
         pulse_surface: 0x382F32, pulse_footer: 0x2E282A
     }
 ]

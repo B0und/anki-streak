@@ -1,0 +1,107 @@
+namespace streak
+
+/// A draft holds a reference to its immutable original. Never retarget an
+/// open editor to a different placement after an Android lifecycle change.
+@derive(std.Json)
+struct StyleCopy {
+    id: u64
+    width: u64
+    height: u64
+    source: str
+    original: streak.core.WidgetStyle
+    style: streak.core.WidgetStyle
+}
+
+fn begin_copy(s: Model) -> StyleCopy {
+    let b = target_bounds(s)
+    let style = style_of(s.prefs, b)
+    StyleCopy { id: b.id, width: b.width, height: b.height, source: design_source(s.prefs, b), original: style.clone(), style }
+}
+
+fn StyleCopy.current(copy: StyleCopy, s: Model) -> bool {
+    let b = target_bounds(s)
+    copy.id == b.id && copy.width == b.width && copy.height == b.height && copy.source == design_source(s.prefs, b)
+        && copy.original == style_of(s.prefs, b)
+}
+
+fn StyleCopy.drawing(copy: StyleCopy, s: Model) -> Option<streak.core.WidgetDesign> {
+    let .Some(d) = resolve_design(s.prefs, target_bounds(s), copy.source) else { return .None }
+    let next = d.clone()
+    next.style = .Some(copy.style.clone())
+    let art = character_for(s, copy.style.character)
+    let suffix = " · ${character_for(s, copy.original.character).name}"
+    let title = if d.style.is_some() && d.name.len() > suffix.len() && std.text.ends_with(d.name, suffix) {
+        d.name[0..d.name.len() - suffix.len()].clone()
+    } else { d.name.clone() }
+    let name = "$title · ${art.name}"
+    if streak.core.valid_design_name(name) { next.name = name }
+    else { next.name = tr(s, "Style copy", "Копия стиля") }
+    .Some(move next)
+}
+
+fn commit_copy(mut s: Model, copy: StyleCopy) -> bool {
+    let b = target_bounds(s)
+    if !copy.current(s) || s.writing.is_some() || s.studio.operation == "saving" || s.device.phase is .Saving { return false }
+    if copy.style == style_of(s.prefs, b) { return true }
+    let .Some(d) = copy.drawing(s) else { return false }
+    if !design_assets_available(s, d) || !save_style(mut s.prefs.library, b, d, "widget") {
+        s.notice = tr(s, "Couldn’t save. Remove an unused style or size first.", "Не удалось сохранить. Удалите лишний стиль или размер.")
+        return false
+    }
+    s.designer.trial = ""
+    save(mut s)
+    true
+}
+
+fn remix_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+    let .Some(copy) = s.designer.copy else { return }
+    if !copy.current(s) {
+        label(mut v, "stale", tr(s, "This widget changed. Start a new copy.", "Виджет изменился. Создайте копию заново."), p.text)
+        button(mut v, p, "back", tr(s, "Back to widgets", "К виджетам"), .Go(.Widget))
+        return
+    }
+    let b = target_bounds(s)
+    let controls = preview_controls(s)
+    let card = panel(mut v, p, 16.0, 12.0)
+    v.col("copy", card) { mut v =>
+        let name = source_name(s, copy.source)
+        let inner = width - 32.0
+        let size = fit(mut v, name, inner, 18.0, true)
+        // Keep the 1:1 preview on the same pixel grid across desktop fonts.
+        v.row("title", ui.Box { align: .Center, h: .Fixed(28.0) }) { mut v =>
+            heading(mut v, "name", name, p, size)
+        }
+        preview_stage(mut v, s, p, b, copy.source, inner, if width < 450.0 { 155.0 } else { 212.0 })
+        if s.activity.is_none() {
+            label(mut v, "sample", tr(s, "Preview with sample numbers", "Пример с условными данными"), p.muted, 14.0)
+        }
+        if controls.character || controls.palette {
+            let art = character_for(s, copy.style.character)
+            let n = CHARACTERS.len() + s.prefs.custom.len()
+            let i = art.first / 2
+            let size = fit(mut v, art.name, inner - 128.0, 16.0, true)
+            v.row("variant", ui.Box { align: .Center, min_h: 48.0, gap: 8.0 }) { mut v =>
+                icon_button(mut v, p, "previous", tr(s, "Previous artwork", "Предыдущий рисунок"), .Back,
+                    .Set(.Character((i + n - 1) % n)), true, 48.0)
+                label(mut v, "artwork", art.name, p.text, size, true, .Center)
+                icon_button(mut v, p, "next", tr(s, "Next artwork", "Следующий рисунок"), .Next,
+                    .Set(.Character((i + 1) % n)), true, 48.0)
+            }
+            if !controls.character {
+                label(mut v, "colors", tr(s, "Only the palette changes for this style.", "В этом стиле меняются только цвета."), p.muted, 14.0)
+            }
+        }
+        if controls.background { alpha_control(mut v, s, p, inner) }
+        let hint = if b.id != 0 { tr(s, "Only this widget will use the copy.", "Копия появится только на этом виджете.") }
+            else { tr(s, "The copy will be used at ${b.label()}.", "Копия будет использоваться при размере ${b.label()}.") }
+        label(mut v, "hint", hint, p.muted, 14.0)
+        let wide = inner >= 400.0
+        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            button(mut v, p, "cancel", tr(s, "Cancel", "Отмена"), .Back, false, if wide { .Fixed(104.0) } else { .Fill }, 14.0)
+            if copy.style != style_of(s.prefs, b) {
+                button(mut v, p, "save", tr(s, "Save copy", "Сохранить копию"), .Designer(.SaveCopy), true,
+                    if wide { .Fixed(168.0) } else { .Fill }, 14.0)
+            }
+        }
+    }
+}

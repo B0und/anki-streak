@@ -83,13 +83,17 @@ test "missing tools and invalid imports stop before any browser or files" {
     }
 }
 
-priv fn apply_control(model: streak.Model) -> u64 {
+priv fn apply_control(model: streak.Model, replace: bool = false) -> u64 {
     let view = ui.View.new<streak.Msg>(512, WIDTH, HEIGHT)
     view.begin()
     ui.App.draw(model, mut view)
     view.finish_build()
     for slot in view.decl.msg {
         let .Some(id) = slot else { continue }
+        if replace {
+            if view.msgs[id.to_u64()] is .ImportMode(ticket, .Setup) { return ticket }
+            continue
+        }
         let .Studio(action) = view.msgs[id.to_u64()] else { continue }
         if action is .Apply(ticket) { return ticket }
     }
@@ -139,6 +143,9 @@ test "the picker can create a new filename and round-trip the exact design witho
                 assert !streak.studio_pixels(d.model, i).is_empty()
                 streak.set_image(mut d.model, i, ui.ImageId { raw: i.to_u32() })
             }
+            let choose = apply_control(d.model, true)
+            assert choose != 0
+            d.dispatch(.ImportMode(choose, .Setup))
             let frames = streak.WidgetCache {}
             for upload in frames.prepare(d.model, .None, |key: str| -> Vec<u8> { read_widget_asset(d.art, config, key) }) {
                 let .Some(frame) = upload.frame else { fail NotFound {} }

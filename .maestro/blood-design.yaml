@@ -1,7 +1,7 @@
 appId: com.ankistreak.blood.e2e
 ---
 # The isolated APK routes sign-in to the local Better Auth fixture. Pair the
-# SDK client with OAuth, then leave both layout decisions to the real app.
+# SDK client with OAuth and authorize it once on the phone.
 - runScript:
     file: friends/fixture.js
     env:
@@ -31,76 +31,18 @@ appId: com.ankistreak.blood.e2e
 
 # The harness exports the current and Pulse layouts, recolors one layer,
 # rejects a stale preview and an invalid document, then uploads art and a
-# glyph atlas and retrieves the Night sky PNG before requesting approval.
+# glyph atlas. It saves Night sky and checks the resulting ID and assets.
 - runScript:
     file: friends/agent.js
     env:
       ACTION: design
-- assertTrue: ${output.agentStatus === 'pending'}
-- extendedWaitUntil:
-    visible: Apply layout
-    timeout: 20000
-- assertVisible: Review layout
-- assertVisible: Maestro MCP
-- assertVisible: Night sky
-- assertVisible: "(Preview only|Other orientation|On home screen|[0-9]+ widgets) +· +360 × 120"
-- assertVisible: "Only widgets at 360 × 120 will change[.]|Save this layout for 360 × 120[.] It will appear when a widget has this size[.]"
-- takeScreenshot: blood-design-review
-
-# Back hides the review without accepting or discarding it. The original
-# widget is still installed and the pending request can be reopened.
-- tapOn: Back
-- assertVisible: Daily Progress
-- assertNotVisible: Night sky
-- assertNotVisible: Apply layout
-- assertVisible: Review layout
-- takeScreenshot: blood-design-dismissed
-- tapOn: Review layout
-- assertVisible: Night sky
-- tapOn: Decline
-- assertVisible: "Layout declined[.] Your widget is unchanged[.]"
-- takeScreenshot: blood-design-declined
-- runScript:
-    file: friends/agent.js
-    env:
-      ACTION: design-denied
-- assertTrue: ${output.agentStatus === 'denied'}
-- tapOn: View widget
-- tapOn: "[0-9]+ × [0-9]+|Choose size"
-- tapOn: "360 × 120"
-- assertVisible: Daily Progress
-- assertNotVisible: Use default layout
-- tapOn: Layout
-- assertVisible: Daily Progress
-- assertNotVisible: Night sky
-- tapOn: Back
-
-# A second proposal must be previewed and approved separately. The MCP client
-# checks the persisted document, saved ID and both local asset references.
-- tapOn: Agent mode
-- assertVisible: Session active
-- runScript:
-    file: friends/agent.js
-    env:
-      ACTION: design
-- assertTrue: ${output.agentStatus === 'pending'}
-- extendedWaitUntil:
-    visible: Apply layout
-    timeout: 20000
-- assertVisible: Night sky
-- tapOn: Apply layout
-- extendedWaitUntil:
-    visible: "Layout saved and applied[.]"
-    timeout: 15000
-- runScript:
-    file: friends/agent.js
-    env:
-      ACTION: design-result
 - assertTrue: ${output.agentStatus === 'applied'}
+- assertVisible: Session active
+- assertVisible: Maestro MCP
 - assertVisible: "Night sky +· +360 × 120"
 - tapOn: View widget
 - assertVisible: Night sky
-- assertVisible: Use default layout
+- assertVisible: Follow size rules
 - assertVisible: "[0-9]+ cards? today [0-9]+-day streak"
 - assertNotVisible: "Some artwork or fonts are missing.*"
 - takeScreenshot: blood-design-applied
@@ -118,7 +60,7 @@ appId: com.ankistreak.blood.e2e
 - tapOn: "[0-9]+ × [0-9]+|Choose size"
 - tapOn: "360 × 120"
 - assertVisible: Night sky
-- assertVisible: Use default layout
+- assertVisible: Follow size rules
 - assertVisible: "[0-9]+ cards? today [0-9]+-day streak"
 - assertNotVisible: "Some artwork or fonts are missing.*"
 - takeScreenshot: blood-design-restarted
@@ -127,20 +69,20 @@ appId: com.ankistreak.blood.e2e
 - tapOn: "[0-9]+ × [0-9]+|Choose size"
 - tapOn: "220 × 100"
 - assertVisible: Daily Progress
-- tapOn: Layout
+- tapOn: Widget style
 - assertVisible: Night sky
 - takeScreenshot: blood-design-saved-gallery
 - tapOn: Night sky
-- assertVisible: Try layout
+- assertVisible: Try style
 - assertVisible: Apply to 220 × 100
 - assertVisible: Use as default
 - takeScreenshot: blood-design-trial
 - tapOn: Cancel
 - assertVisible: Daily Progress
-- assertNotVisible: Use default layout
+- assertNotVisible: Follow size rules
 
 # A default applies to unassigned sizes and preserves the 360 × 120 override.
-- tapOn: Layout
+- tapOn: Widget style
 - scrollUntilVisible:
     element: Daily Focus
     direction: DOWN
@@ -148,7 +90,6 @@ appId: com.ankistreak.blood.e2e
 - tapOn: Daily Focus
 - assertVisible: Apply to 220 × 100
 - tapOn: Use as default
-- assertVisible: Reset default layout
 # Both the saved override and its fallback must survive the same restart.
 - launchApp:
     stopApp: true
@@ -160,30 +101,33 @@ appId: com.ankistreak.blood.e2e
 - tapOn: "140 × 70"
 - assertVisible: Daily Focus
 - assertVisible: "[0-9]+ cards?"
-- assertVisible: Reset default layout
 - takeScreenshot: blood-design-fallback
 - tapOn: "[0-9]+ × [0-9]+|Choose size"
 - tapOn: "360 × 120"
 - assertVisible: Night sky
-- tapOn: Use default layout
+- tapOn: Follow size rules
 - assertVisible: Daily Focus
-- assertVisible: Reset default layout
 
 # Inheriting the default did not delete the saved layout. Reapply just here.
-- tapOn: Layout
+- tapOn: Widget style
 - tapOn: Night sky
-- tapOn: Apply to 360 × 120
+- tapOn: "Apply to 360 × 120|Use on this widget"
 - assertVisible: Night sky
-- assertVisible: Use default layout
-- assertNotVisible: Try layout
+- assertVisible: Follow size rules
+- assertNotVisible: Try style
 - takeScreenshot: blood-design-exact
 - tapOn: "[0-9]+ × [0-9]+|Choose size"
 - tapOn: "220 × 100"
 - assertVisible: Daily Focus
-- tapOn: Reset default layout
-- assertVisible: Daily Progress
-- assertNotVisible: Reset default layout
 - tapOn: "[0-9]+ × [0-9]+|Choose size"
+- scrollUntilVisible:
+    element: Reset default style
+    direction: DOWN
+- tapOn: Reset default style
+- assertNotVisible: Reset default style
+- scrollUntilVisible:
+    element: "360 × 120"
+    direction: UP
 - tapOn: "360 × 120"
 - assertVisible: Night sky
-- assertVisible: Use default layout
+- assertVisible: Follow size rules

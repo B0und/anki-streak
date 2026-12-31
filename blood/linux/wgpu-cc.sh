@@ -2,8 +2,9 @@
 # Resolve the bundled renderer beside the executable after relocating the prefix.
 flags=(-DUI_LINUX_HAS_WGPU=1)
 wrap=(-Wl,--wrap=wl_proxy_add_listener)
-if [[ -n ${STREAK_PROTOCOLS:-} ]]; then
-    flags+=(-DSTREAK_SUBSURFACE=1 -I"$STREAK_PROTOCOLS")
+if [[ ${1:-} == --wayland ]]; then
+    shift
+    flags+=(-DSTREAK_SUBSURFACE=1 -I"${STREAK_PROTOCOLS:?Missing generated Wayland bindings}")
     wrap+=(-Wl,--wrap=wgpuInstanceCreateSurface -Wl,--wrap=wgpuSurfaceRelease)
 fi
 for arg in "$@"; do

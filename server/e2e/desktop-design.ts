@@ -1,9 +1,9 @@
 // From the repo root, after server/build.sh and blood/linux/build.sh --agent-fixture,
 // run bun server/e2e/desktop-design.ts [--evidence NEW_DIRECTORY].
-// The optional client evidence contains only synthetic previews and review PNGs.
-// Add --placement NEW_DIRECTORY to replay the approved document and assets
+// The optional client evidence contains only synthetic preview PNGs.
+// Add --placement NEW_DIRECTORY to replay the saved document and assets
 // in an isolated compositor without copying the fixture account or study state.
-// SYNC_DESIGN_DIR also exports both approved layouts for the loopback peers.
+// SYNC_DESIGN_DIR also exports both saved layouts for the loopback peers.
 // ANKI_STREAK_TEST_FONT may select a local .asfont atlas for the successful upload.
 // No account details, display server, desktop helpers or existing home are inherited.
 import { deepEqual, equal, ok } from 'node:assert/strict';
@@ -16,12 +16,10 @@ import { designFontPath } from './design';
 
 type Harness = Awaited<ReturnType<typeof connectHarness>>;
 type Snapshot = Awaited<ReturnType<Harness['design']['snapshot']>>;
-type Decision = 'approve-client' | 'deny-design' | 'apply-design';
-type Act = (action: Decision) => Promise<void>;
 const binary = resolve('target/blood/agent-desktop-fixture');
 
 async function desktop(home: string, origin: string, signal: AbortSignal,
-  exercise: (harness: Harness, act: Act) => Promise<Snapshot>) {
+  exercise: (harness: Harness) => Promise<Snapshot>) {
   const config = join(home, '.config/AnkiStreak');
   const pair = join(config, 'agent-code');
   const action = join(config, 'agent-action');
@@ -47,7 +45,7 @@ async function desktop(home: string, origin: string, signal: AbortSignal,
       await Bun.sleep(50);
     }
   }
-  async function send(command: Decision | 'quit') {
+  async function send(command: 'approve-client' | 'quit') {
     await writeFile(action + '.tmp', command, { mode: 0o600 });
     await rename(action + '.tmp', action);
     if (command !== 'quit') await waitFor(action, false, command);
@@ -67,7 +65,7 @@ async function desktop(home: string, origin: string, signal: AbortSignal,
       equal(status, 'awaiting_approval');
       await Bun.sleep(100);
     }
-    const result = await exercise(harness, send);
+    const result = await exercise(harness);
     equal((await harness.revoke()).status, 'revoked');
     await send('quit');
     equal(await app.exited, 0, 'Fixture app did not exit cleanly');
@@ -79,24 +77,20 @@ async function desktop(home: string, origin: string, signal: AbortSignal,
   }
 }
 
-async function propose(harness: Harness, act: Act, evidence: Map<string, Buffer>) {
-  for (const decision of ['denied', 'applied'] as const) {
-    const proposal = await harness.design.begin(({ current, recolored, freeform, port }) => {
-      evidence.set('widget-current', current);
-      evidence.set('widget-color', recolored);
-      evidence.set('widget-night-sky', freeform);
-      for (const [name, image] of Object.entries(port)) evidence.set('fixture-' + name, image);
-    });
-    equal(proposal.status, 'pending');
-    await act(decision === 'denied' ? 'deny-design' : 'apply-design');
-    await harness.design.verify(decision);
-    console.log('Verified design ' + decision + ' by the app');
-  }
+async function saveDesign(harness: Harness, evidence: Map<string, Buffer>) {
+  const saved = await harness.design.begin(({ current, recolored, freeform, port }) => {
+    evidence.set('widget-current', current);
+    evidence.set('widget-color', recolored);
+    evidence.set('widget-night-sky', freeform);
+    for (const [name, image] of Object.entries(port)) evidence.set('fixture-' + name, image);
+  });
+  equal(saved.status, 'applied');
+  console.log('Verified direct design save and read-back after one connection approval');
   return harness.design.snapshot();
 }
 
-// The app keeps the approved art and atlas. Declined and incomplete uploads,
-// transfer credentials and preview PNGs must not become library entries.
+// The app keeps saved art and atlases. Incomplete uploads, transfer
+// credentials and preview PNGs must not become library entries.
 async function assertLibrary(home: string, snapshot: Snapshot) {
   const config = join(home, '.config/AnkiStreak');
   const assets = join(config, 'widget-assets');
@@ -220,34 +214,30 @@ async function journey(directory?: string, placement?: string) {
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
     const evidence = new Map<string, Buffer>();
-    const review = join(home, '.config/AnkiStreak/agent-review.png');
-    const first = await desktop(home, origin, signal, (harness, act) => propose(harness, act, evidence));
-    ok(evidence.get('widget-night-sky')?.equals(first.image), 'Saving changed the approved preview');
-    evidence.set('review-size', await readFile(review));
-    await rm(review);
+    const first = await desktop(home, origin, signal, (harness) => saveDesign(harness, evidence));
+    ok(evidence.get('widget-night-sky')?.equals(first.image), 'Saving changed the preview');
     await assertLibrary(home, first);
     const signatures = [photo, font, first.image].map((bytes) => bytes.subarray(0, 128));
     for (const prefix of signatures) ok(observed.has(prefix.toString('hex')), 'Missing in-flight privacy check');
     await assertPrivate(backend.directory, signatures, first);
     if (placement) await exportPlacement(home, first, placement);
-    const last = await desktop(home, origin, signal, async (harness, act) => {
+    const last = await desktop(home, origin, signal, async (harness) => {
       const current = await harness.design.snapshot();
       equal(current.source, first.source);
       ok(first.image.equals(current.image), 'A restart changed the saved design preview');
       await harness.design.rejectTruncatedAssets();
       await harness.design.sampleDocument(example, (name, image) => evidence.set(name, image));
       await harness.design.exerciseDimensions();
-      await harness.design.exerciseDefault(() => act('apply-design'));
-      return harness.design.snapshot();
+      const fallback = await harness.design.exerciseDefault();
+      return harness.design.snapshot({ source: fallback });
     });
     ok(!first.image.equals(last.image), 'One colour edit should change the saved preview');
     evidence.set('widget-default', last.image);
-    evidence.set('review-default', await readFile(review));
     await assertLibrary(home, last);
     if (process.env.SYNC_DESIGN_DIR) await exportPlacement(home, first, process.env.SYNC_DESIGN_DIR, last.source);
     await assertPrivate(backend.directory, [...signatures, last.image.subarray(0, 128)], last);
     console.log('Verified image, font and preview streams during relay and after session cleanup');
-    console.log('Verified restart, asset rejection, dimensions, size overrides, defaults, private storage and revocation');
+    console.log('Verified restart, asset rejection, dimensions, isolated copies, ranges, defaults, private storage and revocation');
     if (directory) {
       await mkdir(directory, { mode: 0o700, recursive: true });
       for (const [name, png] of evidence) {

@@ -220,6 +220,43 @@ test "strict assignments reject orphan layouts, unsupported versions, mismatched
     assert std.json.encode(local) == before
 }
 
+test "a single-style import installs only that style's assets from a verified file or peer" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        portable_store("/source")?
+        let prefs = portable_settings()
+        let art = prefs.library.saved[0].design.clone()
+        art.layers.retain({ item => item.kind == "rect" || item.id == "photo" })
+        let id = design_id(art)
+        prefs.library.fallback = id.clone()
+        prefs.library.saved[0] = SavedDesign { id, design: move art }
+        let dest = WidgetBounds { id: 33, width: 380, height: 165 }
+        for file in [true, false] {
+            let root = if file { "/file" } else { "/peer" }
+            std.sys.Fs.create_dir(root)?
+            let setup = device_setup(prefs)
+            let manifest = std.json.encode(setup)
+            let .Some(raw) = if file { export_document(prefs, "/source", linux_kind) }
+                else { device_frame("/source", manifest, linux_kind) } else { fail NotFound {} }
+            if file {
+                let .Some(doc) = parse_document(raw.view_of()) else { fail NotFound {} }
+                setup = move doc.setup
+            }
+            let incoming = Prefs {}
+            assert merge_device_setup(mut incoming, setup)
+            let .Some(next) = scoped_import(Prefs {}, incoming, .Widget, dest, incoming.library.fallback) else { fail NotFound {} }
+            assert next.custom.is_empty() && next.library.saved.len() == 1
+            let settings = std.json.encode(next)
+            let digest = document_digest(raw.view_of())
+            let installed = if file { install_document(root, digest, raw.view_of(), linux_kind, settings) }
+                else { receive_device_frame(root, manifest, digest, raw.view_of(), linux_kind, || -> bool { true }, settings) }
+            assert installed.is_some()
+            assert !std.sys.Fs.exists("$root/characters")?
+            let image = next.library.assets(false)[0]
+            assert std.sys.Fs.list("$root/widget-assets")?.len() == 1 && std.sys.Fs.exists("$root/widget-assets/$image")?
+        }
+    }
+}
+
 test "missing assets refuse export, collisions preserve private files, cancellation and rollback preserve prior installs" {
     provide { std.sys.MemFs, std.sys.Random.Fixed } {
         let prefs = portable_settings()

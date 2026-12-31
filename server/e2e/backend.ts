@@ -138,8 +138,6 @@ async function runFixture(maestro: boolean) {
       if (action === 'disconnected') return Response.json(await harness.verifyDisconnected());
       if (action === 'portrait') return Response.json(await harness.importPortrait());
       if (action === 'design') return Response.json(await harness.design.begin());
-      if (action === 'design-result') return Response.json(await harness.design.verify('applied'));
-      if (action === 'design-denied') return Response.json(await harness.design.verify('denied'));
       return Response.json(action === 'edit' ? await harness.edit() : await harness.status());
     }
     if (post && path === '/fixture/identity') {

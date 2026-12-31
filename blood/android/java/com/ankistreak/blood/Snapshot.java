@@ -53,7 +53,7 @@ final class Snapshot {
 
     Snapshot(Context app) { this.app = app; }
 
-    native boolean paint(byte[] model, int width, int height, int density, int budget);
+    native boolean paint(byte[] model, int id, int width, int height, int density, int budget);
     private native byte[] sample(byte[] request, int width, int height);
 
     static byte[] preview(Context app, byte[] request, int width, int height) throws IOException {

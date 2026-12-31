@@ -141,3 +141,42 @@ test "character mood lookup is restricted to regular committed portrait files" {
         assert read_stored_character("/other", "$id/happy", asset_kind).is_empty()
     }
 }
+
+test "a failed remote save releases only the exact newly promoted portrait pair" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        std.sys.Fs.make_dir_all("/app")?
+        let key = "12345678901234567890123456789012"
+        let staging = Staging { session: "test" }
+        let png = photo()?
+        assert staging.stage(key, png).is_some()
+        let .Some(reply) = staging.promote("/app", key, key, |path: str| -> bool { asset_kind(path) is .Dir },
+            || -> bool { true }) else { assert false; return }
+        let body = std.json.Value.parse(reply)?
+        let id = string(body, "id")
+        let receipt = string(body, "receipt")
+        assert custom_id(id) && receipt.len() == 64
+        let dir = "/app/characters/$id"
+        let rollback = "rollback:$id:$receipt"
+        assert std.sys.Fs.list(dir)?.len() == 2
+        // Fixed randomness repeats the same name. The next promotion must
+        // leave those files in place and provide no cleanup authorization.
+        assert staging.stage(key, png).is_some()
+        assert staging.promote("/app", key, key, |path: str| -> bool { asset_kind(path) is .Dir },
+            || -> bool { true }).is_none()
+        remove_design_assets("/app", [id.clone(), "rollback:$id:wrong", "rollback:../$id:$receipt"], asset_kind)
+        assert std.sys.Fs.list(dir)?.len() == 2
+        remove_design_assets("/app", [rollback.clone()], asset_kind)
+        assert !std.sys.Fs.exists(dir)?
+        assert staging.promote("/app", key, key, |path: str| -> bool { asset_kind(path) is .Dir },
+            || -> bool { true }).is_some()
+        let fresh = portrait_receipt("/app", id)
+        std.sys.write_text("$dir/extra", "existing")?
+        remove_design_assets("/app", ["rollback:$id:$fresh"], asset_kind)
+        assert std.sys.Fs.read_text("$dir/extra")? == "existing"
+        std.sys.Fs.remove("$dir/extra")?
+        std.sys.write_text("$dir/happy.rgba", "replacement")?
+        remove_design_assets("/app", [rollback, "rollback:$id:$fresh"], asset_kind)
+        assert std.sys.Fs.read_text("$dir/happy.rgba")? == "replacement"
+        assert std.sys.Fs.list(dir)?.len() == 2
+    }
+}

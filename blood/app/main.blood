@@ -238,10 +238,14 @@ fn launch(mut d: Desktop, action: str) -> bool
 fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.Request>,
     results: std.sync.Channel<ResultBody>, social: std.sync.Channel<Operation>, epoch: std.sync.Atomic<u64>, media: MediaQueue,
     studio: std.sync.Channel<StudioJob>) -> u8
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, SampleFrame, ui.WindowHost, ui.WaylandHost, WidgetLayer, Link }
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Unix, std.sys.Net,
+        SampleFrame, ui.WindowHost, ui.WaylandHost, WidgetLayer, Link }
 {
     let headless = has_flag("--headless-render")
     let widget_only = headless && action == "widget"
+    let local: Option<std.os.Fd> = if headless { .None } else { local_listen(dir) }
+    defer local_close(move local, dir)
+    if !headless && local.is_none() { std.sys.Stdio.eprintln("Local widget editing is unavailable while the desktop is open.") }
     let command_path = std.path.join(dir, ".blood-command")
     let d = Desktop { config: dir.clone(), art: art_dir(), dark: false, ru: russian() }
     d.widget.grab = grab_origin()
@@ -296,6 +300,7 @@ fn run(dir: str, action: str, move start: Event, jobs: std.sync.Channel<streak.R
             d.device_poll()
             d.drain(jobs, social, epoch, media, studio)
         }
+        if !headless { d.local_poll(local) }
         // The native renderer consumes scripted frames without waiting for wall
         // time. Drain initial requests before its first offscreen frame.
         if headless && d.pending > 0 {
@@ -399,9 +404,10 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln("Anki Streak cannot create $dir")
             return 1
         } }
+        if has_flag("--mcp") { return serve_local(dir) }
         let action = command()
         let marker = std.path.join(dir, ".blood-command")
-        let lock = std.sys.Fs.try_lock_path(std.path.join(dir, "desktop-blood")) catch { _ => {
+        let lock = desktop_lock(dir) catch { _ => {
             std.sys.Stdio.eprintln("Anki Streak cannot lock the configuration directory $dir")
             return 1
         } }

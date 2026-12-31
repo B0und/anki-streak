@@ -1,24 +1,24 @@
 appId: com.ankistreak.blood.e2e
 ---
 # Run after blood-design.yaml on an English test launcher with an E2E pin.
-# Keep the client-approved design, including its uploaded artwork and type.
+# Keep the saved style, including its uploaded artwork and type.
 - launchApp:
     stopApp: true
 - extendedWaitUntil:
     visible: Cards today
     timeout: 30000
 - tapOn: Widget
-- assertVisible: "On home screen|[0-9]+ widgets"
+- assertVisible: "On home screen|Widget [0-9]+"
 - runFlow:
     when:
       notVisible: Night sky
     commands:
-      - tapOn: Layout
+      - tapOn: Widget style
       - tapOn: Night sky
-      - tapOn: "Apply to [0-9]+ × [0-9]+"
-      - assertNotVisible: Try layout
+      - tapOn: Use on this widget
+      - assertNotVisible: Try style
 - assertVisible: Night sky
-- assertVisible: Use default layout
+- assertVisible: Follow size rules
 - waitForAnimationToEnd
 
 # Compare source pixels on a fresh process, with no draft or live session.
@@ -30,11 +30,10 @@ appId: com.ankistreak.blood.e2e
     visible: Cards today
     timeout: 30000
 - tapOn: Widget
-- assertVisible: "On home screen|[0-9]+ widgets"
+- assertVisible: "On home screen|Widget [0-9]+"
 - assertVisible: Night sky
 - assertVisible: "[0-9]+ cards? today [0-9]+-day streak"
-- assertVisible: Widget defaults
-- assertVisible: This layout uses its own artwork[.]
+- assertVisible: Widget style
 - assertNotVisible: Flip preview mood
 - assertNotVisible: "Some artwork or fonts are missing.*"
 - waitForAnimationToEnd

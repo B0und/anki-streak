@@ -81,6 +81,9 @@ fn file_header(s: DeviceSetup, media: WidgetMedia) -> Option<StyleHeader> {
         let old = active.saved[i]
         let design = old.design.clone()
         design.name = "Layout ${i + 1}"
+        if old.design.style is .Some(style) {
+            design.style = .Some(streak.core.WidgetStyle { character: mapped(keys.view_of(), style.character), transparency: style.transparency })
+        }
         let layers: Vec<(str, str)> = []
         for j in 0..design.layers.len() {
             let item = old.design.layers[j]
@@ -98,6 +101,7 @@ fn file_header(s: DeviceSetup, media: WidgetMedia) -> Option<StyleHeader> {
     }
     header.library.fallback = mapped(keys.view_of(), active.fallback)
     for rule in mut header.library.sizes { rule.source = mapped(keys.view_of(), rule.source) }
+    for rule in mut header.library.ranges { rule.source = mapped(keys.view_of(), rule.source) }
     .Some(move header)
 }
 
@@ -175,10 +179,10 @@ fn parse_document(raw: [u8]) -> Option<WidgetDocument> {
 
 pub fn valid_document(raw: [u8]) -> bool { parse_document(raw).is_some() }
 
-pub fn install_document(root: str, digest: str, raw: [u8], kind: |str| -> std.sys.FileKind from { kind })
-    -> Option<DeviceFiles> needs { std.sys.Fs, std.sys.Random }
+pub fn install_document(root: str, digest: str, raw: [u8], kind: |str| -> std.sys.FileKind from { kind },
+    settings: str = "") -> Option<DeviceFiles> needs { std.sys.Fs, std.sys.Random }
 {
     if raw.len() > DOCUMENT_LIMIT || digest != document_digest(raw) { return .None }
     let .Some(d) = parse_document(raw) else { return .None }
-    install_media(root, d.setup, d.media, kind, || -> bool { true })
+    install_media(root, d.setup, d.media, kind, || -> bool { true }, settings)
 }

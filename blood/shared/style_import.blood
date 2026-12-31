@@ -1,0 +1,188 @@
+/// The scope belongs to the receiver and is never part of a file or packet.
+namespace streak
+
+@derive(Copy, Eq)
+pub enum ImportMode { Collection, Widget, Setup }
+
+fn ImportMode.action(mode: ImportMode, s: Model) -> str {
+    match mode {
+        .Collection => tr(s, "Add to collection", "Добавить в коллекцию")
+        .Widget => tr(s, "Use on this widget", "Только для этого виджета")
+        .Setup => tr(s, "Replace setup", "Заменить настройки")
+    }
+}
+
+fn import_targets(s: Model) -> Vec<WidgetBounds> {
+    let targets: Vec<WidgetBounds> = []
+    for pin in candidates(s) { if !pin.alternate { targets.push(pin) } }
+    let chosen = target_bounds(s)
+    if chosen.id == 0 && !targets.contains(chosen) { targets.push(chosen) }
+    if targets.is_empty() { targets.push(chosen) }
+    move targets
+}
+
+fn import_target(s: Model) -> WidgetBounds {
+    let selected = target_bounds(s)
+    let targets = import_targets(s)
+    for pin in targets { if pin.id == selected.id && (pin.id != 0 || pin.same(selected)) { return pin } }
+    targets[0]
+}
+
+// A scoped import browses only the drawings being offered. A full setup
+// also lets the receiver inspect unused sizes and their automatic fallback.
+fn PendingStyle.choices(pending: PendingStyle, s: Model) -> Vec<WidgetBounds> {
+    let list = preview_sizes(s, pending.prefs)
+    if pending.mode is .Setup { return list }
+    let lib = pending.prefs.library
+    let names: Vec<str> = []
+    let choices: Vec<WidgetBounds> = []
+    for b in list {
+        let name = design_source(pending.prefs, b)
+        if lib.has_rules() && !lib.in_use(name) { continue }
+        if !names.contains(name) { names.push(name); choices.push(b) }
+    }
+    if choices.is_empty() { return list }
+    move choices
+}
+
+fn PendingStyle.from(pending: PendingStyle, s: Model) -> WidgetBounds {
+    let sizes = pending.choices(s)
+    sizes[pending.index % sizes.len()]
+}
+
+fn PendingStyle.bounds(pending: PendingStyle, s: Model) -> WidgetBounds {
+    if pending.mode is .Widget && pending.destination is .Some(target) { return target }
+    pending.from(s)
+}
+
+fn PendingStyle.source(pending: PendingStyle, s: Model) -> str {
+    if pending.mode is .Widget && !pending.selected.is_empty() { return pending.selected.clone() }
+    design_source(pending.prefs, pending.from(s))
+}
+
+fn PendingStyle.select(mut pending: PendingStyle, s: Model) {
+    // Keep the drawing stable when moving a preview between equal-sized pins.
+    pending.selected = if pending.mode is .Widget { design_source(pending.prefs, pending.from(s)) } else { "" }
+    pending.fits = pending.install(s).is_some()
+}
+
+fn PendingStyle.open_mode(mut pending: PendingStyle, s: Model, mode: ImportMode) {
+    pending.mode = mode
+    pending.destination = if mode is .Widget { .Some(import_target(s)) } else { .None }
+    pending.index = 0
+    pending.select(s)
+}
+
+fn next_preview(mut s: Model, file: bool) {
+    let value = if file { std.mem.replace(mut s.studio.incoming, .None) }
+        else { std.mem.replace(mut s.device.incoming, .None) }
+    let .Some(pending) = move value else { return }
+    s.serial += 1
+    pending.ticket = s.serial
+    pending.index += 1
+    pending.select(s)
+    if file { s.studio.incoming = .Some(move pending) }
+    else { s.device.review = s.serial; s.device.incoming = .Some(move pending) }
+}
+
+fn next_destination(s: Model, previous: Option<WidgetBounds>) -> WidgetBounds {
+    let choices = import_targets(s)
+    for i in 0..choices.len() {
+        if previous == .Some(choices[i]) { return choices[(i + 1) % choices.len()] }
+    }
+    choices[0]
+}
+
+fn change_import(mut s: Model, ticket: u64, mode: ImportMode, cycle: bool) {
+    if ticket == 0 || s.background { return }
+    let file = s.page is .Studio && s.studio.page is .Import
+    if !file && !(s.page is .Devices) { return }
+    if !file && s.device.phase is .Review && ticket == s.device.review
+        && s.device.proposed is .Some(setup) && setup.version == 1 {
+        if (cycle && !(s.device.mode is .Widget)) || (!cycle && mode == s.device.mode) { return }
+        s.serial += 1
+        s.device.review = s.serial
+        s.device.mode = mode
+        s.device.destination = if cycle { .Some(next_destination(s, s.device.destination)) } else { .Some(import_target(s)) }
+        check_offer(mut s)
+        return
+    }
+    if transfer_ticket(s) != ticket { return }
+    let value = if file { std.mem.replace(mut s.studio.incoming, .None) }
+        else { std.mem.replace(mut s.device.incoming, .None) }
+    let .Some(pending) = move value else { return }
+    if cycle && pending.mode is .Widget {
+        pending.destination = .Some(next_destination(s, pending.destination))
+        pending.fits = pending.install(s).is_some()
+    } else if !cycle && pending.mode != mode {
+        if pending.extra is .Some(b) {
+            let _ = pending.prefs.library.assign(b.width, b.height, "", false)
+            pending.extra = .None
+        }
+        pending.open_mode(s, mode)
+    }
+    s.serial += 1
+    pending.ticket = s.serial
+    if file { s.studio.incoming = .Some(move pending) }
+    else { s.device.review = s.serial; s.device.incoming = .Some(move pending) }
+}
+
+// Size rules in a legacy document may point directly at built-in layouts.
+// Capture their portrait and palette here so the recipient's other themes
+// cannot change what was imported. A copy is reusable without any rules.
+fn collect_styles(mut lib: DesignLibrary, incoming: Prefs, selected: WidgetBounds) -> bool {
+    let rules = incoming.library
+    let entries = rules.sizes.clone()
+    for rule in rules.ranges {
+        entries.push(Assignment { width: rule.area.minWidth, height: rule.area.minHeight, source: rule.source.clone() })
+    }
+    if !rules.fallback.is_empty() {
+        entries.push(Assignment { width: selected.width, height: selected.height, source: rules.fallback.clone() })
+    }
+    if entries.is_empty() {
+        for h in [142u64, 212u64] {
+            let b = WidgetBounds { width: 344, height: h }
+            entries.push(Assignment { width: b.width, height: b.height, source: design_source(incoming, b) })
+        }
+    }
+    for entry in entries {
+        let b = WidgetBounds { width: entry.width, height: entry.height }
+        let .Some(d) = styled_design(incoming, b, entry.source) else { return false }
+        if !save_style(mut lib, b, d, "gallery") { return false }
+    }
+    true
+}
+
+// Inspect the incoming drawings in isolation. The recipient may have room
+// for one style even when importing the entire setup would exceed the limit.
+fn prepare_import(local: Prefs, setup: DeviceSetup) -> Option<Prefs> {
+    let next = local.clone()
+    next.library = DesignLibrary {}
+    if !merge_device_setup(mut next, setup) { return .None }
+    .Some(move next)
+}
+
+fn scoped_import(local: Prefs, incoming: Prefs, mode: ImportMode, dest: WidgetBounds, source: str) -> Option<Prefs> {
+    if mode is .Setup {
+        let .Some(lib) = merged_library(local.library, active_library(incoming.library)) else { return .None }
+        let next = incoming.clone()
+        next.library = move lib
+        return .Some(move next)
+    }
+    let result = local.clone()
+    if mode is .Widget {
+        let .Some(d) = styled_design(incoming, dest, source) else { return .None }
+        if !save_style(mut result.library, dest, d, "widget") { return .None }
+    } else if !collect_styles(mut result.library, incoming, dest) { return .None }
+    let names = result.library.characters()
+    for item in incoming.custom {
+        if names.contains(item.id) && !known_character(result, item.id) { result.custom.push(item.clone()) }
+    }
+    .Some(move result)
+}
+
+fn PendingStyle.install(pending: PendingStyle, s: Model) -> Option<Prefs> {
+    let b = pending.bounds(s)
+    if pending.mode is .Widget && !import_targets(s).contains(b) { return .None }
+    scoped_import(s.prefs, pending.prefs, pending.mode, b, pending.source(s))
+}

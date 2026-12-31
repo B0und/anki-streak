@@ -32,15 +32,15 @@ env:
             - tapOn: Downloads
       - tapOn: "${TRIAL}"
       - extendedWaitUntil:
-          visible: "Next size.*"
+          visible: "Next style.*"
           timeout: 30000
       - assertVisible: "Layout [12] · .*"
       - assertNotVisible: "Some artwork or fonts are missing.*"
-      - tapOn: "Next size.*"
+      - tapOn: "Next style.*"
       - assertVisible: "Layout [12] · .*"
       - takeScreenshot: blood-portable-file-preview
       - scrollUntilVisible:
-          element: Apply design
+          element: Add to collection
           direction: DOWN
       - assertVisible: "Character colors only[.] No portrait files[.]"
       - assertNotVisible: Waiting
@@ -54,10 +54,17 @@ env:
                 direction: DOWN
             - tapOn: Cancel
             - evalScript: ${output.cancelled = true}
-            - assertNotVisible: Apply design
-- tapOn: Apply design
+            - assertNotVisible: Add to collection
+- scrollUntilVisible:
+    element: Setup
+    direction: UP
+- tapOn: Setup
+- scrollUntilVisible:
+    element: Replace setup
+    direction: DOWN
+- tapOn: Replace setup
 - extendedWaitUntil:
-    visible: Design applied
+    visible: Style applied
     timeout: 30000
 - takeScreenshot: blood-portable-file-saved
 - launchApp:

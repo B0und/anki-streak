@@ -11,7 +11,7 @@ enum DevicePhase { Off, Opening, Invite, Check, Waiting, Ready, Offered, Review,
 
 @derive(Copy, Eq)
 enum DeviceNote { None, Ended, NoLan, BadLink, Camera, Permission, Lost, Expired, Busy, Unsupported, Conflict,
-    Library, Changed, Declined, Kept, SaveFailed, RemoteSaveFailed, Sent, Received, TooLarge, MediaFailed }
+    Library, Changed, Declined, Kept, SaveFailed, RemoteSaveFailed, Sent, Received, Collected, TooLarge, MediaFailed }
 
 struct Device {
     id: u64 = 0
@@ -33,6 +33,10 @@ struct Device {
     review: u64 = 0
     proposed: Option<DeviceSetup> = .None
     incoming: Option<PendingStyle> = .None
+    mode: ImportMode = .Widget
+    fits: bool = true
+    destination: Option<WidgetBounds> = .None
+    accepted: Option<Prefs> = .None
     save_id: u64 = 0
     dirty: bool = false
 }
@@ -92,7 +96,7 @@ fn disconnect_device(mut s: Model, note: DeviceNote) {
 fn device_ready(mut s: Model, note: DeviceNote) {
     s.device = Device {
         id: s.device.id, phase: .Ready, note, activity: s.clock.at, last: s.device.last.clone()
-        other_themes: if note is .Received { .None } else { s.device.other_themes }
+        other_themes: if note is .Received || note is .Collected { .None } else { s.device.other_themes }
     }
 }
 
@@ -155,12 +159,27 @@ fn device_action(mut s: Model, action: DeviceMsg) {
             s.device.other_themes = .Some(!send_gallery(s))
             s.device.note = .None
         }
-        .KeepGoals => if phase is .Review { s.device.keep_goals = !s.device.keep_goals }
+        .KeepGoals => {
+            if phase is .Review { s.device.keep_goals = !s.device.keep_goals }
+            else if phase is .Preview && s.device.incoming is .Some(value) && value.mode is .Setup {
+                s.device.keep_goals = !s.device.keep_goals
+                if std.mem.replace(mut s.device.incoming, .None) is .Some(pending) {
+                    let .Some(next) = received_prefs(s) else { return disconnect_device(mut s, .Library) }
+                    pending.prefs.reviewTarget = next.reviewTarget
+                    pending.prefs.newTarget = next.newTarget
+                    pending.prefs.streakTarget = next.streakTarget
+                    pending.prefs.milestone = move next.milestone
+                    pending.prefs.animate = move next.animate
+                    s.serial += 1
+                    s.device.review = s.serial
+                    pending.ticket = s.serial
+                    s.device.incoming = .Some(move pending)
+                }
+            }
+        }
         .Adapt(review) => if phase is .Preview { copy_choice(mut s, review, false) }
         .Next(review) => if phase is .Preview && s.device.incoming is .Some(p) && p.extra.is_none() && review == p.ticket {
-            s.serial += 1
-            s.device.review = s.serial
-            next_preview(mut s.device.incoming, s.serial)
+            next_preview(mut s, false)
         }
         .Apply(review) => if review == s.device.review {
             if phase is .Review { accept_setup(mut s) }
@@ -208,12 +227,12 @@ fn device_event(mut s: Model, op: str, body: str) {
 }
 
 fn agent_is_writing(s: Model) -> bool {
-    s.studio.operation == "saving" || s.writing.is_some() || s.agent.write.is_some()
-        || s.agent.transfer is .Create || s.agent.transfer is .Saving || s.agent.transfer is .Asset
+    s.studio.operation == "saving" || s.writing.is_some()
+        || s.agent.transfer is .Create || s.agent.transfer is .Asset
 }
 
-// A staged Agent upload is owned by that session until an approved
-// layout references it. A receive may never depend on its future cleanup.
+// A staged Agent upload is owned by that session until a saved
+// style references it. A receive may never depend on its future cleanup.
 fn staged_conflict(s: Model, incoming: DesignLibrary) -> bool {
     for key in s.agent.assets {
         let font = key.starts_with("font-")
@@ -232,15 +251,17 @@ fn setup_text(s: Model) -> str {
 // Preserve the v1 theme-library workflow. With a saved default or exact
 // rules, sending any additional gallery entries needs an explicit opt-in.
 fn send_gallery(s: Model) -> bool {
-    s.device.other_themes ?? (s.prefs.library.sizes.is_empty() && s.prefs.library.fallback.is_empty())
+    s.device.other_themes ?? !portable_selection(s).library.has_rules()
 }
 
 fn outgoing_setup(s: Model) -> DeviceSetup {
-    let setup = device_setup(s.prefs)
+    let selected = portable_selection(s)
+    let setup = device_setup(selected)
     if !send_gallery(s) {
-        let style = active_style(s.prefs)
+        let style = active_style(selected)
         setup.character = move style.character
         setup.custom = move style.custom
+        setup.library = active_library(style.library)
     }
     move setup
 }
@@ -275,8 +296,7 @@ fn review_setup(mut s: Model, packet: Control) {
         tell_device(mut s, "unsupported")
         return device_ready(mut s, .Unsupported)
     }
-    let next = s.prefs.clone()
-    if !merge_device_setup(mut next, setup) {
+    if prepare_import(s.prefs, setup).is_none() {
         tell_device(mut s, "library")
         return device_ready(mut s, .Library)
     }
@@ -284,10 +304,20 @@ fn review_setup(mut s: Model, packet: Control) {
     s.device.review = s.serial
     s.device.manifest = packet.manifest.clone()
     s.device.proposed = .Some(move setup)
+    s.device.destination = .Some(import_target(s))
+    check_offer(mut s)
     s.device.local = setup_text(s)
     s.device.note = if !s.device.last.is_empty() && s.device.local != s.device.last { .Changed } else { .None }
     s.device.phase = .Review
     s.device.activity = s.clock.at
+}
+
+// V1 goes straight to storage after transfer. Check its selected scope now
+// so a receiver can change destinations without requesting the media twice.
+fn check_offer(mut s: Model) {
+    if s.device.proposed is .Some(offer) && offer.version == 1 {
+        s.device.fits = received_prefs(s).is_some()
+    }
 }
 
 fn accept_setup(mut s: Model) {
@@ -298,8 +328,11 @@ fn accept_setup(mut s: Model) {
         s.device.review = s.serial
         s.device.local = move now
         s.device.note = .Changed
+        check_offer(mut s)
         return
     }
+    check_offer(mut s)
+    if !s.device.fits { return }
     s.device.phase = .Receiving
     s.device.note = .None
     s.device.activity = s.clock.at
@@ -347,6 +380,7 @@ fn device_control(mut s: Model, raw: str) {
 }
 
 fn received_prefs(s: Model) -> Option<Prefs> {
+    if s.device.incoming is .Some(pending) { return pending.install(s) }
     let .Some(setup) = s.device.proposed.clone() else { return .None }
     if s.device.keep_goals {
         setup.reviewTarget = s.prefs.reviewTarget
@@ -355,9 +389,12 @@ fn received_prefs(s: Model) -> Option<Prefs> {
         setup.milestone = s.prefs.milestone.clone()
         setup.animate = s.prefs.animate.clone()
     }
-    let next = s.prefs.clone()
-    if !merge_device_setup(mut next, setup) { return .None }
-    if s.device.incoming is .Some(pending) && pending.extra.is_some() { next.library = pending.prefs.library.clone() }
+    let .Some(next) = prepare_import(s.prefs, setup) else { return .None }
+    if setup.version == 1 {
+        let b = s.device.destination ?? import_target(s)
+        if s.device.mode is .Widget && !import_targets(s).contains(b) { return .None }
+        return scoped_import(s.prefs, next, s.device.mode, b, design_source(next, b))
+    }
     .Some(move next)
 }
 
@@ -378,6 +415,7 @@ fn install_setup(mut s: Model) {
     let .Some(next) = received_prefs(s) else { return disconnect_device(mut s, .Library) }
     let digest = if s.device.incoming is .Some(preview) { preview.digest.clone() } else { "" }
     let commit = DeviceCommit { id: s.device.id, manifest: s.device.manifest.clone(), settings: std.json.encode(next), digest }
+    s.device.accepted = .Some(move next)
     s.device.phase = .Saving
     let ticket = request(mut s, "saveDevice", std.json.encode(commit))
     s.device.save_id = ticket
@@ -385,25 +423,38 @@ fn install_setup(mut s: Model) {
 
 fn device_saved(mut s: Model, ok: bool) {
     let dirty = s.device.dirty
+    let mode = if s.device.incoming is .Some(pending) { pending.mode } else { s.device.mode }
+    let destination = if s.device.incoming is .Some(pending) { pending.destination } else { s.device.destination }
     let applied = false
-    if ok && received_prefs(s) is .Some(next) {
-        s.prefs = move next
+    if ok && std.mem.replace(mut s.device.accepted, .None) is .Some(next) {
+        apply_style(mut s.prefs, next)
+        s.prefs.appearance = move next.appearance
+        s.prefs.reviewTarget = next.reviewTarget
+        s.prefs.newTarget = next.newTarget
+        s.prefs.streakTarget = next.streakTarget
+        s.prefs.milestone = move next.milestone
+        s.prefs.animate = move next.animate
         s.storage_error = false
         sync_portraits(mut s)
-        s.portrait_page = 0
         s.designer.trial = ""
         s.flip = false
         s.drag_alpha = .None
         dismiss(mut s)
         recalculate(mut s)
+        // The confirmation and return transfer must point at the widget
+        // the receiver picked, even if its neighbor has identical bounds.
+        if s.page is .Devices && mode is .Widget && destination is .Some(b) && b.id != 0 {
+            choose_widget(mut s, b.id)
+        }
         s.device.last = setup_text(s)
         applied = true
     }
+    let outcome = if !applied { DeviceNote.SaveFailed } else if mode is .Collection { DeviceNote.Collected } else { DeviceNote.Received }
     if s.device.id == 0 {
-        s.device = Device { note: if applied { .Received } else { .SaveFailed } }
+        s.device = Device { note: outcome }
     } else {
         tell_device(mut s, if applied { "applied" } else { "reject" })
-        device_ready(mut s, if applied { .Received } else { .SaveFailed })
+        device_ready(mut s, outcome)
     }
     if dirty { save(mut s) }
 }

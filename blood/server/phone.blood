@@ -5,7 +5,7 @@ fn connect(mut relay: Relay, r: Request, mut out: Vec<Answer>, now: i64) needs {
     let version = number_field(v, "version")
     let name = text_field(v, "device")
     let images = flag_field(v, "images")
-    if !(version == 1 || version == 2 || (version == 3 && images)) || !streak.core.safe_label(name)
+    if !(version == 1 || version == 2 || (version == streak.core.DESIGN_PROTOCOL && images)) || !streak.core.safe_label(name)
         || !streak.core.fits_field(name, 80) || (has_field(v, "images") && !images)
         || !has_only(v, ["version", "device", "images"]) { return reply_to(mut out, r.id, 400) }
     for i in 0..relay.devices.len() {
@@ -36,18 +36,18 @@ fn result(mut d: Device, request: std.json.Value, mut out: Vec<Answer>, now: i64
     if !streak.core.url_token(key) || !has_only(request, ["requestId", "result"]) { return 400 }
     let status = text_field(data, "status")
     if key != d.job.key {
-        // Transfers and local review can time out before the client learns
-        // that the proposal has expired. Never upgrade a terminal outcome.
+        // Ignore late transfer acknowledgments without changing the outcome.
         for record in d.records {
             if key != record.key || !record.done { continue }
             if transferring(record.kind) && valid_result(data) { return 204 }
-            if record.kind is .DesignApply && (status == "denied" || status == "failed") && valid_result(data) { return 204 }
         }
         return 404
     }
     if !d.job.delivered || now >= d.job.deadline { return 409 }
     if d.job.kind is .Inspect && status == "ok" {
         if !valid_inventory(data) { return 400 }
+    } else if d.job.kind is .DesignApply && status == "applied" {
+        if !has_only(data, ["status", "source"]) || !saved_id(text_field(data, "source")) { return 400 }
     } else {
         if !valid_result(data) { return 400 }
         if design_operation(d.job.kind) && !has_only(data, ["status", "message"]) { return 400 }
@@ -81,8 +81,13 @@ fn result(mut d: Device, request: std.json.Value, mut out: Vec<Answer>, now: i64
             finish_media(mut d, mut out, ok, detail)
         }
         .DesignApply => {
-            if !(status == "applied" || status == "denied" || status == "failed") { return 400 }
-            finish_design(mut d, status, now)
+            if !(status == "applied" || status == "failed") { return 400 }
+            let detail = if status == "applied" { "\"source\":${quote(text_field(data, "source"))}" }
+                else { "\"message\":${quote(text_field(data, "message"))}" }
+            let body = "{\"status\":${quote(status)},\"previewId\":${quote(d.job.preview_id)},\"scope\":${quote(d.job.scope)},$detail}"
+            remember(mut d, body)
+            d.last_design = body.clone()
+            notify_callers(mut d, mut out, body)
         }
         .Read | .Inspect | .Create | .Update => {
             let success = if reads(d.job.kind) { "ok" } else { "applied" }

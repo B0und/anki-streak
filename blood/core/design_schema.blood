@@ -16,6 +16,10 @@ pub fn design_schema() -> str {
       "width":{"type":"integer","minimum":80,"maximum":4096,"default":360},
       "height":{"type":"integer","minimum":50,"maximum":4096,"default":120},
       "radius":{"type":"integer","minimum":0,"maximum":512,"default":20},
+      "style":{"type":"object","required":["character","transparency"],"additionalProperties":false,"properties":{
+        "character":{"type":"string","anyOf":[{"enum":${choices(PORTRAITS)}},{"pattern":"^custom-[0-9a-f]{32}$$"}]},
+        "transparency":{"type":"integer","minimum":0,"maximum":100}
+      }},
       "layers":{"type":"array","minItems":1,"maxItems":$DESIGN_LAYERS,"items":{
         "type":"object","required":["id","kind"],"additionalProperties":false,"properties":{
           "id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,32}$$"},
@@ -50,7 +54,7 @@ pub fn design_schema() -> str {
 }
 
 pub fn design_requirements() -> str {
-    let example = WidgetDesign { name: "Evening", width: 320, height: 128, radius: 16, layers: [
+    let example = WidgetDesign { name: "Evening", style: .Some(WidgetStyle { character: "emilia", transparency: 12 }), width: 320, height: 128, radius: 16, layers: [
         WidgetLayer { id: "paper", kind: "rect", color: "#162635", background: true }
         WidgetLayer { id: "count", kind: "text", binding: "today", x: 700, w: 4600, h: 6500,
             size: 52, color: "#FAECD4", weight: 700 }
@@ -70,7 +74,7 @@ pub fn design_requirements() -> str {
       "layout":"A circle stays round and centered inside its frame. An ellipse fills both axes. Set background on rect, circle, ellipse or image layers that should respond to background transparency. Use radius for rect, image, bar and quests. Image fit height preserves height and crops the sides. Set after to an earlier text layer ID to start at least $DESIGN_TEXT_GAP logical points after its ink. Leave more than $DESIGN_TEXT_GAP points between the two frames' right edges.",
       "text":"Set text to one short plain line or choose a binding. Labels follow the device language. Keep paths, markup, links, controls and scripts out of names and text. Baseline 0 centers text vertically. A nonzero baseline is an absolute y inside the layer.",
       "data":"today and newToday are counts. dailyReviewed and dailyLearned are averages. quests is a number, questCount includes the total. reviewGoal and newGoal provide progress captions or fill a bar. week and quests layers draw their own indicators.",
-      "assets":"Use character for the current portrait or a local image ID. Omit unused properties. Asset bytes and study data stay outside the design.",
+      "assets":"Copy the complete document to reuse a style. Set style.character to change the portrait and palette of the copy, and style.transparency for its background. Image layers using character follow that style. Named images keep their own art. Omit unused properties. Asset bytes and study data stay outside the design.",
       "example":${encode_design(example)}
     }
     """

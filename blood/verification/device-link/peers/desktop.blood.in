@@ -33,6 +33,8 @@ fn trial_file(root: str) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, s
         if open.len() != 1 || open[0].op != "studio" { return 22 }
         let .Some(raw) = read_design_file(source) else { return 23 }
         d.reply(ResultBody { id: open[0].id, body: "document", status: 200, document: move raw })
+        if i == 0 && !capture_peer(mut d, "file-collection") { return 37 }
+        streak.replace_setup(mut d.model)
         // Keep the clean review separate from retrying a failed write.
         if !capture_peer(mut d, if i == 0 { "file-review" } else { "file-retry" }) { return 24 }
         let ticket = streak.reviewed_file(d.model, i == 1)
@@ -81,7 +83,7 @@ pub fn main() -> u8 {
         d.main.scene.prefer(.Instant)
         d.main.load_art(d.art)
         if expected == 2 && !streak.seed_trial(mut d.model, root) { return 16 }
-        streak.agent_edit(mut d.model)
+        if expected == 3 { streak.agent_edit(mut d.model) }
         d.dispatch(.Go(.Settings))
         d.dispatch(.Go(.Devices))
         let started = false
@@ -107,7 +109,8 @@ pub fn main() -> u8 {
                 }
             }
             if !started {
-                if d.model.prefs.transparency != 30 || !capture_peer(mut d, "start") { return 10 }
+                let alpha = if expected == 3 { streak.current_alpha(d.model) } else { d.model.prefs.transparency }
+                if alpha != 30 || !capture_peer(mut d, "start") { return 10 }
                 d.dispatch(.Device(.Start))
                 started = true
                 continue
@@ -128,15 +131,17 @@ pub fn main() -> u8 {
             } else if state == "review" {
                 reviewed += 1
                 if reviewed > 2 || sent != 2 || (reviewed == 2 && d.model.prefs.transparency != 17) { return 7 }
+                if expected != 3 { streak.replace_setup(mut d.model) }
                 if !capture_peer(mut d, "review-$reviewed") { return 12 }
                 let msg = streak.approve(d.model)
                 d.dispatch(msg)
                 if !changed {
                     // Simulate a user edit while Android is sending the approved images.
-                    d.dispatch(.Set(.Transparency(17)))
+                    d.model.prefs.transparency = 17
                     changed = true
                 }
             } else if state == "preview" {
+                if expected != 3 { streak.replace_setup(mut d.model) }
                 if !capture_peer(mut d, "preview-$reviewed") || !streak.preview_complete(d.model) { return 17 }
                 let msg = streak.approve(d.model)
                 d.dispatch(msg)
@@ -145,8 +150,10 @@ pub fn main() -> u8 {
                 captured = true
             } else if state == "off" {
                 let p = d.model.prefs
+                let alpha = if expected == 3 { streak.current_alpha(d.model) } else { p.transparency }
                 if !committed || !captured || !p.pinned || p.left != 523 || p.profile != "desktop-only" ||
-                   p.transparency != 43 || p.character != "miku" || p.custom.len() != expected { return 8 }
+                   alpha != 43 || p.character != "miku" || p.custom.len() != expected { return 8 }
+                if expected == 3 && (p.transparency != 17 || p.library.pins.len() != 1 || p.library.saved.len() != 2) { return 19 }
                 if expected == 2 {
                     if !streak.trial_saved(p, root, "desktop-blood.json") { return 18 }
                     return trial_file(root)

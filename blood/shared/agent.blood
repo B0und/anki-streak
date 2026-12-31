@@ -3,20 +3,20 @@
 namespace streak
 
 @derive(Copy, Eq)
-pub enum AgentMsg { Connect, Decide(u64, bool), Review(u64, bool), End, CopyCode, CopyUrl }
+pub enum AgentMsg { Connect, Decide(u64, bool), End, CopyCode, CopyUrl, CopyCommand }
 
 @derive(Copy, Eq)
-enum AgentPhase { Off, Connecting, Waiting, Approval, Granting, Active, Review, Ending, Ended }
+enum AgentPhase { Off, Connecting, Waiting, Approval, Granting, Active, Ending, Ended }
 
 @derive(Copy, Eq)
-enum AgentCall { Idle, Connect, Next, Save, DesignSave, Media, Result }
+enum AgentCall { Idle, Connect, Next, Save, Media, Result }
 
 @derive(Copy, Eq)
 enum AgentProtocol { Current, ImagesV2, LegacyImages, Legacy }
 
 @derive(Copy, Eq)
 enum AgentNotice { None, Conflict, Lost, Denied, Expired, Inactive, Read, Applied, Failed, Staged, Created, Previewed,
-    Received, Declined, DesignApplied }
+    Received, DesignSaved, DesignApplied }
 
 struct Agent {
     origin: str = ""
@@ -41,17 +41,7 @@ struct Agent {
     ticket: u64 = 0
     command: str = ""
     deadline: i64 = 0
-    write: Option<AgentWrite> = .None
-}
-
-struct AgentAppearance {
-    theme: str
-    transparency: i64
-}
-
-struct AgentWrite {
-    previous: AgentAppearance
-    applied: AgentAppearance
+    pins: Vec<u64> = []
 }
 
 pub fn url_token(value: str) -> bool { streak.core.url_token(value) }
@@ -92,7 +82,7 @@ fn end_agent_account(mut s: Model) {
 fn agent_connect(mut s: Model, protocol: AgentProtocol) {
     let device = match s.platform { .Web => "web", .Linux => "linux", .Android => "android" }
     let images = s.image_support && !(protocol is .Legacy)
-    let version = if protocol is .Current && images && !(s.platform is .Web) { 3i64 }
+    let version = if protocol is .Current && images && !(s.platform is .Web) { streak.core.DESIGN_PROTOCOL }
         else if protocol is .Current || protocol is .ImagesV2 { 2i64 } else { 1i64 }
     let extra = if images { ",\"images\":true" } else { "" }
     let body = "{\"version\":$version,\"device\":\"$device\"$extra}"
@@ -125,7 +115,7 @@ fn agent_tick(mut s: Model) { agent_tick_at(mut s, s.clock.at) }
 // The general study tick is 15 seconds apart. A click at the end of that
 // interval must not accept a request which has already expired.
 pub fn expire_consent(mut s: Model, wait_ms: u64 = 0) -> bool needs { std.sys.Clock } {
-    if !(s.agent.phase is .Review || s.agent.phase is .Approval) { return false }
+    if !(s.agent.phase is .Approval) { return false }
     let now = std.sys.Clock.wall().ns / 1_000_000
     let horizon = now + std.num.min<u64>(wait_ms, 250).to_i64()
     if now >= s.agent.activity && horizon < s.agent.deadline && horizon - s.agent.activity < streak.core.AGENT_IDLE_MS { return false }
@@ -141,12 +131,6 @@ priv fn agent_tick_at(mut s: Model, now: i64) {
         return
     }
     if now >= s.agent.code_until { s.agent.code = "" }
-    if a is .Review && now >= s.agent.deadline {
-        s.agent.phase = .Active
-        s.agent.preview = .None
-        s.agent.recent = .Expired
-        return agent_result(mut s, "{\"status\":\"failed\",\"message\":\"Design review expired\"}")
-    }
     if a is .Approval && now >= s.agent.deadline {
         s.agent.phase = .Ending
         s.agent.recent = .Expired
@@ -155,12 +139,13 @@ priv fn agent_tick_at(mut s: Model, now: i64) {
 }
 
 fn agent_action(mut s: Model, action: AgentMsg) {
+    if action is .CopyCommand && s.platform is .Linux { return emit(mut s, "copy", LOCAL_MCP_COMMAND) }
     if !s.friends.account || !s.friends.social { return }
     agent_tick(mut s)
     match action {
         .Connect => if s.writing.is_none() && (s.agent.phase is .Off || s.agent.phase is .Ended) { agent_connect(mut s, .Current) }
         .End => end_agent(mut s)
-        .Review(ticket, allow) => review_design(mut s, ticket, allow)
+        .CopyCommand => {}
         .CopyCode => if s.agent.phase is .Waiting && !s.agent.code.is_empty() {
             let code = s.agent.code.clone()
             emit(mut s, "copy", code)
@@ -203,58 +188,53 @@ fn agent_connected(mut s: Model, body: str) {
     agent_poll(mut s)
 }
 
-fn agent_appearance(p: Prefs) -> AgentAppearance {
-    AgentAppearance { theme: p.character.clone(), transparency: p.transparency }
+fn agent_read(s: Model) -> str {
+    let names: Vec<str> = []
+    for ch in CHARACTERS { names.push(ch.key.clone()) }
+    for item in s.prefs.custom { names.push(item.id.clone()) }
+    let style = style_of(s.prefs, target_bounds(s))
+    let theme = std.json.encode(style.character)
+    "{\"status\":\"ok\",\"theme\":$theme,\"transparency\":${style.transparency},\"characters\":${std.json.encode(names)}}"
 }
 
-fn agent_patch(p: Prefs, patch: std.json.Value) -> Option<AgentAppearance> {
-    let next = agent_appearance(p)
-    let supplied = false
-    if (try patch.get("theme")) is .Ok(theme) {
-        let .Some(value) = theme.as_str() else { return .None }
-        if !known_character(p, value) { return .None }
-        next.theme = value
-        supplied = true
+fn agent_settings(s: Model, data: std.json.Value) -> Option<(DesignLibrary, streak.core.WidgetStyle)> {
+    let patch = field(data, "patch")
+    let .Object { keys, .. } = patch else { return .None }
+    if keys.len() == 0 || keys.len() > 2 || (keys.len() == 2 && keys[0] == keys[1]) { return .None }
+    let b = target_bounds(s)
+    if resolve_target(s, b.width, b.height, "") != .Some(b) { return .None }
+    let style = style_of(s.prefs, b)
+    for i in 0..keys.len() {
+        let key = keys[i]
+        match key {
+            "theme" => {
+                let name = string(patch, key)
+                if !known_character(s.prefs, name) { return .None }
+                style.character = move name
+            }
+            "transparency" => {
+                let value = integer(patch, key, -1)
+                if value < 0 || value > 100 { return .None }
+                style.transparency = value
+            }
+            _ => return .None
+        }
     }
-    if (try patch.get("transparency")) is .Ok(number) {
-        let .Some(value) = number.as_i64() else { return .None }
-        if value < 0 || value > 100 { return .None }
-        next.transparency = value
-        supplied = true
-    }
-    if supplied { .Some(move next) } else { .None }
+    let copy = begin_copy(s)
+    copy.style = style.clone()
+    let .Some(design) = copy.drawing(s) else { return .None }
+    let next = s.prefs.library.clone()
+    if !design_assets_available(s, design) || !save_style(mut next, b, design, "widget") { return .None }
+    .Some((move next, move style))
 }
 
-fn agent_write(mut s: Model, patch: std.json.Value) {
-    let .Some(applied) = agent_patch(s.prefs, patch) else {
-        s.agent.recent = .Failed
-        return agent_result(mut s, "{\"status\":\"failed\",\"message\":\"Invalid widget settings\"}")
+fn agent_write(mut s: Model, data: std.json.Value) {
+    s.agent.preview = .None
+    if !design_fields(data, "update") { return design_failure(mut s, "Invalid widget settings") }
+    let .Some((next, style)) = agent_settings(s, data) else {
+        return design_failure(mut s, "Invalid widget settings or full layout library")
     }
-    let previous = agent_appearance(s.prefs)
-    s.prefs.character = applied.theme.clone()
-    s.prefs.transparency = applied.transparency
-    s.agent.write = .Some(AgentWrite { previous, applied })
-    s.agent.activity = s.clock.at
-    // One whole settings snapshot, acknowledged only after the platform save.
-    let body = std.json.encode(s.prefs)
-    let id = request(mut s, "save", body)
-    s.agent.call = .Save
-    s.agent.id = id
-}
-
-fn agent_saved(mut s: Model, ok: bool) {
-    let .Some(write) = std.mem.replace(mut s.agent.write, .None) else { return agent_close(mut s, .Lost) }
-    if !ok {
-        // Preserve manual edits made while the save was in flight.
-        if s.prefs.character == write.applied.theme { s.prefs.character = write.previous.theme }
-        if s.prefs.transparency == write.applied.transparency { s.prefs.transparency = write.previous.transparency }
-        s.storage_error = true
-        s.agent.recent = .Failed
-        return agent_result(mut s, "{\"status\":\"failed\",\"message\":\"Could not save widget settings\"}")
-    }
-    s.agent.recent = .Applied
-    let a = write.applied
-    agent_result(mut s, "{\"status\":\"applied\",\"theme\":${std.json.encode(a.theme)},\"transparency\":${a.transparency}}")
+    save_agent_change(mut s, move next, .Appearance(move style))
 }
 
 fn agent_command(mut s: Model, body: str, ticket: u64) {
@@ -267,9 +247,8 @@ fn agent_command(mut s: Model, body: str, ticket: u64) {
     }
     let command = string(data, "requestId")
     let deadline = integer(data, "deadline", -1)
-    if !url_token(command) || (kind == "approve") != (s.agent.phase is .Waiting) {
-        return agent_close(mut s, .Lost)
-    }
+    let expected = if kind == "approve" { AgentPhase.Waiting } else { AgentPhase.Active }
+    if !url_token(command) || s.background || s.agent.phase != expected { return agent_close(mut s, .Lost) }
     if deadline <= s.clock.at { return agent_close(mut s, .Expired) }
     s.agent.command = move command
     s.agent.deadline = deadline
@@ -289,24 +268,28 @@ fn agent_command(mut s: Model, body: str, ticket: u64) {
         "read" => {
             s.agent.activity = s.clock.at
             s.agent.recent = .Read
-            let names: Vec<str> = []
-            for ch in CHARACTERS { names.push(ch.key.clone()) }
-            for item in s.prefs.custom { names.push(item.id.clone()) }
-            let theme = std.json.encode(s.prefs.character)
-            let result = "{\"status\":\"ok\",\"theme\":$theme,\"transparency\":${s.prefs.transparency},\"characters\":${std.json.encode(names)}}"
+            let result = agent_read(s)
             agent_result(mut s, result)
         }
-        "update" => agent_write(mut s, field(data, "patch"))
+        "update" => agent_write(mut s, data)
         "stage" => agent_transfer(mut s, kind, data)
         "preview" => agent_transfer(mut s, kind, data)
         "create" => agent_transfer(mut s, kind, data)
         "inspect" | "stageImage" | "stageFont" | "designPreview" | "designApply" => {
-            if !design_access(s) || !(s.agent.phase is .Active) { return agent_close(mut s, .Lost) }
+            if !design_access(s) { return agent_close(mut s, .Lost) }
+            if kind == "designPreview" { s.agent.preview = .None }
             if !design_fields(data, kind) { return design_failure(mut s, "Invalid layout request") }
             s.agent.activity = s.clock.at
+            remember_targets(mut s)
             match kind {
-                "inspect" => agent_inspect(mut s, data)
-                "designApply" => start_review(mut s, data, ticket)
+                "inspect" => {
+                    let .Some(result) = agent_inspect(s, data) else {
+                        return design_failure(mut s, "Unknown design or ambiguous target. Inspect the selected widget and specify its widget token.")
+                    }
+                    s.agent.recent = .Read
+                    agent_result(mut s, result)
+                }
+                "designApply" => apply_design(mut s, data)
                 _ => agent_transfer(mut s, kind, data)
             }
         }
@@ -323,7 +306,6 @@ fn agent_reply(mut s: Model, data: std.json.Value) {
     let status = integer(data, "status", 0)
     let error = string(data, "error")
     let ok = error.is_empty() && status >= 200 && status < 300
-    if call is .Save { return agent_saved(mut s, ok) }
     if call is .Media { return finish_transfer(mut s, ok, string(data, "body")) }
     if status == 401 {
         if s.agent.images { emit(mut s, "dropMedia") }
@@ -366,10 +348,9 @@ fn agent_status(s: Model) -> str {
         .Waiting => if s.agent.paired { tr(s, "Code accepted", "Код принят") }
             else if s.agent.code.is_empty() { tr(s, "Code expired", "Срок действия кода истёк") }
             else { tr(s, "Waiting for your agent", "Ждём агента") }
-        .Approval => tr(s, "Approve this agent?", "Разрешить доступ агенту?")
+        .Approval => tr(s, "Connect this agent?", "Подключить агента?")
         .Granting => tr(s, "Confirming access…", "Подтверждаем доступ…")
         .Active => tr(s, "Session active", "Сеанс активен")
-        .Review => tr(s, "Review layout", "Проверка макета")
         .Ending => tr(s, "Ending session…", "Завершаем сеанс…")
         .Ended => tr(s, "Session ended", "Сеанс завершён")
     }
@@ -388,7 +369,7 @@ fn agent_note(s: Model) -> str {
         .Created => tr(s, "Character saved. The widget is unchanged.", "Персонаж сохранён. Виджет без изменений.")
         .Previewed => tr(s, "Sample preview sent.", "Пример виджета отправлен.")
         .Received => tr(s, "Widget asset received.", "Получен файл для виджета.")
-        .Declined => tr(s, "Layout declined. Your widget is unchanged.", "Макет отклонён. Виджет не изменился.")
+        .DesignSaved => tr(s, "Layout saved.", "Макет сохранён.")
         .DesignApplied => tr(s, "Layout saved and applied.", "Макет сохранён и применён.")
         .Failed => tr(s, "Couldn’t apply the change.", "Не удалось применить изменения.")
         .None => ""
@@ -407,14 +388,22 @@ fn agent_scope(mut v: ui.View<Msg>, p: Colors, key: str, glyph: Icon, text: str,
     }
 }
 
-fn agent_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
+priv const LOCAL_MCP_COMMAND: str = "anki-streak-blood --mcp"
+
+fn agent_page(mut v: ui.View<Msg>, s: Model, p: Colors) {
     let top = if v.width() >= 640.0 { 6.0f32 } else { 0.0f32 }
     v.col("agent", ui.Box { gap: 12.0, pad: ui.Insets { top } }) { mut v =>
-        if s.agent.phase is .Review && s.agent.preview is .Some(proposal) {
-            review_page(mut v, s, p, width, proposal)
-        } else {
-            agent_content(mut v, s, p)
+        if s.platform is .Linux && (s.agent.phase is .Off || s.agent.phase is .Ended) {
+            let card = panel(mut v, p, 16.0, 12.0)
+            v.col("local", card) { mut v =>
+                heading(mut v, "title", tr(s, "Use a local agent", "Локальный агент"), p)
+                label(mut v, "info", tr(s, "Add this command to your MCP client to edit widgets directly on this computer. No sign-in or internet connection is needed.",
+                    "Добавьте эту команду в клиент MCP, чтобы менять виджеты на этом компьютере. Вход в аккаунт и интернет не нужны."), p.text)
+                label(mut v, "command", LOCAL_MCP_COMMAND, p.accent, 15.0, true)
+                action_button(mut v, p, "copy", tr(s, "Copy command", "Скопировать команду"), .Agent(.CopyCommand))
+            }
         }
+        agent_content(mut v, s, p)
     }
 }
 
@@ -427,7 +416,7 @@ fn agent_content(mut v: ui.View<Msg>, s: Model, p: Colors) {
     let box = ui.Box { style, pad: ui.Insets.xy(17.0, 18.0), gap: 14.0 }
     if !s.friends.social {
         v.col("unavailable", box) { mut v =>
-            heading(mut v, "title", tr(s, "Agent mode unavailable", "Режим агента недоступен"), p)
+            heading(mut v, "title", tr(s, "Remote access unavailable", "Удалённый доступ недоступен"), p)
             label(mut v, "reason", tr(s, "The Friends service is unavailable on this device.",
                 "Сервис «Друзья» недоступен на этом устройстве."), p.muted)
         }
@@ -435,9 +424,9 @@ fn agent_content(mut v: ui.View<Msg>, s: Model, p: Colors) {
     }
     if !s.friends.account {
         v.col("login", box) { mut v =>
-            heading(mut v, "title", tr(s, "Sign in to use Agent mode", "Войдите для работы с агентом"), p)
-            label(mut v, "hint", tr(s, "Agent mode uses the same account as Friends. Sign in with Google to continue.",
-                "Режим агента использует тот же аккаунт, что и «Друзья». Войдите через Google."), p.muted)
+            heading(mut v, "title", tr(s, "Sign in to connect a remote agent", "Войдите для подключения удалённого агента"), p)
+            label(mut v, "hint", tr(s, "Remote access uses the same account as Friends. Sign in with Google to continue.",
+                "Удалённый доступ использует тот же аккаунт, что и «Друзья». Войдите через Google."), p.muted)
             action_button(mut v, p, "login", tr(s, "Sign in with Google", "Войти через Google"), .Social(.SignIn), true)
             action_button(mut v, p, "friends", tr(s, "Open Friends", "Открыть «Друзья»"), .Go(.Friends))
         }
@@ -461,8 +450,8 @@ fn agent_content(mut v: ui.View<Msg>, s: Model, p: Colors) {
                 "Клиент сможет читать и менять персонажа и прозрачность виджета."), p.text)
             if a.images {
                 let info = if design_access(s) {
-                    tr(s, "It can read layouts, text and sizes, add art and fonts, and request previews with sample numbers. You approve each layout here.",
-                        "Агент сможет читать макеты, текст и размеры, добавлять графику и шрифты, получать примеры с вымышленными данными. Каждый макет вы подтверждаете здесь.")
+                    tr(s, "It can read layouts, text and sizes, add art and fonts, and preview sample numbers. Once connected, it can save edits immediately.",
+                        "Агент сможет читать макеты, текст и размеры, добавлять графику и шрифты и видеть примеры с тестовыми данными. После подключения он сможет сразу сохранять изменения.")
                 } else { tr(s, "It can also add portraits and request previews with sample numbers.",
                     "Также он сможет добавлять портреты и запрашивать примеры с вымышленными данными.") }
                 label(mut v, "portraits", info, p.text)
@@ -471,7 +460,7 @@ fn agent_content(mut v: ui.View<Msg>, s: Model, p: Colors) {
                 "Подтверждайте только свои запросы. Отказ завершит сеанс."), p.muted, 14.0)
             v.row("decision-${a.ticket}", ui.Box { gap: 10.0 }) { mut v =>
                 action_button(mut v, p, "deny", tr(s, "Deny", "Отклонить"), .Agent(.Decide(a.ticket, false)))
-                action_button(mut v, p, "approve", tr(s, "Approve", "Разрешить"), .Agent(.Decide(a.ticket, true)), true)
+                action_button(mut v, p, "approve", tr(s, "Connect", "Подключить"), .Agent(.Decide(a.ticket, true)), true)
             }
         } else if a.phase is .Waiting {
             if !a.code.is_empty() {
@@ -493,21 +482,23 @@ fn agent_content(mut v: ui.View<Msg>, s: Model, p: Colors) {
             v.describe_live_polite()
         }
         if a.phase is .Off || a.phase is .Ended {
-            label(mut v, "start", tr(s, "Ask an agent to adjust your current layout or create a new one. You’ll see the result here before applying it.",
-                "Попросите агента изменить текущий макет или создать новый. Перед применением вы увидите результат здесь."), p.text)
+            label(mut v, "start", tr(s, "A connected agent can change this widget, copy a style or create a new one. Edits take effect immediately.",
+                "Подключённый агент может изменить этот виджет, скопировать стиль или создать новый. Изменения применяются сразу."), p.text)
             action_button(mut v, p, "enable", tr(s, "Enable agent mode", "Включить режим агента"), .Agent(.Connect), true)
         } else if !(a.phase is .Ending) {
             if a.phase is .Active && design_access(s) {
                 let b = target_bounds(s)
                 let name = source_name(s, design_source(s.prefs, b))
-                label(mut v, "target", "$name  ·  ${b.label()}", p.text, 16.0, true)
+                let multiple = for pin in s.widgets { if pin.id != b.id && pin.same(b) { break true } } else { false }
+                let size = if multiple { "${target_title(s, b)}  ·  ${b.label()}" } else { b.label() }
+                label(mut v, "target", "$name  ·  $size", p.text, 16.0, true)
                 action_button(mut v, p, "widget", tr(s, "View widget", "Открыть виджет"), .Go(.Widget))
             }
             action_button(mut v, p, "end", tr(s, "End session", "Завершить сеанс"), .Agent(.End))
         }
     }
     v.col("server", box) { mut v =>
-        heading(mut v, "title", tr(s, "MCP server URL", "Адрес MCP-сервера"), p)
+        heading(mut v, "title", tr(s, "Remote MCP server URL", "Адрес удалённого MCP-сервера"), p)
         label(mut v, "url", "${a.origin}/mcp", p.accent, 15.0, true)
         action_button(mut v, p, "copy", tr(s, "Copy URL", "Скопировать адрес"), .Agent(.CopyUrl))
         label(mut v, "instructions", tr(s, "Add this URL to your MCP client and follow its sign-in link on your computer.",
@@ -527,5 +518,18 @@ fn agent_content(mut v: ui.View<Msg>, s: Model, p: Colors) {
             "История занятий, друзья и настройки аккаунта остаются закрытыми."), true)
         label(mut v, "timeout", tr(s, "Leaving the app, signing out or losing the connection ends the session. Idle sessions close after 15 minutes.",
             "Сеанс завершится при выходе из приложения или аккаунта, потере связи или через 15 минут бездействия."), p.muted, 14.0)
+    }
+}
+
+/// The integration driver can respond only to initial connection prompts.
+pub enum AgentPrompt { Busy, Enable, Code(str), Permission(u64) }
+
+pub fn agent_prompt(s: Model) -> AgentPrompt {
+    if !(s.page is .Agent) || !s.friends.account || s.background { return .Busy }
+    match s.agent.phase {
+        .Off => .Enable
+        .Waiting => if s.agent.code.is_empty() { .Busy } else { .Code(s.agent.code.clone()) }
+        .Approval => .Permission(s.agent.ticket)
+        _ => .Busy
     }
 }

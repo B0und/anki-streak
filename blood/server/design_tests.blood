@@ -4,7 +4,7 @@ priv const COUNTER: str = r#"{"version":1,"name":"Counter","layers":[{"id":"hero
 
 priv fn designer() -> Service {
     let service = active_agent()
-    service.relay.devices[0].version = 3
+    service.relay.devices[0].version = streak.core.DESIGN_PROTOCOL
     move service
 }
 
@@ -48,9 +48,9 @@ priv fn stream_design(mut s: Service, request: Request) -> std.json.Value
     move command
 }
 
-test "Only v3 with image support advertises design tools and old sessions stay usable" {
+test "Only the current protocol with image support advertises design tools and old sessions stay usable" {
     provide { std.sys.Host, sql.sqlite.Memory } {
-        for version in [1i64, 2, 3, 4] {
+        for version in [1i64, 2, 3, 4, 5] {
             for images in [false, true] {
                 let s = designer()
                 let extra = if images { ",\"images\":true" } else { "" }
@@ -59,11 +59,11 @@ test "Only v3 with image support advertises design tools and old sessions stay u
                     body: "{\"version\":$version,\"device\":\"linux\"$extra}"
                 }
                 let result = agent_turn(mut s, connect)?
-                let supported = version < 3 || (version == 3 && images)
+                let supported = version < 3 || (version == streak.core.DESIGN_PROTOCOL && images)
                 assert result[result.len() - 1].status == (if supported { 200 } else { 400 })
                 if supported {
                     let info = ready(s.relay.devices[0])
-                    assert info.contains("get_widget_design") == (version == 3)
+                    assert info.contains("get_widget_design") == (version == streak.core.DESIGN_PROTOCOL)
                     assert info.contains("create_character") == images && info.contains("get_widget_settings")
                 }
             }
@@ -124,7 +124,7 @@ test "Export accepts exact dimensions and design inventory only, without private
         assert text_field(command, "kind") == "inspect" && text_field(command, "source") == "studyPulse"
         assert number_field(command, "width") == 380 && number_field(command, "height") == 122
         let key = text_field(command, "requestId")
-        let fields = r#""targets":[{"width":380,"height":122,"pinned":true}],"saved":[{"id":"design-0123456789abcdef","name":"Счётчик"}],"images":[],"fonts":[],"theme":"miku","transparency":0"#
+        let fields = r#""targets":[{"width":380,"height":122,"pinned":true,"selected":true,"source":"studyPulse","widget":"widget-1234567890abcdef"}],"saved":[{"id":"design-0123456789abcdef","name":"Счётчик"}],"images":[],"fonts":[],"theme":"miku","transparency":0"#
         let inventory = "{\"status\":\"ok\",\"width\":380,\"height\":122,\"source\":\"studyPulse\",\"design\":$COUNTER,$fields}"
         let reply = agent_result(4, key, "ok")
         for bad in [
@@ -144,7 +144,7 @@ test "Export accepts exact dimensions and design inventory only, without private
     }
 }
 
-test "Only the latest completed design preview can be proposed, including after a failed transfer" {
+test "Only the latest completed design preview can be saved, including after a failed transfer" {
     provide { std.sys.Host, sql.sqlite.Memory } {
         let s = designer()
         assert text_field(as_object(agent_turn(mut s, apply_request())?[0].body), "reason") == "preview_required"
@@ -173,61 +173,84 @@ test "Only the latest completed design preview can be proposed, including after 
     }
 }
 
-test "Design decisions survive the poll timeout, consume the preview once and replay exact outcomes" {
+priv fn saved_result(ok: bool) -> Request {
+    let reply = agent_result(11, "apply", "failed")
+    let result = if ok { r#"{"status":"applied","source":"design-0123456789abcdef"}"# }
+        else { r#"{"status":"failed","message":"Could not save this layout"}"# }
+    reply.body = "{\"requestId\":\"apply\",\"result\":$result}"
+    move reply
+}
+
+test "Design edits wait for durable storage and replay the result only once per preview" {
     provide { std.sys.Host, sql.sqlite.Memory } {
-        for scope in ["size", "default"] {
-            for decision in ["applied", "failed", "denied", "expired"] {
+        for scope in ["widget", "size", "default", "gallery", "range"] {
+            for ok in [true, false] {
                 let s = designer()
                 let _ = stream_design(mut s, preview_request())?
                 let ready = renew(mut s)?
                 let request = apply_request(text_field(ready, "readinessToken"), "sample", "apply", scope)
+                if scope == "range" {
+                    request.body = request.body.replace("}", r#","minWidth":240,"maxWidth":380,"minHeight":80,"maxHeight":140}"#)
+                }
                 let out = agent_turn(mut s, request)?
-                assert out.len() == 2 && text_field(as_object(out[0].body), "status") == "pending"
-                let cmd = as_object(out[1].body)
+                assert out.len() == 1 && out[0].id == 64
+                let cmd = as_object(out[0].body)
                 assert text_field(cmd, "kind") == "designApply" && text_field(cmd, "previewId") == "sample"
                 assert text_field(cmd, "scope") == scope && !has_field(cmd, "design")
-                let deadline = number_field(cmd, "deadline")
-                let waiting = agent_turn(mut s, agent_call(7), deadline - 1)?
-                assert text_field(as_object(waiting[0].body), "status") == "awaiting_design_approval"
-                let retry = agent_turn(mut s, request, deadline - 1)?
-                assert retry.len() == 1 && retry[0].body == out[0].body
-                let now = if decision == "expired" { deadline } else { deadline - 1 }
-                let result = agent_result(11, "apply", if decision == "expired" { "failed" } else { decision.clone() })
-                assert agent_turn(mut s, result, now)?[0].status == 204
-                assert agent_turn(mut s, agent_result(12, "apply", "applied"), now)?[0].status == 404
-                let replay = as_object(agent_turn(mut s, request, now)?[0].body)
-                assert text_field(replay, "status") == decision && text_field(replay, "scope") == scope
-                let final = renew(mut s, now)?
-                assert member(final, "lastDesign") == replay
-                let next = apply_request(text_field(final, "readinessToken"), "sample", "retry", scope)
-                assert text_field(as_object(agent_turn(mut s, next, now)?[0].body), "reason") == "preview_required"
+                if scope == "range" { assert number_field(cmd, "minWidth") == 240 }
+                assert agent_turn(mut s, agent_call(7))?[0].body == BUSY
+                assert agent_turn(mut s, agent_result(12, "apply", "denied"))?[0].status == 400
+                assert agent_turn(mut s, agent_result(12, "apply", "applied"))?[0].status == 400
+                let saved = agent_turn(mut s, saved_result(ok))?
+                assert saved.len() == 2 && saved[0].id == request.id && saved[1].status == 204
+                let result = as_object(saved[0].body)
+                assert text_field(result, "status") == (if ok { "applied" } else { "failed" })
+                if ok { assert text_field(result, "source") == "design-0123456789abcdef" }
+                else { assert text_field(result, "message") == "Could not save this layout" }
+                assert text_field(result, "scope") == scope && text_field(result, "previewId") == "sample"
+                assert agent_turn(mut s, saved_result(ok))?[0].status == 404
+                assert as_object(agent_turn(mut s, request)?[0].body) == result
+                let final = renew(mut s)?
+                assert member(final, "lastDesign") == result
+                let next = apply_request(text_field(final, "readinessToken"), "sample", "retry", "widget")
+                assert text_field(as_object(agent_turn(mut s, next)?[0].body), "reason") == "preview_required"
             }
         }
     }
 }
 
-test "Design review is private to the grant and cannot outlive revocation" {
+test "Design results are private to the grant and unresolved edits return unknown on revocation or timeout" {
     provide { std.sys.Host, sql.sqlite.Memory } {
-        for resolved in [false, true] {
+        for timeout in [false, true] {
             let s = designer()
             let _ = stream_design(mut s, preview_request())?
             let ready = renew(mut s)?
             let request = apply_request(text_field(ready, "readinessToken"))
-            let _ = agent_turn(mut s, request)?
-            if resolved {
-                let _ = agent_turn(mut s, agent_result(4, "apply", "denied"))?
-                let _ = renew(mut s)?
-                let _ = agent_turn(mut s, agent_call(5, "get_widget_design", r#"{"sessionId":"session"}"#))?
-                let busy = as_object(agent_turn(mut s, agent_call(6))?[0].body)
-                assert text_field(busy, "status") == "busy"
-                assert text_field(member(busy, "lastDesign"), "status") == "denied"
-            }
+            let command = agent_turn(mut s, request)?
             assert agent_turn(mut s, agent_call(7, "get_connection_status", "{}", "other"))?[0].body == BUSY
-            let _ = agent_turn(mut s, Request { id: 0, kind: "revoke", grant: "grant" })?
+            let deadline = number_field(as_object(command[0].body), "deadline")
+            let out = if timeout { agent_turn(mut s, Request { id: 0, kind: "tick" }, deadline)? }
+                else { agent_turn(mut s, Request { id: 0, kind: "revoke", grant: "grant" })? }
+            assert out[0].id == request.id && out[0].body == UNKNOWN
             assert s.relay.devices.is_empty()
-            assert agent_turn(mut s, agent_result(8, "apply", "applied"))?[0].status == 410
+            assert agent_turn(mut s, saved_result(true))?[0].status == 410
             assert agent_turn(mut s, request)?[0].body == UNAVAILABLE
         }
+    }
+}
+
+test "Scope and widget IDs reject malformed edits before delivery" {
+    let id = r#""previewId":"sample""#
+    let range = r#""minWidth":240,"maxWidth":380,"minHeight":80,"maxHeight":140"#
+    assert design_apply_parameters(as_object("{$id}")) == design_apply_parameters(as_object("{$id,\"scope\":\"widget\"}"))
+    for extra in [r#""scope":"range""#, r#""scope":null"#, r#""scope":"all""#, r#""minWidth":80"#,
+        "\"scope\":\"range\",$range,\"maxHeight\":160", "\"scope\":\"default\",$range",
+        "\"scope\":\"range\",${range.replace("380", "180")}", "\"scope\":\"range\",${range.replace("140", "4097")}"] {
+        assert design_apply_parameters(as_object("{$id,$extra}")).is_none()
+    }
+    assert inspect_parameters(as_object(r#"{"widget":"widget-1234567890abcdef"}"#)).is_some()
+    for bad in ["12", "widget-0", "design-1234567890abcdef"] {
+        assert inspect_parameters(as_object("{\"widget\":\"$bad\"}")).is_none()
     }
 }
 

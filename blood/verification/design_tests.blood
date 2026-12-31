@@ -1,90 +1,74 @@
-/// One layout command in an already approved foreground session. A previous
-/// image can still be mounted when review opens. A store receipt can arrive
-/// after the agent has gone away. Neither is permission to publish.
+/// One direct edit after the client connects. A sample is single-use, and a
+/// storage receipt can arrive after disconnect. Another pin has its own style.
 namespace streak.verification
 
 @derive(Copy, Eq, Hash)
-enum Phase { Transfer, Sample, Review, Saving, Done }
+enum Phase { Transfer, Sample, Saving, Done }
 
 @derive(Copy, Eq, Hash)
-enum Destination { Unchanged, Size, Default }
+enum Destination { Unchanged, Widget, Range, Default, Gallery }
 
 @derive(Copy, Eq, Hash)
-enum Receipt { None, Previous, Current }
-
-@derive(Copy, Eq, Hash)
-struct Review {
+struct Edit {
     phase: Phase = .Transfer
     destination: Destination = .Unchanged
-    mounted: Receipt = .Previous
     foreground: bool = true
-    on_page: bool = true
     changed: bool = false
     authorized: bool = false
     durable: bool = false
     installed: Destination = .Unchanged
     notified: bool = false
     other_override: bool = true
+    writes: u64 = 0
 }
 
 @derive(Copy, Eq, Hash)
-enum Decision {
-    Download, TransferFailed, Ask(Destination), Back, Return, Mount, Unmount, Change,
-    Accept(Receipt), Decline, Expire, Close, Store(bool), Idle
+enum Command {
+    Download, TransferFailed, Apply(Destination, bool), Change, Expire, Close, Store(bool), Replay
 }
 
 @derive(Copy, Eq)
-enum Fault { None, StaleBitmap, StaleInput, PublishEarly, ReportAfterClose, LoseOverride }
+enum Fault { None, StalePreview, StaleInput, PublishEarly, ReportAfterClose, LoseOverride, DoubleWrite }
 
 @derive(Copy)
-struct Consent { fault: Fault }
+struct AgentSave { fault: Fault }
 
-impl verify.Model<Review, Decision> for Consent {
-    fn init(_model: Self, mut out: Vec<Review>) { out.push(Review {}) }
+impl verify.Model<Edit, Command> for AgentSave {
+    fn init(_model: Self, mut out: Vec<Edit>) { out.push(Edit {}) }
 
-    fn actions(_model: Self, s: Review, mut out: Vec<Decision>) {
-        if s.phase is .Done { out.push(.Idle); return }
-        if s.foreground { out.push(.Close) }
+    fn actions(_model: Self, s: Edit, mut out: Vec<Command>) {
+        if s.foreground && !(s.phase is .Done) { out.push(.Close) }
         match s.phase {
             .Transfer => { out.push(.Download); out.push(.TransferFailed) }
-            .Sample => { out.push(.Ask(.Size)); out.push(.Ask(.Default)) }
-            .Review => {
-                if s.on_page {
-                    out.push(.Back)
-                    if !(s.mounted is .Current) { out.push(.Mount) }
-                    if !(s.mounted is .None) { out.push(.Unmount) }
-                    out.push(.Decline)
-                } else { out.push(.Return) }
+            .Sample => {
                 if !s.changed { out.push(.Change) }
-                out.push(.Accept(.Current))
-                out.push(.Accept(.Previous))
+                for scope in [Destination.Widget, .Range, .Default, .Gallery] {
+                    out.push(.Apply(scope, true))
+                    out.push(.Apply(scope, false))
+                }
                 out.push(.Expire)
             }
-            .Saving => { out.push(.Store(false)); out.push(.Store(true)) }
-            .Done => {}
+            .Saving => { out.push(.Store(false)); out.push(.Store(true)); out.push(.Replay) }
+            .Done => out.push(.Replay)
         }
     }
 
-    fn step(model: Self, s: Review, action: Decision) -> Option<Review> {
+    fn step(model: Self, s: Edit, action: Command) -> Option<Edit> {
         let next = s
         match action {
             .Download => next.phase = .Sample
-            .TransferFailed | .Decline | .Expire => next.phase = .Done
-            .Ask(scope) => { next.phase = .Review; next.destination = scope }
-            .Back => { next.on_page = false; next.mounted = .None }
-            .Return => next.on_page = true
-            .Mount => next.mounted = .Current
-            .Unmount => next.mounted = .None
+            .TransferFailed | .Expire => next.phase = .Done
             .Change => next.changed = true
-            .Accept(ticket) => {
-                // review_ready and review_design also check the page and the
-                // ticket on the button, independently of the uploaded image.
-                if !s.on_page || !(ticket is .Current) || s.mounted is .None { return .Some(s) }
-                if s.mounted is .Previous && !(model.fault is .StaleBitmap) { return .Some(s) }
-                if s.changed && !(model.fault is .StaleInput) { next.phase = .Done; return .Some(next) }
-                next.authorized = s.foreground && !s.changed && s.mounted == ticket
+            .Apply(scope, current) => {
+                if (!current && !(model.fault is .StalePreview)) || (s.changed && !(model.fault is .StaleInput)) {
+                    next.phase = .Done
+                    return .Some(next)
+                }
+                next.destination = scope
+                next.authorized = s.foreground && !s.changed && current
                 next.phase = .Saving
-                if model.fault is .PublishEarly { next.installed = s.destination }
+                next.writes += 1
+                if model.fault is .PublishEarly { next.installed = scope }
             }
             .Close => {
                 next.foreground = false
@@ -99,14 +83,14 @@ impl verify.Model<Review, Decision> for Consent {
                     next.notified = s.foreground || model.fault is .ReportAfterClose
                 }
             }
-            .Idle => {}
+            .Replay => if s.writes == 1 && model.fault is .DoubleWrite { next.writes += 1 }
         }
         .Some(next)
     }
 
-    fn check(_model: Self, s: Review, mut broken: Vec<verify.FailureId>) {
-        if (s.phase is .Saving || s.durable) && !s.authorized {
-            broken.push(verify.FailureId.invariant("write", .Custom("CurrentReviewOnly")))
+    fn check(_model: Self, s: Edit, mut broken: Vec<verify.FailureId>) {
+        if s.writes > 1 || (s.writes != 0 && !s.authorized) {
+            broken.push(verify.FailureId.invariant("write", .Custom("OneCurrentPreview")))
         }
         let expected = if s.durable { s.destination } else { Destination.Unchanged }
         if s.installed != expected || !s.other_override {
@@ -118,33 +102,32 @@ impl verify.Model<Review, Decision> for Consent {
     }
 }
 
-priv fn review_proof(fault: Fault) -> verify.Proof<Decision> {
-    let spec = verify.spec<Consent, Review, Decision>(Consent { fault })
-    spec.try_explore(.{ name: "consent", deadlock: true }).verdict
+priv fn agent_proof(fault: Fault) -> verify.Proof<Command> {
+    let spec = verify.spec<AgentSave, Edit, Command>(AgentSave { fault })
+    spec.try_explore(.{ name: "agent", deadlock: true }).verdict
 }
 
-test "only current reviews can publish their chosen destination and only durable writes can report success" {
-    let proof = review_proof(.None)
+test "one current preview saves directly to its destination and only durable writes report success" {
+    let proof = agent_proof(.None)
     if proof is .Proved { stats: verify.ProofStats.Graph { states, edges, depth, .. } } {
-        assert states == 64 && edges == 174 && depth == 7
+        assert states == 31 && edges == 72 && depth == 5
     } else { assert false }
 }
 
-test "stale visual, changed input, early publication, post-close reply and lost overrides have witnesses" {
-    for fault in [Fault.StaleBitmap, .StaleInput, .PublishEarly, .ReportAfterClose, .LoseOverride] {
-        let proof = review_proof(fault)
+test "stale preview, changed input, early publication, post-close reply, lost overrides and repeated writes have witnesses" {
+    for fault in [Fault.StalePreview, .StaleInput, .PublishEarly, .ReportAfterClose, .LoseOverride, .DoubleWrite] {
+        let proof = agent_proof(fault)
         let .Violated { id, witness: verify.Witness.Trace { steps, .. }, .. } = proof else { assert false; return }
         let expected = match fault {
-            .StaleBitmap | .StaleInput => verify.FailureId.in_suite("consent", "write", .Custom("CurrentReviewOnly"))
-            .ReportAfterClose => verify.FailureId.in_suite("consent", "reply", .Custom("NoRevivedSession"))
-            _ => verify.FailureId.in_suite("consent", "scope", .Custom("DurableAssignment"))
+            .StalePreview | .StaleInput | .DoubleWrite => verify.FailureId.in_suite("agent", "write", .Custom("OneCurrentPreview"))
+            .ReportAfterClose => verify.FailureId.in_suite("agent", "reply", .Custom("NoRevivedSession"))
+            _ => verify.FailureId.in_suite("agent", "scope", .Custom("DurableAssignment"))
         }
-        assert id == expected && steps[0] is .Download && steps[1] is .Ask(_)
+        assert id == expected && steps[0] is .Download
         assert steps.len() == match fault {
-            .StaleBitmap => 3
-            .PublishEarly => 4
-            .ReportAfterClose => 6
-            _ => 5
+            .StalePreview | .PublishEarly => 2
+            .ReportAfterClose => 4
+            _ => 3
         }
     }
 }

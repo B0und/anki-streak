@@ -15,7 +15,7 @@ fn page_icon(page: Page) -> Icon {
 
 fn current_tab(s: Model, desktop: bool) -> Page {
     if s.page is .Interval || s.page is .Devices { return .Settings }
-    if s.page is .Layouts || s.page is .Characters || s.page is .Studio { return .Widget }
+    if s.page is .Layouts || s.page is .Remix || s.page is .Studio { return .Widget }
     if s.page is .Profile || s.page is .Invite { return if desktop { .Friends } else { .Leaders } }
     if s.page is .Agent || s.page is .Friends { return if desktop { s.page } else { .Settings } }
     if top_level(s.page) { s.page } else { s.parent }
@@ -119,17 +119,14 @@ fn toolbar(mut v: ui.View<Msg>, s: Model, p: Colors, side: bool, pad: f32, width
             if side { tr(s, "Today", "Сегодня") } else { "Anki Streak" }
         } else { page_title(s, s.page) }
         let live = !(s.agent.phase is .Off || s.agent.phase is .Ended || s.agent.phase is .Ending || s.page is .Agent)
-        let review = s.agent.phase is .Review
-        let end = if review { tr(s, "Review layout", "Проверить макет") }
-            else if s.page is .Devices || s.device.id != 0 { tr(s, "End Agent session", "Отключить агента") }
+        let end = if s.page is .Devices || s.device.id != 0 { tr(s, "End Agent session", "Отключить агента") }
             else { tr(s, "End session", "Завершить сеанс") }
         let action_w = if live { v.measure_text(end, typeface(14.0, true)) + 24.0 } else { 0.0f32 }
         let limit = width - action_w - if detail { 50.0f32 } else if s.page is .Home { 60.0f32 } else { 0.0f32 }
         let size = fit(mut v, title, limit, if side { 26.0 } else if detail { 23.0 } else { 27.0 }, true)
         heading(mut v, "title", title, p, size)
         if live {
-            let msg: Msg = if review { .Go(.Agent) } else { .Agent(.End) }
-            button(mut v, p, "end-agent", end, move msg, true, .Fixed(action_w), 14.0, 40.0)
+            button(mut v, p, "end-agent", end, .Agent(.End), true, .Fixed(action_w), 14.0, 40.0)
         }
         if side && s.page is .Home && width - action_w >= 475.0 {
             let dot = surface(mut v, if s.status is .Ready { p.accent } else { p.muted }, 4.0)
@@ -209,7 +206,7 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
                                 .Goals => goal_editor(mut v, s, p, width)
                                 .Interval => goal_editor(mut v, s, p, width)
                                 .Widget => widget_page(mut v, s, p, width)
-                                .Characters => character_picker(mut v, s, p, width)
+                                .Remix => remix_page(mut v, s, p, width)
                                 .Layouts => layout_picker(mut v, s, p, width)
                                 .Settings => settings_page(mut v, s, p)
                                 .Appearance => appearance_page(mut v, s, p)
@@ -217,7 +214,7 @@ fn draw_app(mut v: ui.View<Msg>, s: Model, w: f32, h: f32) {
                                 .Celebrations => celebrations(mut v, s, p)
                                 .Sync => sync_page(mut v, s, p)
                                 .Decks => deck_page(mut v, s, p)
-                                .Agent => agent_page(mut v, s, p, width)
+                                .Agent => agent_page(mut v, s, p)
                                 .Updates => updates_page(mut v, s, p, width)
                                 .Studio => studio_page(mut v, s, p, width)
                                 .Devices => device_page(mut v, s, p, width)

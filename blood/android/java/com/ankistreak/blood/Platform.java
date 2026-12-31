@@ -74,6 +74,7 @@ final class Platform {
     private native byte[] signal(byte[] event, byte[] reason);
     private native byte[] dispatch(byte[] request);
     private native byte[] reply(long id, int status, byte[] body, byte[] error);
+    private static native byte[] remapPins(byte[] settings, byte[] trigger);
 
     private static byte[] bytes(String text) { return text.getBytes(StandardCharsets.UTF_8); }
 
@@ -249,8 +250,35 @@ final class Platform {
                 return saveSettings(settings);
             }
         };
-        if (file) return activity.studio.commit(id, digest, save);
-        return device.commit(id, bytes(commit.getString("manifest")), digest, save);
+        if (file) return activity.studio.commit(id, digest, bytes(settings), save);
+        return device.commit(id, bytes(commit.getString("manifest")), digest, bytes(settings), save);
+    }
+
+    // The provider queues this before refresh on the same executor. Only an
+    // explicit deletion or restore can retire a pin. Size queries can fail.
+    static void widgetsChanged(Context context, String trigger, int[] restored) {
+        background.execute(() -> {
+            try {
+                boolean stored = true;
+                if (!trigger.isEmpty()) {
+                    Platform host = active;
+                    if (host == null) host = new Platform(context.getApplicationContext());
+                    synchronized (storage) {
+                        String state = host.store.getString("state", "");
+                        byte[] changed = remapPins(bytes(state), bytes(trigger));
+                        if (changed != null && !host.saveSettings(new String(changed, StandardCharsets.UTF_8))) {
+                            stored = false;
+                            Log.w("AnkiStreak", "Widget assignment update failed");
+                        }
+                    }
+                }
+                Platform attached = active;
+                if (attached != null) attached.event("widgets", trigger);
+                if (stored && restored != null) Widgets.restored(context, restored);
+            } catch (RuntimeException failure) {
+                Log.w("AnkiStreak", "Widget changes unavailable", failure);
+            }
+        });
     }
 
     static void redraw(Context context, Runnable done) { refresh(context, null, done); }
@@ -420,7 +448,7 @@ final class Platform {
             case "notify" -> { return bytes(notify(body) ? "posted" : "blocked"); }
             case "pin" -> {
                 JSONObject pin = new JSONObject(body);
-                activity.open(op, pin.getString("size"), Widgets.preview(app, pin, message("widget")));
+                activity.open(op, body, Widgets.preview(app, pin, signal(bytes("widget"), bytes("preview"))));
             }
             case "notifyPermission", "open", "share", "copy", "scanDevice", "pasteDevice" -> activity.open(op, body, null);
             case "decks", "cards" -> {

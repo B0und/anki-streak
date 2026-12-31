@@ -1,25 +1,38 @@
-/// A proposal is tied to one completed sample transfer, the current appearance
-/// and a destination. The agent can never submit a new document at approval.
+/// A sample belongs to one target and one completed transfer. Its immutable
+/// drawing and original appearance are rechecked before a direct write.
 namespace streak
 
 struct Proposal {
     id: str
     bounds: WidgetBounds
     design: streak.core.WidgetDesign
-    appearance: AgentAppearance
-    original: str
+    revision: str
     ru: bool
-    default_layout: bool = false
+    widget: str
+}
+
+enum AgentChange {
+    Layout(str, str, WidgetBounds)
+    Appearance(streak.core.WidgetStyle)
+    Character(CustomCharacter, str)
 }
 
 struct DesignWrite {
     id: u64
     after: DesignLibrary
-    bounds: WidgetBounds
+    change: AgentChange
 }
 
-@derive(Copy, std.Json)
-priv struct DesignTarget { width: u64, height: u64, pinned: bool }
+@derive(std.Json)
+priv struct DesignTarget {
+    width: u64
+    height: u64
+    pinned: bool
+    selected: bool
+    source: str
+    @std.Json(omit_empty)
+    widget: str
+}
 
 @derive(std.Json)
 priv struct NamedDesign { id: str, name: str }
@@ -28,20 +41,23 @@ fn design_access(s: Model) -> bool {
     s.agent.protocol is .Current && s.agent.images && !s.background && !s.widget_only && !(s.platform is .Web)
 }
 
-// Check the command envelope locally as well as at the MCP boundary. In
-// particular, an apply request can name only the previously shown sample.
+// Check command envelopes locally as well as at the MCP boundary. An apply
+// request can name only the previously rendered sample.
 fn design_fields(data: std.json.Value, kind: str) -> bool {
     let .Object { keys, .. } = data else { return false }
-    if keys.len() > 8 { return false }
+    if keys.len() > 9 { return false }
     for i in 0..keys.len() {
         let key = keys[i]
         for j in 0..i { if key == keys[j] { return false } }
         if key == "kind" || key == "requestId" || key == "deadline" { continue }
         let accepted = match kind {
-            "inspect" => key == "source" || key == "width" || key == "height"
-            "designApply" => key == "previewId" || key == "scope"
-            "designPreview" => key == "width" || key == "height" || key == "happy" || key == "design" || key == "uploadToken"
+            "inspect" => key == "source" || key == "width" || key == "height" || key == "widget"
+            "designApply" => key == "previewId" || key == "scope" || key == "minWidth" || key == "minHeight"
+                || key == "maxWidth" || key == "maxHeight"
+            "designPreview" => key == "width" || key == "height" || key == "happy" || key == "design"
+                || key == "uploadToken" || key == "widget"
             "stageImage" | "stageFont" => key == "asset" || key == "downloadToken"
+            "update" => key == "patch"
             _ => false
         }
         if !accepted { return false }
@@ -49,14 +65,53 @@ fn design_fields(data: std.json.Value, kind: str) -> bool {
     true
 }
 
+// Indices are allocated once per session. A launcher reordering equal-sized
+// pins cannot redirect a command. No platform identifier enters the token.
+fn remember_targets(mut s: Model) {
+    for pin in candidates(s) {
+        if pin.id != 0 && !s.agent.pins.contains(pin.id) { s.agent.pins.push(pin.id) }
+    }
+}
+
+priv fn widget_handle(s: Model, b: WidgetBounds) -> str {
+    if b.id == 0 { return "" }
+    let index = for i in 0..s.agent.pins.len() {
+        if s.agent.pins[i] == b.id { break i }
+    } else { 0u64 }
+    let bytes = std.bytes.of_str("${s.agent.session}:$index")
+    let key = std.crypto.sha256(bytes.view_of())
+    "widget-${std.enc.hex_str(key[0..8])}"
+}
+
+fn resolve_target(s: Model, width: u64, height: u64, widget: str) -> Option<WidgetBounds> {
+    let selected = target_bounds(s)
+    let by_size = width != 0 || height != 0
+    if by_size && !streak.core.design_size(width, height) { return .None }
+    if widget.is_empty() && (!by_size || (selected.id != 0 && selected.width == width && selected.height == height)) {
+        return .Some(selected)
+    }
+    let found: Option<WidgetBounds> = .None
+    for b in candidates(s) {
+        if by_size && (b.width != width || b.height != height) { continue }
+        if !widget.is_empty() && widget_handle(s, b) != widget { continue }
+        if !by_size && b.alternate { continue }
+        if found.is_some() { return .None }
+        found = .Some(b)
+    }
+    if found.is_some() || !widget.is_empty() { return found }
+    .Some(unpinned_bounds(s, width, height))
+}
+
 priv fn command_bounds(s: Model, raw: std.json.Value, optional: bool) -> Option<WidgetBounds> {
-    let current = target_bounds(s)
-    if optional && !(try raw.get("width")).is_ok() && !(try raw.get("height")).is_ok() { return .Some(current) }
+    let widget = string(raw, "widget")
+    if raw.get_view("widget").is_some() && !streak.core.widget_token(widget) { return .None }
+    if optional && raw.get_view("width").is_none() && raw.get_view("height").is_none() {
+        return resolve_target(s, 0, 0, widget)
+    }
     let width = field(raw, "width").as_u64() ?? 0
     let height = field(raw, "height").as_u64() ?? 0
     if !streak.core.design_size(width, height) { return .None }
-    for item in candidates(s) { if item.width == width && item.height == height { return .Some(item) } }
-    .Some(unpinned_bounds(s, width, height))
+    resolve_target(s, width, height, widget)
 }
 
 fn design_failure(mut s: Model, reason: str) {
@@ -64,114 +119,142 @@ fn design_failure(mut s: Model, reason: str) {
     agent_result(mut s, "{\"status\":\"failed\",\"message\":${std.json.encode(reason)}}")
 }
 
-fn agent_inspect(mut s: Model, data: std.json.Value) {
-    let .Some(b) = command_bounds(s, data, true) else { return design_failure(mut s, "Invalid dimensions") }
-    let requested = if (try data.get("source")).is_ok() { string(data, "source") } else { "current" }
+fn agent_inspect(s: Model, data: std.json.Value) -> Option<str> {
+    let .Some(b) = command_bounds(s, data, true) else { return .None }
+    let requested = if data.get_view("source").is_some() { string(data, "source") } else { "current" }
     let source = if requested == "current" { design_source(s.prefs, b) } else { requested.clone() }
-    let .Some(design) = resolve_design(s.prefs, b, source) else { return design_failure(mut s, "Unknown layout") }
+    let .Some(design) = styled_design(s.prefs, b, source) else { return .None }
+    let .Some(style) = design.style else { return .None }
+    let selected = target_bounds(s)
     let targets: Vec<DesignTarget> = []
     for pin in candidates(s) {
-        targets.push(DesignTarget { width: pin.width, height: pin.height, pinned: pin.pinned() })
+        targets.push(DesignTarget {
+            width: pin.width, height: pin.height, pinned: pin.pinned() && (!(s.platform is .Linux) || s.prefs.pinned), selected: pin == selected
+            widget: widget_handle(s, pin), source: design_source(s.prefs, pin)
+        })
     }
     let saved: Vec<NamedDesign> = []
     for entry in s.prefs.library.saved {
         saved.push(NamedDesign { id: entry.id.clone(), name: entry.design.name.clone() })
     }
-    // No serialized Prefs, study observations, account, launcher IDs, paths
-    // or local bytes. A binding is returned verbatim, never its current value.
+    // Return bindings, never observed values, account data, paths or bytes.
     let result = "{\"status\":\"ok\",\"width\":${b.width},\"height\":${b.height},\"source\":${std.json.encode(source)},"
+    if b.id != 0 { result.push("\"widget\":${std.json.encode(widget_handle(s, b))},") }
     result.push("\"design\":${streak.core.encode_design(design)},\"targets\":${std.json.encode(targets)},")
     result.push("\"saved\":${std.json.encode(saved)},\"images\":${std.json.encode(s.prefs.library.assets(false))},")
-    result.push("\"fonts\":${std.json.encode(s.prefs.library.assets(true))},\"theme\":${std.json.encode(s.prefs.character)},")
-    result.push("\"transparency\":${s.prefs.transparency}}")
-    s.agent.recent = .Read
-    agent_result(mut s, result)
+    result.push("\"fonts\":${std.json.encode(s.prefs.library.assets(true))},\"theme\":${std.json.encode(style.character)},")
+    result.push("\"transparency\":${style.transparency}}")
+    .Some(move result)
+}
+
+priv fn agent_revision(s: Model, b: WidgetBounds) -> str {
+    // Changing even an unselected fallback can affect a range or default save.
+    // A background Anki refresh must not invalidate an unchanged preview.
+    let raw = "${b.id}:${b.width}:${b.height}:${b.density}:${b.budget}:${russian(s)}:"
+    raw.push(std.json.encode(style_of(s.prefs, b)))
+    raw.push(std.json.encode(s.prefs.library))
+    raw.push(design_source(s.prefs, b))
+    document_digest(raw)
+}
+
+fn agent_preview(s: Model, data: std.json.Value, previewId: str) -> Option<Proposal> {
+    let .Some(b) = command_bounds(s, data, false) else { return .None }
+    let .Some(document) = streak.core.parse_design(field(data, "design")) else { return .None }
+    let design = complete_style(s.prefs, b, document)
+    if !streak.core.valid_design(design) || !design_visible(design, b) || !design_assets_available(s, design)
+        || field(data, "happy").as_bool().is_none() || !url_token(previewId) { return .None }
+    .Some(Proposal {
+        id: previewId.clone(), bounds: b, design, ru: russian(s), widget: string(data, "widget")
+        revision: agent_revision(s, b)
+    })
+}
+
+fn agent_preview_body(s: Model, proposal: Proposal, happy: bool, token: str = "") -> str {
+    let b = proposal.bounds
+    let .Some(style) = proposal.design.style else { return "" }
+    let custom: Vec<CustomCharacter> = []
+    for item in s.prefs.custom {
+        let needed = for layer in proposal.design.layers { if layer.image == item.id { break true } } else { false }
+        if item.id == style.character || needed { custom.push(item.clone()) }
+    }
+    let body = "{\"kind\":\"designPreview\","
+    if !token.is_empty() {
+        body.push("\"sessionId\":${std.json.encode(s.agent.session)},\"deadline\":${s.agent.deadline},\"uploadToken\":${std.json.encode(token)},")
+    }
+    body.push("\"width\":${b.width},\"height\":${b.height},\"density\":${b.density},\"budget\":${b.budget},")
+    body.push("\"theme\":${std.json.encode(style.character)},\"transparency\":${style.transparency},\"ru\":${proposal.ru},")
+    body.push("\"happy\":$happy,\"custom\":${std.json.encode(custom)},\"design\":${streak.core.encode_design(proposal.design)}}")
+    move body
 }
 
 fn design_transfer(mut s: Model, data: std.json.Value) -> Option<str> {
-    let .Some(b) = command_bounds(s, data, false) else { return .None }
-    let .Some(design) = streak.core.parse_design(field(data, "design")) else { return .None }
-    if !design_visible(design, b) || !design_assets_available(s, design) { return .None }
     let token = string(data, "uploadToken")
-    let .Some(happy) = field(data, "happy").as_bool() else { return .None }
     if token.len() != 43 || !url_token(token) { return .None }
-    let custom: Vec<CustomCharacter> = []
-    for item in s.prefs.custom {
-        let needed = for layer in design.layers { if layer.image == item.id { break true } } else { false }
-        if item.id == s.prefs.character || needed { custom.push(item.clone()) }
-    }
-    let ru = russian(s)
-    let body = "{\"kind\":\"designPreview\",\"sessionId\":${std.json.encode(s.agent.session)},\"deadline\":${s.agent.deadline},"
-    body.push("\"width\":${b.width},\"height\":${b.height},\"density\":${b.density},\"budget\":${b.budget},")
-    body.push("\"theme\":${std.json.encode(s.prefs.character)},\"transparency\":${s.prefs.transparency},\"ru\":$ru,")
-    body.push("\"happy\":$happy,\"custom\":${std.json.encode(custom)},\"uploadToken\":${std.json.encode(token)},")
-    body.push("\"design\":${streak.core.encode_design(design)}}")
-    s.agent.transfer = .DesignPreview(Proposal {
-        id: s.agent.command.clone(), bounds: b, design, ru
-        appearance: agent_appearance(s.prefs), original: design_source(s.prefs, b)
-    })
+    let .Some(proposal) = agent_preview(s, data, s.agent.command) else { return .None }
+    let body = agent_preview_body(s, proposal, flag(data, "happy", false), token)
+    s.agent.transfer = .DesignPreview(move proposal)
     .Some(move body)
 }
 
-priv fn current_proposal(s: Model, proposal: Proposal) -> bool {
+fn agent_changes(s: Model, data: std.json.Value, proposal: Proposal) -> Option<DesignLibrary> {
     let b = proposal.bounds
-    if proposal.appearance.theme != s.prefs.character || proposal.appearance.transparency != s.prefs.transparency ||
-        proposal.ru != russian(s) || proposal.original != design_source(s.prefs, b) || !design_assets_available(s, proposal.design) {
-        return false
+    let scope = streak.core.design_scope(data)
+    if scope.is_empty() || proposal.id != string(data, "previewId")
+        || resolve_target(s, b.width, b.height, proposal.widget) != .Some(b)
+        || proposal.revision != agent_revision(s, b) || !design_assets_available(s, proposal.design) {
+        return .None
     }
-    for pin in candidates(s) { if pin.same(b) { return pin == b } }
-    b == unpinned_bounds(s, b.width, b.height)
-}
-
-fn start_review(mut s: Model, data: std.json.Value, ticket: u64) {
-    let .Some(proposal) = s.agent.preview else { return design_failure(mut s, "Preview this design first") }
-    let scope = string(data, "scope")
-    if proposal.id != string(data, "previewId") || (scope != "default" && scope != "size")
-        || !current_proposal(s, proposal) || s.writing.is_some() {
-        return design_failure(mut s, "The widget changed. Preview the design again.")
-    }
-    s.agent.phase = .Review
-    s.agent.ticket = ticket
-    s.agent.recent = .None
-    s.agent.preview = .Some(Proposal { default_layout: scope == "default", ..proposal.clone() })
-}
-
-fn review_design(mut s: Model, ticket: u64, allow: bool) {
-    if !design_access(s) || !(s.page is .Agent) || !(s.agent.phase is .Review) || ticket != s.agent.ticket { return }
-    if allow && !review_ready(s) { return }
-    let .Some(proposal) = std.mem.replace(mut s.agent.preview, .None) else { return agent_close(mut s, .Lost) }
-    s.agent.phase = .Active
-    s.agent.activity = s.clock.at
-    if !allow {
-        s.agent.recent = .Declined
-        return agent_result(mut s, "{\"status\":\"denied\"}")
-    }
-    if s.writing.is_some() || !current_proposal(s, proposal) || s.clock.at >= s.agent.deadline {
-        return design_failure(mut s, "The widget changed. Preview the design again.")
-    }
+    let area: Option<StyleRange> = if scope == "range" {
+        .Some(StyleRange {
+            minWidth: field(data, "minWidth").as_u64() ?? 0, minHeight: field(data, "minHeight").as_u64() ?? 0
+            maxWidth: field(data, "maxWidth").as_u64() ?? 0, maxHeight: field(data, "maxHeight").as_u64() ?? 0
+        })
+    } else { .None }
     let next = s.prefs.library.clone()
-    let key = design_id(proposal.design)
-    if !next.known(key) { next.saved.push(SavedDesign { id: key.clone(), design: proposal.design.clone() }) }
-    let b = proposal.bounds
-    if !next.assign(b.width, b.height, key, proposal.default_layout) || !next.within_limits() {
-        s.notice = tr(s, "Remove an unused layout or size to make room.", "Удалите неиспользуемый макет или размер.")
-        return design_failure(mut s, "The layout library is full")
+    if !save_style(mut next, b, proposal.design, scope, area) { return .None }
+    .Some(move next)
+}
+
+fn apply_design(mut s: Model, data: std.json.Value) {
+    let .Some(proposal) = std.mem.replace(mut s.agent.preview, .None) else {
+        return design_failure(mut s, "Preview this design first")
     }
-    // Keep the installed layout visible until the platform confirms a
-    // durable write. An unrelated refresh may also request a save meanwhile.
-    let body = std.json.encode(Prefs { library: next.clone(), ..s.prefs.clone() })
-    let id = request(mut s, "save", body)
-    s.writing = .Some(DesignWrite { id, after: move next, bounds: b })
-    s.agent.call = .DesignSave
+    let .Some(next) = agent_changes(s, data, proposal) else {
+        return design_failure(mut s, "Check the target, scope and library capacity, then preview again.")
+    }
+    let scope = streak.core.design_scope(data)
+    save_agent_change(mut s, move next, .Layout(design_id(proposal.design), scope, proposal.bounds))
+}
+
+// Keep the installed configuration visible until the platform confirms the
+// write. A pending write survives disconnect, but can never reopen a session.
+fn save_agent_change(mut s: Model, move next: DesignLibrary, move change: AgentChange) {
+    if s.writing.is_some() || s.device.phase is .Saving || s.studio.operation == "saving" ||
+        !(s.agent.phase is .Active) || s.background || s.clock.at >= s.agent.deadline {
+        if change is .Character(item, receipt) { undo_new_character(mut s, item.id, receipt) }
+        return design_failure(mut s, "Widget settings could not be saved. Please retry.")
+    }
+    let snapshot = Prefs { library: next.clone(), ..s.prefs.clone() }
+    if change is .Character(item, _) { snapshot.custom.push(item.clone()) }
+    let id = request(mut s, "save", std.json.encode(snapshot))
+    s.writing = .Some(DesignWrite { id, after: move next, change })
+    s.agent.activity = s.clock.at
+    s.agent.call = .Save
     s.agent.id = id
 }
 
 fn design_saved(mut s: Model, ok: bool) {
     let .Some(write) = std.mem.replace(mut s.writing, .None) else { return }
-    let connected = s.agent.id == write.id && s.agent.call is .DesignSave
-    if ok { s.prefs.library = move write.after }
-    else {
+    let connected = s.agent.id == write.id && s.agent.call is .Save && s.agent.phase is .Active
+    if ok {
+        s.storage_error = false
+        if write.change is .Character(item, _) {
+            s.prefs.custom.push(item.clone())
+            sync_portraits(mut s)
+        } else { s.prefs.library = move write.after }
+    } else {
         s.storage_error = true
+        if write.change is .Character(item, receipt) { undo_new_character(mut s, item.id, receipt) }
         if !connected {
             let unused = write.after.assets(false)
             for key in write.after.assets(true) { unused.push(key.clone()) }
@@ -182,16 +265,27 @@ fn design_saved(mut s: Model, ok: bool) {
         s.save_pending = false
         save(mut s)
     }
-    // Closing an approved session may race a durable save. Still handle
-    // storage failure locally, without re-opening a poll or replying as a new client.
     if !connected { return }
-    if !ok { return design_failure(mut s, "Could not save this layout") }
-    s.agent.recent = .DesignApplied
-    s.designer.preview = if write.bounds.pinned() { .None } else { .Some(write.bounds) }
-    if write.bounds.pinned() { s.selected_widget = write.bounds.id }
-    s.designer.trial = ""
-    s.flip = false
-    agent_result(mut s, "{\"status\":\"applied\"}")
+    if !ok { return design_failure(mut s, "Could not save widget settings") }
+    match write.change {
+        .Character(item, _) => {
+            s.agent.recent = .Created
+            agent_result(mut s, "{\"status\":\"applied\",\"theme\":${std.json.encode(item.id)}}")
+        }
+        .Appearance(style) => {
+            s.agent.recent = .Applied
+            agent_result(mut s, "{\"status\":\"applied\",\"theme\":${std.json.encode(style.character)},\"transparency\":${style.transparency}}")
+        }
+        .Layout(key, scope, b) => {
+            let active = scope != "gallery" && design_source(s.prefs, b) == key
+            s.agent.recent = if active { .DesignApplied } else { .DesignSaved }
+            if active && target_bounds(s) == b {
+                s.designer.trial = ""
+                s.flip = false
+            }
+            agent_result(mut s, "{\"status\":\"applied\",\"source\":${std.json.encode(key)}}")
+        }
+    }
 }
 
 priv fn remove_unused(mut s: Model, keys: Vec<str>) {

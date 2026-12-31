@@ -111,7 +111,7 @@ test "closed Agent sessions reject delayed approvals, commands and save acknowle
                 let s = signed_in(platform)
                 for i in 0..cut { agent_step(mut s, i) }
                 assert s.agent.phase == phases[cut - 1]
-                if cut == 6 { assert s.agent.call is .Save && s.prefs.transparency == 25 }
+                if cut == 6 { assert s.agent.call is .Save && s.writing.is_some() && s.prefs.transparency == 0 }
                 let pending = s.agent.id
                 let ticket = s.agent.ticket
                 match close {
@@ -132,10 +132,17 @@ test "closed Agent sessions reject delayed approvals, commands and save acknowle
                 host_response(mut s, pending, body)
                 host_response(mut s, pending, PATCH)
                 assert s.agent.phase is .Ended && s.agent.id == 0 && s.agent.ticket == 0
-                assert s.agent.code.is_empty() && s.agent.session.is_empty() && s.agent.write.is_none()
+                assert s.agent.code.is_empty() && s.agent.session.is_empty() && s.writing.is_none()
                 assert s.prefs.transparency == value
                 // A cancelled connect may still have allocated a session on the relay.
                 for req in s.requests {
+                    if req.op == "save" {
+                        // Account expiry queued an unrelated preference change
+                        // while the authorized write was durable but unacknowledged.
+                        assert cut == 6 && close is .Expired
+                        assert load_prefs("", req.body).sharedProfile.is_empty()
+                        continue
+                    }
                     assert req.op == "api" && cut == 1
                     let call = std.json.decode<HttpRequest>(req.body)?
                     assert call.method == "DELETE" && call.sessionId == "session"

@@ -42,7 +42,7 @@ fn DevicePort.commit(mut port: DevicePort, root: str, body: str) -> bool
     // This synchronous operation runs on the sole owner of both the
     // connection and desktop-blood.json, like an acknowledged Agent save.
     let .Some(files) = streak.receive_device_frame(root, commit.manifest, commit.digest, frame.view_of(),
-        |path: str| -> std.sys.FileKind { file_type(path) }, || -> bool { true }) else { return false }
+        |path: str| -> std.sys.FileKind { file_type(path) }, || -> bool { true }, commit.settings) else { return false }
     if write(std.path.join(root, "desktop-blood.json"), commit.settings, true) { return true }
     streak.DeviceFiles.rollback(move files)
     false

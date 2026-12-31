@@ -118,6 +118,9 @@ fn receive(mut s: Model, raw: str) {
             } else { refresh(mut s, false) }
             update_start(mut s)
         }
+        "widgets" => if s.platform is .Android && !s.widget_only {
+            widget_update(mut s, data)
+        }
         "invite" => open_invitation(mut s, string(data, "trigger"))
         "deviceLink" => device_link(mut s, string(data, "trigger"))
         "deviceGranted" => if s.device.note is .Permission { device_action(mut s, .Join) }

@@ -38,7 +38,7 @@ final class Studio {
     private static native int limit();
     private static native boolean valid(byte[] file);
     private static native byte[] exportDesign(byte[] root, byte[] style);
-    private static native long installDesign(byte[] root, byte[] file, byte[] digest);
+    private static native long installDesign(byte[] root, byte[] file, byte[] digest, byte[] settings);
 
     private synchronized boolean retain(long id, byte[] bytes) {
         if (id <= dropped || id < review) return false;
@@ -54,11 +54,11 @@ final class Studio {
         if (review == id) { review = 0; document = null; }
     }
 
-    boolean commit(long id, byte[] digest, DeviceSync.Save save) {
+    boolean commit(long id, byte[] digest, byte[] settings, DeviceSync.Save save) {
         byte[] bytes = peek(id);
         if (bytes == null) return false;
         drop(id);
-        long handle = installDesign(root(), bytes, digest);
+        long handle = installDesign(root(), bytes, digest, settings);
         if (handle == 0) return false;
         boolean saved = false;
         try {

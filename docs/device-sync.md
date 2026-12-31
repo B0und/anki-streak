@@ -7,17 +7,17 @@ Use **Widget → Device sync** or **Settings → Device sync** to send your curr
 1. Open both apps on the same private IPv4 network. On Linux, select **Show QR code**.
 2. On Android, choose **Scan QR code** and scan your own computer’s screen. You can also use the phone’s camera or **Copy pairing link** on Linux and **Paste pairing link** on Android. Transfer that link privately. Treat a link sent by someone else as untrusted.
 3. Tap **Connect**. Grant local network access if Android asks. Compare all six digits on the two screens, then choose **Codes match** on both. Disconnect if either screen looks wrong.
-4. Review the listed originals and choose **Send to phone** or **Send to computer**. With a saved default or exact size rules, extra themes stay local unless you turn on **Include other custom themes**. The original compact and tall workflow still starts with this option on. Turn it off to send just its selected theme.
-5. On the other device, compare the proposed settings. You can keep your own goals and celebrations. For edited defaults and size rules, select **Receive preview** to receive the artwork and font masks into memory. Inspect **Next size** before deciding. Choose **Apply changes** or **Keep mine**. Legacy setups offer those two actions directly.
+4. Select **Send to phone** or **Send to computer**. A widget with an individual assignment sends that style on its own. Otherwise the app sends the default and size rules. Extra portraits stay local unless **Include other custom themes** is on. The original compact and tall workflow starts with this option on.
+5. On the receiving device select **Receive preview** for a custom style. Choose **Widget** to apply a single style to the selected widget, **Collection** to save styles for later or **Setup** to replace your assignments and device preferences. **Widget** is selected initially. **Next widget** switches the target. **Next style** switches the drawing. In **Setup**, **Next size** cycles through the rules, and you can keep your own goals and celebrations. Legacy setups offer the choices directly.
 6. After saving, open **View widget**. **Flip preview mood** appears when the layout uses a responsive portrait. To send a return edit, use the connection bar to reopen Device sync. Choose **Disconnect** when finished.
 
-A saved desktop Agent edit follows [this same path](portable-widget-designs.md). Wait until Agent finishes saving, then send. Device sync has its own connection and permission to transfer. Ending the Agent session and disconnecting a paired device are separate actions.
+A saved [local MCP](local-mcp.md) or remote Agent edit follows [this same path](portable-widget-designs.md). Wait until Agent finishes saving, then send. Device sync has its own connection and permission to transfer. Ending the Agent session and disconnecting a paired device are separate actions.
 
 ### По-русски
 
 Откройте **Настройки → Синхронизация** на обоих устройствах в одной локальной сети. На компьютере нажмите **Показать QR-код**, на телефоне — **Сканировать QR-код**. Если сканер недоступен, скопируйте ссылку с компьютера и вставьте её в приложение на телефоне.
 
-Нажмите **Подключиться**, сверьте все шесть цифр на обоих экранах и подтвердите совпадение. Выберите **Отправить на телефон** или **Отправить на компьютер**. На втором устройстве проверьте изменения. Можно оставить свои цели и награды или отказаться от изменений целиком. Для пользовательских макетов нажмите **Получить для просмотра**, затем **Другой размер** для проверки остальных размеров. Изображения и маски шрифтов остаются в памяти до нажатия **Применить изменения**. Для старого формата это единственное подтверждение передачи.
+Нажмите **Подключиться**, сверьте все шесть цифр на обоих экранах и подтвердите совпадение. Выберите **Отправить на телефон** или **Отправить на компьютер**. На втором устройстве нажмите **Получить для просмотра**, если это пользовательский стиль. По умолчанию выбран **Виджет**. Кнопки **Другой виджет** и **Другой стиль** помогают выбрать, что и где изменить. Если нужен только новый стиль без изменений на экране, выберите **Коллекция**. Вкладка **Замена** заменяет назначения виджетов и правила размеров. Можно оставить свои цели и награды. У старых форматов выбор доступен сразу.
 
 Если задан основной макет или правила размеров, передаются только нужные рисунки. Чтобы отправить и остальные пары портретов, включите **Включить остальные свои темы**. Для старого формата этот переключатель по умолчанию включён.
 
@@ -30,9 +30,9 @@ A saved desktop Agent edit follows [this same path](portable-widget-designs.md).
 | Appearance, character or palette, background transparency, compact and tall layouts | Language, selected widget size, launcher placement, bounds, pin and position lock |
 | Review, new-card and streak targets, celebration trigger and animation | Collection, exclusions, study history, streak data, achievements and notification history |
 | Selected custom themes, their palettes, dimensions and names | Permissions, notifications, automatic refresh, Android update downloads, Anki connection, accounts, credentials and Agent sessions |
-| Active default, exact size rules, referenced drawings, normalized pixels and glyph masks | Inactive gallery designs, pending proposals and source files |
+| Selected widget style or active default, exact sizes, ranges, referenced drawings, normalized pixels and glyph masks | Inactive gallery designs, pending proposals and source files |
 
-Each included custom theme has two files. The review explains why the waiting and happy originals are included. A character layer can select them directly. A built-in rule or an uncovered size can also use them. If a custom default supplies its own art at every size and no other rule needs the selected portraits, only their palette travels. Choosing to include extra themes adds their names and both original poses. All media waits for approval. A receiving library keeps its own themes. A matching identity is reused only when the metadata and both files agree.
+Each included custom theme has two files. The review explains why the waiting and happy originals are included. A character layer can select them directly. A built-in rule or an uncovered size can also use them. If a custom default supplies its own art at every size and no other rule needs the selected portraits, only their palette travels. Choosing to include extra themes adds their names and both original poses. All media waits for approval. The receiver keeps its own themes. When you select a single widget, only media required by the resulting library is installed. A matching identity is reused only when the metadata and both files agree.
 
 ## Troubleshooting
 

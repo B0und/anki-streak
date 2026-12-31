@@ -122,8 +122,38 @@ priv fn read_widget_file(path: str, font: bool) -> Vec<u8> needs { std.sys.Fs } 
     std.bytes.Bytes.into_vec(move bytes)
 }
 
+// A remote portrait pair is promoted before the settings write. Bind its
+// rollback receipt to the directory and both actual files. If either file
+// has since been replaced, or anything else appeared, leave the pair alone.
+fn portrait_receipt(config: str, id: str) -> str needs { std.sys.Fs } {
+    if !config.starts_with("/") || !custom_id(id) { return "" }
+    let dir = std.path.join(config, "characters/$id")
+    let raw = id.clone()
+    for path in [dir.clone(), "$dir/waiting.rgba", "$dir/happy.rgba"] {
+        let .Ok(info) = try std.sys.Fs.lstat(path) else { return "" }
+        raw.push(":${info.dev}:${info.inode}:${info.len}:${info.modified.ns}")
+    }
+    document_digest(raw)
+}
+
+priv fn rollback_portrait(config: str, key: str, kind: |str| -> std.sys.FileKind from { kind })
+    needs { std.sys.Fs } {
+    let parts = key.split(":")
+    if parts.len() != 3 || !custom_id(parts[1]) || parts[2].len() != 64 { return }
+    let root = std.path.join(config, "characters")
+    let dir = std.path.join(root, parts[1])
+    if !config.starts_with("/") || kind(config) != .Dir || kind(root) != .Dir || kind(dir) != .Dir
+        || kind("$dir/waiting.rgba") != .File || kind("$dir/happy.rgba") != .File { return }
+    let .Ok(entries) = try std.sys.Fs.list(dir) else { return }
+    if entries.len() != 2 || parts[2] != portrait_receipt(config, parts[1]) { return }
+    std.sys.Fs.remove_tree(dir) ?? ()
+}
+
 pub fn remove_design_assets(config: str, keys: [str], kind: |str| -> std.sys.FileKind from { kind })
     needs { std.sys.Fs } {
+    for key in keys {
+        if key.starts_with("rollback:") { rollback_portrait(config, key, kind) }
+    }
     let .Some(dir) = design_folder(config, kind) else { return }
     for key in keys {
         if !design_key(key) { continue }

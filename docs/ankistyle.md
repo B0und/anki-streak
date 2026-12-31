@@ -1,6 +1,6 @@
 # AnkiStyle files
 
-A `.ankistyle` file carries the active widget design. V1 covers the original compact and tall choices, palette and background transparency. V2 adds a custom default or exact size rules, including their drawings, normalized pixel layers and font masks. Built-in resources come from the recipient’s installed app. Every included custom character carries both poses. Check all art and literal text for personal details before sharing.
+A `.ankistyle` file carries the active widget design. V1 covers the original compact and tall choices, palette and background transparency. V2 adds a custom default, exact sizes or inclusive ranges, including their drawings, normalized pixel layers and font masks. Built-in resources come from the recipient’s installed app. Every included custom character carries both poses. Check all art and literal text for personal details before sharing.
 
 See [Share a widget](widget-sharing.md) for the English and Russian user flows.
 
@@ -19,7 +19,7 @@ The entire file is limited to 16 MiB. All binary lengths and the checksum use li
 | 5 | Length and glyph atlas for each distinct private font in the same traversal order |
 | 6 | CRC-32 of all preceding bytes including the signature |
 
-The exact header fields are `compact`, `tall`, `transparency`, `character`, `custom` and `library`. The library contains only assigned saved documents, one optional default source and the exact size rules. It accepts at most 12 saved designs, 32 rules, 24 distinct layer images and 24 distinct font atlases. At most 32 custom characters can be referenced. A single [layer document](widget-designer.md#portable-document-v1) is still version 1 and limited to 16 KiB, 32 layers, four private images and two private fonts. The file version and drawing version are independent.
+The exact header fields are `compact`, `tall`, `transparency`, `character`, `custom` and `library`. The library contains only assigned saved documents, one optional default source, exact rules and optional `ranges`. Each range carries a source and an area with inclusive `minWidth`, `minHeight`, `maxWidth` and `maxHeight`. Exact matches win and ranges cannot overlap. The app exports a selected individual widget as a standalone default, leaving its launcher ID and other widgets behind. A document can include a `style` object with `character` and `transparency`. Older documents inherit the package values and keep their original IDs. The library accepts at most 12 saved designs, 32 exact rules, 32 ranges, 24 distinct layer images and 24 distinct font atlases. At most 32 custom characters can be referenced. A single [layer document](widget-designer.md#portable-document-v1) is still version 1 and limited to 16 KiB, 32 layers, four private images and two private fonts. The file version and drawing version are independent.
 
 Each pixel frame has width and height followed by row-major straight RGBA bytes. Both dimensions are 1–384 and must agree with the character metadata when present. Fully transparent pixels have zero RGB. Fonts are validated [ASFT masks](../blood/shared/lettering.blood) with at most 512 glyphs and 2 MiB each before and after bounded decompression. No source font program, file path, image container, executable code or remote resource is loaded from the design.
 
@@ -56,8 +56,8 @@ The short form for built-ins is exactly 21 ASCII bytes. `AS1-` precedes the eigh
 ## Import boundary
 
 1. The host bounds each read and retains the selected bytes in memory. The shared parser validates structure and content. The preview uses a separate resource cache and sample data. Cancelling leaves local files and settings unchanged.
-2. **Apply design** is available after the current preview has rendered. The app checks the ticket, allocation and local edits, then matches the digest against the retained file before writing. It never reopens a picker path after approval.
-3. Matching stored content is reused. A collision with different bytes fails. Each character directory is staged as a complete pair. Each normalized layer asset is created exclusively and synced before publishing settings. A failed preference write removes files created by this import. A process kill can leave unused private files. Startup can recover unreferenced design assets from the saved library.
+2. **Add to collection** is the default. The other actions are **Use on this widget** and **Replace setup**. Saving becomes available once the selected preview has rendered. The app checks the ticket, allocation and local edits, then matches the digest against the retained file before writing. It never reopens a picker path after approval.
+3. The app validates the complete file and installs only media referenced by the resulting local settings. Matching stored content is reused. A collision with different bytes fails. Each character directory is staged as a complete pair. Each normalized layer asset is created exclusively and synced before publishing settings. A failed preference write removes files created by this import. A process kill can leave unused private files. Startup can recover unreferenced design assets from the saved library.
 
 CRC-32 detects accidental damage. Anyone can recompute it. The format provides no authentication or content moderation. Pixels can depict sensitive or misleading content, and arbitrary information can be encoded in visible pixel values. Treat files as untrusted and import them through the app’s preview.
 

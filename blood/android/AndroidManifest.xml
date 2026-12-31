@@ -39,6 +39,7 @@
                 <data android:scheme="ankistreak" />
             </intent-filter>
         </activity>
+        <receiver android:name=".Widgets$Pinned" android:exported="false" />
         <receiver android:name="${compactProvider}" android:label="@string/compact" android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

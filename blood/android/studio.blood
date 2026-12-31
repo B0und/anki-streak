@@ -23,10 +23,10 @@ pub fn export_design(_env: u64, _class: u64, dir: u64, style: u64) -> u64 {
 }
 
 @export("Java_com_ankistreak_blood_Studio_installDesign")
-pub fn install_design(_env: u64, _class: u64, dir: u64, raw: u64, digest: u64) -> u64 {
+pub fn install_design(_env: u64, _class: u64, dir: u64, raw: u64, digest: u64, settings: u64) -> u64 {
     provide { Android, Artwork, std.sys.Host } {
         if raw == 0 || Android.length(raw) > streak.DOCUMENT_LIMIT { return 0 }
-        let .Some(files) = streak.install_document(java_text(dir), java_text(digest), java_bytes(raw).view_of(), file_kind) else { return 0 }
+        let .Some(files) = streak.install_document(java_text(dir), java_text(digest), java_bytes(raw).view_of(), file_kind, java_text(settings)) else { return 0 }
         std.hot.box_new<streak.DeviceFiles>(move files)
     }
 }

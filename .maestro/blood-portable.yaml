@@ -5,28 +5,40 @@ appId: com.ankistreak.blood
 # Both devices must approve the offer before any artwork can cross.
 - assertVisible: "Default · Night sky.*Fonts · 1"
 - assertVisible: "Character colors only[.] No portrait files[.]"
-- assertNotVisible: Apply changes
+- assertNotVisible: Use on this widget
 - takeScreenshot: blood-portable-offer
 - scrollUntilVisible:
     element: Receive preview
     direction: DOWN
 - tapOn: Receive preview
 - extendedWaitUntil:
-    visible: "Next size.*"
+    visible: "Next style.*"
     timeout: 30000
+- scrollUntilVisible:
+    element: Use on this widget
+    direction: DOWN
+- scrollUntilVisible:
+    element: Setup
+    direction: UP
+- tapOn: Setup
 - scrollUntilVisible:
     element: "Night sky · .*"
     direction: UP
 - assertNotVisible: "Some artwork or fonts are missing.*"
 - takeScreenshot: blood-portable-first
+- scrollUntilVisible:
+    element: "Next size.*"
+    direction: DOWN
 - tapOn: "Next size.*"
-- assertVisible: "Night sky · .*"
+- scrollUntilVisible:
+    element: "Night sky · .*"
+    direction: UP
 - assertNotVisible: "Some artwork or fonts are missing.*"
 - takeScreenshot: blood-portable-second
 - scrollUntilVisible:
-    element: Apply changes
+    element: Replace setup
     direction: DOWN
-- tapOn: Apply changes
+- tapOn: Replace setup
 - extendedWaitUntil:
     visible: View widget
     timeout: 30000

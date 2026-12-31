@@ -63,7 +63,7 @@ export HOME="$tmp/runtime" XDG_RUNTIME_DIR="$tmp/runtime"
 unset DISPLAY WAYLAND_DISPLAY
 # A small setup for screenshots, then the largest library of full-size pairs
 # that fits in one 16 MiB frame. Each pass uses two fresh stores.
-counts=(1 14)
+counts=(1 14 3)
 if [[ -n $design ]]; then counts+=(2); fi
 for count in "${counts[@]}"; do
     run="$tmp/run-$count"
@@ -81,7 +81,8 @@ settings = fixture()
 template = settings["custom"].pop()
 for i in range(count):
     item = template.copy()
-    if count > 1:
+    moon = count == 1 or (count == 3 and i == 0)
+    if not moon:
         if i:
             item.update(id=f"custom-{i:032x}", name=f"Orbit {i}")
         item.update(waitingWidth=384, waitingHeight=384, happyWidth=384, happyHeight=384)
@@ -89,12 +90,14 @@ for i in range(count):
     theme = root / "characters" / item["id"]
     theme.mkdir(parents=True)
     for mood, name in enumerate(["waiting", "happy"]):
-        image = (portrait(bool(mood)) if count == 1 else
+        image = (portrait(bool(mood)) if moon else
                  struct.pack("<II", 384, 384) + bytes([i * 16, mood * 255, 115, 255]) * (384 * 384))
         (theme / (name + ".rgba")).write_bytes(image)
-# Only the desktop Agent command may select Orbit and set transparency.
+# Three portraits exercise a connected Agent creating a pin override
+# without exposing the other two portraits. The v1 fixtures stay legacy.
 del settings["version"]
-settings.update(character="miku", transparency=0)
+if count == 3:
+    settings.update(character="miku", transparency=0)
 (root / "setup.json").write_text(text(settings))
 PY
     if [[ $count == 2 ]]; then
@@ -107,12 +110,14 @@ PY
     "$tmp/desktop" &
     pid=$!
     timeout 40 java -Xmx128m -ea -cp "$tmp/classes" com.ankistreak.blood.Journey "$tmp/phone.so" "$run" "$count"
-    wait "$pid"
+    wait "$pid" || { result=$?; echo "Desktop peer failed for $count themes with code $result" >&2; exit "$result"; }
     pid=
 done
 if [[ -n $captures ]]; then
     mkdir -p -- "$captures"
     cp "$tmp/run-1/linux"/linux-*.png "$captures/"
+    cp "$tmp/run-3/android"/widget-*.png "$captures/"
+    cp "$tmp/run-3/linux/linux-preview-2.png" "$captures/linux-one-widget.png"
     if [[ -n $design ]]; then
         cp "$tmp/run-2/linux"/linux-preview-*.png "$tmp/run-2/android"/preview-*.png "$captures/"
         cp "$tmp/run-2/android/"trial.{ankistyle,packet} "$tmp/run-2/linux/recipient/"linux-file-*.png "$captures/"

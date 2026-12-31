@@ -21,7 +21,7 @@ fn device_status(s: Model) -> str {
 }
 
 fn device_note(s: Model) -> str {
-    if (s.device.note is .Sent || s.device.note is .Received) && !s.device.last.is_empty() && setup_text(s) != s.device.last {
+    if (s.device.note is .Sent || s.device.note is .Received || s.device.note is .Collected) && !s.device.last.is_empty() && setup_text(s) != s.device.last {
         return tr(s, "New edits are ready to send.", "Есть новые изменения для отправки.")
     }
     match s.device.note {
@@ -67,7 +67,8 @@ fn device_note(s: Model) -> str {
         }
         .Sent => if s.platform is .Android { tr(s, "Saved on your computer.", "Сохранено на компьютере.") }
             else { tr(s, "Saved on your phone.", "Сохранено на телефоне.") }
-        .Received => tr(s, "Settings saved on this device.", "Настройки сохранены на этом устройстве.")
+        .Received => tr(s, "Widget changes saved.", "Изменения виджета сохранены.")
+        .Collected => tr(s, "Saved to collection. Your widgets are unchanged.", "Добавлено в коллекцию. Виджеты остались без изменений.")
         .TooLarge => tr(s, "A transfer can include up to 32 themes and 16 MiB. Try sending only the active theme.",
             "За раз можно передать до 32 тем и 16 МиБ данных. Попробуйте отправить только текущую тему.")
         .MediaFailed => tr(s, "Missing, damaged or oversized artwork or fonts. Check the original and pair again.",
@@ -88,48 +89,25 @@ fn device_bar(mut v: ui.View<Msg>, s: Model, p: Colors, pad: f32) {
     }
 }
 
-fn summary_layout(mut v: ui.View<Msg>, p: Colors, key: str, title: str, value: str) {
-    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
-        label(mut v, "size", title, p.muted, 14.0)
-        label(mut v, "layout", value, p.text, 15.0, true)
-    }
-}
-
 fn device_summary(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
-    let c = selected_character(s)
     let setup = outgoing_setup(s)
+    let b = target_bounds(s)
+    let source = design_source(s.prefs, b)
     let box = panel(mut v, p)
     v.col("setup", box) { mut v =>
-        if setup.library is .Some(lib) && builtin(setup.character) && !lib.builtin_sizes() && !lib.character_layers() {
-            let name = setup_name(setup)
-            heading(mut v, "palette", tr(s, "Palette · $name", "Палитра · $name"), p)
-        } else {
-            let edge = if width >= 380.0 { 68.0f32 } else { 52.0f32 }
-            let bg = surface(mut v, p.subtle, 12.0)
-            v.row("theme", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                for i in 0..2u64 {
-                    v.col_ix(i, ui.Box { style: bg, align: .Center, justify: .End, w: .Fixed(edge), h: .Fixed(edge) }) { mut v =>
-                        portrait(mut v, s, c, i == 1, edge, edge - 4.0)
-                    }
-                }
-                v.col("active", ui.Box { gap: 4.0, pad: ui.Insets { left: 6.0 } }) { mut v =>
-                    heading(mut v, "name", c.name, p)
-                    label(mut v, "moods", tr(s, "Waiting and happy", "Ожидание и радость"), p.muted, 14.0)
-                }
-            }
+        let name = source_name(s, source)
+        let size = fit(mut v, name, width - 32.0, 18.0, true)
+        heading(mut v, "name", name, p, size)
+        label(mut v, "target", "${target_title(s, b)} · ${b.label()}", p.muted, 14.0)
+        preview_stage(mut v, s, p, b, source, width - 32.0, 164.0, .Some(style_of(s.prefs, b).transparency))
+        if s.activity.is_none() {
+            label(mut v, "sample", tr(s, "Preview with sample numbers", "Пример с условными данными"), p.muted, 14.0)
         }
-        let line = surface(mut v, p.line)
-        v.rect("rule", ui.Box { style: line, h: .Fixed(1.0) })
-        let automatic = s.prefs.library.sizes.is_empty() && s.prefs.library.fallback.is_empty()
-        v.row("layouts", ui.Box { gap: 12.0 }) { mut v =>
-            let compact = if automatic { tr(s, "Compact", "Компактный") } else { tr(s, "Auto compact", "Авто · малый") }
-            let tall = if automatic { tr(s, "Tall", "Высокий") } else { tr(s, "Auto tall", "Авто · высокий") }
-            summary_layout(mut v, p, "compact", compact, setup_layout(s, s.prefs.compactLayout))
-            summary_layout(mut v, p, "tall", tall, setup_layout(s, s.prefs.tallLayout))
+        if setup.library is .Some(lib) {
+            label(mut v, "layouts-summary", layout_summary(s, lib), p.text, 14.0, true)
         }
-        if !automatic { label(mut v, "layouts-summary", layout_summary(s, s.prefs.library), p.text, 14.0, true) }
-        label(mut v, "settings", tr(s, "Includes appearance, transparency, goals and celebrations.",
-            "Также передаются оформление, прозрачность, цели и награды."), p.text)
+        label(mut v, "settings", tr(s, "The other device can save a style, apply it to one widget or replace its setup.",
+            "На другом устройстве можно сохранить стиль, изменить один виджет или заменить настройки."), p.text)
         let n = setup.custom.len()
         if n > 0 {
             let themes = if n == 1 { "1 custom theme" } else { "$n custom themes" }
@@ -246,9 +224,13 @@ fn setup_name(setup: DeviceSetup) -> str {
     CHARACTERS[character_index(setup.character)].name.clone()
 }
 
-fn setup_layout(s: Model, key: str) -> str {
-    for i in 0..LAYOUTS.len() { if LAYOUTS[i] == key { return layout_name(s, i) } }
-    ""
+fn offered_style(s: Model, setup: DeviceSetup, b: WidgetBounds) -> str {
+    let local = Prefs { compactLayout: setup.compactLayout.clone(), tallLayout: setup.tallLayout.clone(),
+        library: setup.library.clone() ?? DesignLibrary {} }
+    let source = design_source(local, b)
+    let name = design_name(s, local.library, source)
+    if built_in_design(source) { return "$name · ${setup_name(setup)} · ${setup.transparency}%" }
+    name
 }
 
 fn setup_goals(s: Model, a: DeviceSetup) -> str {
@@ -289,6 +271,21 @@ fn change_row(mut v: ui.View<Msg>, p: Colors, key: str, name: str, values: Compa
     }
 }
 
+fn setup_changes(mut v: ui.View<Msg>, s: Model, p: Colors, b: DeviceSetup, wide: bool) {
+    let a = device_setup(s.prefs)
+    change_row(mut v, p, "color", tr(s, "Appearance", "Оформление"),
+        Comparison { before: appearance_name(s, a.appearance), after: appearance_name(s, b.appearance) }, wide)
+    if a.reviewTarget != b.reviewTarget || a.newTarget != b.newTarget || a.streakTarget != b.streakTarget || a.milestone != b.milestone || a.animate != b.animate {
+        if !s.device.keep_goals {
+            change_row(mut v, p, "goals", tr(s, "Study goals", "Цели занятий"),
+                Comparison { before: setup_goals(s, a), after: setup_goals(s, b) }, wide)
+            change_row(mut v, p, "reward", tr(s, "Celebrations", "Награды"),
+                Comparison { before: setup_reward(s, a), after: setup_reward(s, b) }, wide)
+        }
+        toggle(mut v, p, "keep", tr(s, "Keep my goals and celebrations", "Оставить мои цели и награды"), s.device.keep_goals, .Device(.KeepGoals))
+    }
+}
+
 fn device_review(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     let a = device_setup(s.prefs)
     let .Some(b) = s.device.proposed else { return }
@@ -316,46 +313,21 @@ fn device_review(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
         label(mut v, "portraits", portrait_notice(s, lib, b.character, b.custom), p.text, 14.0)
         label(mut v, "preview", tr(s, "Receive up to 16 MiB for a preview. Nothing changes until you approve it.",
             "Загрузить до 16 МиБ для просмотра. Изменения вступят в силу после подтверждения."), p.muted, 14.0)
-    } else if a.library.is_some() {
-        label(mut v, "clear", tr(s, "Replaces the default and clears size rules. Saved layouts stay in your library.",
-            "Заменит основной макет и сбросит правила размеров. Сохранённые макеты останутся."), p.text, 14.0)
-    }
-    if a == b {
-        label(mut v, "same", tr(s, "Your settings already match.", "Настройки уже совпадают."), p.text)
-    }
-    let line = surface(mut v, p.line)
-    v.rect("rule", ui.Box { style: line, h: .Fixed(1.0) })
-    if a.character != b.character {
-        let current = setup_name(a)
-        let next = setup_name(b)
-        let value = if current == next { tr(s, "$next (different theme)", "$next (другая тема)") } else { next.clone() }
-        change_row(mut v, p, "theme", tr(s, "Character", "Персонаж"), Comparison { before: current, after: value }, wide)
-    }
-    let auto = a.library.is_some() || b.library.is_some()
-    let compact = if auto { tr(s, "Auto compact", "Авто · малый") } else { tr(s, "Compact", "Компактный") }
-    let tall = if auto { tr(s, "Auto tall", "Авто · высокий") } else { tr(s, "Tall", "Высокий") }
-    change_row(mut v, p, "compact", compact,
-        Comparison { before: setup_layout(s, a.compactLayout), after: setup_layout(s, b.compactLayout) }, wide)
-    change_row(mut v, p, "tall", tall,
-        Comparison { before: setup_layout(s, a.tallLayout), after: setup_layout(s, b.tallLayout) }, wide)
-    change_row(mut v, p, "alpha", tr(s, "Transparency", "Прозрачность"),
-        Comparison { before: "${a.transparency}%", after: "${b.transparency}%" }, wide)
-    change_row(mut v, p, "color", tr(s, "Appearance", "Оформление"),
-        Comparison { before: appearance_name(s, a.appearance), after: appearance_name(s, b.appearance) }, wide)
-    if a.reviewTarget != b.reviewTarget || a.newTarget != b.newTarget || a.streakTarget != b.streakTarget || a.milestone != b.milestone || a.animate != b.animate {
-        if !s.device.keep_goals {
-            change_row(mut v, p, "goals", tr(s, "Study goals", "Цели занятий"),
-                Comparison { before: setup_goals(s, a), after: setup_goals(s, b) }, wide)
-            change_row(mut v, p, "reward", tr(s, "Celebrations", "Награды"),
-                Comparison { before: setup_reward(s, a), after: setup_reward(s, b) }, wide)
-        }
-        toggle(mut v, p, "keep", tr(s, "Keep my goals and celebrations", "Оставить мои цели и награды"), s.device.keep_goals, .Device(.KeepGoals))
+    } else {
+        let target = s.device.destination ?? import_target(s)
+        let name = offered_style(s, b, target)
+        heading(mut v, "style", name, p, 16.0)
+        import_choices(mut v, s, p, s.device.review, s.device.mode, s.device.destination, width - 32.0, false)
+        if s.device.mode is .Setup { setup_changes(mut v, s, p, b, wide) }
     }
     let id = s.device.review
     let apply = if b.version == 2 { tr(s, "Receive preview", "Получить для просмотра") }
-        else { tr(s, "Apply changes", "Применить изменения") }
+        else { s.device.mode.action(s) }
     let keep = tr(s, "Keep mine", "Оставить свои")
-    if wide {
+    if !s.device.fits {
+        import_limit(mut v, s, p, s.device.mode)
+        button(mut v, p, "decline-$id", keep, .Device(.Decline(id)))
+    } else if wide {
         v.row("choice", ui.Box { gap: 12.0 }) { mut v =>
             button(mut v, p, "approve-$id", apply, .Device(.Apply(id)), true)
             button(mut v, p, "decline-$id", keep, .Device(.Decline(id)))
@@ -373,14 +345,16 @@ fn device_connected(mut v: ui.View<Msg>, s: Model, p: Colors) {
         v.describe_live_polite()
     }
     if s.device.phase is .Ready {
-        let fresh = s.device.note is .Received && setup_text(s) == s.device.last
-        if fresh {
+        let fresh = (s.device.note is .Received || s.device.note is .Collected) && setup_text(s) == s.device.last
+        if fresh && s.device.note is .Collected {
+            button(mut v, p, "styles", page_title(s, .Layouts), .Go(.Layouts), true)
+        } else if fresh {
             button(mut v, p, "widget", tr(s, "View widget", "Посмотреть виджет"), .Go(.Widget), true)
         } else if !(s.device.note is .SaveFailed || s.device.note is .RemoteSaveFailed) {
             label(mut v, "how", tr(s, "Send from either device. Review the changes on the receiving device before you save.",
                 "Отправьте настройки с любого устройства. На втором вы сможете проверить изменения перед сохранением."), p.text)
         }
-        let active = active_style(s.prefs).custom.len()
+        let active = active_style(portable_selection(s)).custom.len()
         if s.prefs.custom.len() > active {
             toggle(mut v, p, "others", tr(s, "Include other custom themes", "Включить остальные свои темы"),
                 send_gallery(s), .Device(.OtherThemes))
@@ -419,8 +393,11 @@ fn device_panel(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
             .Preview => if s.device.incoming is .Some(pending) {
                 let id = pending.ticket
                 preview_style(mut v, s, p, pending, width - 32.0, false)
+                if pending.mode is .Setup && s.device.proposed is .Some(setup) {
+                    setup_changes(mut v, s, p, setup, width >= 575.0)
+                }
                 if pending.ready(s) {
-                    button(mut v, p, "apply-$id", tr(s, "Apply changes", "Применить изменения"), .Device(.Apply(id)), true)
+                    button(mut v, p, "apply-$id", pending.mode.action(s), .Device(.Apply(id)), true)
                 }
                 button(mut v, p, "decline-$id", tr(s, "Keep mine", "Оставить свои"), .Device(.Decline(id)))
             }
@@ -433,9 +410,13 @@ fn device_panel(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     }
 }
 
+fn show_transfer_summary(s: Model) -> bool {
+    s.device.phase is .Ready || (s.device.phase is .Off && s.device.url.is_empty())
+}
+
 fn device_page(mut v: ui.View<Msg>, s: Model, p: Colors, width: f32) {
     let phase = s.device.phase
-    let summary = phase is .Ready || (phase is .Off && s.device.url.is_empty())
+    let summary = show_transfer_summary(s)
     if summary && width >= 700.0 {
         let half = (width - 12.0) / 2.0
         v.row("columns", ui.Box { gap: 12.0 }) { mut v =>

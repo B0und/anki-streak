@@ -136,7 +136,7 @@ fn Desktop.commit_document(mut d: Desktop, body: str) -> bool needs { std.sys.Fs
     let id = std.mem.replace(mut d.document_id, 0)
     let .Ok(commit) = try std.json.decode<streak.StyleCommit>(body) else { return false }
     if id == 0 || id != commit.id { return false }
-    let .Some(files) = streak.install_document(d.config, commit.digest, raw.view_of(), studio_kind) else { return false }
+    let .Some(files) = streak.install_document(d.config, commit.digest, raw.view_of(), studio_kind, commit.settings) else { return false }
     if write(std.path.join(d.config, "desktop-blood.json"), commit.settings, true) { return true }
     streak.DeviceFiles.rollback(move files)
     false

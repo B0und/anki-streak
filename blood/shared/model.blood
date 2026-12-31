@@ -67,7 +67,7 @@ pub fn widget_size(p: Prefs) -> (i64, i64) {
 
 @derive(Copy, Eq)
 pub enum Page { Home, Progress, Widget, Friends, Settings, Goals, Decks, Agent, Profile, Invite,
-    Leaders, Appearance, Language, Sync, Celebrations, Layouts, Characters, Award, Interval, Updates, Devices, Studio }
+    Leaders, Appearance, Language, Sync, Celebrations, Layouts, Remix, Award, Interval, Updates, Devices, Studio }
 
 @derive(Copy, Eq)
 pub enum Preference {
@@ -90,6 +90,8 @@ pub enum Msg {
     Host(str)
     Agent(AgentMsg)
     Device(DeviceMsg)
+    ImportMode(u64, ImportMode)
+    ImportTarget(u64)
     Social(SocialMsg)
     Studio(StudioMsg)
     Edit(ui.android.Editor)
@@ -107,7 +109,6 @@ pub enum Msg {
     Flip
     ChooseWidget(u64)
     Designer(DesignerMsg)
-    PortraitPage(u64)
     DragAlpha(Option<i64>)
     Set(Preference)
     Exclude(str)
@@ -175,7 +176,6 @@ pub struct Model {
     widgets: Vec<WidgetBounds> = []
     selected_widget: u64 = 0
     designer: Designer = Designer {}
-    portrait_page: u64 = 0
     drag_alpha: Option<i64> = .None
     celebrated: bool = false
     award: str = ""
@@ -245,6 +245,8 @@ impl ui.App<Msg> for Model {
             .Studio(action) => studio_action(mut s, action)
             .Agent(action) => agent_action(mut s, action)
             .Device(action) => device_action(mut s, action)
+            .ImportMode(ticket, mode) => change_import(mut s, ticket, mode, false)
+            .ImportTarget(ticket) => change_import(mut s, ticket, .Widget, true)
             .Refresh => {
                 s.selected_day = .None
                 connect(mut s)
@@ -266,7 +268,8 @@ impl ui.App<Msg> for Model {
                 edited(mut s)
             }
             .Submit => {
-                if s.page is .Widget && s.designer.choosing { designer_action(mut s, .Custom) }
+                if s.page is .Widget && s.designer.range { designer_action(mut s, .SaveRange) }
+                else if s.page is .Widget && s.designer.choosing { designer_action(mut s, .Custom) }
                 if s.page is .Goals || s.page is .Interval { commit_goals(mut s, mut cmds) }
                 if s.page is .Profile { social_action(mut s, .Save) }
                 if s.page is .Invite { social_action(mut s, .Preview) }
@@ -286,9 +289,6 @@ impl ui.App<Msg> for Model {
             .Flip => s.flip = !s.flip
             .ChooseWidget(id) => choose_widget(mut s, id)
             .Designer(action) => designer_action(mut s, action)
-            .PortraitPage(n) => if s.page is .Characters && n <= (art_count(s) / 2 - 1) / CHARACTERS_PER_PAGE {
-                s.portrait_page = n
-            }
             .DragAlpha(value) => s.drag_alpha = value
             .Set(value) => apply_preference(mut s, value)
             .Exclude(id) => toggle_deck(mut s, id)

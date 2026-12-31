@@ -76,6 +76,7 @@ priv fn accept(mut receiver: Model, mut sender: Model) needs { std.r#test.Assert
 }
 
 priv fn pending_save(mut sender: Model, mut receiver: Model) -> Request needs { std.r#test.Asserts } {
+    app_step(mut receiver, .ImportMode(receiver.device.review, .Setup))
     accept(mut receiver, mut sender)
     let files = outgoing(mut sender, "deviceFiles")
     assert files.body == std.json.encode(device_setup(sender.prefs))
@@ -146,7 +147,7 @@ test "unsolicited controls and data cannot begin a transfer before pairing" {
 
 test "each declined or failed transfer requires a fresh review and a durable save before success" {
     let (a, b) = paired()
-    app_step(mut a, .Set(.Transparency(43)))
+    a.prefs.transparency = 43
     let prior = std.json.encode(b.prefs)
     offer(mut a, mut b)
     let old = b.device.review
@@ -177,6 +178,25 @@ priv fn agent_response(mut s: Model, body: str = "") {
     host_response(mut s, id, body)
 }
 
+priv fn transfer_agent_style(mut sender: Model, mut receiver: Model) -> Request
+    needs { std.r#test.Asserts, std.sys.Fs } fails { std.sys.IoError, std.NotFound }
+{
+    accept(mut receiver, mut sender)
+    let files = outgoing(mut sender, "deviceFiles")
+    let raw = provide { std.sys.MemFs } {
+        portable_store("/fixture")?
+        let .Some(bytes) = device_frame("/fixture", files.body, linux_kind) else { fail NotFound {} }
+        move bytes
+    }
+    from_link(mut receiver, "data")
+    let .Some(source) = pending_bytes(receiver) else { fail NotFound {} }
+    supply_bytes(mut receiver, source, raw.view_of())
+    assert mount_transfer(mut receiver)
+    let review = transfer_ticket(receiver)
+    app_step(mut receiver, .Device(.Apply(review)))
+    outgoing(mut receiver, "saveDevice")
+}
+
 test "an Agent-created character reaches the Android widget in both poses and edits sync back" {
     let (a, b) = paired()
     a.prefs.profile = "private-desktop"
@@ -190,6 +210,11 @@ test "an Agent-created character reaches the Android widget in both poses and ed
     b.prefs.language = "ru"
     b.prefs.notifications = "on"
     b.prefs.excluded = ["341"]
+    let phone = WidgetBounds { id: 8, width: 360, height: 104 }
+    let neighbor = WidgetBounds { id: 9, ..phone }
+    b.widgets = [neighbor, phone]
+    choose_widget(mut b, phone.id)
+    let original = b.prefs.clone()
 
     // The existing Agent is already authorized. Exercise real stage, create,
     // persist, activate and save replies. A pending Agent save is not portable.
@@ -198,17 +223,17 @@ test "an Agent-created character reaches the Android widget in both poses and ed
     let waiting = "abcdefghijklmnop0123456789ABCDEF"
     let happy = "ABCDEFGHIJKLMNOP0123456789abcdef"
     let token = "private-abcdefghijklmnopqrstuvwxyz012345678"
-    let id = "custom-00112233445566778899aabbccddeeff"
-    for (asset, width) in [(waiting.clone(), 150i64), (happy.clone(), 171i64)] {
+    let id = LAYER_POSE.clone()
+    for asset in [waiting.clone(), happy.clone()] {
         agent_response(mut a, "{\"kind\":\"stage\",\"requestId\":\"a\",\"asset\":\"$asset\",\"downloadToken\":\"$token\",\"deadline\":11000}")
-        agent_response(mut a, "{\"width\":$width,\"height\":180}")
+        agent_response(mut a, r#"{"width":1,"height":1}"#)
         agent_response(mut a)
     }
     agent_response(mut a, "{\"kind\":\"create\",\"requestId\":\"b\",\"waiting\":\"$waiting\",\"happy\":\"$happy\",\"name\":\"Заря\",\"palette\":\"roxy\",\"deadline\":12000}")
     agent_response(mut a, "{\"id\":\"$id\"}")
     agent_response(mut a)
     agent_response(mut a)
-    assert a.prefs.custom.len() == 1
+    assert a.prefs.custom.len() == 1 && a.prefs.character == "miku"
     agent_response(mut a, "{\"kind\":\"update\",\"requestId\":\"c\",\"deadline\":13000,\"patch\":{\"theme\":\"$id\",\"transparency\":32}}")
     assert a.agent.call is .Save
     let _ = take_requests(mut a)
@@ -218,45 +243,58 @@ test "an Agent-created character reaches the Android widget in both poses and ed
     assert a.agent.recent is .Applied
     let _ = take_requests(mut a)
 
+    let local = target_bounds(a)
+    let style = style_of(a.prefs, local)
+    assert style.character == id && style.transparency == 32
+    assert a.prefs.character == "miku" && a.prefs.transparency == 0
+    // Export the style of the selected pin without exporting its identity.
+    // Device sync has a separate recipient review.
+    assert a.prefs.library.pin(local.id) == design_source(a.prefs, local)
     offer(mut a, mut b)
-    let save = pending_save(mut a, mut b)
+    let save = provide { std.sys.SystemFs } { transfer_agent_style(mut a, mut b)? }
     let commit = std.json.decode<DeviceCommit>(save.body)?
     assert !commit.manifest.contains("private-") && !commit.manifest.contains(waiting) && !commit.manifest.contains(happy)
-    assert commit.id == b.device.id && commit.manifest == std.json.encode(device_setup(a.prefs))
+    assert commit.id == b.device.id && commit.manifest == std.json.encode(outgoing_setup(a))
     host_response(mut b, save.id)
     wire(mut b, mut a)
     assert b.prefs.snapshot == "private-phone-history" && b.prefs.excluded == ["341"]
     assert !b.prefs.pinned && b.prefs.notifications == "on" && b.prefs.language == "ru"
-    assert b.prefs.reviewTarget == 48 && b.prefs.profile == "private-phone"
+    assert b.prefs.reviewTarget == original.reviewTarget && b.prefs.profile == "private-phone"
     let widget = restore_widget(.Android, WidgetState { settings: commit.settings, clock: Clock {}, dark: false, ru: true })
-    assert widget.prefs.character == id && widget.prefs.transparency == 32
-    assert widget.prefs.compactLayout == "studyPulse" && widget.prefs.tallLayout == "focus"
+    assert legacy_style(widget.prefs) == legacy_style(original)
+    assert widget.prefs.compactLayout == original.compactLayout && widget.prefs.tallLayout == original.tallLayout
+    assert widget.prefs.library.pins.len() == 1
+    assert widget.prefs.library.pin(neighbor.id).is_empty() && style_of(widget.prefs, neighbor) == legacy_style(original)
     for (happy_pose, mood) in [(false, "waiting"), (true, "happy")] {
-        let index = if happy_pose { ART_COUNT + 1 } else { ART_COUNT }
-        assert art_needed(widget, index) && art_name(widget, index) == "$id/$mood"
         widget.preview_face = .Some(happy_pose)
-        for height in [104.0f32, 225.0f32] {
-            let scene = ui.Scene.open<Msg>(256, 360.0, height)
-            scene.prefer(.Instant)
-            let window = ui.Window.headless(.Dark)
-            let _ = scene.step(widget, mut window, ui.OutlineText {})
-            assert window.core.fb.images.len() == 1
-            assert window.core.fb.images[0].image == widget.images[index].raw
+        for height in [104u64, 225u64] {
+            let placed = WidgetBounds { height, ..phone }
+            assert style_of(widget.prefs, placed) == style
+            let scene = publication_scene(widget, placed)
+            let present = for layer in scene.layers { if layer.item.image == "$id/$mood" { break true } } else { false }
+            assert present
         }
     }
 
     agent_response(mut a)
     let _ = outgoing(mut a, "api")
+    app_step(mut b, .Go(.Widget))
+    app_step(mut b, .Go(.Remix))
     app_step(mut b, .Set(.Transparency(7)))
+    app_step(mut b, .Designer(.SaveCopy))
+    app_step(mut b, .Go(.Devices))
     offer(mut b, mut a)
-    let reverse = pending_save(mut b, mut a)
+    let reverse = provide { std.sys.SystemFs } { transfer_agent_style(mut b, mut a)? }
     // An Agent command racing the import must fail without a competing write.
     agent_response(mut a, r#"{"kind":"update","requestId":"d","deadline":14000,"patch":{"transparency":13}}"#)
     let blocked = outgoing(mut a, "api")
-    assert blocked.body.contains("failed") && a.prefs.transparency == 32
+    assert blocked.body.contains("failed") && style_of(a.prefs, local) == style
     host_response(mut a, reverse.id)
     wire(mut a, mut b)
-    assert a.prefs.transparency == 7 && a.prefs.custom.len() == 1
+    let edited = style_of(a.prefs, local)
+    assert edited.transparency == 7 && edited.character == id && a.prefs.custom.len() == 1
+    assert edited == style_of(b.prefs, phone) && style_of(b.prefs, neighbor) == legacy_style(original)
+    assert a.prefs.character == "miku" && a.prefs.transparency == 0
     assert a.prefs.pinned && a.prefs.left == 523 && a.prefs.profile == "private-desktop"
     assert a.agent.session == "private-agent" && b.agent.session.is_empty()
 }
@@ -284,8 +322,10 @@ test "keeping goals applies the other device's appearance without changing eithe
 
 test "concurrent offers and changes on either side cannot overwrite a newer edit" {
     let (a, b) = paired()
-    app_step(mut a, .Set(.Transparency(43)))
-    app_step(mut b, .Set(.Transparency(28)))
+    a.prefs.transparency = 43
+    save(mut a)
+    b.prefs.transparency = 28
+    save(mut b)
     app_step(mut a, .Device(.Send))
     app_step(mut b, .Device(.Send))
     wire(mut a, mut b)
@@ -293,20 +333,23 @@ test "concurrent offers and changes on either side cannot overwrite a newer edit
     assert a.device.note is .Conflict && b.device.note is .Conflict
     assert a.requests.is_empty() && b.requests.is_empty()
     offer(mut a, mut b)
-    app_step(mut a, .Set(.Transparency(45)))
+    a.prefs.transparency = 45
+    save(mut a)
     accept(mut b, mut a)
     wire(mut a, mut b)
     assert b.prefs.transparency == 28 && a.prefs.transparency == 45
 
     offer(mut a, mut b)
     let review = b.device.review
-    app_step(mut b, .Set(.Transparency(7)))
+    b.prefs.transparency = 7
+    save(mut b)
     let _ = outgoing(mut b, "save")
     app_step(mut b, .Device(.Apply(review)))
     assert b.device.phase is .Review && b.device.review != review && b.requests.is_empty()
     accept(mut b, mut a)
     let _ = outgoing(mut a, "deviceFiles")
-    app_step(mut b, .Set(.Transparency(12)))
+    b.prefs.transparency = 12
+    save(mut b)
     let _ = outgoing(mut b, "save")
     expect_drop(mut b, mut a)
     assert b.prefs.transparency == 12 && a.prefs.transparency == 45
@@ -371,7 +414,11 @@ test "a replayed acceptance cannot release a newer offer, even on the same conne
     let review = b.device.review
     app_step(mut b, .Device(.Apply(review)))
     let approval = outgoing(mut b, "deviceSend")
+    app_step(mut a, .Go(.Widget))
+    app_step(mut a, .Go(.Remix))
     app_step(mut a, .Set(.Transparency(28)))
+    app_step(mut a, .Designer(.SaveCopy))
+    app_step(mut a, .Go(.Devices))
     from_link(mut a, "frame", approval.body)
     wire(mut a, mut b)
     offer(mut a, mut b)
@@ -434,6 +481,7 @@ test "selected-only sync transfers both active images and never opens an unselec
         offer(mut a, mut b)
         app_step(mut a, .Device(.OtherThemes))
         assert !send_gallery(a) && !b.device.manifest.contains(PHONE_THEME)
+        app_step(mut b, .ImportMode(b.device.review, .Setup))
         accept(mut b, mut a)
         let files = outgoing(mut a, "deviceFiles")
         let .Some(packet) = encode_files(root, files.body) else { return std.r#test.fail_msg("selected image read failed") }
@@ -447,7 +495,7 @@ test "selected-only sync transfers both active images and never opens an unselec
         assert a.prefs.custom.len() == 2
 
         // Selecting a built-in can send settings alone for this connection.
-        app_step(mut a, .Set(.Character(0)))
+        a.prefs.character = "miku"
         assert device_note(a) == "New edits are ready to send."
         offer(mut a, mut b)
         let .Some(setup) = parse_device_setup(b.device.manifest) else { return std.r#test.fail_msg("invalid settings") }
@@ -537,6 +585,9 @@ test "native controls follow the session and separate review from connecting in 
             sync_portraits(mut a)
             assert device_buttons(a, width) == [.OtherThemes, .Send, .Stop]
             offer(mut a, mut b)
+            let widget = b.device.review
+            assert device_buttons(b, width) == [.Apply(widget), .Decline(widget), .Stop]
+            app_step(mut b, .ImportMode(widget, .Setup))
             let review = b.device.review
             assert device_buttons(b, width) == [.KeepGoals, .Apply(review), .Decline(review), .Stop]
             assert device_buttons(a, width) == [.Stop]
@@ -580,6 +631,7 @@ priv fn staged_offer(mut a: Model, mut b: Model) -> Vec<u8>
     supply_bytes(mut b, source, raw.view_of())
     assert b.device.phase is .Preview && b.device.review != old && b.requests.is_empty()
     app_step(mut b, .Device(.Apply(old)))
+    app_step(mut b, .ImportMode(b.device.review, .Setup))
     let new_id = b.device.review
     app_step(mut b, .Device(.Apply(new_id)))
     assert b.requests.is_empty() && b.prefs.library.saved.is_empty()
@@ -693,4 +745,61 @@ test "a pending Android update check and a device save resolve independently in 
         assert phone.prefs.transparency == 37 && phone.prefs.autoDownload == "off"
         assert phone.updates.phase is .Idle && phone.updates.id == 0 && phone.requests.is_empty()
     }
+}
+
+test "return sync follows the chosen second pin and a later collection import leaves that choice alone" {
+    let (a, b) = paired()
+    let first = WidgetBounds { id: 101, width: 280, height: 140 }
+    let second = WidgetBounds { id: 102, width: 280, height: 140 }
+    b.widgets = [first, second]
+    b.selected_widget = first.id
+    a.prefs.character = "emilia"
+    for mode in [ImportMode.Widget, .Collection] {
+        offer(mut a, mut b)
+        if mode is .Widget {
+            assert b.device.mode is .Widget && b.device.destination == .Some(first)
+            app_step(mut b, .ImportTarget(b.device.review))
+            assert b.device.destination == .Some(second)
+        } else {
+            app_step(mut b, .ImportMode(b.device.review, .Collection))
+        }
+        accept(mut b, mut a)
+        let _ = outgoing(mut a, "deviceFiles")
+        from_link(mut b, "data")
+        let save = outgoing(mut b, "saveDevice")
+        if mode is .Widget { assert target_bounds(b) == first }
+        host_response(mut b, save.id)
+        wire(mut b, mut a)
+        assert target_bounds(b) == second
+        assert style_of(b.prefs, first).character == "miku" && style_of(b.prefs, second).character == "emilia"
+        assert outgoing_setup(b).character == "emilia"
+        if mode is .Collection { assert b.device.note is .Collected }
+        a.prefs.character = "roxy"
+    }
+}
+
+test "a full legacy offer can be narrowed to one widget before the receiver requests any images" {
+    let (a, b) = paired()
+    let target = WidgetBounds { id: 8, width: 350, height: 212 }
+    b.widgets = [target]
+    for i in 0..(MAX_DESIGNS - 1) {
+        let d = template("focus", target.width, target.height, true)
+        d.name = "Stored $i"
+        assert save_style(mut b.prefs.library, target, d, "gallery")
+    }
+    a.prefs.character = "emilia"
+    offer(mut a, mut b)
+    app_step(mut b, .ImportMode(b.device.review, .Collection))
+    assert !b.device.fits
+    app_step(mut b, .Device(.Apply(b.device.review)))
+    assert b.requests.is_empty() && b.device.phase is .Review
+    app_step(mut b, .ImportMode(b.device.review, .Widget))
+    assert b.device.fits
+    accept(mut b, mut a)
+    let _ = outgoing(mut a, "deviceFiles")
+    from_link(mut b, "data")
+    let save = outgoing(mut b, "saveDevice")
+    host_response(mut b, save.id)
+    assert b.prefs.library.saved.len() == MAX_DESIGNS
+    assert style_of(b.prefs, target).character == "emilia"
 }

@@ -1,0 +1,156 @@
+/// The lifetime of this process is the local grant. Neither the relay nor
+/// any network, account, Anki or window worker is started for --mcp.
+namespace streak.app
+
+struct LocalClient {
+    dir: str
+    art: str
+    session: str
+    staged: str
+    assets: Vec<str> = []
+    portraits: streak.Staging = streak.Staging {}
+    uploads: u64 = 0
+    preview: str = ""
+    preview_id: str = ""
+    revision: str = ""
+}
+
+// mcp.Schema checks the schema itself. Reject duplicate or unknown input
+// fields before handing the typed values to the app's Agent validators.
+priv fn local_arguments(name: str, data: std.json.Value) -> bool {
+    let .Object { keys, .. } = data else { return false }
+    if keys.len() > 6 { return false }
+    for i in 0..keys.len() {
+        let key = keys[i]
+        for j in 0..i { if key == keys[j] { return false } }
+        let allowed = match name {
+            "get_widget_design" => key == "width" || key == "height" || key == "source" || key == "widget"
+            "preview_widget_design" => key == "width" || key == "height" || key == "design" || key == "happy" || key == "widget"
+            "apply_widget_design" => key == "previewId" || key == "scope" || key == "minWidth" || key == "maxWidth"
+                || key == "minHeight" || key == "maxHeight"
+            "update_widget_settings" => key == "patch"
+            "preview_widget" => key == "theme" || key == "transparency" || key == "happy"
+            "create_character" => key == "name" || key == "palette" || key == "waiting" || key == "happy"
+            "begin_character_upload" | "begin_widget_image_upload" | "begin_widget_font_upload" => key == "data"
+            _ => false
+        }
+        if !allowed { return false }
+    }
+    true
+}
+
+priv fn LocalClient.upload(mut c: LocalClient, name: str, data: std.json.Value) -> mcp.Tool.Result
+    needs { std.sys.Random, std.sys.Fs }
+{
+    let portrait = name == "begin_character_upload"
+    if (portrait && c.uploads >= streak.core.MAX_UPLOADS) || (!portrait && c.assets.len() >= streak.core.MAX_DESIGN_UPLOADS) {
+        return mcp.Tool.Result.error("Upload limit reached. Start another local session.")
+    }
+    let raw = media_field(data, "data")
+    let invalid = mcp.Tool.Result.error("Expected base64 data for a supported image or .asfont atlas up to 2 MiB.")
+    if raw.is_empty() || raw.len() > std.enc.base64_encoded_len(streak.PORTRAIT_BYTES, .Standard) { return invalid }
+    let .Ok(bytes) = try std.enc.base64_decode_vec(raw, .Standard) else { return invalid }
+    if bytes.is_empty() || bytes.len() > streak.PORTRAIT_BYTES { return invalid }
+    let asset = streak.random_suffix()
+    if asset.is_empty() { return mcp.Tool.Result.error("Could not allocate an asset ID.") }
+    if portrait {
+        if c.portraits.stage(asset, bytes.view_of()).is_none() { return invalid }
+        c.uploads += 1
+        return mcp.Tool.Result.text("{\"status\":\"ok\",\"asset\":\"$asset\"}")
+    }
+    let key = if name == "begin_widget_image_upload" { "image-$asset" } else { "font-$asset" }
+    if streak.store_design_asset(c.staged, key, bytes.view_of(), file_kind, || -> bool { true }) is .Failed(stage) {
+        return mcp.Tool.Result.error("Could not stage the asset ($stage).")
+    }
+    c.assets.push(key.clone())
+    mcp.Tool.Result.text("{\"status\":\"ok\",\"asset\":\"$asset\",\"key\":\"$key\"}")
+}
+
+priv fn LocalClient.image(c: LocalClient, payload: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(scene) = streak.remote_scene(payload) else { return .None }
+    let resources = streak.WidgetResources {}
+    let .Some(frame) = streak.render_widget(mut resources, scene, |key: str| -> Vec<u8> {
+        let dir = if c.assets.contains(key) { c.staged } else { c.dir }
+        read_widget_asset(c.art, dir, key)
+    }) else { return .None }
+    if frame.missing || !frame.visible() { return .None }
+    let .Ok(png) = try frame.png() else { return .None }
+    if png.is_empty() || png.len() > streak.core.PREVIEW_BYTES { return .None }
+    .Some(std.enc.base64_str(png.view_of(), .Standard))
+}
+
+fn LocalClient.call(mut c: LocalClient, name: str, args: str) -> mcp.Tool.Result
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Unix, std.sys.Net }
+{
+    let invalid = mcp.Tool.Result.error("Invalid tool arguments.")
+    let .Ok(data) = try std.json.Value.parse(args) else { return invalid }
+    if !local_arguments(name, data) { return invalid }
+    if name == "get_widget_design_requirements" { return mcp.Tool.Result.text(local_design_requirements()) }
+    if name == "get_character_requirements" { return mcp.Tool.Result.text(local_character_requirements()) }
+    if name.starts_with("begin_") { return c.upload(name, data) }
+    let request = streak.LocalCall { name: name.clone(), session: c.session.clone(), args: data.encode(), assets: c.assets.clone() }
+    if name == "preview_widget_design" {
+        c.preview_id = ""
+        request.previewId = streak.random_suffix()
+    } else if name == "apply_widget_design" {
+        if c.preview_id.is_empty() || media_field(data, "previewId") != c.preview_id {
+            return mcp.Tool.Result.error("Use the latest successful design preview from this session.")
+        }
+        request.previewId = std.mem.replace(mut c.preview_id, "")
+        request.preview = std.mem.replace(mut c.preview, "")
+        request.revision = std.mem.replace(mut c.revision, "")
+    } else if name == "create_character" {
+        if !streak.local_character_info(data) { return mcp.Tool.Result.error("Choose a valid name and built-in palette.") }
+        let waiting = media_field(data, "waiting")
+        let happy = if data.get_view("happy").is_some() { media_field(data, "happy") } else { waiting.clone() }
+        let .Some(raw) = c.portraits.promote(c.staged, waiting, happy, directory, || -> bool { true }) else {
+            return mcp.Tool.Result.error("Expected staged portrait IDs from this session.")
+        }
+        let .Ok(result) = try std.json.Value.parse(raw) else { return invalid }
+        request.portrait = media_field(result, "id")
+    }
+    let reply = local_edit(c.dir, request)
+    if !reply.error.is_empty() { return mcp.Tool.Result.error(reply.error.clone()) }
+    let result = mcp.Tool.Result.text(reply.value.clone())
+    if !reply.sample.is_empty() {
+        let .Some(data_base64) = c.image(reply.sample) else {
+            return mcp.Tool.Result.error("Cannot render a visible sample. Check the artwork, fonts and installed assets.")
+        }
+        result.content.push(.Image { mime_type: "image/png", data_base64 })
+        if name == "preview_widget_design" {
+            c.preview_id = move request.previewId
+            c.preview = move request.args
+            c.revision = move reply.revision
+        }
+    }
+    move result
+}
+
+fn serve_local(dir: str) -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Unix, std.sys.Net }
+{
+    let session = local_session() catch { mcp.Error { message, .. } => {
+        std.sys.Stdio.eprintln("Anki Streak local MCP catalog failed ($message)")
+        return 1
+    } }
+    let id = streak.random_suffix()
+    let staged = streak.local_folder(dir, id)
+    if id.is_empty() || !(try std.sys.Fs.create_dir_mode(staged, 0o700u32)).is_ok() {
+        std.sys.Stdio.eprintln("Anki Streak cannot create private MCP staging.")
+        return 1
+    }
+    defer { std.sys.Fs.remove_tree(staged) ?? () }
+    let client = LocalClient { dir: dir.clone(), art: art_dir(), session: id, staged: staged.clone() }
+    let runner = mcp.stdio.Runner.new()
+    loop {
+        let next = runner.next(mut session) catch { mcp.stdio.Error { message, .. } => {
+            std.sys.Stdio.eprintln("Anki Streak local MCP transport failed ($message)")
+            return 1
+        } }
+        let .Some(event) = move next else { return 0 }
+        if move event is .CallTool(call) {
+            let result = client.call(call.name, call.arguments_raw)
+            let _ = session.reply_tool(call.id, move result)
+        }
+    }
+}

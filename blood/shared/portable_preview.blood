@@ -9,6 +9,10 @@ struct PendingStyle {
     digest: str
     index: u64 = 0
     extra: Option<WidgetBounds> = .None
+    mode: ImportMode = .Collection
+    destination: Option<WidgetBounds> = .None
+    selected: str = ""
+    fits: bool = true
 }
 
 @derive(Copy)
@@ -38,7 +42,9 @@ pub fn supply_bytes(mut s: Model, source: IncomingBytes, raw: [u8]) {
     let .Some(prefs) = received_prefs(s) else { return disconnect_device(mut s, .Library) }
     s.serial += 1
     s.device.review = s.serial
-    s.device.incoming = .Some(PendingStyle { prefs, media, ticket: s.serial, digest: document_digest(raw) })
+    let incoming = PendingStyle { prefs, media, ticket: s.serial, digest: document_digest(raw) }
+    incoming.open_mode(s, .Widget)
+    s.device.incoming = .Some(move incoming)
     s.device.phase = .Preview
     s.device.activity = s.clock.at
 }
@@ -50,6 +56,18 @@ fn preview_sizes(s: Model, prefs: Prefs) -> Vec<WidgetBounds> {
         let b = unpinned_bounds(s, rule.width, rule.height)
         for pin in pins { if pin.same(b) { b = pin; break } }
         if !items[0].same(b) { items.push(b) }
+    }
+    for rule in prefs.library.ranges {
+        let area = rule.area
+        let b = unpinned_bounds(s, area.minWidth, area.minHeight)
+        // Skip any exact matches at the beginning of a range.
+        for _ in 0..MAX_SIZES {
+            if prefs.library.exact(b.width, b.height).is_empty() { break }
+            if b.width < area.maxWidth { b.width += 1 }
+            else if b.height < area.maxHeight { b.height += 1; b.width = area.minWidth }
+            else { break }
+        }
+        if !(for item in items { if item.same(b) { break true } } else { false }) { items.push(b) }
     }
     for pin in pins {
         if !(for item in items { if item.same(pin) { break true } } else { false }) { items.push(pin) }
@@ -72,7 +90,7 @@ fn preview_sizes(s: Model, prefs: Prefs) -> Vec<WidgetBounds> {
 // Never guess how a desktop rule maps onto a launcher pin. The optional
 // copy adds one exact rule and requires another rendered confirmation.
 fn PendingStyle.can_copy(pending: PendingStyle, s: Model) -> bool {
-    if pending.extra.is_some() || !pending.ready(s) { return false }
+    if !(pending.mode is .Setup) || pending.extra.is_some() || !pending.ready(s) { return false }
     let from = pending.bounds(s)
     let to = target_bounds(s)
     let lib = pending.prefs.library
@@ -108,19 +126,8 @@ fn copy_choice(mut s: Model, ticket: u64, file: bool) {
     if file { s.studio.incoming = .Some(move pending) } else { s.device.incoming = .Some(move pending) }
 }
 
-fn next_preview(mut incoming: Option<PendingStyle>, ticket: u64) {
-    let .Some(pending) = std.mem.replace(mut incoming, .None) else { return }
-    pending.ticket = ticket
-    pending.index += 1
-    incoming = .Some(move pending)
-}
-
-fn PendingStyle.bounds(pending: PendingStyle, s: Model) -> WidgetBounds {
-    let sizes = preview_sizes(s, pending.prefs)
-    sizes[pending.index % sizes.len()]
-}
-
 fn PendingStyle.ready(pending: PendingStyle, s: Model) -> bool {
+    if !pending.fits || (pending.mode is .Widget && !import_targets(s).contains(pending.bounds(s))) { return false }
     if s.designer.visuals.len() != 1 || (pending.extra is .Some(to) && to != target_bounds(s)) { return false }
     let frame = s.designer.visuals[0]
     frame.review == pending.ticket && frame.bounds == .Some(pending.bounds(s)) && usable_frame(frame)
@@ -129,11 +136,16 @@ fn PendingStyle.ready(pending: PendingStyle, s: Model) -> bool {
 fn pending_scene(s: Model, pending: PendingStyle, file: bool) -> Vec<WidgetScene> {
     let b = pending.bounds(s)
     let prefs = pending.prefs
-    let .Some(design) = resolve_design(prefs, b, design_source(prefs, b)) else { return [] }
+    let .Some(design) = resolve_design(prefs, b, pending.source(s)) else { return [] }
     let model = create(s.platform)
     model.prefs = prefs.clone()
     model.ru = s.ru
     if !file {
+        if !(pending.mode is .Setup) {
+            model.prefs.reviewTarget = s.prefs.reviewTarget
+            model.prefs.newTarget = s.prefs.newTarget
+            model.prefs.streakTarget = s.prefs.streakTarget
+        }
         model.activity = s.activity.clone()
         recalculate(mut model)
     }
@@ -153,10 +165,9 @@ fn transfer_ticket(s: Model) -> u64 {
 }
 
 fn layout_summary(s: Model, gallery: DesignLibrary) -> str {
-    // Review merges assignments into the recipient's existing gallery.
     // Count only dependencies belonging to the proposed assignments.
     let library = active_library(gallery) ?? DesignLibrary {}
-    let sizes = library.sizes.len()
+    let sizes = library.sizes.len() + library.ranges.len()
     let art = library.assets(false).len()
     let fonts = library.assets(true).len()
     let name = if library.fallback.is_empty() { tr(s, "Automatic", "Автоматически") }
@@ -193,20 +204,22 @@ fn portrait_notice(s: Model, library: DesignLibrary, character: str, custom: Vec
 fn preview_style(mut v: ui.View<Msg>, s: Model, p: Colors, pending: PendingStyle, width: f32, file: bool) {
     let b = pending.bounds(s)
     let lib = pending.prefs.library
-    let name = design_source(pending.prefs, b)
+    let name = pending.source(s)
     let source = design_name(s, lib, name)
-    let sizes = preview_sizes(s, pending.prefs)
+    let sizes = pending.choices(s)
     let n = pending.index % sizes.len() + 1
     let id = pending.ticket
     let sample = file || s.activity.is_none()
     let title = if sample { tr(s, "Sample numbers", "Условные данные") } else { tr(s, "Your numbers", "Ваши данные") }
     label(mut v, "name", "$source · ${b.label()}", p.text, 17.0, true)
-    let scope = if !lib.exact(b.width, b.height).is_empty() { tr(s, "Size rule", "Для размера") }
+    let scope = if pending.mode is .Widget { tr(s, "One widget", "Один виджет") }
+        else if !lib.exact(b.width, b.height).is_empty() { tr(s, "Size rule", "Для размера") }
+        else if !lib.matching_range(b).is_empty() { tr(s, "Size range", "Диапазон размеров") }
         else if name == lib.fallback { tr(s, "Default", "По умолчанию") }
         else { tr(s, "Automatic", "Автоматически") }
     label(mut v, "where", "${target_title(s, b)} · $scope · $title", p.muted, 14.0)
     preview_stage(mut v, s, p, b, name, width, if width >= 480.0 { 220.0 } else { 162.0 },
-        .Some(pending.prefs.transparency))
+        .Some(style_of(pending.prefs, pending.from(s)).transparency))
     let copy = if file { Msg.Studio(.Adapt(id)) } else { Msg.Device(.Adapt(id)) }
     if pending.extra is .Some(to) {
         let size = to.label()
@@ -215,8 +228,9 @@ fn preview_style(mut v: ui.View<Msg>, s: Model, p: Colors, pending: PendingStyle
             label(mut v, "resize", tr(s, "This widget changed size. Remove the extra rule to continue.",
                 "Размер виджета изменился. Уберите добавленное правило."), p.text, 14.0)
         }
-    } else {
-        let step = tr(s, "Next size", "Другой размер")
+    } else if sizes.len() > 1 {
+        let step = if pending.mode is .Setup { tr(s, "Next size", "Другой размер") }
+            else { tr(s, "Next style", "Другой стиль") }
         let next = if file { Msg.Studio(.Next(id)) } else { Msg.Device(.Next(id)) }
         button(mut v, p, "size-$id", "$step   $n / ${sizes.len()}", next)
         if pending.can_copy(s) {
@@ -224,9 +238,9 @@ fn preview_style(mut v: ui.View<Msg>, s: Model, p: Colors, pending: PendingStyle
             button(mut v, p, "copy-$id", tr(s, "Also use this at $size", "Также для размера $size"), copy)
         }
     }
-    if !lib.fallback.is_empty() || !lib.sizes.is_empty() {
+    if pending.mode is .Setup && lib.has_rules() {
         label(mut v, "counts", layout_summary(s, lib), p.muted, 14.0)
-        if lib.exact(b.width, b.height).is_empty() && name != lib.fallback {
+        if lib.exact(b.width, b.height).is_empty() && lib.matching_range(b).is_empty() && name != lib.fallback {
             let note = if lib.fallback.is_empty() {
                 tr(s, "No matching rule here. Choose Next size to preview the other layouts.",
                     "Для этого размера нет правила. Выберите «Другой размер», чтобы увидеть остальные макеты.")
@@ -237,6 +251,47 @@ fn preview_style(mut v: ui.View<Msg>, s: Model, p: Colors, pending: PendingStyle
             label(mut v, "automatic", note, p.text, 14.0)
         }
     }
-    label(mut v, "replace", tr(s, "Replaces the default and all size rules. Saved layouts and widget positions stay here.",
-        "Заменит основной макет и все правила размеров. Сохранённые макеты и положение виджетов останутся."), p.muted, 14.0)
+    import_choices(mut v, s, p, id, pending.mode, pending.destination, width, file)
+    if !pending.fits { import_limit(mut v, s, p, pending.mode) }
+}
+
+fn import_limit(mut v: ui.View<Msg>, s: Model, p: Colors, mode: ImportMode) {
+    let hint = if mode is .Widget {
+        tr(s, "Can’t save this style here. Try another size or remove an unused style.",
+            "Здесь нельзя сохранить этот стиль. Попробуйте другой размер или удалите ненужный стиль.")
+    } else {
+        tr(s, "Not enough space in your collection. Try one widget or remove an unused style.",
+            "В коллекции мало места. Выберите один виджет или удалите ненужный стиль.")
+    }
+    label(mut v, "limit", hint, p.text, 14.0)
+}
+
+fn import_choices(mut v: ui.View<Msg>, s: Model, p: Colors, ticket: u64, mode: ImportMode,
+    target: Option<WidgetBounds>, width: f32, file: bool) {
+    let size = if width < 285.0 { 12.0f32 } else { 14.0f32 }
+    v.row("scope", ui.Box { gap: 6.0 }) { mut v =>
+        option(mut v, p, "collect", tr(s, "Collection", "Коллекция"), mode is .Collection, .ImportMode(ticket, .Collection), size)
+        option(mut v, p, "widget", tr(s, "Widget", "Виджет"), mode is .Widget, .ImportMode(ticket, .Widget), size)
+        option(mut v, p, "setup", tr(s, "Setup", "Замена"), mode is .Setup, .ImportMode(ticket, .Setup), size)
+    }
+    let note = match mode {
+        .Collection => tr(s, "Save the styles for later. All your widgets stay as they are.",
+            "Сохранить стили на будущее. Все виджеты останутся как есть.")
+        .Widget => {
+            let b = target ?? import_target(s)
+            let label = target_title(s, b)
+            if b.id == 0 { tr(s, "Use at ${b.label()} only. Other sizes keep their styles.",
+                "Только для размера ${b.label()}. Остальные размеры не изменятся.") }
+            else { tr(s, "$label · ${b.label()}. Only this widget changes.",
+                "$label · ${b.label()}. Изменится только этот виджет.") }
+        }
+        .Setup => if file { tr(s, "Replace all widget assignments, size rules and the default. Keep your collection and goals.",
+            "Заменить стили всех виджетов, правила размеров и основной стиль. Коллекция и цели сохранятся.") }
+            else { tr(s, "Replace all widget assignments, size rules, the default and app preferences. Keep your collection.",
+                "Заменить стили всех виджетов, правила размеров, основной стиль и настройки. Коллекция сохранится.") }
+    }
+    label(mut v, "impact", note, p.muted, 14.0)
+    if mode is .Widget && (import_targets(s).len() > 1 || target != .Some(import_target(s))) {
+        button(mut v, p, "destination-$ticket", tr(s, "Next widget", "Другой виджет"), .ImportTarget(ticket))
+    }
 }

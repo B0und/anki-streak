@@ -61,12 +61,12 @@ fn capture_viewport() -> (f32, f32) needs { std.sys.Env } {
 // Static captures precede the headless host's scripted Tab and Space
 // events. Drive the same actions as taps and never persist a trial.
 fn capture_page(mut d: Desktop) -> bool needs { std.sys.Env } {
-    if has_flag("--characters") { d.dispatch(.Go(.Characters)); return true }
+    if has_flag("--remix") { d.dispatch(.Go(.Remix)); return true }
     let trial: Option<u64> = try std.num.parse_u64(argument("--try-layout"))
-    if !has_flag("--widget-page") && !has_flag("--sizes") && !has_flag("--layouts") && !trial.is_some() { return false }
+    if !has_flag("--widget-page") && !has_flag("--sizes") && !has_flag("--styles") && !trial.is_some() { return false }
     d.dispatch(.Go(.Widget))
     if has_flag("--sizes") { d.dispatch(.Designer(.Sizes)) }
-    else if has_flag("--layouts") || trial.is_some() {
+    else if has_flag("--styles") || trial.is_some() {
         d.dispatch(.Go(.Layouts))
         if trial is .Some(i) { d.dispatch(.Designer(.Try(i))) }
     }

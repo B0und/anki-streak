@@ -49,13 +49,16 @@ fn signal(host: u64, event: str, reason: str) -> str needs { Worker, Android, Ar
         return std.json.encode(Response { clock: now(host), event: "actionError", op: reason.clone() })
     }
     let start = event == "start"
-    let raw = Worker.facts(host, start || event == "widget", start || event == "resume")
+    let raw = Worker.facts(host, start || event == "widget", start || event == "resume" || event == "widgets")
     let .Ok(data) = try std.json.decode<Signal>(java_text(raw)) else { return "" }
     if data.settings.is_empty() && !data.previous.is_empty() {
         data.settings = streak.import_android(data.previous, |path: str| -> std.sys.FileKind { file_kind(path) })
         data.previous = ""
     }
     if event == "widget" {
+        // A pin confirmation may borrow an existing widget's design and ID,
+        // but only an actual RemoteViews update belongs in the pixel check.
+        if reason == "preview" { data.pixelCheck = "" }
         return std.json.encode(streak.WidgetState {
             clock: move data.clock, settings: move data.settings, dark: data.dark, ru: data.ru, access: move data.access
             pixelCheck: move data.pixelCheck
@@ -70,6 +73,40 @@ fn signal(host: u64, event: str, reason: str) -> str needs { Worker, Android, Ar
     data.social = start && !data.background
     data.images = data.social
     std.json.encode(data)
+}
+
+// A closed app has no model to update. Patch only the pin array in storage,
+// preserving unrelated settings, including fields from other app versions.
+fn remapped_settings(settings: str, trigger: str) -> str fails { std.json.Bad } {
+    let root = std.json.Cursor.new(settings)
+    let field = root.field("library")?
+    let library = field.decode<streak.DesignLibrary>()?
+    if !streak.remap_pins(mut library, trigger) { return "" }
+    root.skip_value()?
+    if !root.at_end() { return "" }
+    let updated = std.json.encode(library.pins)
+    let start = field.offset() + 1
+    let end = start
+    if field.get_field("pins")? is .Some(pins) {
+        start = pins.offset()
+        end = start + pins.raw()?.len()
+    } else {
+        // Empty pin tables are omitted from ordinary preference writes.
+        let separator = if field.next_field()?.is_some() { "," } else { "" }
+        updated = "\"pins\":$updated$separator"
+    }
+    let result = settings[0..start].clone()
+    result.push(updated)
+    result.push(settings[end..settings.len()])
+    move result
+}
+
+@export("Java_com_ankistreak_blood_Platform_remapPins")
+pub fn remap_settings(_env: u64, _class: u64, raw: u64, trigger: u64) -> u64 {
+    provide { Android } {
+        let changed = remapped_settings(java_text(raw), java_text(trigger)) ?? ""
+        if changed.is_empty() { 0 } else { java_output(changed) }
+    }
 }
 
 @export("Java_com_ankistreak_blood_Platform_signal")

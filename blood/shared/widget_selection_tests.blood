@@ -27,7 +27,7 @@ test "all pinned sizes are selectable at once and follow the selected launcher I
     assert target_bounds(s).id == 9 && target_bounds(s).tall()
     let duplicate = r#"{"id":9,"width":360,"height":240}"#
     resume_widget(mut s, "$SHORT,$TALL,$duplicate")
-    assert candidates(s).len() == 2 && target_bounds(s).id == 9
+    assert candidates(s).len() == 3 && target_bounds(s).id == 9
     resume_widget(mut s, "$SHORT,$TALL")
     assert target_bounds(s).id == 7
     for req in take_requests(mut s) { assert req.op != "save" }
@@ -110,7 +110,7 @@ test "a desktop resize follows the actual geometry and preserves legacy layouts 
     app_step(mut s, .Host("{\"event\":\"start\",\"settings\":${std.json.encode(old)}}"))
     assert target_bounds(s).same(right) && design_source(s.prefs, right) == "focus"
     assert design_source(s.prefs, left) == "first"
-    assert unpinned_assignments(s) == [left]
+    assert s.prefs.library.exact(left.width, left.height) == "first" && s.prefs.library.exact(right.width, right.height) == "focus"
     app_step(mut s, .Designer(.Preview(left.width, left.height)))
     app_step(mut s, .Designer(.Inherit))
     let copy = desktop_prefs("", std.json.encode(s.prefs))

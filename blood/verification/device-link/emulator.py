@@ -94,9 +94,40 @@ def trial():
     return setup, raw[end:]
 
 
+def check_return(original, assets, manifest):
+    if original["version"] == 2:
+        if manifest != text(original):
+            raise ValueError("The complete imported setup changed")
+        return assets
+    # The legacy fixture makes its first independent copy on Android.
+    # An unpinned preview creates an exact rule. A real home screen
+    # widget travels alone, with no local pin ID or unused Orbit art.
+    offer = json.loads(manifest)
+    library = offer["library"]
+    if set(library) != {"saved", "sizes", "fallback"} or len(library["saved"]) != 1:
+        raise ValueError("Expected one portable style and no private assignments")
+    item, = library["saved"]
+    design = item["design"]
+    if (set(item) != {"id", "design"} or design["style"] != {"character": "miku", "transparency": 30}
+            or design["name"] not in ("Study Pulse · Miku", "Daily Focus · Miku")
+            or not any(layer.get("image") == "character" for layer in design["layers"])):
+        raise ValueError("The copy lost its drawing, artwork or transparency")
+    expected = dict(original, version=2, library=library)
+    if library["fallback"]:
+        if library["fallback"] != item["id"] or library["sizes"]:
+            raise ValueError("An independent widget leaked neighboring settings")
+        expected.update(character="miku", custom=[])
+        assets = b""
+    elif library["sizes"] != [dict(width=design["width"], height=design["height"], source=item["id"])]:
+        raise ValueError("Expected an exact rule for the preview size")
+    if offer != expected or manifest != text(offer):
+        raise ValueError("Unexpected settings or private fields in the phone's offer")
+    return assets
+
+
 def exchange(peer, digits, setup, assets):
-    def packet():
-        manifest = text(setup).encode()
+    def packet(manifest, assets):
+        manifest = manifest.encode()
         return b"\0" + struct.pack("<I", len(manifest)) + manifest + assets
 
     send(peer, digits.encode())
@@ -106,25 +137,24 @@ def exchange(peer, digits, setup, assets):
     send(peer, control("offer", 1, text(setup)))
     if receive(peer) != control("accept", 1):
         raise ValueError("Expected explicit approval")
-    send(peer, packet())
+    send(peer, packet(text(setup), assets))
     if receive(peer) != control("applied", 1):
         raise ValueError("Expected durable phone save")
-    # The v1 flow changes the selected character on Android. The v2 flow
-    # returns the whole design, including the exact layout and all assets.
-    if setup["version"] == 1:
-        setup["character"] = "miku"
     frame = receive(peer)
-    transfer = json.loads(frame)["transfer"]
-    if not isinstance(transfer, int) or transfer <= 0 or frame != control("offer", transfer, text(setup)):
-        raise ValueError("Unexpected settings or private fields in the phone's offer")
+    offer = json.loads(frame)
+    transfer = offer["transfer"]
+    manifest = offer["manifest"]
+    if type(transfer) != int or transfer <= 0 or frame != control("offer", transfer, manifest):
+        raise ValueError("Invalid offer")
+    returned = check_return(setup, assets, manifest)
     send(peer, control("accept", transfer))
-    expected = packet()
+    expected = packet(manifest, returned)
     if receive(peer, len(expected)) != expected:
-        raise ValueError("Expected the approved settings and all original media")
+        raise ValueError("Expected the accepted settings and only the active media")
     send(peer, control("applied", transfer))
     if peer.recv(1):
         raise ValueError("Unexpected traffic after disconnect")
-    print(f"OK: v{setup['version']} approved, saved, all {len(assets)} media bytes returned, disconnected.")
+    print(f"OK: v{setup['version']} approved, saved, {len(returned)} referenced media bytes returned, disconnected.")
 
 
 def main(root):

@@ -50,7 +50,15 @@ fn visible_scenes(s: Model, placed: Option<WidgetBounds>) -> Vec<WidgetScene> {
     }
     let scenes: Vec<WidgetScene> = []
     let b = target_bounds(s)
-    if s.page is .Widget && !s.designer.choosing {
+    if s.page is .Devices && show_transfer_summary(s) {
+        if resolve_design(s.prefs, b, design_source(s.prefs, b)) is .Some(d) {
+            scenes.push(scene_for(s, b, d, WidgetDisplay { sample: s.activity.is_none() }))
+        }
+    } else if s.page is .Remix && s.designer.copy is .Some(copy) && copy.current(s) {
+        if copy.drawing(s) is .Some(d) {
+            scenes.push(scene_for(s, b, d, WidgetDisplay { preview: true, sample: s.activity.is_none() }))
+        }
+    } else if s.page is .Widget && !s.designer.choosing {
         let name = preview_source(s, b)
         let sample = s.activity.is_none() && (s.designer.example || !s.designer.trial.is_empty())
         if resolve_design(s.prefs, b, name) is .Some(d) {
@@ -65,8 +73,6 @@ fn visible_scenes(s: Model, placed: Option<WidgetBounds>) -> Vec<WidgetScene> {
                 scenes.push(scene_for(s, b, d, WidgetDisplay { preview: true, sample: s.activity.is_none() }))
             }
         }
-    } else if s.page is .Agent && s.agent.phase is .Review && s.agent.preview is .Some(proposal) {
-        scenes.push(scene_for(s, proposal.bounds, proposal.design, WidgetDisplay { sample: s.activity.is_none() }))
     }
     move scenes
 }
@@ -82,7 +88,6 @@ pub fn WidgetCache.prepare(mut cache: WidgetCache, s: Model, placed: Option<Widg
         cache.resources = WidgetResources {}
         cache.incoming = incoming
     }
-    let review = if placed.is_none() && s.page is .Agent && s.agent.phase is .Review { s.agent.ticket } else { incoming }
     let changes: Vec<WidgetUpload> = []
     while cache.slots.len() > desired.len() {
         let index = cache.slots.len() - 1
@@ -93,7 +98,7 @@ pub fn WidgetCache.prepare(mut cache: WidgetCache, s: Model, placed: Option<Widg
     for i in 0..desired.len() {
         let previous = ui.ImageId.none()
         if i < cache.slots.len() {
-            if cache.slots[i].scene == desired[i] && cache.slots[i].visual.review == review { continue }
+            if cache.slots[i].scene == desired[i] && cache.slots[i].visual.review == incoming { continue }
             previous = cache.slots[i].visual.image
         }
         let frame = render_widget(mut cache.resources, desired[i], |key: str| -> Vec<u8> {
@@ -107,7 +112,7 @@ pub fn WidgetCache.prepare(mut cache: WidgetCache, s: Model, placed: Option<Widg
         let empty = false
         if frame is .Some(output) { fits = output.fits(); missing = output.missing; empty = !output.visible() }
         let visual = WidgetVisual { image: ui.ImageId.none(), description: desired[i].description.clone(),
-            controls: desired[i].controls, missing, empty, review, bounds: .Some(desired[i].bounds) }
+            controls: desired[i].controls, missing, empty, review: incoming, bounds: .Some(desired[i].bounds) }
         let slot = MountedFrame { scene: desired[i].clone(), visual, fits }
         if i < cache.slots.len() { cache.slots[i] = move slot }
         else { cache.slots.push(move slot) }

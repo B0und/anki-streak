@@ -14,7 +14,7 @@ final class Studio {
     static native int limit();
     static native boolean valid(byte[] file);
     static native byte[] exportDesign(byte[] root, byte[] style);
-    static native long installDesign(byte[] root, byte[] file, byte[] digest);
+    static native long installDesign(byte[] root, byte[] file, byte[] digest, byte[] settings);
 }
 
 final class Journey {
@@ -82,9 +82,10 @@ final class Journey {
         Path friend = Files.createDirectory(scratch.resolve("file-host"));
         byte[] destination = friend.toString().getBytes(UTF_8);
         byte[] digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file)).getBytes(UTF_8);
-        assert Studio.installDesign(destination, file, new byte[0]) == 0;
+        byte[] settings = Files.readAllBytes(scratch.resolve("recipient/settings.json"));
+        assert Studio.installDesign(destination, file, new byte[0], settings) == 0;
         for (boolean confirm : new boolean[]{false, true}) {
-            long receipt = Studio.installDesign(destination, file, digest);
+            long receipt = Studio.installDesign(destination, file, digest, settings);
             assert receipt != 0;
             DeviceSync.finish(receipt, confirm);
             assert Files.notExists(friend.resolve("characters")) : "Unused character files in imported design";
@@ -92,7 +93,6 @@ final class Journey {
                 assert entries.count() == (confirm ? 2 : 0);
             }
         }
-        byte[] settings = Files.readAllBytes(scratch.resolve("recipient/settings.json"));
         assert Arrays.equals(file, Studio.exportDesign(destination, settings));
         System.out.println("PASS: native file JNI validation, reviewed digest, rollback, retry and exact export.");
     }
@@ -114,7 +114,7 @@ final class Journey {
             send(act("apply", ""), "deviceSend");
             String[] reply = expect("data");
             byte[] digest = new byte[0];
-            if (themes == 2) {
+            if (themes == 2 || themes == 3) {
                 assert reply[0].equals("inspect") : reply[0];
                 digest = review(state, phone.peek(epoch), root, art);
                 assert digest != null && digest.length == 64 : "Unrenderable offer";
@@ -132,14 +132,22 @@ final class Journey {
                 assert !save[2].contains("Orbit") && !save[1].contains("custom-");
             } else assert save[2].contains("Orbit");
             assert save[1].contains("\"transparency\":30") && !save[1].contains("desktop-agent");
-            boolean saved = phone.commit(epoch, save[1].getBytes(UTF_8), digest, () -> {
+            boolean saved = phone.commit(epoch, save[1].getBytes(UTF_8), digest, save[2].getBytes(UTF_8), () -> {
                 if (!commit) return false;
                 try { Files.writeString(scratch.resolve("state.json"),save[2]); return true; }
                 catch (IOException failure) { throw new AssertionError(failure); }
             });
             assert saved == commit;
-            verifyFiles(commit && themes != 2 ? themes : 0);
+            verifyFiles(commit && themes != 2 ? (themes == 3 ? 1 : themes) : 0);
+            if (themes == 3) {
+                assert !save[1].contains("pins") && !save[2].contains("Orbit 1");
+                assert save[2].contains("\"pins\":[{\"id\":22,");
+            }
             send(act(saved ? "saved" : "failed", ""), "deviceSend");
+            if (themes == 3 && saved) {
+                assert restart(state, root, art) : "Changing one widget altered its neighbor or lost the preview";
+                System.out.println("PASS: after restart, Widget 1 matches the original PNG and Widget 2 matches the new preview.");
+            }
             if (themes == 2) {
                 if (!saved) assert emptyGallery() : "Failed commit left private art";
                 else {
@@ -166,7 +174,7 @@ final class Journey {
         assert !phone.current(epoch);
         String stored = waitFile("desktop-blood.json");
         assert stored.contains("desktop-only") && !stored.contains("phone-only") && stored.contains("\"transparency\":43");
-        String media = themes == 2 ? "two byte-exact design assets, zero unused portrait files" : (themes * 2) + " byte-exact portrait files";
+        String media = themes == 3 ? "one Agent style on the second of two equal widgets, original retained" : themes == 2 ? "two byte-exact design assets, zero unused portrait files" : (themes * 2) + " byte-exact portrait files";
         System.out.println("PASS: matching check, failed commit rolled back, fresh review, " + media
             + ", competing Linux edit retained, approved Android retry saved, revoked.");
     }

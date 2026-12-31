@@ -36,7 +36,7 @@ final class DeviceSync {
     }
 
     private native byte[] pack(byte[] root, byte[] manifest);
-    private native long install(long id, byte[] root, byte[] manifest, byte[] frame, byte[] digest);
+    private native long install(long id, byte[] root, byte[] manifest, byte[] frame, byte[] digest, byte[] settings);
     static native void finish(long files, boolean saved);
 
     synchronized boolean current(long id) { return peer != null && id == epoch && foreground; }
@@ -120,10 +120,10 @@ final class DeviceSync {
         return frame;
     }
 
-    boolean commit(long id, byte[] manifest, byte[] digest, Save save) {
+    boolean commit(long id, byte[] manifest, byte[] digest, byte[] settings, Save save) {
         byte[] frame = take(id);
         if (frame == null) return false;
-        long files = install(id, root.get(), manifest, frame, digest);
+        long files = install(id, root.get(), manifest, frame, digest, settings);
         if (files == 0) return false;
         boolean saved = false;
         try {

@@ -48,15 +48,16 @@ fn personal_picture(kind: Picture) -> bool { kind is .Week || kind is .Streak ||
 
 fn studio_frame(s: Model) -> Print {
     let b = target_bounds(s)
+    let selection = portable_selection(s)
     let print = Print {
         picture: s.studio.picture, format: s.studio.format, challenge: s.studio.challenge
         width: b.width, height: b.height, tall: b.tall(), ru: russian(s), density: b.density, budget: b.budget
-        library: active_library(s.prefs.library) ?? DesignLibrary {}
-        compact: s.prefs.compactLayout.clone(), large: s.prefs.tallLayout.clone()
-        character: s.prefs.character.clone(), transparency: s.prefs.transparency
+        library: active_library(selection.library) ?? DesignLibrary {}
+        compact: selection.compactLayout.clone(), large: selection.tallLayout.clone()
+        character: selection.character.clone(), transparency: selection.transparency
     }
     let needed = print.library.characters()
-    for item in s.prefs.custom {
+    for item in selection.custom {
         if item.id == print.character { print.portrait = .Some(CustomCharacter { name: "Artwork", ..item.clone() }) }
         else if needed.contains(item.id) { print.extra.push(CustomCharacter { name: "Artwork", ..item.clone() }) }
     }

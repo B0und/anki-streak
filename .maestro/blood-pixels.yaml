@@ -13,7 +13,7 @@ appId: com.ankistreak.blood
     timeout: 30000
 - tapOn: Widget
 - extendedWaitUntil:
-    visible: "On home screen|[0-9]+ widgets"
+    visible: "On home screen|Widget [0-9]+"
     timeout: 15000
 - assertVisible: "[0-9]+ × [0-9]+|Choose size"
 - waitForAnimationToEnd

@@ -208,7 +208,10 @@ fn pin_widget(mut s: Model) {
             let size = if bounds.tall() { "tall" } else { "compact" }
             let w = bounds.width
             let h = bounds.height
-            emit(mut s, "pin", "{\"size\":\"$size\",\"width\":$w,\"height\":$h,\"budget\":${bounds.budget},\"density\":${bounds.density}}")
+            let lib = s.prefs.library
+            let assigned = !lib.pin(bounds.id).is_empty() || !lib.exact(w, h).is_empty()
+            let source = if assigned { design_source(s.prefs, bounds) } else { "" }
+            emit(mut s, "pin", "{\"id\":${bounds.id},\"source\":${std.json.encode(source)},\"size\":\"$size\",\"width\":$w,\"height\":$h,\"budget\":${bounds.budget},\"density\":${bounds.density}}")
         }
         .Linux => {
             s.prefs.pinned = !s.prefs.pinned

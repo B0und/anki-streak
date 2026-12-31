@@ -52,7 +52,7 @@ generate_protocol() {
 }
 generate_protocol stable/viewporter/viewporter viewporter
 generate_protocol staging/single-pixel-buffer/single-pixel-buffer-v1 single-pixel
-export STREAK_PROTOCOLS="$wire" BLOOD_CC="$root/blood/linux/wgpu-cc.sh"
+export STREAK_PROTOCOLS="$wire" BLOOD_CC="$root/blood/linux/wayland-cc.sh"
 if $fixture; then
     install -m644 "$wgpu/lib/libwgpu_native.so" "$lib/"
     "${sdk[@]}" blood build streak.app.fixture.main --frozen -o target/blood/agent-desktop-fixture

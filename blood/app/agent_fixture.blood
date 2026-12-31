@@ -25,7 +25,6 @@ priv fn fixture_ui(mut d: Desktop, jobs: std.sync.Channel<streak.Request>, resul
     let start = std.sys.Clock.now()
     let painted = false
     let paired = false
-    let review = 0u64
     while std.sys.Clock.now() - start < 180_000_000_000 {
         while results.try_recv() is .Ok(response) {
             d.pending -= 1
@@ -53,17 +52,6 @@ priv fn fixture_ui(mut d: Desktop, jobs: std.sync.Channel<streak.Request>, resul
                 if !(try std.sys.Fs.remove(action_path)).is_ok() { return 1 }
                 d.dispatch(.Agent(.Decide(ticket, true)))
                 painted = false
-            }
-            .Layout(ticket) => {
-                if ticket != review {
-                    if !d.main.frames.fits() || !d.main.window.screenshot("$dir/agent-review.png") { return 1 }
-                    review = ticket
-                }
-                if action == "apply-design" || action == "deny-design" {
-                    if !(try std.sys.Fs.remove(action_path)).is_ok() { return 1 }
-                    d.dispatch(.Agent(.Review(ticket, action == "apply-design")))
-                    painted = false
-                }
             }
             .Busy => {}
         }

@@ -220,3 +220,30 @@ test "generated sparse documents round-trip and oversized frames fail closed" (s
     d.layers[0].w = 10_001 - x
     assert !accepts_document(encode_design(d))
 }
+
+test "appearance belongs to the design and legacy canonical bytes are stable" {
+    let d = WidgetDesign { name: "One", width: 280, height: 140, radius: 5, layers: [
+        WidgetLayer { id: "art", kind: "image", image: "character" }
+    ] }
+    let old = encode_design(d)
+    assert old == r#"{"version":1,"name":"One","width":280,"height":140,"radius":5,"layers":[{"id":"art","kind":"image","image":"character"}]}"#
+    assert parse_design(std.json.Value.parse(old)?) == .Some(d.clone())
+    for id in ["miku", "emilia", "custom-00112233445566778899001122334455"] {
+        for alpha in [0i64, 47i64, 100i64] {
+            d.style = .Some(WidgetStyle { character: id.clone(), transparency: alpha })
+            let encoded = encode_design(d)
+            assert encoded != old && parse_design(std.json.Value.parse(encoded)?) == .Some(d.clone())
+        }
+    }
+    for bad in [
+        r#"{"character":"emilia","transparency":-1}"#
+        r#"{"character":"emilia","transparency":101}"#
+        r#"{"character":"character","transparency":0}"#
+        r#"{"character":"file:///tmp/x","transparency":0}"#
+        r#"{"character":"miku","transparency":1,"extra":2}"#
+        r#"{"character":"miku","character":"roxy","transparency":100}"#
+    ] {
+        let wire = old.replace(r#""layers":"#, "\"style\":$bad,\"layers\":")
+        assert !accepts_document(wire)
+    }
+}

@@ -1,0 +1,216 @@
+/// A pin identifies a physical widget, even across launcher rotations.
+/// Size rules are the portable defaults for widgets without a pin override.
+namespace streak
+
+@derive(std.Json, Eq)
+pub struct WidgetPin { pub id: u64, pub source: str }
+
+@derive(Copy, std.Json, Eq)
+@std.Json(deny_unknown_fields)
+pub struct StyleRange {
+    pub minWidth: u64
+    pub minHeight: u64
+    pub maxWidth: u64
+    pub maxHeight: u64
+}
+
+@derive(std.Json, Eq)
+pub struct RangeAssignment { pub area: StyleRange, pub source: str }
+
+fn StyleRange.valid(a: StyleRange) -> bool {
+    streak.core.design_size(a.minWidth, a.minHeight) && streak.core.design_size(a.maxWidth, a.maxHeight)
+        && a.minWidth <= a.maxWidth && a.minHeight <= a.maxHeight
+        && (a.minWidth != a.maxWidth || a.minHeight != a.maxHeight)
+}
+
+fn StyleRange.covers(a: StyleRange, b: WidgetBounds) -> bool {
+    b.width >= a.minWidth && b.width <= a.maxWidth && b.height >= a.minHeight && b.height <= a.maxHeight
+}
+
+fn DesignLibrary.allows(library: DesignLibrary, area: StyleRange, replace: bool) -> bool {
+    if !area.valid() { return false }
+    for rule in library.ranges {
+        let a = rule.area
+        if a == area && replace { return true }
+        if area.minWidth <= a.maxWidth && area.maxWidth >= a.minWidth
+            && area.minHeight <= a.maxHeight && area.maxHeight >= a.minHeight { return false }
+    }
+    library.ranges.len() < MAX_SIZES
+}
+
+fn DesignLibrary.pin(library: DesignLibrary, id: u64) -> str {
+    if id != 0 {
+        for pin in library.pins { if pin.id == id { return pin.source.clone() } }
+    }
+    ""
+}
+
+fn DesignLibrary.matching_range(library: DesignLibrary, b: WidgetBounds) -> str {
+    for rule in library.ranges { if rule.area.covers(b) { return rule.source.clone() } }
+    ""
+}
+
+fn DesignLibrary.assign_target(mut library: DesignLibrary, b: WidgetBounds, source: str) -> bool {
+    if b.id == 0 { return library.assign(b.width, b.height, source, false) }
+    if !source.is_empty() && !library.known(source) { return false }
+    library.pins.retain({ pin => pin.id != b.id })
+    if !source.is_empty() {
+        if library.pins.len() >= MAX_SIZES { return false }
+        library.pins.push(WidgetPin { id: b.id, source: source.clone() })
+    }
+    true
+}
+
+fn DesignLibrary.assign_range(mut library: DesignLibrary, area: StyleRange, source: str) -> bool {
+    if !library.known(source) || !library.allows(area, true) { return false }
+    for entry in library.saved {
+        if entry.id == source && !area.visible_throughout(entry.design) { return false }
+    }
+    library.ranges.retain({ rule => rule.area != area })
+    library.ranges.push(RangeAssignment { area, source: source.clone() })
+    true
+}
+
+// Read an immutable legacy drawing using the appearance it had on this
+// installation. All newly saved copies carry that appearance explicitly.
+fn legacy_style(p: Prefs) -> streak.core.WidgetStyle {
+    streak.core.WidgetStyle { character: p.character.clone(), transparency: p.transparency }
+}
+
+fn style_of(p: Prefs, b: WidgetBounds) -> streak.core.WidgetStyle {
+    let source = design_source(p, b)
+    for item in p.library.saved {
+        if item.id == source && item.design.style is .Some(style) { return style.clone() }
+    }
+    legacy_style(p)
+}
+
+fn styled_design(p: Prefs, b: WidgetBounds, source: str) -> Option<streak.core.WidgetDesign> {
+    let .Some(d) = resolve_design(p, b, source) else { return .None }
+    let copy = d.clone()
+    if copy.style.is_none() { copy.style = .Some(legacy_style(p)) }
+    .Some(move copy)
+}
+
+fn complete_style(p: Prefs, b: WidgetBounds, d: streak.core.WidgetDesign) -> streak.core.WidgetDesign {
+    let copy = d.clone()
+    if copy.style.is_none() { copy.style = .Some(style_of(p, b)) }
+    move copy
+}
+
+fn save_style(mut lib: DesignLibrary, b: WidgetBounds, d: streak.core.WidgetDesign, scope: str,
+    area: Option<StyleRange> = .None) -> bool {
+    if !streak.core.design_size(b.width, b.height) || !streak.core.valid_design(d)
+        || (scope != "gallery" && !design_visible(d, b)) || (scope == "range") != area.is_some() { return false }
+    let key = design_id(d)
+    let next = lib.clone()
+    if !next.known(key) { next.saved.push(SavedDesign { id: key.clone(), design: d.clone() }) }
+    if !next.within_limits() { return false }
+    match scope {
+        "widget" | "size" => if !next.assign_target(b, key) { return false }
+        "gallery" => {}
+        "default" => next.fallback = key
+        "range" => {
+            let .Some(a) = area else { return false }
+            if !next.can_apply_range(a, b) || !next.assign_range(a, key) { return false }
+        }
+        _ => return false
+    }
+    lib = move next
+    true
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct WidgetIds { old: Vec<u64>, new: Vec<u64> }
+
+fn WidgetIds.valid(ids: WidgetIds) -> bool {
+    if ids.old.is_empty() || (!ids.new.is_empty() && ids.old.len() != ids.new.len())
+        || ids.old.contains(0) || ids.new.contains(0) { return false }
+    for i in 0..ids.old.len() {
+        for j in 0..i {
+            if ids.old[i] == ids.old[j] || (!ids.new.is_empty() && ids.new[i] == ids.new[j]) { return false }
+        }
+    }
+    true
+}
+
+fn WidgetIds.updated(ids: WidgetIds, id: u64) -> u64 {
+    for i in 0..ids.old.len() {
+        if ids.old[i] == id { return if ids.new.is_empty() { 0 } else { ids.new[i] } }
+    }
+    id
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct AddedWidget { pin: u64, source: str }
+
+// Remap all pins from the same original snapshot (even swaps). Only
+// explicit host lifecycle events may erase a binding. Size reports can
+// disappear temporarily while a launcher is restarting.
+pub fn remap_pins(mut library: DesignLibrary, trigger: str) -> bool {
+    if trigger.is_empty() || trigger.len() > 4096 { return false }
+    if (try std.json.decode<AddedWidget>(trigger)) is .Ok(add) {
+        if add.pin == 0 || !library.known(add.source) || !library.pin(add.pin).is_empty() { return false }
+        return library.assign_target(WidgetBounds { id: add.pin, width: 0, height: 0 }, add.source)
+    }
+    let .Ok(ids) = try std.json.decode<WidgetIds>(trigger) else { return false }
+    if !ids.valid() { return false }
+    let next: Vec<WidgetPin> = []
+    for pin in library.pins {
+        let id = ids.updated(pin.id)
+        if id != 0 {
+            if for item in next { if item.id == id { break true } } else { false } { return false }
+            next.push(WidgetPin { id, source: pin.source.clone() })
+        }
+    }
+    if next == library.pins { return false }
+    library.pins = move next
+    true
+}
+
+fn DesignLibrary.can_apply_range(library: DesignLibrary, area: StyleRange, b: WidgetBounds) -> bool {
+    area.covers(b) && library.allows(area, true) && library.pin(b.id).is_empty() && library.exact(b.width, b.height).is_empty()
+}
+
+fn typed_range(text: str) -> Option<StyleRange> {
+    if text.len() > 64 { return .None }
+    let parts = text.replace("–", "-").split("-")
+    if parts.len() != 2 { return .None }
+    let .Some(a) = typed_size(parts[0]) else { return .None }
+    let .Some(b) = typed_size(parts[1]) else { return .None }
+    let area = StyleRange { minWidth: a.width, minHeight: a.height, maxWidth: b.width, maxHeight: b.height }
+    if area.valid() { .Some(area) } else { .None }
+}
+
+fn StyleRange.label(a: StyleRange) -> str { "${a.minWidth}×${a.minHeight} – ${a.maxWidth}×${a.maxHeight}" }
+
+fn suggested_range(library: DesignLibrary, b: WidgetBounds) -> StyleRange {
+    for rule in library.ranges { if rule.area.covers(b) { return rule.area } }
+    StyleRange {
+        minWidth: std.num.max<u64>(80, b.width - 16), minHeight: std.num.max<u64>(50, b.height - 8)
+        maxWidth: std.num.min<u64>(4096, b.width + 16), maxHeight: std.num.min<u64>(4096, b.height + 8)
+    }
+}
+
+// Every uncovered rectangle begins at a minimum coordinate or just
+// beyond an inclusive layer boundary. Check those cells instead of
+// enumerating up to sixteen million individual launcher sizes.
+fn StyleRange.visible_throughout(a: StyleRange, d: streak.core.WidgetDesign) -> bool {
+    let widths: Vec<u64> = [a.minWidth]
+    let heights: Vec<u64> = [a.minHeight]
+    for layer in d.layers {
+        if layer.opacity == 0 { continue }
+        if streak.core.layer_visible(layer, a.minWidth, a.minHeight)
+            && streak.core.layer_visible(layer, a.maxWidth, a.maxHeight) { return true }
+        if layer.maxWidth >= a.minWidth && layer.maxWidth < a.maxWidth { widths.push(layer.maxWidth + 1) }
+        if layer.maxHeight >= a.minHeight && layer.maxHeight < a.maxHeight { heights.push(layer.maxHeight + 1) }
+    }
+    for w in widths {
+        for h in heights {
+            if !design_visible(d, WidgetBounds { width: w, height: h }) { return false }
+        }
+    }
+    true
+}

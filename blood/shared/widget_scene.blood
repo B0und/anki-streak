@@ -23,7 +23,7 @@ pub struct WidgetScene {
 }
 
 // Describe the visible layers before resolving character and color tokens.
-// A named portrait has a mood, even when it ignores the global character.
+// A named portrait has a mood, even when it ignores the style’s portrait.
 @derive(Copy, Eq)
 struct WidgetControls {
     character: bool = false
@@ -96,9 +96,9 @@ priv fn bound_text(s: Model, item: streak.core.WidgetLayer, a: WidgetStats, revi
     }
 }
 
-priv fn image_key(s: Model, name: str, happy: bool) -> str {
+priv fn image_key(character: str, name: str, happy: bool) -> str {
     if name.starts_with("image-") { return name.clone() }
-    let key = if name == "character" { s.prefs.character.clone() } else { name.clone() }
+    let key = if name == "character" { character.clone() } else { name.clone() }
     if custom_id(key) { return if happy { "$key/happy" } else { "$key/waiting" } }
     asset(character_index(key) * 2 + if happy { 1u64 } else { 0u64 })
 }
@@ -137,8 +137,7 @@ priv fn week_layers(mut scene: WidgetScene, s: Model, layer: streak.core.WidgetL
     }
 }
 
-priv fn unavailable_scene(s: Model, b: WidgetBounds, opacity: u64) -> WidgetScene {
-    let c = selected_character(s)
+priv fn unavailable_scene(s: Model, b: WidgetBounds, opacity: u64, c: Character) -> WidgetScene {
     let scene = WidgetScene { bounds: b, width: b.width, height: b.height, radius: 20 }
     scene.add(streak.core.WidgetLayer { id: "surface", kind: "rect" }, c.shade, opacity)
     let small = b.width < 140
@@ -147,7 +146,7 @@ priv fn unavailable_scene(s: Model, b: WidgetBounds, opacity: u64) -> WidgetScen
     if !small {
         scene.add(streak.core.WidgetLayer {
             id: "portrait", kind: "image", x: 400, y: 1200, w: start - 800, h: 7600, valign: "center"
-            image: image_key(s, "character", false)
+            image: image_key(c.key, "character", false)
         }, c.ink)
     }
     let lines: Vec<str> = []
@@ -184,16 +183,18 @@ fn needs_study_data(d: streak.core.WidgetDesign, b: WidgetBounds) -> bool {
 
 fn scene_for(s: Model, b: WidgetBounds, d: streak.core.WidgetDesign, display: WidgetDisplay,
     figures: Option<WidgetStats> = .None) -> WidgetScene {
-    let opacity = (100 - if display.preview { transparency(s) } else { s.prefs.transparency }).to_u64()
+    let style = d.style ?? legacy_style(s.prefs)
+    let c = character_for(s, style.character)
+    let amount = if display.preview { s.drag_alpha ?? style.transparency } else { style.transparency }
+    let opacity = (100 - std.num.clamp<i64>(amount, 0, 100)).to_u64()
     let example = display.sample || s.preview_face.is_some()
     let live = if figures.is_some() { figures } else { widget_stats(s) }
-    if !example && live.is_none() && needs_study_data(d, b) { return unavailable_scene(s, b, opacity) }
+    if !example && live.is_none() && needs_study_data(d, b) { return unavailable_scene(s, b, opacity, c) }
     let a = if example { sample_stats() } else { live ?? sample_stats() }
     let happy = s.preview_face ?? ((a.today > 0) != (display.preview && s.flip))
     let reviews = if example { 20i64 } else { s.prefs.reviewTarget }
     let new_cards = if example { 5i64 } else { s.prefs.newTarget }
     let done = if example { 2i64 } else { a.completed }
-    let c = selected_character(s)
     let scene = WidgetScene { bounds: b, width: d.width, height: d.height, radius: d.radius }
     for layer in d.layers {
         if !streak.core.layer_visible(layer, b.width, b.height) { continue }
@@ -208,7 +209,7 @@ fn scene_for(s: Model, b: WidgetBounds, d: streak.core.WidgetDesign, display: Wi
         let target = 1u64
         match item.kind {
             "text" => item.text = bound_text(s, layer, a, reviews, new_cards, done)
-            "image" => item.image = image_key(s, layer.image, happy)
+            "image" => item.image = image_key(c.key, layer.image, happy)
             "quests" => value = std.num.clamp<i64>(done, 0, 4).to_u64()
             "bar" => {
                 let fresh = layer.binding == "newGoal"

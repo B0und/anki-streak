@@ -1,7 +1,7 @@
 namespace streak
 
 const PAGES: [Page; 22] = [.Home, .Progress, .Widget, .Friends, .Settings, .Goals, .Decks, .Agent, .Profile, .Invite,
-    .Leaders, .Appearance, .Language, .Sync, .Celebrations, .Layouts, .Characters, .Award, .Interval, .Updates, .Devices, .Studio]
+    .Leaders, .Appearance, .Language, .Sync, .Celebrations, .Layouts, .Remix, .Award, .Interval, .Updates, .Devices, .Studio]
 
 fn page_id(page: Page) -> u64 {
     for i in 0..PAGES.len() {
@@ -29,8 +29,8 @@ fn page_title(s: Model, page: Page) -> str {
         .Language => tr(s, "Language", "Язык")
         .Sync => if s.platform is .Android { "AnkiDroid" } else { "AnkiConnect" }
         .Celebrations => tr(s, "Celebrations", "Награды")
-        .Layouts => tr(s, "Widget layouts", "Вид виджета")
-        .Characters => tr(s, "Character", "Персонаж")
+        .Layouts => tr(s, "Widget styles", "Стили виджетов")
+        .Remix => tr(s, "Make a copy", "Создать копию")
         .Award => tr(s, "Achievement", "Достижение")
         .Interval => tr(s, "Streak interval", "Интервал серии")
         .Updates => tr(s, "App updates", "Обновления")
@@ -61,13 +61,14 @@ fn enter(mut s: Model, to: Page) {
     if to is .Friends && s.parent is .Friends { s.parent = .Settings }
     if to is .Interval { s.parent = .Celebrations }
     if to is .Celebrations { s.parent = .Settings }
-    if to is .Characters { s.portrait_page = 0 }
+    s.designer.copy = if to is .Remix { .Some(begin_copy(s)) } else { .None }
     if to is .Layouts {
         s.designer.gallery = 0
         s.designer.remove = ""
     }
     s.designer.choosing = false
-    if !(to is .Widget || to is .Layouts || to is .Characters) { s.designer.trial = "" }
+    s.designer.range = false
+    if !(to is .Widget || to is .Layouts || to is .Remix) { s.designer.trial = "" }
     if to is .Studio {
         s.parent = .Widget
         dismiss(mut s)
@@ -116,7 +117,8 @@ pub fn can_back(s: Model) -> bool {
 fn back(mut s: Model) {
     if update_prompt_open(s) { s.updates.prompt = false; return }
     if studio_back(mut s) { return }
-    if s.page is .Widget && s.designer.choosing { designer_action(mut s, .Sizes) }
+    if s.page is .Widget && s.designer.range { designer_action(mut s, .Range) }
+    else if s.page is .Widget && s.designer.choosing { designer_action(mut s, .Sizes) }
     else if s.page is .Widget && !s.designer.trial.is_empty() { designer_action(mut s, .Cancel) }
     else if !(s.friends.confirm is .None) { s.friends.confirm = .None }
     else if s.discard.is_some() { s.discard = .None; s.friends.pending = "" }
@@ -262,6 +264,8 @@ struct Session {
     choosing: bool = false
     trial: str = ""
     gallery: u64 = 0
+    range: bool = false
+    copy: Option<StyleCopy> = .None
 }
 
 pub fn session(s: Model) -> str {
@@ -278,6 +282,7 @@ pub fn session(s: Model) -> str {
         caret: if s.page is .Studio { 0 } else { s.editor.selection.caret }, medal: s.medal, selected, discard, profile
         widget: s.selected_widget, preview_w: size.width, preview_h: size.height
         choosing: s.designer.choosing, trial: s.designer.trial.clone(), gallery: s.designer.gallery
+        range: s.designer.range, copy: s.designer.copy.clone()
     })
 }
 
@@ -293,10 +298,18 @@ pub fn restore_session(mut s: Model, json: str) {
         s.designer.preview = .Some(WidgetBounds { width: r.preview_w, height: r.preview_h })
     }
     if s.page is .Layouts && r.gallery <= (design_count(s) - 1) / GALLERY_PAGE { s.designer.gallery = r.gallery }
-    if (s.page is .Widget || s.page is .Layouts || s.page is .Characters) && s.prefs.library.known(r.trial) {
+    if (s.page is .Widget || s.page is .Layouts || s.page is .Remix) && s.prefs.library.known(r.trial) {
         s.designer.trial = r.trial.clone()
     }
-    if s.page is .Widget { s.designer.choosing = r.choosing }
+    if s.page is .Widget {
+        s.designer.choosing = r.choosing
+        s.designer.range = r.range && !r.choosing && !s.designer.trial.is_empty()
+    }
+    if s.page is .Remix {
+        s.designer.copy = .Some(begin_copy(s))
+        if r.copy is .Some(copy) && copy.current(s) && known_character(s.prefs, copy.style.character)
+            && copy.style.transparency >= 0 && copy.style.transparency <= 100 { s.designer.copy = .Some(copy.clone()) }
+    }
     if s.page is .Profile {
         if !s.friends.account { return enter(mut s, .Friends) }
         // A text-only session predates the sharing choice. Reload before allowing a save.

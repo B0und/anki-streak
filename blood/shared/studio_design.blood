@@ -3,7 +3,7 @@ namespace streak
 // Built-in designs can ride in plain text alongside a post. The short form
 // elides the four zero dimensions. Checks and IDs still use the file codec.
 fn remix_code(p: Print) -> str {
-    if !builtin(p.character) || !p.library.fallback.is_empty() || !p.library.sizes.is_empty() { return "" }
+    if !builtin(p.character) || p.library.has_rules() { return "" }
     let d = Design { palette: p.character.clone(), compact: p.compact.clone(), tall: p.large.clone(), transparency: p.transparency }
     let .Some(raw) = encode_design(d) else { return "" }
     let text = std.text.from_utf8(raw) ?? ""
@@ -47,7 +47,7 @@ fn design_frame(s: Model) -> Print {
         let p = studio_frame(s)
         if s.studio.page is .Designs {
             p.picture = .Sizes
-            let style = active_style(s.prefs)
+            let style = active_style(portable_selection(s))
             if style.character != p.character {
                 p.character = move style.character
                 p.portrait = .None
@@ -68,7 +68,7 @@ fn design_frame(s: Model) -> Print {
 
 fn preview_start(s: Model, p: Print) -> u64 {
     if custom_preview(s) { art_count(s) - 2 }
-    else if p.portrait.is_some() { selected_character(s).first } else { character_index(p.character) * 2 }
+    else if p.portrait.is_some() { character_for(s, p.character).first } else { character_index(p.character) * 2 }
 }
 
 fn studio_art_ready(s: Model, p: Print) -> bool {
@@ -97,7 +97,7 @@ struct SharedStyle {
 }
 
 fn shared_style(s: Model) -> SharedStyle {
-    SharedStyle { style: std.json.encode(export_style(s.prefs)), bounds: target_bounds(s), ru: russian(s) }
+    SharedStyle { style: std.json.encode(export_style(portable_selection(s))), bounds: target_bounds(s), ru: russian(s) }
 }
 
 @derive(std.Json)
@@ -107,7 +107,7 @@ pub struct StyleCommit {
     pub settings: str
 }
 
-priv fn apply_style(mut p: Prefs, incoming: Prefs) {
+fn apply_style(mut p: Prefs, incoming: Prefs) {
     p.character = incoming.character.clone()
     p.custom = incoming.custom.clone()
     p.compactLayout = incoming.compactLayout.clone()
@@ -122,11 +122,14 @@ fn confirm_design(mut s: Model) {
     }
     let .Some(pending) = s.studio.incoming else { return }
     if staged_conflict(s, pending.prefs.library) { return discard_import(mut s, "changed") }
-    let next = s.prefs.clone()
-    apply_style(mut next, pending.prefs)
+    let .Some(next) = pending.install(s) else { return studio_failure(mut s, "library") }
     let id = s.studio.document
     let settings = std.json.encode(next)
     let body = if id == 0 { settings.clone() } else { std.json.encode(StyleCommit { id, digest: pending.digest.clone(), settings }) }
+    if std.mem.replace(mut s.studio.incoming, .None) is .Some(saving) {
+        saving.prefs = move next
+        s.studio.incoming = .Some(move saving)
+    }
     let ticket = request(mut s, if id == 0 { "save" } else { "saveImport" }, body)
     s.studio.operation = "saving"
     s.studio.id = ticket
@@ -138,11 +141,15 @@ fn studio_saved(mut s: Model, ok: bool) {
         apply_style(mut s.prefs, pending.prefs)
         s.storage_error = false
         s.designer.trial = ""
-        s.portrait_page = 0
         s.flip = false
         s.drag_alpha = .None
-        if s.page is .Studio { enter(mut s, .Widget) }
-        s.notice = tr(s, "Design applied", "Оформление применено")
+        if s.page is .Studio {
+            enter(mut s, .Widget)
+            if pending.mode is .Collection { enter(mut s, .Layouts) }
+            else if pending.destination is .Some(b) && b.id != 0 { choose_widget(mut s, b.id) }
+        }
+        s.notice = if pending.mode is .Collection { tr(s, "Saved to collection", "Добавлено в коллекцию") }
+            else { tr(s, "Style applied", "Стиль применён") }
     } else {
         s.studio.page = .Designs
         s.storage_error = true

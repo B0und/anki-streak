@@ -25,6 +25,11 @@ pub struct DesignLibrary {
     pub saved: Vec<SavedDesign> = []
     pub sizes: Vec<Assignment> = []
     pub fallback: str = ""
+    @std.Json(omit_empty)
+    pub ranges: Vec<RangeAssignment> = []
+    // Host identifiers live in local preferences only.
+    @std.Json(omit_empty)
+    pub pins: Vec<WidgetPin> = []
 }
 
 fn design_id(d: streak.core.WidgetDesign) -> str {
@@ -59,6 +64,7 @@ fn DesignLibrary.assets(library: DesignLibrary, font: bool) -> Vec<str> {
 
 fn DesignLibrary.within_limits(library: DesignLibrary) -> bool {
     library.saved.len() <= MAX_DESIGNS && library.sizes.len() <= MAX_SIZES
+        && library.pins.len() <= MAX_SIZES && library.ranges.len() <= MAX_SIZES
         && library.assets(true).len() <= MAX_DESIGN_ASSETS && library.assets(false).len() <= MAX_DESIGN_ASSETS
 }
 
@@ -91,6 +97,21 @@ fn read_library(v: std.json.Value) -> DesignLibrary {
             }
         }
     }
+    if field(v, "ranges") is .List { items } {
+        for i in 0..std.num.min<u64>(items.len(), MAX_SIZES) {
+            let .Ok(rule) = try std.json.decode<RangeAssignment>(items[i].encode()) else { continue }
+            if library.allows(rule.area, false) { let _ = library.assign_range(rule.area, rule.source) }
+        }
+    }
+    if field(v, "pins") is .List { items } {
+        for i in 0..std.num.min<u64>(items.len(), MAX_SIZES) {
+            let id = field(items[i], "id").as_u64() ?? 0
+            let source = string(items[i], "source")
+            if id != 0 && library.known(source) && library.pin(id).is_empty() {
+                library.pins.push(WidgetPin { id, source })
+            }
+        }
+    }
     if library.within_limits() { move library } else { DesignLibrary {} }
 }
 
@@ -107,6 +128,8 @@ fn DesignLibrary.assign(mut library: DesignLibrary, width: u64, height: u64, sou
 
 fn DesignLibrary.in_use(library: DesignLibrary, id: str) -> bool {
     if id == library.fallback { return true }
+    for pin in library.pins { if pin.source == id { return true } }
+    for rule in library.ranges { if rule.source == id { return true } }
     for rule in library.sizes { if rule.source == id { return true } }
     false
 }
@@ -125,8 +148,7 @@ fn design_visible(d: streak.core.WidgetDesign, b: WidgetBounds) -> bool {
 }
 
 fn design_source(p: Prefs, b: WidgetBounds) -> str {
-    let exact = p.library.exact(b.width, b.height)
-    for source in [exact, p.library.fallback.clone()] {
+    for source in [p.library.pin(b.id), p.library.exact(b.width, b.height), p.library.matching_range(b), p.library.fallback.clone()] {
         if built_in_design(source) { return source.clone() }
         for item in p.library.saved {
             if item.id == source && design_visible(item.design, b) { return item.id.clone() }
@@ -144,6 +166,7 @@ fn resolve_design(p: Prefs, b: WidgetBounds, source: str) -> Option<streak.core.
 }
 
 fn design_assets_available(s: Model, design: streak.core.WidgetDesign) -> bool {
+    if design.style is .Some(style) && !known_character(s.prefs, style.character) { return false }
     let images = s.prefs.library.assets(false)
     let fonts = s.prefs.library.assets(true)
     for layer in design.layers {

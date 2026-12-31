@@ -110,6 +110,8 @@ The app’s [preview cache](../blood/shared/widget_cache.blood), [Android snapsh
 
 ### Android launcher
 
+The source-frame check also passed with independent widget styles. The screenshots and fitted comparisons below show the earlier controls. See the [current Android examples](portable-widget-designs.md#android-examples) for the copy editor, size rules and transfer options.
+
 | Widget page | Home screen |
 |---|---|
 | ![Daily Progress with a 360 × 224 Android pin selected](screenshots/widget-designer/android-pinned-preview.png) | ![The same Daily Progress pin on the launcher](screenshots/widget-designer/android-pinned-launcher.png) |
@@ -253,6 +255,8 @@ Each Hyprland option works independently. `--small` starts at 240 × 152, `--sta
 
 ### Disposable Android fixture
 
+Run `java -version`, `javac -version` and `maestro --version` on the emulator host. The Android 16 checks used JDK 21 and Maestro 2.14.0. If Maestro reports a driver timeout and logcat says `UiAutomationService … already registered`, finish your interactive inspection session before starting Maestro.
+
 Build both variants with Android SDK 37 and NDK 27.1. Install the two test APKs in the project’s disposable English emulator with its study fixture and a pin for each variant. Keep `ANDROID_SERIAL` set to that emulator. The design flow clears the isolated E2E app’s data. Run the two design flows together, in order, so the second can reopen the first flow’s saved design. The debug launcher flow uses the regular debug app.
 
 ```bash
@@ -264,7 +268,14 @@ ANKI_STREAK_TEST_WIDGET_PARITY=1 .maestro/run.sh \
   .maestro/blood-design.yaml .maestro/blood-design-pixels.yaml
 ```
 
-The [debug runner](../.maestro/run.sh) writes `widget-pixels.txt` and `widget-design-pixels.txt` under `target/blood/android/journey/` on success. A changed pin or study value during a comparison requires a fresh run. The older [image journey](../.maestro/blood-images.yaml) separately covers appearance updates, portrait imports and the two moods.
+The [debug runner](../.maestro/run.sh) writes `widget-pixels.txt` and `widget-design-pixels.txt` under `target/blood/android/journey/` on success. A changed pin or study value during a comparison requires a fresh run. The [image journey](../.maestro/blood-images.yaml) separately covers appearance updates, portrait imports and the two moods.
+
+The [full Android journey](../.maestro/blood-android.yaml) uses a clean debug profile, a pinned widget and the AnkiDroid fixture with **Included** and **Excluded** decks. Supply the actual study counts when reusing the collection. For example, one review of a previously learned card counts toward the review goal and contributes zero new cards.
+
+```bash
+MAESTRO_REVIEWED=1 MAESTRO_NEW=0 MAESTRO_YESTERDAY=12 MAESTRO_STREAK=2 \
+  .maestro/run.sh .maestro/blood-android.yaml
+```
 
 ### Automated coverage
 

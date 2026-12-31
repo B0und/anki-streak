@@ -90,7 +90,19 @@ appId: com.ankistreak.blood.e2e
 - tapOn: Daily Focus
 - assertVisible: Apply to 220 × 100
 - tapOn: Use as default
-# Both the saved override and its fallback must survive the same restart.
+- assertVisible: Daily Focus
+# Keep the compact range independent of the exact 360 × 120 rule and default.
+- tapOn: Widget style
+- tapOn: Night sky
+- tapOn: Set a size range
+- assertVisible: "204×92 – 236×108"
+- tapOn: Use for this range
+- assertVisible: Night sky
+- assertVisible: "Size range · 204×92 – 236×108"
+- assertNotVisible: Follow size rules
+- takeScreenshot: blood-design-range
+
+# All three assignments must survive the same restart.
 - launchApp:
     stopApp: true
 - extendedWaitUntil:
@@ -117,6 +129,19 @@ appId: com.ankistreak.blood.e2e
 - assertNotVisible: Try style
 - takeScreenshot: blood-design-exact
 - tapOn: "[0-9]+ × [0-9]+|Choose size"
+- tapOn: "220 × 100"
+- assertVisible: Night sky
+- assertVisible: "Size range · 204×92 – 236×108"
+- tapOn: "[0-9]+ × [0-9]+|Choose size"
+- scrollUntilVisible:
+    element: Remove range
+    direction: DOWN
+- assertVisible: "Night sky · 204×92 – 236×108"
+- tapOn: Remove range
+- assertNotVisible: Remove range
+- scrollUntilVisible:
+    element: "220 × 100"
+    direction: UP
 - tapOn: "220 × 100"
 - assertVisible: Daily Focus
 - tapOn: "[0-9]+ × [0-9]+|Choose size"

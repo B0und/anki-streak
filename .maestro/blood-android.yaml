@@ -8,6 +8,8 @@ env:
 # English emulator, one Blood widget on the first home screen, and a fresh
 # AnkiDroid collection with one new card in each of Included and Excluded.
 # Set MAESTRO_REVIEWED to the number already answered today to reuse the fixture.
+# Set MAESTRO_NEW separately if some of those answers were reviews of old cards.
+- evalScript: "${output.newToday = typeof MAESTRO_NEW === 'undefined' ? TODAY : MAESTRO_NEW}"
 - launchApp:
     permissions:
       com.ichi2.anki.permission.READ_WRITE_DATABASE: deny
@@ -86,7 +88,7 @@ env:
     text: "${Number(TODAY) >= 30 ? 'Done' : TODAY + ' / 30'}"
     rightOf: Review cards
 - assertVisible:
-    text: "${Number(TODAY) >= 8 ? 'Done' : TODAY + ' / 8'}"
+    text: "${Number(output.newToday) >= 8 ? 'Done' : output.newToday + ' / 8'}"
     rightOf: Learn new cards
 - takeScreenshot: blood-progress
 - runFlow:

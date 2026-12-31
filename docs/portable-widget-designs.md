@@ -5,7 +5,7 @@ A style keeps the drawing, artwork, palette and transparency together. Two home-
 ## Try it with two widgets
 
 1. Open **Widget**, tap the dimensions and select **Widget 2**. A rotated size belongs to the same widget.
-2. Open [**Make a copy**](screenshots/portable/linux-copy.png). Use **Next artwork** to change the portrait and palette, or adjust the background transparency. **Cancel** discards the draft. **Save copy** puts the new style in **Widget style** and applies it to Widget 2.
+2. Select **Make a copy** ([Android](screenshots/portable/android-copy.png) · [Linux](screenshots/portable/linux-copy.png)). Use **Next artwork** to change the portrait and palette, or adjust the background transparency. **Cancel** discards the draft. **Save copy** puts the new style in **Widget style** and applies it to Widget 2.
 3. Switch back to **Widget 1**. It still shows the original style. To reuse the new style, tap **Widget style**, select the copy, then **Use on this widget**. To remove an individual assignment, choose **Follow size rules**.
 
 An individual assignment wins at every size where the drawing has visible layers. Other widgets use an exact size rule first, then an inclusive size range, then the default, then the automatic built-in style. A 300×120 – 400×180 range includes 360×140 and excludes 360×181. Ranges may not overlap. You can try unplaced dimensions and save an exact rule or range without resizing a placed widget.
@@ -64,9 +64,15 @@ For a picture use **Pictures**. It starts with sample statistics. Real numbers r
 | --- | --- |
 | ![Collection selected for a local file](screenshots/portable/linux-file-collection.png) | ![Only the receiving widget gets the new style](screenshots/portable/linux-one-widget.png) |
 
-## Earlier Android rendering example
+## Android examples
 
-These are native captures from a disposable Android 16 emulator with synthetic study data. *Night sky* has an orange count by default and a white count at 380 × 165. Both assignments share one image and one font. The picture of the character is a fixed image layer. No additional waiting or happy portraits are needed.
+| Copy for one widget | Rule for a group of sizes |
+| --- | --- |
+| ![Daily Progress with Emilia selected in the copy editor](screenshots/portable/android-copy.png) | ![A 220 × 100 preview using Night sky within the 204×92 – 236×108 range](screenshots/portable/android-range.png) |
+
+The [Agent journey](../.maestro/blood-design.yaml) saves a range, an exact size and a default, then restarts the app. At 220 × 100 the range selects *Night sky*. Removing the range restores *Daily Focus* there and leaves the exact 360 × 120 rule intact.
+
+The transfer below uses a separate setup on the same Android 16 emulator with synthetic study data. *Night sky* has an orange count by default and a white count at 380 × 165. Both assignments share one image and one font. The picture of the character is a fixed image layer. No additional waiting or happy portraits are needed.
 
 | Default on the 360 × 224 pin | Exact 380 × 165 rule | Export with sample stats | File review on a fresh recipient |
 | --- | --- | --- | --- |
@@ -129,4 +135,6 @@ SYNC_PACKET="$out/peers/trial.packet" blood/verification/device-link/maestro.sh 
 maestro --device "$ANDROID_SERIAL" test .maestro/blood-portable-file.yaml
 ```
 
-The [pixel and Agent checks](widget-designer.md#reproduce-the-checks) use separate fixture pins. Run them before clearing debug state or prepare their pins again.
+The first journey receives a legacy setup and returns the edited copy in v2 format. The second sends a v2 setup in both directions. The desktop peer checks the manifest, referenced media and v2 checksum against the expected bytes. The file journey cancels one import, accepts the next and verifies the saved style after restart.
+
+The [pixel and Agent checks](widget-designer.md#disposable-android-fixture) use separate fixture pins. Run them before clearing debug state or prepare their pins again.

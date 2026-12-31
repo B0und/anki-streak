@@ -13,6 +13,7 @@ import ssl
 import struct
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 
@@ -43,6 +44,16 @@ def text(value):
 
 def control(kind, transfer=0, manifest=""):
     return text(dict(kind=kind, transfer=transfer, manifest=manifest)).encode()
+
+
+def packet(manifest, assets):
+    header = manifest.encode()
+    frame = b"\0" + struct.pack("<I", len(header)) + header + assets
+    # Copying a v1 style on Android upgrades the reply to v2, even if the
+    # selected widget needs no portrait files. Every v2 frame ends in a CRC.
+    if json.loads(manifest)["version"] == 2:
+        frame += struct.pack("<I", zlib.crc32(frame))
+    return frame
 
 
 def send(peer, data):
@@ -82,16 +93,18 @@ def trial():
         return fixture(), portrait(False) + portrait(True)
     with Path(path).open("rb") as source:
         raw = source.read(16 * 1024 * 1024 + 1)
-    if not 5 < len(raw) <= 16 * 1024 * 1024 or raw[0] != 0:
+    if not 9 < len(raw) <= 16 * 1024 * 1024 or raw[0] != 0:
         raise ValueError("Invalid trial.packet size or signature")
     end = 5 + struct.unpack_from("<I", raw, 1)[0]
+    if end > min(5 + 256 * 1024, len(raw) - 4) or zlib.crc32(raw[:-4]) != struct.unpack_from("<I", raw, -4)[0]:
+        raise ValueError("Invalid trial.packet header length or checksum")
     setup = json.loads(raw[5:end])
-    if (end > 5 + 256 * 1024 or setup.get("version") != 2 or text(setup).encode() != raw[5:end]
+    if (setup.get("version") != 2 or text(setup).encode() != raw[5:end]
             or setup.get("character") != fixture()["custom"][0]["palette"]
             or setup.get("custom") != []
             or [entry["design"]["name"] for entry in setup["library"]["saved"]] != ["Night sky"] * 2):
         raise ValueError("Use trial.packet from the isolated native peer journey")
-    return setup, raw[end:]
+    return setup, raw[end:-4]
 
 
 def check_return(original, assets, manifest):
@@ -126,10 +139,6 @@ def check_return(original, assets, manifest):
 
 
 def exchange(peer, digits, setup, assets):
-    def packet(manifest, assets):
-        manifest = manifest.encode()
-        return b"\0" + struct.pack("<I", len(manifest)) + manifest + assets
-
     send(peer, digits.encode())
     if receive(peer) != control("confirm"):
         raise ValueError("Expected confirmation")

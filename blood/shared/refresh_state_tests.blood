@@ -407,19 +407,46 @@ test "rollover keeps the persisted read through failure until different counts a
     }
 }
 
-test "only streak-only saves use the fallback on launch and widget redraw" {
+test "a saved streak keeps the tall widget design without review history" {
+    let prefs = Prefs { character: "2b", snapshot: r#"{"streak":25}"#, tall: true }
+    let state = WidgetState { settings: std.json.encode(prefs), clock: Clock { at: MORNING }, dark: false, ru: false }
+    let widget = restore_widget(.Android, state)
+    let lines = frame_text(widget, 360.0, 213.0)
+    assert !lines.contains("Last known streak")
+    assert lines.contains("25") && lines.contains("day streak") && lines.contains("Saved")
+    assert lines.contains("mon") && lines.contains("sun")
+}
+
+test "missing history never passes for a live read and the first success replaces the widget data" {
     for platform in [Platform.Android, .Linux] {
-        for saved in [true, false] {
-            let snapshot = if saved { r#"{"streak":4}"# } else { "" }
-            let expected: Option<i64> = if saved { .Some(4) } else { .None }
-            let settings = std.json.encode(Prefs { snapshot })
+        let cases: Vec<(str, Option<i64>)> = [
+            (r#"{"streak":4}"#, .Some(4)), (r#"{"streak":0}"#, .Some(0)),
+            ("", .None), ("{", .None), (r#"{"streak":25,"streakPending":true}"#, .None)
+        ]
+        for (snapshot, expected) in cases {
+            let settings = std.json.encode(Prefs { snapshot: snapshot.clone(), reviewTarget: 37 })
             let state = WidgetState { settings: settings.clone(), clock: Clock { at: MORNING }, dark: false, ru: false }
             let widget = restore_widget(platform, state)
             assert widget.activity.is_none() && widget.fallback == expected && widget.score.is_none()
+            let lines = frame_text(widget, 360.0, 120.0)
+            if expected is .Some(n) {
+                assert lines[0] == "$n" && lines[1] == "day streak" && lines.contains("Saved")
+            } else {
+                assert lines[0] == "37" && lines[1] == "card goal" && !lines.contains("Saved")
+            }
             let app = create(platform)
             app_step(mut app, .Host("{\"event\":\"start\",\"clock\":{\"at\":$MORNING},\"settings\":${std.json.encode(settings)}}"))
             assert app.activity.is_none() && app.fallback == expected && app.score.is_none()
             assert app.status is .Reading && app.read.phase is .Decks
+            app_step(mut app, .Go(.Widget))
+            let preview = frame_text(app)
+            assert preview.contains(lines[0]) && preview.contains(lines[1])
+            assert !preview.contains("Last known streak")
+            finish_read(mut app)
+            state.settings = std.json.encode(app.prefs)
+            let live = restore_widget(platform, state)
+            assert live.fallback.is_none() && live.status is .Ready
+            assert frame_text(live, 360.0, 120.0) == ["2", "cards today", "1-day streak"]
         }
     }
 }

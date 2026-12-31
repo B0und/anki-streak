@@ -87,5 +87,12 @@ pub fn main() fails { std.sys.IoError, std.Malformed } {
         widget.ru = false
         widget.settings = std.json.encode(prefs)
         picture(dir, "widget-quests", streak.restore_widget(.Linux, widget), 380.0, 225.0)?
+
+        prefs.tallLayout = "current"
+        prefs.character = "2b"
+        prefs.transparency = 20
+        prefs.snapshot = r#"{"streak":25}"#
+        widget.settings = std.json.encode(prefs)
+        picture(dir, "widget-streak-only", streak.restore_widget(.Linux, widget), 362.0, 214.0)?
     }
 }

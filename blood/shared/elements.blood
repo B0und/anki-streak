@@ -16,10 +16,14 @@ fn label(mut v: ui.View<Msg>, key: str, text: str, color: u32, size: f32 = 15.0,
     v.text_box(key, text, w, h, style)
 }
 
-fn fit(mut v: ui.View<Msg>, text: str, width: f32, size: f32, bold: bool) -> f32 {
-    let length = v.measure_text(text, typeface(size, bold))
-    if length <= width || length <= 0.0 { return size }
-    std.num.max<f32>(6.0, size * width / length)
+fn fit_font(mut v: ui.View<Msg>, text: str, width: f32, font: ui.Font, scale: f32) -> f32 {
+    let length = v.measure_text(text, font)
+    if length <= width || length <= 0.0 { return font.size_pt }
+    std.num.max<f32>(6.0 * std.num.min<f32>(scale, 1.0), font.size_pt * width / length)
+}
+
+fn fit(mut v: ui.View<Msg>, text: str, width: f32, size: f32, bold: bool, scale: f32 = 1.0) -> f32 {
+    fit_font(mut v, text, width, typeface(size, bold), scale)
 }
 
 fn portrait(mut v: ui.View<Msg>, s: Model, c: Character, happy: bool, width: f32, height: f32) {
@@ -79,24 +83,15 @@ fn cards_today(s: Model, n: i64) -> str {
     tr(s, if n == 1 { "card today" } else { "cards today" }, "${cards_ru(n)} сегодня")
 }
 
-// Compact widgets can break a message at the phrase boundary. The app
-// and accessibility description use the same words in one sentence.
-fn status_parts(s: Model) -> (str, str) {
-    let ru = russian(s)
-    match s.status {
-        .Ready => (tr(s, "Up to date", "Обновлено"), "")
-        .Reading => if showing_saved(s) { (saved_progress(s), "") } else { (tr(s, "Refreshing…", "Обновление…"), "") }
-        .Permission => if ru { ("Разрешите доступ", "к AnkiDroid") } else { ("Allow access", "to AnkiDroid") }
-        .Missing => if ru { ("Установите", "AnkiDroid") } else { ("Install AnkiDroid", "to start") }
-        .Unsupported => if ru { ("Обновите", "AnkiDroid") } else { ("Update AnkiDroid", "to connect") }
-        .ProfileChanged => if ru { ("Профиль Anki", "изменился") } else { ("Anki profile", "changed") }
-        .Waiting => if ru { ("Подключить", "Anki") } else { ("Connect", "to Anki") }
-        .Offline => if s.activity.is_some() { (saved_progress(s), "") }
-            else if ru { ("Нет данных", "о занятиях") } else { ("Reviews", "unavailable") }
-    }
-}
-
 fn status_label(s: Model) -> str {
-    let (a, b) = status_parts(s)
-    if b.is_empty() { a } else { "$a $b" }
+    match s.status {
+        .Ready => tr(s, "Up to date", "Обновлено")
+        .Reading => if showing_saved(s) { saved_progress(s) } else { tr(s, "Refreshing…", "Обновление…") }
+        .Permission => tr(s, "Allow access to AnkiDroid", "Разрешите доступ к AnkiDroid")
+        .Missing => tr(s, "Install AnkiDroid to start", "Установите AnkiDroid")
+        .Unsupported => tr(s, "Update AnkiDroid to connect", "Обновите AnkiDroid")
+        .ProfileChanged => tr(s, "Anki profile changed", "Профиль Anki изменился")
+        .Waiting => tr(s, "Connect to Anki", "Подключить Anki")
+        .Offline => if s.activity.is_some() { saved_progress(s) } else { tr(s, "Reviews unavailable", "Нет данных о занятиях") }
+    }
 }
